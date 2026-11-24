@@ -1,4 +1,4 @@
-/* 手捧饮品操作条：严格沿用 --ui-* 山水印令牌，无渐变/emoji/多余文案。 */
+/* 手捧饮品能量条悬浮控件：遵循 docs/design-rules.md，零渐变、零 emoji、单朱砂主按钮。 */
 
 .drinks-hold-hud {
   position: fixed;
@@ -19,6 +19,7 @@
   font-variant-numeric: tabular-nums;
   user-select: none;
   -webkit-user-select: none;
+  touch-action: none;
   pointer-events: auto;
 }
 .drinks-hold-hud::after {
@@ -38,15 +39,51 @@
   display: none !important;
 }
 
+.drinks-hold-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 84px;
+}
+
+.drinks-hold-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .drinks-hold-name {
   white-space: nowrap;
   font-weight: 600;
+  font-size: 12.5px;
 }
 
 .drinks-hold-sips {
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 11.5px;
   color: rgba(244, 239, 226, 0.78);
+}
+
+.drinks-hold-meter {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(244, 239, 226, 0.18);
+  overflow: hidden;
+}
+
+.drinks-hold-meter-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  transform-origin: left center;
+  background: var(--ui-paper, #f4efe2);
+}
+
+.drinks-hold-hud.is-drinking .drinks-hold-meter-fill {
+  background: var(--ui-seal-hi, #d0694c);
 }
 
 .drinks-hold-btn {
@@ -65,6 +102,7 @@
   font: inherit;
   white-space: nowrap;
   cursor: pointer;
+  touch-action: none;
   transition: background-color var(--ui-fast, 0.15s), transform var(--ui-fast, 0.15s);
 }
 
@@ -87,6 +125,20 @@
   background: var(--ui-paper-hi, #fbf8f0);
 }
 
+.drinks-hold-hud.is-drinking .drinks-hold-btn--primary {
+  background: var(--ui-seal-hi, #bd5e48);
+  box-shadow: inset 0 0 0 1px rgba(251, 247, 238, 0.42);
+}
+
+.drinks-hold-btn:disabled,
+.drinks-hold-btn--primary:disabled {
+  background: rgba(38, 54, 50, 0.92);
+  color: rgba(244, 239, 226, 0.88);
+  box-shadow: inset 0 0 0 1px rgba(244, 239, 226, 0.24);
+  transition: none;
+  cursor: default;
+}
+
 .drinks-hold-key {
   display: none;
   font: 600 var(--ui-fs-key, 10px)/1 var(--ui-num, sans-serif);
@@ -106,15 +158,6 @@
     align-items: center;
     justify-content: center;
   }
-}
-
-.drinks-hold-btn:disabled,
-.drinks-hold-btn--primary:disabled {
-  background: rgba(38, 54, 50, 0.92);
-  color: rgba(244, 239, 226, 0.88);
-  box-shadow: inset 0 0 0 1px rgba(244, 239, 226, 0.24);
-  transition: none;
-  cursor: default;
 }
 
 @media (pointer: coarse) and (not (any-pointer: fine)) {
