@@ -80,9 +80,20 @@
   border-radius: 999px;
   transform-origin: left center;
   background: var(--ui-paper, #f4efe2);
+  transition: opacity 0.1s ease, background-color 0.12s ease;
 }
 
-.drinks-hold-hud.is-drinking .drinks-hold-meter-fill {
+.drinks-hold-hud[data-phase="priming"] .drinks-hold-meter-fill {
+  opacity: 0.72;
+}
+
+.drinks-hold-hud[data-low="1"] .drinks-hold-sips {
+  color: #e57f61;
+  font-weight: 600;
+}
+
+.drinks-hold-hud.is-drinking .drinks-hold-meter-fill,
+.drinks-hold-hud[data-low="1"] .drinks-hold-meter-fill {
   background: var(--ui-seal-hi, #d0694c);
 }
 
