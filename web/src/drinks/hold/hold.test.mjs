@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
+import * as THREE from 'three'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,6 +20,7 @@ import {
   DRINK_SIP_RAMP_SEC,
   DrinkHoldSession,
   ORIGIN_MAIN_KEY_AUDIT,
+  createDrinkHoldVisual,
   evaluateHoldHostAction,
   mountDrinkHoldHud,
   readHoldHostState,
@@ -464,44 +466,7 @@ test('长按持续喝能量条连续扣减 + 松手即停 + 3D杯液面同步下
   audio.dispose()
 })
 
-test('手捧饮品刷新恢复(连续能量) + 键位避让(KeyY/KeyH让位给KeyI长按松手) + 骑车自动收杯 + 拍照暂隐', () => {
-  const mem = new Map()
-  const storage = {
-    getItem: k => (mem.has(k) ? mem.get(k) : null),
-    setItem: (k, v) => { mem.set(k, String(v)) },
-    removeItem: k => { mem.delete(k) },
-  }
-
-  // 1) 刷新恢复：拿 ¥6 珍珠奶茶 (4.5s 喝完) 长按喝 1.35s 松手 -> 重建 session 精确恢复对应百分比
-  const milkTea = getDrinkById('pearl_milk_tea')
-  const s1 = new DrinkHoldSession({ storage, resolveDrink: getDrinkById })
-  s1.pickup(milkTea, { ice: '少冰', sugar: '七分糖' }, 'ord_refresh_1')
-  assert.equal(s1.startDrinking().ok, true)
-  for (let k = 0; k < 9; k++) s1.step(0.15)
-  s1.stopDrinking()
-  const savedPct = s1.getSnapshot().energyPct
-  const expectedSavedPct = Math.round((1 - (1.35 - DRINK_SIP_LATENCY_SEC - DRINK_SIP_RAMP_SEC * 0.5) / 4.5) * 100)
-  assert.equal(savedPct, expectedSavedPct)
-  assert.ok(mem.has(DRINK_HOLD_STORAGE_KEY))
-
-  const restored = new DrinkHoldSession({ storage, resolveDrink: getDrinkById })
-  const rSnap = restored.getSnapshot()
-  assert.equal(rSnap.active, true)
-  assert.equal(rSnap.state, 'holding')
-  assert.equal(rSnap.drink?.id, 'pearl_milk_tea')
-  assert.equal(rSnap.energyPct, expectedSavedPct)
-  assert.equal(rSnap.customization?.ice, '少冰')
-
-  // 收杯后清档，刷新不再恢复
-  restored.discard()
-  assert.equal(mem.has(DRINK_HOLD_STORAGE_KEY), false)
-  const afterDiscard = new DrinkHoldSession({ storage, resolveDrink: getDrinkById })
-  assert.equal(afterDiscard.getSnapshot().active, false)
-
-  // 2) origin/main 键位避让 + KeyI 长按/松手 + 触屏按钮 + 拍照暂隐 + 骑车自动收杯
-  assert.equal(ORIGIN_MAIN_KEY_AUDIT.chosen, 'KeyI')
-  assert.equal(DRINK_SIP_HOTKEY, 'KeyI')
-
+function installFakeDom() {
   const makeEl = tag => {
     const attrs = new Map()
     const el = {
@@ -523,6 +488,7 @@ test('手捧饮品刷新恢复(连续能量) + 键位避让(KeyY/KeyH让位给Ke
       _listeners: new Map(),
       _innerHTML: '',
       _textContent: '',
+      getContext() { return null },
       setAttribute(k, v) { attrs.set(k, String(v)) },
       getAttribute(k) { return attrs.get(k) ?? null },
       hasAttribute(k) { return attrs.has(k) },
@@ -562,105 +528,152 @@ test('手捧饮品刷新恢复(连续能量) + 键位避让(KeyY/KeyH让位给Ke
   const winListeners = new Map()
   const prevDoc = globalThis.document
   const prevWin = globalThis.window
-  try {
-    const body = makeEl('body')
-    globalThis.document = { body, hidden: false, createElement: tag => makeEl(tag), addEventListener() {}, removeEventListener() {} }
-    globalThis.window = {
-      addEventListener: (t, fn) => {
-        if (!winListeners.has(t)) winListeners.set(t, [])
-        winListeners.get(t).push(fn)
-      },
-      removeEventListener: (t, fn) => {
-        winListeners.set(t, (winListeners.get(t) ?? []).filter(x => x !== fn))
-      },
-    }
+  const body = makeEl('body')
+  globalThis.document = { body, hidden: false, createElement: tag => makeEl(tag), addEventListener() {}, removeEventListener() {} }
+  globalThis.window = {
+    addEventListener: (t, fn) => {
+      if (!winListeners.has(t)) winListeners.set(t, [])
+      winListeners.get(t).push(fn)
+    },
+    removeEventListener: (t, fn) => {
+      winListeners.set(t, (winListeners.get(t) ?? []).filter(x => x !== fn))
+    },
+  }
 
+  const fireWin = (type, code) => {
+    for (const fn of winListeners.get(type) ?? []) {
+      fn({ code, repeat: false, altKey: false, ctrlKey: false, metaKey: false, target: null })
+    }
+  }
+
+  const restore = () => {
+    globalThis.document = prevDoc
+    globalThis.window = prevWin
+  }
+
+  return { body, fireWin, restore }
+}
+
+test('手捧饮品刷新恢复(连续能量) + 键位避让(KeyY/KeyH让位给KeyI长按松手) + 骑车自动收杯 + 拍照暂隐', () => {
+  const mem = new Map()
+  const storage = {
+    getItem: k => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => { mem.set(k, String(v)) },
+    removeItem: k => { mem.delete(k) },
+  }
+
+  // 1) 刷新恢复：拿 ¥6 珍珠奶茶 (4.5s 喝完) 长按喝 1.35s 松手 -> 重建 session 精确恢复对应百分比
+  const milkTea = getDrinkById('pearl_milk_tea')
+  const s1 = new DrinkHoldSession({ storage, resolveDrink: getDrinkById })
+  s1.pickup(milkTea, { ice: '少冰', sugar: '七分糖' }, 'ord_refresh_1')
+  assert.equal(s1.startDrinking().ok, true)
+  for (let k = 0; k < 9; k++) s1.step(0.15)
+  s1.stopDrinking()
+  const savedPct = s1.getSnapshot().energyPct
+  const expectedSavedPct = Math.round((1 - (1.35 - DRINK_SIP_LATENCY_SEC - DRINK_SIP_RAMP_SEC * 0.5) / 4.5) * 100)
+  assert.equal(savedPct, expectedSavedPct)
+  assert.ok(mem.has(DRINK_HOLD_STORAGE_KEY))
+
+  const restored = new DrinkHoldSession({ storage, resolveDrink: getDrinkById })
+  const rSnap = restored.getSnapshot()
+  assert.equal(rSnap.active, true)
+  assert.equal(rSnap.state, 'holding')
+  assert.equal(rSnap.drink?.id, 'pearl_milk_tea')
+  assert.equal(rSnap.energyPct, expectedSavedPct)
+  assert.equal(rSnap.customization?.ice, '少冰')
+
+  // 收杯后清档，刷新不再恢复
+  restored.discard()
+  assert.equal(mem.has(DRINK_HOLD_STORAGE_KEY), false)
+  const afterDiscard = new DrinkHoldSession({ storage, resolveDrink: getDrinkById })
+  assert.equal(afterDiscard.getSnapshot().active, false)
+
+  // 2) origin/main 键位避让 + KeyI 长按/松手 + 触屏按钮 + 拍照暂隐 + 骑车自动收杯
+  assert.equal(ORIGIN_MAIN_KEY_AUDIT.chosen, 'KeyI')
+  assert.equal(DRINK_SIP_HOTKEY, 'KeyI')
+
+  const { body, fireWin, restore } = installFakeDom()
+  try {
     const s2 = new DrinkHoldSession({ storage, resolveDrink: getDrinkById })
     s2.pickup(milkTea)
     const hudAudio = createDrinkStrawAudio({ muted: true })
     const hud = mountDrinkHoldHud({ session: s2, strawAudio: hudAudio })
     try {
       assert.equal(hud.hotkey, 'KeyI')
-    assert.equal(hud.root.hidden, false)
+      assert.equal(hud.root.hidden, false)
 
-    const fireWin = (type, code) => {
-      for (const fn of winListeners.get(type) ?? []) {
-        fn({ code, repeat: false, altKey: false, ctrlKey: false, metaKey: false, target: null })
+      // KeyY (useItem) 与 KeyH (车铃) 不误触发
+      fireWin('keydown', 'KeyY')
+      fireWin('keydown', 'KeyH')
+      s2.step(0.25)
+      assert.equal(s2.getSnapshot().energyPct, 100)
+
+      // 拍照模式禁用快捷键且暂隐
+      body.dataset.photo = 'on'
+      hud.syncHostState()
+      assert.equal(hud.root.hidden, true)
+      fireWin('keydown', 'KeyI')
+      s2.step(0.25)
+      assert.equal(s2.getSnapshot().energyPct, 100)
+
+      delete body.dataset.photo
+      hud.syncHostState()
+      assert.equal(hud.root.hidden, false)
+
+      // KeyI 长按 -> step 连续掉量 (首帧 0.08s 处于起吸延迟期 data-phase=priming) -> 连续掉量 -> 松手停止
+      fireWin('keydown', 'KeyI')
+      assert.equal(s2.getSnapshot().drinking, true)
+      assert.equal(hudAudio.getStats().active, true)
+      s2.step(0.08)
+      assert.equal(hud.root.dataset.phase, 'priming')
+      s2.step(0.25)
+      s2.step(0.25)
+      assert.equal(hud.root.dataset.phase, 'drawing')
+      const afterHalfSec = s2.getSnapshot().energyPct
+      assert.ok(afterHalfSec < 96 && afterHalfSec > 80)
+      // 推进至 <= 18% 快空区间 -> 触发一次低液位预警音与 data-low="1"
+      for (let j = 0; j < 32 && s2.getSnapshot().energy > 0.14; j++) {
+        s2.step(0.15)
       }
-    }
+      assert.equal(hud.root.dataset.low, '1')
+      assert.equal(hud.root.dataset.phase, 'low')
+      assert.equal(hudAudio.getStats().lowWarningCount, 1)
+      fireWin('keyup', 'KeyI')
+      assert.equal(s2.getSnapshot().drinking, false)
+      assert.equal(hudAudio.getStats().active, false)
+      const frozenPct = s2.getSnapshot().energyPct
+      s2.step(0.25)
+      assert.equal(s2.getSnapshot().energyPct, frozenPct)
 
-    // KeyY (useItem) 与 KeyH (车铃) 不误触发
-    fireWin('keydown', 'KeyY')
-    fireWin('keydown', 'KeyH')
-    s2.step(0.25)
-    assert.equal(s2.getSnapshot().energyPct, 100)
+      // 触屏按钮 pointerdown 长按 -> pointerup 松手停止
+      const sipBtn = hud.root.querySelector('[data-drinks-action="sip"]')
+      sipBtn.dispatch('pointerdown')
+      assert.equal(s2.getSnapshot().drinking, true)
+      s2.step(0.2)
+      s2.step(0.2)
+      const afterTouchHold = s2.getSnapshot().energyPct
+      assert.ok(afterTouchHold > 0 && afterTouchHold < frozenPct)
+      sipBtn.dispatch('pointerup')
+      assert.equal(s2.getSnapshot().drinking, false)
+      s2.step(0.25)
+      assert.equal(s2.getSnapshot().energyPct, afterTouchHold)
 
-    // 拍照模式禁用快捷键且暂隐
-    body.dataset.photo = 'on'
-    hud.syncHostState()
-    assert.equal(hud.root.hidden, true)
-    fireWin('keydown', 'KeyI')
-    s2.step(0.25)
-    assert.equal(s2.getSnapshot().energyPct, 100)
+      // 骑车/开车 (data-aboard) 自动收杯暂存，下车恢复
+      body.setAttribute('data-aboard', '')
+      const resAboard = evaluateHoldHostAction(s2, readHoldHostState(body))
+      hud.syncHostState()
+      assert.equal(resAboard, 'stowed')
+      assert.equal(s2.getSnapshot().paused, true)
+      assert.equal(s2.startDrinking().code, 'PAUSED')
+      assert.equal(hud.root.hidden, true)
 
-    delete body.dataset.photo
-    hud.syncHostState()
-    assert.equal(hud.root.hidden, false)
-
-    // KeyI 长按 -> step 连续掉量 (首帧 0.08s 处于起吸延迟期 data-phase=priming) -> 连续掉量 -> 松手停止
-    fireWin('keydown', 'KeyI')
-    assert.equal(s2.getSnapshot().drinking, true)
-    assert.equal(hudAudio.getStats().active, true)
-    s2.step(0.08)
-    assert.equal(hud.root.dataset.phase, 'priming')
-    s2.step(0.25)
-    s2.step(0.25)
-    assert.equal(hud.root.dataset.phase, 'drawing')
-    const afterHalfSec = s2.getSnapshot().energyPct
-    assert.ok(afterHalfSec < 96 && afterHalfSec > 80)
-    // 推进至 <= 18% 快空区间 -> 触发一次低液位预警音与 data-low="1"
-    for (let j = 0; j < 32 && s2.getSnapshot().energy > 0.14; j++) {
-      s2.step(0.15)
-    }
-    assert.equal(hud.root.dataset.low, '1')
-    assert.equal(hud.root.dataset.phase, 'low')
-    assert.equal(hudAudio.getStats().lowWarningCount, 1)
-    fireWin('keyup', 'KeyI')
-    assert.equal(s2.getSnapshot().drinking, false)
-    assert.equal(hudAudio.getStats().active, false)
-    const frozenPct = s2.getSnapshot().energyPct
-    s2.step(0.25)
-    assert.equal(s2.getSnapshot().energyPct, frozenPct)
-
-    // 触屏按钮 pointerdown 长按 -> pointerup 松手停止
-    const sipBtn = hud.root.querySelector('[data-drinks-action="sip"]')
-    sipBtn.dispatch('pointerdown')
-    assert.equal(s2.getSnapshot().drinking, true)
-    s2.step(0.2)
-    s2.step(0.2)
-    const afterTouchHold = s2.getSnapshot().energyPct
-    assert.ok(afterTouchHold > 0 && afterTouchHold < frozenPct)
-    sipBtn.dispatch('pointerup')
-    assert.equal(s2.getSnapshot().drinking, false)
-    s2.step(0.25)
-    assert.equal(s2.getSnapshot().energyPct, afterTouchHold)
-
-    // 骑车/开车 (data-aboard) 自动收杯暂存，下车恢复
-    body.setAttribute('data-aboard', '')
-    const resAboard = evaluateHoldHostAction(s2, readHoldHostState(body))
-    hud.syncHostState()
-    assert.equal(resAboard, 'stowed')
-    assert.equal(s2.getSnapshot().paused, true)
-    assert.equal(s2.startDrinking().code, 'PAUSED')
-    assert.equal(hud.root.hidden, true)
-
-    body.removeAttribute('data-aboard')
-    const resFoot = evaluateHoldHostAction(s2, readHoldHostState(body))
-    hud.syncHostState()
-    assert.equal(resFoot, 'active')
-    assert.equal(s2.getSnapshot().paused, false)
-    assert.equal(s2.getSnapshot().energyPct, afterTouchHold)
-    assert.equal(hud.root.hidden, false)
+      body.removeAttribute('data-aboard')
+      const resFoot = evaluateHoldHostAction(s2, readHoldHostState(body))
+      hud.syncHostState()
+      assert.equal(resFoot, 'active')
+      assert.equal(s2.getSnapshot().paused, false)
+      assert.equal(s2.getSnapshot().energyPct, afterTouchHold)
+      assert.equal(hud.root.hidden, false)
 
       s2.discard()
       assert.equal(mem.has(DRINK_HOLD_STORAGE_KEY), false)
@@ -669,7 +682,140 @@ test('手捧饮品刷新恢复(连续能量) + 键位避让(KeyY/KeyH让位给Ke
       hudAudio.dispose()
     }
   } finally {
-    globalThis.document = prevDoc
-    globalThis.window = prevWin
+    restore()
+  }
+})
+
+test('长按喝验收：fillRatio/HUD能量条/3D液面连续同步下降 + 松手暂停 + 喝空自动收回杯子 + 骑车收杯不回归', () => {
+  const { body, fireWin, restore } = installFakeDom()
+  let hud = null
+  let strawAudio = null
+  let visual = null
+  try {
+    const session = new DrinkHoldSession({ storage: null })
+    const lemon = getDrinkById('ice_lemon_water')
+    session.pickup(lemon)
+
+    strawAudio = createDrinkStrawAudio({ muted: true })
+    hud = mountDrinkHoldHud({ session, strawAudio })
+
+    const anchor = new THREE.Group()
+    const holds = []
+    const walker = {
+      handAnchor: () => anchor,
+      setCameraHold: (on, _opts) => holds.push(on),
+    }
+    visual = createDrinkHoldVisual(session)
+    visual.bindWalker(walker, null)
+    visual.step(0)
+    assert.ok(anchor.getObjectByName('drinks-held-cup'))
+
+    const fillEl = hud.root.querySelector('[data-drinks-hold-fill]')
+    const meterEl = hud.root.querySelector('[data-drinks-hold-meter]')
+    const liquidTop = () => {
+      const liquidMesh = anchor.getObjectByName('drinks-liquid-body')
+      assert.ok(liquidMesh)
+      liquidMesh.geometry.computeBoundingBox()
+      return liquidMesh.geometry.boundingBox.max.y
+    }
+    const hudScale = () => {
+      const m = String(fillEl.style.transform ?? '').match(/^scaleX\(([^)]+)\)$/)
+      assert.ok(m)
+      return Number(m[1])
+    }
+
+    // 键盘长按：越过起吸期后 6 帧内 fillRatio / energy / HUD / 3D液面严格同步下降
+    fireWin('keydown', 'KeyI')
+    assert.equal(session.getSnapshot().drinking, true)
+    visual.step(DRINK_SIP_LATENCY_SEC + DRINK_SIP_RAMP_SEC)
+
+    const samples = []
+    for (let i = 0; i < 6; i++) {
+      visual.step(0.2)
+      const snap = session.getSnapshot()
+      samples.push({
+        fill: snap.fillRatio,
+        energy: snap.energy,
+        hud: hudScale(),
+        aria: Number(meterEl.getAttribute('aria-valuenow')),
+        liquid: liquidTop(),
+      })
+    }
+    for (let i = 0; i < samples.length; i++) {
+      const cur = samples[i]
+      assert.ok(Math.abs(cur.hud - cur.energy) < 1e-3)
+      assert.equal(cur.fill, cur.energy)
+      assert.ok(Math.abs(cur.aria - Math.round(cur.energy * 100)) <= 1)
+      if (i > 0) {
+        const prev = samples[i - 1]
+        assert.ok(cur.fill < prev.fill)
+        assert.ok(cur.energy < prev.energy)
+        assert.ok(cur.hud < prev.hud)
+        assert.ok(cur.liquid < prev.liquid)
+        assert.ok(cur.aria <= prev.aria)
+      }
+    }
+    assert.ok(samples[0].aria - samples[samples.length - 1].aria >= 10)
+
+    // 松手暂停：余量、HUD、3D 液面完全冻结
+    fireWin('keyup', 'KeyI')
+    const frozen = {
+      fill: session.getSnapshot().fillRatio,
+      hud: hudScale(),
+      liquid: liquidTop(),
+    }
+    for (let i = 0; i < 5; i++) {
+      visual.step(0.2)
+      const snap = session.getSnapshot()
+      assert.equal(snap.fillRatio, frozen.fill)
+      assert.equal(hudScale(), frozen.hud)
+      assert.equal(liquidTop(), frozen.liquid)
+      assert.equal(snap.drinking, false)
+      assert.equal(snap.state, 'holding')
+      assert.equal(hud.root.dataset.phase, 'idle')
+    }
+
+    // 骑车收杯不回归：上车暂停隐藏卸杯且禁喝，下车恢复挂杯且余量不变
+    body.setAttribute('data-aboard', '')
+    hud.syncHostState()
+    visual.step(0.2)
+    assert.equal(session.getSnapshot().paused, true)
+    assert.equal(anchor.getObjectByName('drinks-held-cup'), undefined)
+    assert.equal(hud.root.hidden, true)
+    fireWin('keydown', 'KeyI')
+    visual.step(0.2)
+    assert.equal(session.getSnapshot().drinking, false)
+    assert.equal(session.getSnapshot().fillRatio, frozen.fill)
+
+    body.removeAttribute('data-aboard')
+    hud.syncHostState()
+    visual.step(0)
+    assert.equal(session.getSnapshot().paused, false)
+    assert.ok(anchor.getObjectByName('drinks-held-cup'))
+    assert.equal(session.getSnapshot().fillRatio, frozen.fill)
+
+    // 触屏长按喝到空：自动收回杯子、隐藏 HUD、释放相机手持姿势
+    const sipBtn = hud.root.querySelector('[data-drinks-action="sip"]')
+    sipBtn.dispatch('pointerdown')
+    let finishedNow = false
+    for (let i = 0; i < 80 && session.getSnapshot().active; i++) {
+      if (visual.step(0.2)) finishedNow = true
+    }
+    assert.equal(finishedNow, true)
+    const endSnap = session.getSnapshot()
+    assert.equal(endSnap.state, 'idle')
+    assert.equal(endSnap.active, false)
+    assert.equal(endSnap.energy, 0)
+    assert.equal(endSnap.fillRatio, 0)
+    assert.equal(hud.root.hidden, true)
+    assert.equal(body.dataset.drinksHold, undefined)
+    assert.equal(anchor.getObjectByName('drinks-held-cup'), undefined)
+    assert.equal(holds[holds.length - 1], false)
+    assert.doesNotThrow(() => sipBtn.dispatch('pointerup'))
+  } finally {
+    hud?.dispose()
+    strawAudio?.dispose()
+    visual?.dispose()
+    restore()
   }
 })
