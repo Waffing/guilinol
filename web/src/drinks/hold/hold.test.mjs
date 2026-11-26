@@ -540,9 +540,9 @@ function installFakeDom() {
     },
   }
 
-  const fireWin = (type, code) => {
+  const fireWin = (type, code, extra = {}) => {
     for (const fn of winListeners.get(type) ?? []) {
-      fn({ code, repeat: false, altKey: false, ctrlKey: false, metaKey: false, target: null })
+      fn({ code, repeat: false, altKey: false, ctrlKey: false, metaKey: false, target: null, ...extra })
     }
   }
 
@@ -793,6 +793,33 @@ test('长按喝验收：fillRatio/HUD能量条/3D液面连续同步下降 + 松�
     assert.equal(session.getSnapshot().paused, false)
     assert.ok(anchor.getObjectByName('drinks-held-cup'))
     assert.equal(session.getSnapshot().fillRatio, frozen.fill)
+
+    // 手里换成相机：杯子收起且暂停喝，HUD 隐藏；收起相机后恢复，余量不变
+    const camProp = new THREE.Group()
+    camProp.name = 'camera-test'
+    anchor.add(camProp)
+    visual.step(0.2)
+    assert.equal(session.getSnapshot().paused, true)
+    assert.equal(anchor.getObjectByName('drinks-held-cup'), undefined)
+    assert.equal(hud.root.hidden, true)
+    fireWin('keydown', 'KeyI')
+    visual.step(0.2)
+    assert.equal(session.getSnapshot().drinking, false)
+    assert.equal(session.getSnapshot().fillRatio, frozen.fill)
+    anchor.remove(camProp)
+    visual.step(0)
+    assert.equal(session.getSnapshot().paused, false)
+    assert.ok(anchor.getObjectByName('drinks-held-cup'))
+    assert.equal(hud.root.hidden, false)
+
+    // macOS 按住 I 再按 Cmd 会吞掉 I 的 keyup：碰到修饰键立即停喝
+    fireWin('keydown', 'KeyI')
+    assert.equal(session.getSnapshot().drinking, true)
+    fireWin('keydown', 'MetaLeft', { metaKey: true })
+    assert.equal(session.getSnapshot().drinking, false)
+    const afterMeta = session.getSnapshot().fillRatio
+    visual.step(0.4)
+    assert.equal(session.getSnapshot().fillRatio, afterMeta)
 
     // 触屏长按喝到空：自动收回杯子、隐藏 HUD、释放相机手持姿势
     const sipBtn = hud.root.querySelector('[data-drinks-action="sip"]')

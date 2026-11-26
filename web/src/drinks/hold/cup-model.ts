@@ -122,6 +122,14 @@ export function createDrinkCupModel(
     materials.push(m)
     return m
   }
+  /** 换杯时释放旧贴图并移出登记表，避免已释放的画布贴图随换杯次数累积 */
+  const releaseTex = (tex: THREE.Texture | null): null => {
+    if (!tex) return null
+    tex.dispose()
+    const i = textures.indexOf(tex)
+    if (i >= 0) textures.splice(i, 1)
+    return null
+  }
 
   const root = new THREE.Group()
   root.name = 'drinks-held-cup'
@@ -136,6 +144,7 @@ export function createDrinkCupModel(
   let rBot = DEFAULT_BOT_R
   let liquidMaxH = cupH - LIQUID_BOTTOM_OFFSET - LIQUID_HEADROOM
   let curRatio = 1
+  let laidOut = false
   let curIsSundae = false
   let curIsHot = false
   let curDrinkId: string = 'pearl_milk_tea'
@@ -627,6 +636,7 @@ export function createDrinkCupModel(
   let disposed = false
 
   function updateLayout(): void {
+    laidOut = true
     const ratio = clamp01(curRatio)
     const visibleFill = ratio <= 0.002 ? 0 : Math.max(0.025, ratio)
     const totalFillH = visibleFill * liquidMaxH
@@ -841,10 +851,7 @@ export function createDrinkCupModel(
       baseDiskMat.opacity = isOpaque ? 1 : 0.72
 
       // 2) 半透明液柱与双层区分配色
-      if (activeLiquidTex) {
-        activeLiquidTex.dispose()
-        activeLiquidTex = null
-      }
+      activeLiquidTex = releaseTex(activeLiquidTex)
       if (spec && (spec.id === 'shake_milkshake' || spec.id === 'sundae_cup' || spec.id === 'brown_sugar_milk')) {
         activeLiquidTex = createCaramelSwirlTexture(spec.liquidHex, spec.liquidSecondaryHex)
         if (activeLiquidTex) textures.push(activeLiquidTex)
@@ -981,10 +988,7 @@ export function createDrinkCupModel(
       sleeve.position.set(0, 0, 0)
       sleeve.scale.set(1, 1, 1)
 
-      if (activeSleeveTex) {
-        activeSleeveTex.dispose()
-        activeSleeveTex = null
-      }
+      activeSleeveTex = releaseTex(activeSleeveTex)
       if (spec) {
         activeSleeveTex = createCupSleeveTexture(spec, propSkin)
         if (activeSleeveTex) textures.push(activeSleeveTex)
@@ -1028,7 +1032,10 @@ export function createDrinkCupModel(
 
     setFillRatio(ratio) {
       if (disposed) return
-      curRatio = clamp01(Number.isFinite(ratio) ? ratio : 1)
+      const next = clamp01(Number.isFinite(ratio) ? ratio : 1)
+      // 每帧都会调用：液面没动就不重写几何体顶点/法线，免去静止手持时的无谓 GPU 上传
+      if (laidOut && next === curRatio) return
+      curRatio = next
       updateLayout()
     },
 

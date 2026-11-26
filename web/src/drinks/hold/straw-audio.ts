@@ -4,17 +4,13 @@
  * - 长按饮用循环：带通气流声 + 间歇细微气泡音 + 见底微咕噜声，松手/切后台瞬时淡出停止
  */
 
-const RIDE_SOUND_STORAGE_KEY = 'glol.rideSoundMuted'
-const RIDE_SOUND_EVENT = 'glol:ride-sound'
+import { masterVolume, RIDE_SOUND_EVENT, rideSoundMuted, VOLUME_EVENT } from '../../walk/ride-sound-pref.ts'
+
 export const DRINK_LOW_ENERGY_THRESHOLD = 0.18
 
 function readMutedPref(): boolean {
   if (typeof window === 'undefined') return false
-  try {
-    return localStorage.getItem(RIDE_SOUND_STORAGE_KEY) === '1'
-  } catch {
-    return false
-  }
+  return rideSoundMuted()
 }
 
 function getAudioContextCtor(): typeof AudioContext | null {
@@ -97,7 +93,7 @@ export function createDrinkStrawAudio(opts?: { muted?: boolean; volume?: number 
       try {
         ctx = new Ctor()
         masterGain = ctx.createGain()
-        masterGain.gain.value = volume
+        masterGain.gain.value = volume * masterVolume()
         masterGain.connect(ctx.destination)
         noiseBuf = makeNoiseBuffer(ctx)
       } catch {
@@ -163,11 +159,9 @@ export function createDrinkStrawAudio(opts?: { muted?: boolean; volume?: number 
     loopFilter = null
   }
 
-  function startLoop(): void {
-    if (active || disposed) return
-    active = true
-    drawPulseCount += 1
-
+  /** 建气流循环节点；首次长按时 AudioContext 可能仍在 resume 中，之后每帧 setDrinking 会再补建 */
+  function buildLoopNodes(): void {
+    if (loopNoiseSrc || !active || disposed) return
     const ac = ensureAudio()
     if (ac && masterGain && noiseBuf) {
       const t = ac.currentTime
@@ -193,6 +187,13 @@ export function createDrinkStrawAudio(opts?: { muted?: boolean; volume?: number 
       loopFilter = filter
       loopGain = gain
     }
+  }
+
+  function startLoop(): void {
+    if (active || disposed) return
+    active = true
+    drawPulseCount += 1
+    buildLoopNodes()
 
     bubbleTimer = setInterval(() => {
       if (!active || disposed || muted || isDocHidden()) return
@@ -207,8 +208,9 @@ export function createDrinkStrawAudio(opts?: { muted?: boolean; volume?: number 
   }
 
   const onRideSound = (ev: Event) => {
-    const detail = (ev as CustomEvent<{ muted?: boolean }>).detail
-    muted = typeof detail?.muted === 'boolean' ? detail.muted : readMutedPref()
+    // setRideSoundMuted() 派发的 detail 就是布尔值本身
+    const detail = (ev as CustomEvent<unknown>).detail
+    muted = typeof detail === 'boolean' ? detail : readMutedPref()
     if (muted) stopLoop()
   }
 
@@ -216,11 +218,17 @@ export function createDrinkStrawAudio(opts?: { muted?: boolean; volume?: number 
     if (isDocHidden()) stopLoop()
   }
 
+  const onMasterVolume = () => {
+    if (!ctx || !masterGain) return
+    masterGain.gain.setTargetAtTime(volume * masterVolume(), ctx.currentTime, 0.02)
+  }
+
   if (typeof window !== 'undefined') {
     window.addEventListener(RIDE_SOUND_EVENT, onRideSound)
+    window.addEventListener(VOLUME_EVENT, onMasterVolume)
   }
   if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', onVisibility)
+    document.addEventListener?.('visibilitychange', onVisibility)
   }
 
   return {
@@ -279,6 +287,7 @@ export function createDrinkStrawAudio(opts?: { muted?: boolean; volume?: number 
       }
       if (nextActive && !disposed && !isDocHidden()) {
         if (!active) startLoop()
+        else buildLoopNodes()
         if (currentFill > 0.002 && currentFill <= DRINK_LOW_ENERGY_THRESHOLD && !lowWarnedForCup) {
           lowWarnedForCup = true
           this.triggerLowWarning()
@@ -335,9 +344,10 @@ export function createDrinkStrawAudio(opts?: { muted?: boolean; volume?: number 
       stopLoop()
       if (typeof window !== 'undefined') {
         window.removeEventListener(RIDE_SOUND_EVENT, onRideSound)
+        window.removeEventListener(VOLUME_EVENT, onMasterVolume)
       }
       if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', onVisibility)
+        document.removeEventListener?.('visibilitychange', onVisibility)
       }
       if (ctx) {
         const closing = ctx

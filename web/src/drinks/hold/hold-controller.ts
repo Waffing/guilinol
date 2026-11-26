@@ -589,6 +589,7 @@ export interface DrinkHoldHudOptions {
   pauseOnAboard?: boolean
   pauseInPhoto?: boolean
   strawAudio?: DrinkStrawAudioController | null
+  /** @deprecated 长按连续喝不再逐口回调（吸管音效由 straw-audio 接管）；保留仅为兼容宿主旧接线 */
   onSip?: () => void
   onSipStart?: () => void
   onSipStop?: () => void
@@ -708,6 +709,8 @@ export function mountDrinkHoldHud(opts: DrinkHoldHudOptions): DrinkHoldHudContro
   })
 
   const onKeyDown = (event: KeyboardEvent) => {
+    // macOS 按住 Cmd 期间不派发其他键的 keyup：按住 I 时一碰修饰键就先停，避免卡在持续喝
+    if ((event.altKey || event.ctrlKey || event.metaKey) && holdKeyActive) stopHoldDrink()
     if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return
     const target = event.target as HTMLElement | null
     if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
@@ -731,9 +734,14 @@ export function mountDrinkHoldHud(opts: DrinkHoldHudOptions): DrinkHoldHudContro
     }
   }
 
+  const onVisibilityChange = () => {
+    if (document.hidden) onWindowBlur()
+  }
+
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', onWindowBlur)
+  document.addEventListener?.('visibilitychange', onVisibilityChange)
 
   const off = opts.session.onChange(snap => {
     const orderTag = `${snap.drink?.id ?? ''}:${snap.orderId ?? ''}`
@@ -821,6 +829,7 @@ export function mountDrinkHoldHud(opts: DrinkHoldHudOptions): DrinkHoldHudContro
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onWindowBlur)
+      document.removeEventListener?.('visibilitychange', onVisibilityChange)
       delete document.body.dataset.drinksHold
       root.remove()
     },
@@ -902,6 +911,10 @@ export function createDrinkHoldVisual(
       if (typeof document !== 'undefined' && document.body) {
         evaluateHoldHostAction(session, readHoldHostState(document.body))
       }
+      const anchor = currentWalker?.handAnchor?.() ?? null
+      // 手里换成相机时杯子收起，同时暂停喝（否则 HUD 仍可长按喝一杯看不见的饮品）
+      const hasCameraMounted = Boolean(anchor?.children.some(child => /^camera-/.test(child.name)))
+      session.setPaused(hasCameraMounted, 'camera')
       const finishedNow = session.step(dtSec)
       const snap = session.getSnapshot()
 
@@ -910,14 +923,7 @@ export function createDrinkHoldVisual(
         return finishedNow
       }
 
-      const anchor = currentWalker?.handAnchor?.()
       if (!anchor) return finishedNow
-
-      const hasCameraMounted = anchor.children.some(child => /^camera-/.test(child.name))
-      if (hasCameraMounted) {
-        releaseHoldPose()
-        return finishedNow
-      }
 
       if (!cup) {
         cup = createDrinkCupModel(masterSkin)
