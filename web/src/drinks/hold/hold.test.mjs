@@ -839,6 +839,30 @@ test('长按喝验收：fillRatio/HUD能量条/3D液面连续同步下降 + 松�
     assert.equal(anchor.getObjectByName('drinks-held-cup'), undefined)
     assert.equal(holds[holds.length - 1], false)
     assert.doesNotThrow(() => sipBtn.dispatch('pointerup'))
+
+    // 喝空后 HUD 已隐藏、手指还按着：松手产生的那一次 click 被吞掉，不点穿到下层「进店」按钮；之后的 click 正常
+    const makeClick = () => {
+      const ev = {
+        prevented: false,
+        stopped: false,
+        preventDefault() { ev.prevented = true },
+        stopPropagation() { ev.stopped = true },
+        stopImmediatePropagation() { ev.stopped = true },
+      }
+      return ev
+    }
+    fireWin('pointerup', undefined, { type: 'pointerup', pointerId: 2 })
+    const otherFingerClick = makeClick()
+    fireWin('click', undefined, otherFingerClick)
+    assert.equal(otherFingerClick.prevented, false, '其他手指（摇杆）松开不应吞 click')
+    fireWin('pointerup', undefined, { type: 'pointerup', pointerId: 1 })
+    const ghostClick = makeClick()
+    fireWin('click', undefined, ghostClick)
+    assert.equal(ghostClick.prevented, true)
+    assert.equal(ghostClick.stopped, true)
+    const nextClick = makeClick()
+    fireWin('click', undefined, nextClick)
+    assert.equal(nextClick.prevented, false)
   } finally {
     hud?.dispose()
     strawAudio?.dispose()

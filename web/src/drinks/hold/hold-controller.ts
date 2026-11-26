@@ -27,6 +27,8 @@ export const DRINK_SIP_DURATION_SEC = 1.2
 export const DRINK_SIP_LATENCY_SEC = 0.14
 export const DRINK_SIP_RAMP_SEC = 0.16
 export const DRINK_FINISH_FADE_SEC = 0.25
+/** 按住喝的手指/鼠标松开后，吞掉紧随的一次 click 的最长等待（防点穿到 HUD 下层按钮） */
+export const DRINK_HOLD_CLICK_SWALLOW_MS = 400
 
 export const HOLD_AIM_REST = { forward: 0.25, up: 0.02, side: 0.13 } as const
 export const HOLD_AIM_SIP = { forward: 0.2, up: 0.26, side: 0.02 } as const
@@ -650,6 +652,12 @@ export function mountDrinkHoldHud(opts: DrinkHoldHudOptions): DrinkHoldHudContro
   let pokedForCup = false
   let prevState: DrinkHoldState = 'idle'
   let wasDrinkingAudio = false
+  let lastBtnHtml = ''
+  let lastBtnLabel = ''
+  // 喝空 / 上车暂停时 HUD 会在手指仍按着时隐藏，松手产生的 click 会落到下层的「进店」等按钮（点穿）。
+  // 记住按住喝的指针，它在任何位置松开都吞掉紧随的一次 click。
+  let holdPointerId: number | null = null
+  let cancelClickSwallow: (() => void) | null = null
 
   const startHoldDrink = () => {
     const snapBefore = opts.session.getSnapshot()
@@ -683,9 +691,35 @@ export function mountDrinkHoldHud(opts: DrinkHoldHudOptions): DrinkHoldHudContro
     btn.addEventListener('pointerdown', e => e.preventDefault())
   }
 
+  const swallowFollowingClick = () => {
+    cancelClickSwallow?.()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const swallow = (event: Event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      event.stopImmediatePropagation?.()
+      cleanup()
+    }
+    const cleanup = () => {
+      window.removeEventListener('click', swallow, true)
+      clearTimeout(timer)
+      if (cancelClickSwallow === cleanup) cancelClickSwallow = null
+    }
+    window.addEventListener('click', swallow, true)
+    timer = setTimeout(cleanup, DRINK_HOLD_CLICK_SWALLOW_MS)
+    cancelClickSwallow = cleanup
+  }
+
+  const onWindowPointerEnd = (event: PointerEvent) => {
+    if (holdPointerId === null || event.pointerId !== holdPointerId) return
+    holdPointerId = null
+    if (event.type === 'pointerup') swallowFollowingClick()
+  }
+
   sipBtn.addEventListener('pointerdown', e => {
     if (e.button !== 0 && e.pointerType === 'mouse') return
     holdPointerActive = true
+    holdPointerId = e.pointerId
     try {
       sipBtn.setPointerCapture?.(e.pointerId)
     } catch {
@@ -741,6 +775,8 @@ export function mountDrinkHoldHud(opts: DrinkHoldHudOptions): DrinkHoldHudContro
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', onWindowBlur)
+  window.addEventListener('pointerup', onWindowPointerEnd, true)
+  window.addEventListener('pointercancel', onWindowPointerEnd, true)
   document.addEventListener?.('visibilitychange', onVisibilityChange)
 
   const off = opts.session.onChange(snap => {
@@ -810,8 +846,17 @@ export function mountDrinkHoldHud(opts: DrinkHoldHudOptions): DrinkHoldHudContro
             ? '起吸'
             : '饮用中'
           : '按住喝'
-    sipBtn.innerHTML = `${btnText}<kbd class="drinks-hold-key" aria-hidden="true">${keyLabel}</kbd>`
-    sipBtn.setAttribute('aria-label', `${snap.drink.name}，余 ${snap.energyPct}%，按住${keyLabel}或按钮持续喝`)
+    // 每帧都会 onChange：文案没变就不重写 DOM，避免按住期间按钮子节点被反复替换
+    const btnHtml = `${btnText}<kbd class="drinks-hold-key" aria-hidden="true">${keyLabel}</kbd>`
+    if (btnHtml !== lastBtnHtml) {
+      lastBtnHtml = btnHtml
+      sipBtn.innerHTML = btnHtml
+    }
+    const btnLabel = `${snap.drink.name}，余 ${snap.energyPct}%，按住${keyLabel}或按钮持续喝`
+    if (btnLabel !== lastBtnLabel) {
+      lastBtnLabel = btnLabel
+      sipBtn.setAttribute('aria-label', btnLabel)
+    }
   })
 
   return {
@@ -829,6 +874,9 @@ export function mountDrinkHoldHud(opts: DrinkHoldHudOptions): DrinkHoldHudContro
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onWindowBlur)
+      window.removeEventListener('pointerup', onWindowPointerEnd, true)
+      window.removeEventListener('pointercancel', onWindowPointerEnd, true)
+      cancelClickSwallow?.()
       document.removeEventListener?.('visibilitychange', onVisibilityChange)
       delete document.body.dataset.drinksHold
       root.remove()
