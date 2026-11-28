@@ -11,7 +11,7 @@ import {PoseLayer} from './pose'
 type Model = Awaited<ReturnType<typeof previewCharacter>>
 
 /** 封面主角：男、暖米肤色、鹅蛋脸、平直眉、默认眼、微分碎盖（深棕黑） */
-const COVER_HERO: Avatar = {v: 1, body: 'm', skin: 1, face: 1, brows: 0, eyes: 0, hair: 'm_crop', hairColor: 1, look: 'basic', createdAt: 1}
+const COVER_HERO: Avatar = {v: 1, body: 'm', skin: 1, face: 0, brows: 0, eyes: 0, hair: 'm_crop', hairColor: 1, look: 'basic', createdAt: 1}
 
 export function heroAvatar(): {avatar: Avatar; outfit: EquippedOutfit} {
   const own = currentAvatar()
