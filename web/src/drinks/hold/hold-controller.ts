@@ -936,20 +936,21 @@ export type DrinkCupGripDimensions = Pick<
 >
 
 const PALM_SURFACE_REF_X = 0.0215
-const GRIP_PALM_CLEARANCE_M = 0.0052
-const GRIP_Z_BASE_M = -0.017
+const GRIP_PALM_CLEARANCE_M = 0.005
+const GRIP_Z_BASE_M = -0.006
 const GRIP_REF_RADIUS_M = 0.0365
-const GRIP_CURL_GAIN = [16, 24, 18] as const
 const GRIP_FINGER_SPECS: readonly {
   readonly finger: 'index' | 'middle' | 'ring' | 'pinky'
   readonly yOffsetFromPalm: number
   readonly baseBends: readonly [number, number, number]
+  readonly radiusGain: number
   readonly splay: number
 }[] = [
-  { finger: 'index', yOffsetFromPalm: 0.032, baseBends: [0.158, 0.264, 0.211], splay: -0.025 },
-  { finger: 'middle', yOffsetFromPalm: 0.015, baseBends: [0.231, 0.378, 0.294], splay: 0 },
-  { finger: 'ring', yOffsetFromPalm: -0.004, baseBends: [0.178, 0.297, 0.23], splay: 0.012 },
-  { finger: 'pinky', yOffsetFromPalm: -0.022, baseBends: [0.095, 0.155, 0.115], splay: 0.025 },
+  // 自然 C 形环握杯壁：近节(_01)顺杯侧切线展开，中/远节(_02/_03)沿杯套前弧弯曲 73°–99°，全 10 款零穿模
+  { finger: 'index', yOffsetFromPalm: 0.03, baseBends: [0.136, 0.527, 0.612], radiusGain: 14, splay: -0.02 },
+  { finger: 'middle', yOffsetFromPalm: 0.013, baseBends: [0.184, 0.713, 0.828], radiusGain: 14, splay: 0 },
+  { finger: 'ring', yOffsetFromPalm: -0.005, baseBends: [0.184, 0.713, 0.828], radiusGain: 22, splay: 0.015 },
+  { finger: 'pinky', yOffsetFromPalm: -0.023, baseBends: [0.152, 0.589, 0.684], radiusGain: 22, splay: 0.03 },
 ]
 
 /** 含杯套外径的杯体任意高度截面半径（m） */
@@ -964,14 +965,14 @@ export function sampleCupOuterRadiusAtY(dim: DrinkCupGripDimensions, y: number):
 
 /**
  * 面向 IDOK-601 16.53 cm 统一平滑手模的圆锥杯自适应挂点（位于 `attach_hand_r` 局部坐标系）：
- * 依据当前饮品在掌心高度处的真实外径自动调节前后/左右间隙，兼顾 280ml 圣代碗至 700ml 高杯零穿模。
+ * 将杯身稳落入掌心与虎口窝，使四指中/远节沿杯套前弧自然 C 形包覆，兼顾 280ml 圣代碗至 700ml 高杯零穿模。
  */
 export function computeDrinkCupGripOffset(dim: DrinkCupGripDimensions): { x: number; y: number; z: number } {
-  const pivotY = -Math.min(0.062, dim.heightM * 0.41) + dim.gripYOffsetM * 0.35
+  const pivotY = -Math.min(0.06, dim.heightM * 0.43) + dim.gripYOffsetM * 0.35
   const palmY = -pivotY
   const rPalm = sampleCupOuterRadiusAtY(dim, palmY)
   const x = -(rPalm - PALM_SURFACE_REF_X + GRIP_PALM_CLEARANCE_M)
-  const z = GRIP_Z_BASE_M - (rPalm - GRIP_REF_RADIUS_M) * 0.3
+  const z = GRIP_Z_BASE_M - (rPalm - GRIP_REF_RADIUS_M) * 0.25
   return { x, y: pivotY, z }
 }
 
@@ -1062,7 +1063,8 @@ export function bakeDrinkHandFingerPose(
     let totalRad = 0
     for (let i = 1; i <= 3; i++) {
       const name = `${fSpec.finger}_0${i}_r`
-      const bend = THREE.MathUtils.clamp(fSpec.baseBends[i - 1]! + rDelta * GRIP_CURL_GAIN[i - 1]!, 0.04, 1.05)
+      const g = i === 1 ? fSpec.radiusGain * 0.35 : fSpec.radiusGain
+      const bend = THREE.MathUtils.clamp(fSpec.baseBends[i - 1]! + rDelta * g, 0.02, 1.25)
       totalRad += bend
       const turn = new THREE.Quaternion().setFromAxisAngle(axisZ, bend)
       if (i === 1 && fSpec.splay !== 0) {
@@ -1081,21 +1083,21 @@ export function bakeDrinkHandFingerPose(
   const t3 = bind.bindPos.get('thumb_03_r')
   const t4 = bind.bindPos.get('thumb_04_leaf_r')
   if (t1 && t2 && t3 && t4) {
-    const rThumb = sampleCupOuterRadiusAtY(dim, Math.min(dim.heightM, palmY + 0.038))
+    const rThumb = sampleCupOuterRadiusAtY(dim, Math.min(dim.heightM * 0.88, palmY + 0.032))
     const wide = rThumb - 0.0375
     const seg1 = t2.clone().sub(t1).normalize()
-    const goal1 = new THREE.Vector3(-0.62, -0.34, 0.72 + wide * 14).normalize()
+    const goal1 = new THREE.Vector3(-0.62, -0.32, 0.78 + wide * 5).normalize()
     const d1 = new THREE.Quaternion().setFromUnitVectors(seg1, goal1)
     maxThumb01Deg = THREE.MathUtils.radToDeg(seg1.angleTo(goal1))
     pushJoint('thumb_01_r', 'hand_r', d1, identity)
 
     const seg2 = t3.clone().sub(t2).applyQuaternion(d1).normalize()
-    const goal2 = new THREE.Vector3(-0.74, -0.44, 1.0 + wide * 18).normalize()
+    const goal2 = new THREE.Vector3(-0.74, -0.52, 1.38 + wide * 10).normalize()
     const d2 = new THREE.Quaternion().setFromUnitVectors(seg2, goal2).multiply(d1)
     pushJoint('thumb_02_r', 'thumb_01_r', d2, d1)
 
     const seg3 = t4.clone().sub(t3).applyQuaternion(d2).normalize()
-    const goal3 = new THREE.Vector3(-0.74, -0.56, 0.88 + wide * 20).normalize()
+    const goal3 = new THREE.Vector3(-0.68, -0.46, 1.2 + wide * 11).normalize()
     const d3 = new THREE.Quaternion().setFromUnitVectors(seg3, goal3).multiply(d2)
     pushJoint('thumb_03_r', 'thumb_02_r', d3, d2)
   }

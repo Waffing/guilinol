@@ -538,13 +538,13 @@ export function createDrinkCupModel(
   const dropletMat = ownMat(
     new THREE.MeshPhysicalMaterial({
       color: '#f2faff',
-      roughness: 0.04,
-      metalness: 0.04,
+      roughness: 0.06,
+      metalness: 0.02,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.02,
+      clearcoatRoughness: 0.03,
       ior: 1.33,
       transparent: true,
-      opacity: 0.84,
+      opacity: 0.56,
       depthWrite: false,
     }),
   )
@@ -555,7 +555,7 @@ export function createDrinkCupModel(
     const mesh = new THREE.Mesh(dropletGeo, dropletMat)
     mesh.renderOrder = 4
     condensationGroup.add(mesh)
-    // 含 2 组纵向下滑小水迹 + 错落分布露珠
+    // 含 2 组纵向下滑小水迹 + 错落分布露珠（尺寸克制，避免边缘透视发飘）
     const angle =
       i === 18 || i === 19
         ? -0.35 + (i - 18) * 1.4
@@ -566,7 +566,7 @@ export function createDrinkCupModel(
         : i === 19
           ? 0.44
           : clamp01(((i * 0.37) % 1) * 0.82 + 0.09)
-    const size = i >= 17 && i <= 19 ? 0.0024 : 0.00125 + ((i * 7) % 5) * 0.00032
+    const size = i >= 17 && i <= 19 ? 0.00165 : 0.00095 + ((i * 7) % 5) * 0.00018
     dropletSlots.push({ mesh, angle, zone: isUpper ? 'upper' : 'lower', fracInZone, size })
   }
   condensationGroup.visible = false
@@ -628,36 +628,52 @@ export function createDrinkCupModel(
   const creamMat = ownMat(
     new THREE.MeshStandardMaterial({ color: masterSkin.mascot.baseCreamColor, roughness: 0.36 }),
   )
+  // 实心杯口奶油底座：向下嵌入杯口内部，彻底封死奶油塔与杯沿之间任何透空缝隙
+  const creamSeat = new THREE.Mesh(ownGeo(new THREE.CylinderGeometry(0.86, 0.92, 0.34, 22)), creamMat)
+  creamSeat.position.y = 0.05
+  creamSeat.renderOrder = 5
+  creamGroup.add(creamSeat)
   const creamTiers: readonly [number, number, number][] = [
-    [0.68, 0.16, 0.22],
-    [0.5, 0.145, 0.5],
-    [0.31, 0.125, 0.76],
+    [0.72, 0.18, 0.2],
+    [0.52, 0.155, 0.48],
+    [0.32, 0.13, 0.74],
   ]
   for (const [tr, tube, ty] of creamTiers) {
-    const torus = new THREE.Mesh(ownGeo(new THREE.TorusGeometry(tr, tube, 10, 20)), creamMat)
+    const torus = new THREE.Mesh(ownGeo(new THREE.TorusGeometry(tr, tube, 10, 22)), creamMat)
     torus.rotation.x = Math.PI / 2
     torus.position.y = ty
     torus.renderOrder = 5
     creamGroup.add(torus)
   }
   const creamPeak = new THREE.Mesh(ownGeo(new THREE.ConeGeometry(0.24, 0.42, 12)), creamMat)
-  creamPeak.position.y = 1.04
+  creamPeak.position.y = 1.02
   creamPeak.renderOrder = 5
   creamGroup.add(creamPeak)
 
-  // 圣代黑糖厚流心圈与肩部珍珠（仅圣代显示）
+  // 圣代黑糖珍珠堆叠与自然垂流淋酱（仅圣代显示：围绕杯口自然堆积，无僵硬横带）
   const sundaeDrizzleGroup = new THREE.Group()
-  const drizzleMat = ownMat(new THREE.MeshPhysicalMaterial({ color: '#451d0d', roughness: 0.18, clearcoat: 0.8 }))
-  const drizzleRing = new THREE.Mesh(ownGeo(new THREE.TorusGeometry(0.73, 0.085, 8, 20)), drizzleMat)
-  drizzleRing.rotation.x = Math.PI / 2 + 0.12
-  drizzleRing.position.y = 0.24
-  sundaeDrizzleGroup.add(drizzleRing)
-  const creamPearlGeo = ownGeo(new THREE.SphereGeometry(0.105, 8, 6))
-  for (let i = 0; i < 6; i++) {
-    const ang = i * 1.05
+  const drizzleMat = ownMat(new THREE.MeshPhysicalMaterial({ color: '#3b180a', roughness: 0.16, clearcoat: 0.85 }))
+  const syrupMat = ownMat(new THREE.MeshPhysicalMaterial({ color: '#5c240c', roughness: 0.14, clearcoat: 0.9 }))
+  const creamPearlGeo = ownGeo(new THREE.SphereGeometry(0.115, 8, 6))
+  for (let i = 0; i < 12; i++) {
+    const ang = i * 0.5236 + (i % 3) * 0.14
+    const rad = i < 8 ? 0.78 + (i % 2) * 0.05 : 0.60 + (i % 2) * 0.06
+    const yOff = i < 8 ? 0.14 + (i % 3) * 0.045 : 0.34 + (i % 2) * 0.09
     const cp = new THREE.Mesh(creamPearlGeo, drizzleMat)
-    cp.position.set(Math.cos(ang) * 0.7, 0.26 + (i % 2) * 0.22, Math.sin(ang) * 0.7)
+    cp.position.set(Math.cos(ang) * rad, yOff, Math.sin(ang) * rad)
+    cp.scale.set(1.06, 0.92, 1.06)
+    cp.renderOrder = 5
     sundaeDrizzleGroup.add(cp)
+  }
+  // 4 条沿奶油塔肩部自然垂落的焦糖黑糖淋酱挂丝
+  const dripGeo = ownGeo(new THREE.CapsuleGeometry(0.042, 0.34, 4, 8))
+  for (let i = 0; i < 4; i++) {
+    const ang = i * 1.57 + 0.35
+    const drip = new THREE.Mesh(dripGeo, syrupMat)
+    drip.position.set(Math.cos(ang) * 0.56, 0.44, Math.sin(ang) * 0.56)
+    drip.rotation.set(Math.sin(ang) * 0.36, 0, -Math.cos(ang) * 0.36)
+    drip.renderOrder = 5
+    sundaeDrizzleGroup.add(drip)
   }
   sundaeDrizzleGroup.visible = false
   creamGroup.add(sundaeDrizzleGroup)
@@ -685,13 +701,14 @@ export function createDrinkCupModel(
   const spoonGroup = new THREE.Group()
   const spoonMat = ownMat(new THREE.MeshStandardMaterial({ color: '#d9252e', roughness: 0.32 }))
   const spoonHandle = new THREE.Mesh(ownGeo(new THREE.BoxGeometry(0.0052, 0.072, 0.0024)), spoonMat)
-  spoonHandle.position.set(-0.016, 0.036, 0.008)
+  spoonHandle.position.set(-0.017, 0.032, 0.007)
   spoonHandle.rotation.z = 0.34
   spoonHandle.rotation.y = 0.24
   spoonHandle.renderOrder = 5
-  const spoonScoop = new THREE.Mesh(ownGeo(new THREE.SphereGeometry(0.0068, 8, 5)), spoonMat)
+  // 勺头自然埋入奶油肩部内，绝不浮在杯口缝隙里
+  const spoonScoop = new THREE.Mesh(ownGeo(new THREE.SphereGeometry(0.0064, 8, 5)), spoonMat)
   spoonScoop.scale.set(1, 0.35, 1.35)
-  spoonScoop.position.set(-0.006, 0.004, 0.004)
+  spoonScoop.position.set(-0.006, 0.002, 0.004)
   spoonScoop.renderOrder = 5
   spoonGroup.add(spoonHandle, spoonScoop)
   spoonGroup.visible = false
@@ -764,10 +781,11 @@ export function createDrinkCupModel(
     meniscusDisc.visible = !curIsSundae && !curIsHot
 
     if (curIsSundae && creamGroup.visible) {
-      const radial = rTop * (0.45 + 0.55 * Math.max(0.15, ratio))
-      const vert = rTop * (0.45 + 0.63 * ratio)
+      const radial = rTop * (0.58 + 0.42 * Math.max(0.15, ratio))
+      const vert = rTop * (0.52 + 0.56 * ratio)
       creamGroup.scale.set(radial, vert, radial)
-      creamGroup.position.y = cupH + 0.004 - (1 - ratio) * 0.015
+      // 坐实嵌入杯口内缘（cupH - 0.005 起随余量下沉），彻底杜绝杯口与奶油塔之间悬空透光
+      creamGroup.position.y = cupH - 0.005 - (1 - ratio) * 0.014
     }
 
     bottomToppings.visible = stageFlags.showToppings && bottomToppings.userData.enabled === true
@@ -811,10 +829,11 @@ export function createDrinkCupModel(
           ? lerp(upperMinY, upperMaxY, slot.fracInZone)
           : lerp(lowerMinY, lowerMaxY, slot.fracInZone)
       const rSurf = lerp(rBot, rTop, clamp01(y / cupH))
-      const rPos = rSurf + slot.size * 0.25
+      // 严密贴嵌在锥形外杯壁表面（略内收 1.5% 抵消 28 边弦差与半透外缘，杜绝水珠悬空漂浮）
+      const rPos = rSurf * 0.985
       slot.mesh.position.set(Math.cos(slot.angle) * rPos, y, Math.sin(slot.angle) * rPos)
       slot.mesh.lookAt(Math.cos(slot.angle) * (rPos + 0.1), y, Math.sin(slot.angle) * (rPos + 0.1))
-      slot.mesh.scale.set(slot.size, slot.size * 1.28, slot.size * 0.54)
+      slot.mesh.scale.set(slot.size, slot.size * 1.22, slot.size * 0.34)
     }
   }
 
@@ -870,7 +889,7 @@ export function createDrinkCupModel(
     if (hasCream) {
       const radialScale = rTop * (lid === 'hemisphere_dome' ? 0.82 : 1.0)
       const vertScale = rTop * (lid === 'hemisphere_dome' ? 0.62 : 1.08)
-      creamGroup.position.y = cupH + 0.003
+      creamGroup.position.y = isOpen ? cupH - 0.005 : cupH + 0.001
       creamGroup.scale.set(radialScale, vertScale, radialScale)
       creamMat.color.set(
         lid === 'hemisphere_dome' ? '#ffeaf0' : masterSkin.mascot.baseCreamColor,
@@ -936,7 +955,7 @@ export function createDrinkCupModel(
       cupWallMat.bumpMap = !isOpaque && !isHot ? condMistTex : null
       cupWallMat.bumpScale = !isOpaque && !isHot ? 0.00045 : 0
       cupWallMat.transparent = !isOpaque
-      cupWallMat.opacity = isOpaque ? 1 : isFrosted ? 0.44 : 0.24
+      cupWallMat.opacity = isOpaque ? 1 : isFrosted ? 0.46 : 0.30
       cupWallMat.depthWrite = isOpaque
       cupWallMat.side = spec?.lid === 'open_swirl' ? THREE.DoubleSide : THREE.FrontSide
       cupWallMat.needsUpdate = true
