@@ -400,7 +400,7 @@ test('k33 执勤时禁用香烟：SmokeSession 禁点禁吸 + walk/index.ts 切�
 
   const volIdx = walkSrc.indexOf('setTrafficVolunteerMode(on:boolean)')
   const volBody = walkSrc.slice(volIdx, volIdx + 360)
-  assert(volBody.includes('if(on)cancelSmokeForDuty(true)'), 'setTrafficVolunteerMode(true) 进入执勤瞬间必须自动收烟并切回空手')
+  assert(/if\s*\(on\)\s*\{[^}]*cancelSmokeForDuty\(true\)/.test(volBody), 'setTrafficVolunteerMode(true) 进入执勤瞬间必须自动收烟并切回空手')
 
   const tickSmokeIdx = walkSrc.indexOf("if(isDutyScopeActive()){\n      if(cigarette.active||hotbarSlot()==='smoke')")
   assert(tickSmokeIdx > 0, 'tick() 兜底执勤态自动收烟并退出 smoke 槽位')
