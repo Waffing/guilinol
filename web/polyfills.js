@@ -91,22 +91,74 @@
   if (AC && typeof AbortSignal !== 'undefined') {
     if (typeof AbortSignal.timeout !== 'function') {
       AbortSignal.timeout = function timeout(ms) {
+        var delay = Number(ms)
+        if (!isFinite(delay) || delay < 0) {
+          throw new TypeError('AbortSignal.timeout expects a non-negative finite number')
+        }
         var ctrl = new AC()
-        setTimeout(function () {
-          try { ctrl.abort(new DOMException('TimeoutError', 'TimeoutError')) } catch (e) { ctrl.abort() }
-        }, ms)
+        var timer = setTimeout(function () {
+          var err
+          try {
+            err = new DOMException('The operation timed out.', 'TimeoutError')
+          } catch (e) {
+            err = new Error('The operation timed out.')
+            err.name = 'TimeoutError'
+          }
+          ctrl.abort(err)
+        }, delay)
+        if (timer && typeof timer.unref === 'function') timer.unref()
         return ctrl.signal
       }
     }
     if (typeof AbortSignal.any !== 'function') {
       AbortSignal.any = function any(signals) {
-        var ctrl = new AC()
-        function onAbort() { ctrl.abort(this.reason) }
-        for (var i = 0; i < signals.length; i++) {
-          var sig = signals[i]
+        var raw = []
+        if (signals == null) {
+          throw new TypeError('AbortSignal.any expects an iterable of AbortSignal')
+        } else if (Array.isArray(signals)) {
+          raw = signals
+        } else if (typeof Symbol === 'function' && Symbol.iterator && typeof signals[Symbol.iterator] === 'function') {
+          var iter = signals[Symbol.iterator]()
+          var step
+          while (!(step = iter.next()).done) raw.push(step.value)
+        } else if (typeof signals.length === 'number') {
+          for (var m = 0; m < signals.length; m++) raw.push(signals[m])
+        } else {
+          throw new TypeError('AbortSignal.any expects an iterable of AbortSignal')
+        }
+
+        var list = []
+        for (var i = 0; i < raw.length; i++) {
+          var sig = raw[i]
           if (!sig) continue
-          if (sig.aborted) { ctrl.abort(sig.reason); break }
-          sig.addEventListener('abort', onAbort)
+          if (list.indexOf(sig) === -1) list.push(sig)
+        }
+
+        var ctrl = new AC()
+        for (var p = 0; p < list.length; p++) {
+          if (list[p].aborted) {
+            ctrl.abort(list[p].reason)
+            return ctrl.signal
+          }
+        }
+        if (!list.length) return ctrl.signal
+
+        var pairs = []
+        function cleanup() {
+          for (var k = 0; k < pairs.length; k++) {
+            pairs[k].sig.removeEventListener('abort', pairs[k].fn)
+          }
+          pairs.length = 0
+        }
+        for (var j = 0; j < list.length; j++) {
+          (function (s) {
+            function onAbort() {
+              cleanup()
+              ctrl.abort(s.reason)
+            }
+            pairs.push({ sig: s, fn: onAbort })
+            s.addEventListener('abort', onAbort)
+          })(list[j])
         }
         return ctrl.signal
       }
