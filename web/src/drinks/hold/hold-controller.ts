@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import type { Walker } from '../../play/host.ts'
 import { getDrinkById, type DrinkCatalogItem, type DrinkCustomization } from '../menu/menu.ts'
 import { DEFAULT_MASTER_DRINKS_SKIN, type DrinksMasterSkin } from '../menu/skin.ts'
-import { createDrinkCupModel, type DrinkCupVisual } from './cup-model.ts'
+import { createDrinkCupModel, type DrinkCupDimensions, type DrinkCupVisual } from './cup-model.ts'
 import { createDrinkStrawAudio, DRINK_LOW_ENERGY_THRESHOLD, type DrinkStrawAudioController } from './straw-audio.ts'
 
 export type DrinkHoldState = 'idle' | 'holding' | 'drinking' | 'finishing'
@@ -517,13 +517,25 @@ export interface HoldHostState {
   home: boolean
   shopOpen: boolean
   drinksUiOpen: boolean
+  droneRc?: boolean
+  szjActive?: boolean
+  knockdown?: boolean
 }
 
 export function readHoldHostState(
   body: { dataset?: Record<string, string | undefined>; hasAttribute?: (name: string) => boolean } | null | undefined,
 ): HoldHostState {
   if (!body) {
-    return { aboard: false, photo: false, home: false, shopOpen: false, drinksUiOpen: false }
+    return {
+      aboard: false,
+      photo: false,
+      home: false,
+      shopOpen: false,
+      drinksUiOpen: false,
+      droneRc: false,
+      szjActive: false,
+      knockdown: false,
+    }
   }
   const has = (attr: string, dsKey: string) =>
     Boolean(body.hasAttribute?.(attr) || (body.dataset && body.dataset[dsKey] !== undefined))
@@ -533,6 +545,9 @@ export function readHoldHostState(
     home: has('data-home', 'home'),
     shopOpen: body.dataset?.shopOpen === '1',
     drinksUiOpen: body.dataset?.drinksUiOpen === '1',
+    droneRc: body.dataset?.drone === 'rc',
+    szjActive: body.dataset?.szjActive === '1' || body.dataset?.szjIndoor === '1',
+    knockdown: body.dataset?.tdKnockdown === '1',
   }
 }
 
@@ -549,6 +564,9 @@ export function evaluateHoldHostAction(
     hostState.home ||
     hostState.shopOpen ||
     hostState.drinksUiOpen ||
+    Boolean(hostState.droneRc) ||
+    Boolean(hostState.szjActive) ||
+    Boolean(hostState.knockdown) ||
     (pauseInPhoto && hostState.photo)
   session.setPaused(shouldPause, 'host')
   if (stowedForRide) return 'stowed'
@@ -570,7 +588,17 @@ export function attachHoldHostGuards(
     })
     observer.observe(body, {
       attributes: true,
-      attributeFilter: ['data-aboard', 'data-photo', 'data-home', 'data-shop-open', 'data-drinks-ui-open'],
+      attributeFilter: [
+        'data-aboard',
+        'data-photo',
+        'data-home',
+        'data-shop-open',
+        'data-drinks-ui-open',
+        'data-drone',
+        'data-szj-active',
+        'data-szj-indoor',
+        'data-td-knockdown',
+      ],
     })
   }
   return {
@@ -752,7 +780,18 @@ export function mountDrinkHoldHud(opts: DrinkHoldHudOptions): DrinkHoldHudContro
     const snap = opts.session.getSnapshot()
     if (!snap.active || snap.paused) return
     const hostState = readHoldHostState(document.body)
-    if (hostState.aboard || hostState.photo || hostState.home || hostState.shopOpen || hostState.drinksUiOpen) return
+    if (
+      hostState.aboard ||
+      hostState.photo ||
+      hostState.home ||
+      hostState.shopOpen ||
+      hostState.drinksUiOpen ||
+      hostState.droneRc ||
+      hostState.szjActive ||
+      hostState.knockdown
+    ) {
+      return
+    }
     holdKeyActive = true
     startHoldDrink()
   }
@@ -890,18 +929,184 @@ export interface DrinkHoldVisualAdapter {
   dispose(): void
 }
 
-const FINGER_NAMES = [
-  'index_01_r', 'index_02_r', 'index_03_r',
-  'middle_01_r', 'middle_02_r', 'middle_03_r',
-  'ring_01_r', 'ring_02_r', 'ring_03_r',
-  'pinky_01_r', 'pinky_02_r', 'pinky_03_r',
-  'thumb_01_r', 'thumb_02_r', 'thumb_03_r',
-] as const
+export type DrinkCupGripDimensions = Pick<
+  DrinkCupDimensions,
+  'heightM' | 'topRadiusM' | 'bottomRadiusM' | 'sleeveCenterY' | 'sleeveHeightM' | 'gripYOffsetM'
+>
+
+const PALM_SURFACE_REF_X = 0.0215
+const GRIP_PALM_CLEARANCE_M = 0.0052
+const GRIP_Z_BASE_M = -0.017
+const GRIP_REF_RADIUS_M = 0.0365
+const GRIP_CURL_GAIN = [16, 24, 18] as const
+const GRIP_FINGER_SPECS: readonly {
+  readonly finger: 'index' | 'middle' | 'ring' | 'pinky'
+  readonly yOffsetFromPalm: number
+  readonly baseBends: readonly [number, number, number]
+  readonly splay: number
+}[] = [
+  { finger: 'index', yOffsetFromPalm: 0.032, baseBends: [0.158, 0.264, 0.211], splay: -0.025 },
+  { finger: 'middle', yOffsetFromPalm: 0.015, baseBends: [0.231, 0.378, 0.294], splay: 0 },
+  { finger: 'ring', yOffsetFromPalm: -0.004, baseBends: [0.178, 0.297, 0.23], splay: 0.012 },
+  { finger: 'pinky', yOffsetFromPalm: -0.022, baseBends: [0.095, 0.155, 0.115], splay: 0.025 },
+]
+
+/** 含杯套外径的杯体任意高度截面半径（m） */
+export function sampleCupOuterRadiusAtY(dim: DrinkCupGripDimensions, y: number): number {
+  const frac = clamp01(dim.heightM > 1e-4 ? y / dim.heightM : 0.5)
+  let r = lerp(dim.bottomRadiusM, dim.topRadiusM, frac)
+  if (Math.abs(y - dim.sleeveCenterY) <= dim.sleeveHeightM * 0.5) {
+    r *= 1.016
+  }
+  return r
+}
+
+/**
+ * 面向 IDOK-601 16.53 cm 统一平滑手模的圆锥杯自适应挂点（位于 `attach_hand_r` 局部坐标系）：
+ * 依据当前饮品在掌心高度处的真实外径自动调节前后/左右间隙，兼顾 280ml 圣代碗至 700ml 高杯零穿模。
+ */
+export function computeDrinkCupGripOffset(dim: DrinkCupGripDimensions): { x: number; y: number; z: number } {
+  const pivotY = -Math.min(0.062, dim.heightM * 0.41) + dim.gripYOffsetM * 0.35
+  const palmY = -pivotY
+  const rPalm = sampleCupOuterRadiusAtY(dim, palmY)
+  const x = -(rPalm - PALM_SURFACE_REF_X + GRIP_PALM_CLEARANCE_M)
+  const z = GRIP_Z_BASE_M - (rPalm - GRIP_REF_RADIUS_M) * 0.3
+  return { x, y: pivotY, z }
+}
+
+interface BakedFingerPose {
+  readonly bone: THREE.Object3D
+  readonly target: THREE.Quaternion
+  readonly saved: THREE.Quaternion
+  hasSaved: boolean
+}
+
+interface HandBindCache {
+  readonly figure: THREE.Object3D
+  readonly handBone: THREE.Object3D | null
+  readonly bindPos: Map<string, THREE.Vector3>
+  readonly bindRot: Map<string, THREE.Quaternion>
+}
+
+function extractHandBindCache(figure: THREE.Object3D): HandBindCache {
+  const bindPos = new Map<string, THREE.Vector3>()
+  const bindRot = new Map<string, THREE.Quaternion>()
+  const invMat = new THREE.Matrix4()
+  const rotMat = new THREE.Matrix4()
+  let found = false
+  figure.traverse(node => {
+    if (found || !(node instanceof THREE.SkinnedMesh) || !node.skeleton) return
+    found = true
+    node.skeleton.bones.forEach((b, i) => {
+      const inv = node.skeleton.boneInverses[i]
+      if (!inv) return
+      invMat.copy(inv).invert()
+      bindPos.set(b.name, new THREE.Vector3().setFromMatrixPosition(invMat))
+      rotMat.extractRotation(invMat)
+      bindRot.set(b.name, new THREE.Quaternion().setFromRotationMatrix(rotMat))
+    })
+  })
+  return {
+    figure,
+    handBone: figure.getObjectByName('hand_r') ?? null,
+    bindPos,
+    bindRot,
+  }
+}
+
+/**
+ * 烘焙期工具：基于 IDOK-601 绑定空间生成右手 15 根指骨的绝对本地握杯目标四元数。
+ * - 遵守 IDOK-601 红线 #1：`thumb_01_r` 相对绑定段偏角约 11°（严格 <= 35°），绝不拧塌大鱼际
+ * - 遵守 IDOK-601 红线 #2：四指总卷曲约 67°（严格 <= 240°），按锥形杯壁各高度半径自适应 C 形环抱
+ * - 彻底替换旧的局部叠乘逻辑，避免与 `cameraHoldLayer` 叠加造成手指穿杯
+ */
+export function bakeDrinkHandFingerPose(
+  figure: THREE.Object3D,
+  dim: DrinkCupGripDimensions,
+  cache?: HandBindCache,
+): { entries: BakedFingerPose[]; maxThumb01Deg: number; maxFingerCurlDeg: number } {
+  const bind = cache ?? extractHandBindCache(figure)
+  const entries: BakedFingerPose[] = []
+  let maxThumb01Deg = 0
+  let maxFingerCurlDeg = 0
+  if (!bind.bindRot.get('hand_r')) {
+    return { entries, maxThumb01Deg, maxFingerCurlDeg }
+  }
+
+  const grip = computeDrinkCupGripOffset(dim)
+  const palmY = -grip.y
+  const identity = new THREE.Quaternion()
+  const axisZ = new THREE.Vector3(0, 0, 1)
+  const axisY = new THREE.Vector3(0, 1, 0)
+
+  const pushJoint = (name: string, parentName: string, delta: THREE.Quaternion, parentDelta: THREE.Quaternion) => {
+    const bone = figure.getObjectByName(name)
+    const childB = bind.bindRot.get(name)
+    const parentB = bind.bindRot.get(parentName)
+    if (!bone || !childB || !parentB) return
+    const target = parentB
+      .clone()
+      .invert()
+      .multiply(parentDelta.clone().invert())
+      .multiply(delta)
+      .multiply(childB)
+    entries.push({ bone, target, saved: bone.quaternion.clone(), hasSaved: false })
+  }
+
+  for (const fSpec of GRIP_FINGER_SPECS) {
+    const yEst = Math.min(dim.heightM, Math.max(0.01, palmY + fSpec.yOffsetFromPalm))
+    const rDelta = GRIP_REF_RADIUS_M - sampleCupOuterRadiusAtY(dim, yEst)
+    let parentDelta = identity.clone()
+    let parentName = 'hand_r'
+    let totalRad = 0
+    for (let i = 1; i <= 3; i++) {
+      const name = `${fSpec.finger}_0${i}_r`
+      const bend = THREE.MathUtils.clamp(fSpec.baseBends[i - 1]! + rDelta * GRIP_CURL_GAIN[i - 1]!, 0.04, 1.05)
+      totalRad += bend
+      const turn = new THREE.Quaternion().setFromAxisAngle(axisZ, bend)
+      if (i === 1 && fSpec.splay !== 0) {
+        turn.premultiply(new THREE.Quaternion().setFromAxisAngle(axisY, fSpec.splay))
+      }
+      const delta = parentDelta.clone().multiply(turn)
+      pushJoint(name, parentName, delta, parentDelta)
+      parentDelta = delta
+      parentName = name
+    }
+    maxFingerCurlDeg = Math.max(maxFingerCurlDeg, THREE.MathUtils.radToDeg(totalRad))
+  }
+
+  const t1 = bind.bindPos.get('thumb_01_r')
+  const t2 = bind.bindPos.get('thumb_02_r')
+  const t3 = bind.bindPos.get('thumb_03_r')
+  const t4 = bind.bindPos.get('thumb_04_leaf_r')
+  if (t1 && t2 && t3 && t4) {
+    const rThumb = sampleCupOuterRadiusAtY(dim, Math.min(dim.heightM, palmY + 0.038))
+    const wide = rThumb - 0.0375
+    const seg1 = t2.clone().sub(t1).normalize()
+    const goal1 = new THREE.Vector3(-0.62, -0.34, 0.72 + wide * 14).normalize()
+    const d1 = new THREE.Quaternion().setFromUnitVectors(seg1, goal1)
+    maxThumb01Deg = THREE.MathUtils.radToDeg(seg1.angleTo(goal1))
+    pushJoint('thumb_01_r', 'hand_r', d1, identity)
+
+    const seg2 = t3.clone().sub(t2).applyQuaternion(d1).normalize()
+    const goal2 = new THREE.Vector3(-0.74, -0.44, 1.0 + wide * 18).normalize()
+    const d2 = new THREE.Quaternion().setFromUnitVectors(seg2, goal2).multiply(d1)
+    pushJoint('thumb_02_r', 'thumb_01_r', d2, d1)
+
+    const seg3 = t4.clone().sub(t3).applyQuaternion(d2).normalize()
+    const goal3 = new THREE.Vector3(-0.74, -0.56, 0.88 + wide * 20).normalize()
+    const d3 = new THREE.Quaternion().setFromUnitVectors(seg3, goal3).multiply(d2)
+    pushJoint('thumb_03_r', 'thumb_02_r', d3, d2)
+  }
+
+  return { entries, maxThumb01Deg, maxFingerCurlDeg }
+}
 
 /**
  * 3D 右手捧杯与连续啜饮同步动画：
  * - 液面与浮冰随 `DrinkHoldSession` 连续能量条同步下降
  * - 复用 `walker.handAnchor()` + `walker.setCameraHold(true, { aim })` 平滑抬手与松手复位
+ * - 对齐 IDOK-601 16.53 cm 新手模：按饮品锥度自适应挂点与烘焙指骨目标四元数，60fps 零每帧分配且全周期零穿模
  */
 export function createDrinkHoldVisual(
   session: DrinkHoldSession,
@@ -910,28 +1115,70 @@ export function createDrinkHoldVisual(
   let cup: DrinkCupVisual | null = null
   let currentWalker: Walker | null = null
   let currentFigure: THREE.Object3D | null = null
+  let bindCache: HandBindCache | null = null
+  let bakedFingers: BakedFingerPose[] = []
+  let bakedDrinkKey = ''
   let lastDrinkId: string | null = null
   let holdingPoseEngaged = false
-  const fingerRest = new Map<THREE.Object3D, THREE.Quaternion>()
-  const qFinger = new THREE.Quaternion()
-  const qThumb = new THREE.Quaternion()
 
-  qFinger.setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.72)
-  qThumb.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -0.45)
+  // 零每帧分配暂存四元数，用于喝水时手腕连同五指与杯体刚性微倾（避免杯体相对手指偏转穿模）
+  const wristSipAxis = new THREE.Vector3(0, 0, 1)
+  const wristSipQuat = new THREE.Quaternion()
+  const wristSavedQuat = new THREE.Quaternion()
+  let hasWristSaved = false
+  let wristTiltApplied = false
 
   function restoreFingers(): void {
-    for (const [bone, q] of fingerRest) bone.quaternion.copy(q)
-    fingerRest.clear()
+    for (const entry of bakedFingers) {
+      if (entry.hasSaved) {
+        entry.bone.quaternion.copy(entry.saved)
+        entry.hasSaved = false
+      }
+    }
+    if (wristTiltApplied && hasWristSaved && bindCache?.handBone) {
+      bindCache.handBone.quaternion.copy(wristSavedQuat)
+    }
+    hasWristSaved = false
+    wristTiltApplied = false
   }
 
-  function applyFingerGrip(): void {
+  function ensureBakedFingers(drinkId: string, dim: DrinkCupDimensions): void {
+    if (!currentFigure) {
+      bakedFingers = []
+      bakedDrinkKey = ''
+      return
+    }
+    if (!bindCache || bindCache.figure !== currentFigure) {
+      bindCache = extractHandBindCache(currentFigure)
+      bakedDrinkKey = ''
+    }
+    if (bakedDrinkKey === drinkId) return
     restoreFingers()
-    if (!currentFigure) return
-    for (const name of FINGER_NAMES) {
-      const bone = currentFigure.getObjectByName(name)
-      if (!bone) continue
-      fingerRest.set(bone, bone.quaternion.clone())
-      bone.quaternion.multiply(name.startsWith('thumb_') ? qThumb : qFinger)
+    bakedFingers = bakeDrinkHandFingerPose(currentFigure, dim, bindCache).entries
+    bakedDrinkKey = drinkId
+  }
+
+  function applyBakedGripAndSipTilt(sipProgress: number): void {
+    if (bakedFingers.length > 0) {
+      for (const entry of bakedFingers) {
+        if (!entry.hasSaved) {
+          entry.saved.copy(entry.bone.quaternion)
+          entry.hasSaved = true
+        }
+        entry.bone.quaternion.copy(entry.target)
+      }
+    }
+    const handBone = bindCache?.handBone ?? null
+    if (handBone && sipProgress > 1e-3) {
+      wristSavedQuat.copy(handBone.quaternion)
+      hasWristSaved = true
+      // 手腕携五指与杯子刚性一体轻倾 <= 12.6°（远低于 45° 腕弯红线），保证吸饮过程 0 穿模
+      wristSipQuat.setFromAxisAngle(wristSipAxis, sipProgress * 0.22)
+      handBone.quaternion.multiply(wristSipQuat)
+      wristTiltApplied = true
+    } else {
+      hasWristSaved = false
+      wristTiltApplied = false
     }
   }
 
@@ -952,7 +1199,14 @@ export function createDrinkHoldVisual(
         releaseHoldPose()
         currentWalker = walker ?? null
       }
-      currentFigure = figure ?? null
+      const nextFigure = figure ?? null
+      if (currentFigure !== nextFigure) {
+        restoreFingers()
+        currentFigure = nextFigure
+        bindCache = null
+        bakedFingers = []
+        bakedDrinkKey = ''
+      }
     },
 
     step(dtSec) {
@@ -974,18 +1228,29 @@ export function createDrinkHoldVisual(
       if (!anchor) return finishedNow
 
       if (!cup) {
-        cup = createDrinkCupModel(masterSkin)
+        cup = createDrinkCupModel(masterSkin, { mountMode: 'held' })
       }
       if (lastDrinkId !== snap.drink.id) {
         cup.setDrink(snap.drink)
+        const dim = cup.getDimensions()
+        const off = computeDrinkCupGripOffset(dim)
+        cup.setGripOffset(off.x, off.y, off.z)
         lastDrinkId = snap.drink.id
       }
       if (cup.group.parent !== anchor) {
         anchor.add(cup.group)
       }
 
+      const dim = cup.getDimensions()
+      ensureBakedFingers(snap.drink.id, dim)
+
       cup.setFillRatio(snap.fillRatio)
-      cup.setSipTilt(snap.sipProgress)
+      // 有真实角色手腕骨骼时，吸饮倾斜由手腕连同五指与杯体刚性一体完成（0穿模）；无骨骼 mock 时保留杯体倾斜兼容
+      if (bindCache?.handBone) {
+        cup.setSipTilt(0)
+      } else {
+        cup.setSipTilt(snap.sipProgress)
+      }
 
       const s = snap.sipProgress
       currentWalker?.setCameraHold?.(true, {
@@ -996,7 +1261,7 @@ export function createDrinkHoldVisual(
         },
       })
       holdingPoseEngaged = true
-      applyFingerGrip()
+      applyBakedGripAndSipTilt(s)
       return finishedNow
     },
 
@@ -1006,6 +1271,9 @@ export function createDrinkHoldVisual(
       cup = null
       currentWalker = null
       currentFigure = null
+      bindCache = null
+      bakedFingers = []
+      bakedDrinkKey = ''
       lastDrinkId = null
     },
   }

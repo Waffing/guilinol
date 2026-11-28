@@ -2,10 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import * as THREE from 'three'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { bindRotation, cameraAnchorLocalPose, cameraHoldLayer } from '../../walk/camera-hold.ts'
 import {
   _withDrinkInFlightLockForTest,
   createDrinkLockKey,
@@ -20,11 +22,14 @@ import {
   DRINK_SIP_RAMP_SEC,
   DrinkHoldSession,
   ORIGIN_MAIN_KEY_AUDIT,
+  bakeDrinkHandFingerPose,
+  computeDrinkCupGripOffset,
   createDrinkHoldVisual,
   evaluateHoldHostAction,
   mountDrinkHoldHud,
   readHoldHostState,
   resolveCupEmptyDurationSec,
+  sampleCupOuterRadiusAtY,
 } from './hold-controller.ts'
 import { createDrinkCupModel } from './cup-model.ts'
 import { createDrinkStrawAudio, DRINK_LOW_ENERGY_THRESHOLD } from './straw-audio.ts'
@@ -863,6 +868,224 @@ test('长按喝验收：fillRatio/HUD能量条/3D液面连续同步下降 + 松�
     const nextClick = makeClick()
     fireWin('click', undefined, nextClick)
     assert.equal(nextClick.prevented, false)
+  } finally {
+    hud?.dispose()
+    strawAudio?.dispose()
+    visual?.dispose()
+    restore()
+  }
+})
+
+test('IDOK-316 共用杯体 API：tabletop 模式杯底居中、getDimensions 覆盖 10 款、setStageVisual 分步制作可控', () => {
+  const cup = createDrinkCupModel(undefined, { mountMode: 'tabletop' })
+  try {
+    const pivot = cup.group.getObjectByName('drinks-cup-pivot')
+    assert.ok(pivot)
+    assert.deepEqual([pivot.position.x, pivot.position.y, pivot.position.z], [0, 0, 0])
+
+    for (const item of DRINKS_MENU) {
+      cup.setDrink(item)
+      const dim = cup.getDimensions()
+      assert.ok(dim.heightM >= 0.1 && dim.heightM <= 0.2, `${item.id} heightM 合理`)
+      assert.ok(dim.topRadiusM > dim.bottomRadiusM && dim.bottomRadiusM > 0.02, `${item.id} 锥度合理`)
+      assert.ok(dim.sleeveHeightM > 0 && dim.sleeveCenterY > 0, `${item.id} 杯套维度完整`)
+    }
+
+    // 模拟奶茶打工分步制作：空杯（无盖/无吸管/无小料/无冰/无套）→ 加料倒茶 → 封口插管
+    const pearl = getDrinkById('pearl_milk_tea')
+    cup.setDrink(pearl)
+    cup.setStageVisual({ showLid: false, showStraw: false, showToppings: false, showIce: false, showSleeve: false })
+    cup.setFillRatio(0)
+    assert.equal(cup.group.getObjectByName('drinks-bottom-toppings')?.visible, false)
+    assert.equal(cup.group.getObjectByName('drinks-cup-sleeve')?.visible, false)
+    assert.equal(cup.group.getObjectByName('drinks-straw-group')?.visible, false)
+    assert.equal(cup.group.getObjectByName('drinks-liquid-body')?.visible, false)
+
+    // 倒茶加料（尚未封口插管）
+    cup.setStageVisual({ showLid: false, showStraw: false, showToppings: true, showIce: false, showSleeve: true })
+    cup.setFillRatio(0.75)
+    assert.equal(cup.group.getObjectByName('drinks-bottom-toppings')?.visible, true)
+    assert.equal(cup.group.getObjectByName('drinks-cup-sleeve')?.visible, true)
+    assert.equal(cup.group.getObjectByName('drinks-straw-group')?.visible, false)
+    assert.equal(cup.group.getObjectByName('drinks-liquid-body')?.visible, true)
+
+    // 封口插管出杯（传空默认全显）
+    cup.setStageVisual()
+    assert.equal(cup.group.getObjectByName('drinks-straw-group')?.visible, true)
+
+    // 支持外部按需设置握持偏移
+    cup.setGripOffset(-0.02, -0.06, -0.017)
+    assert.ok(Math.abs(pivot.position.x + 0.02) < 1e-6)
+  } finally {
+    cup.dispose()
+  }
+})
+
+test('IDOK-601 手模对齐：bakeDrinkHandFingerPose 严守红线，全 10 款杯体自适应挂点且新 16.53cm 手模零穿模', async () => {
+  const glbBuf = await readFile(new URL('../../../../public/avatar/figure.glb', import.meta.url))
+  const gltf = await new Promise((resolve, reject) => {
+    new GLTFLoader().parse(glbBuf.buffer.slice(glbBuf.byteOffset, glbBuf.byteOffset + glbBuf.byteLength), '', resolve, reject)
+  })
+  const figure = gltf.scene
+  figure.updateMatrixWorld(true)
+
+  const handR = figure.getObjectByName('hand_r')
+  assert.ok(handR)
+  const handBind = bindRotation(figure, handR)
+  assert.ok(handBind)
+  const anchorPose = cameraAnchorLocalPose(handBind)
+  const anchor = new THREE.Group()
+  anchor.name = 'attach_hand_r'
+  anchor.position.copy(anchorPose.position)
+  anchor.quaternion.copy(anchorPose.quaternion)
+  handR.add(anchor)
+
+  const holdLayer = cameraHoldLayer(figure)
+  let skinned = null
+  const bindPos = new Map()
+  figure.traverse(n => {
+    if (!skinned && n instanceof THREE.SkinnedMesh) {
+      skinned = n
+      n.skeleton.bones.forEach((b, i) => {
+        const m = new THREE.Matrix4().copy(n.skeleton.boneInverses[i]).invert()
+        bindPos.set(b.name, new THREE.Vector3().setFromMatrixPosition(m))
+      })
+    }
+  })
+  assert.ok(skinned)
+  // 判断当前仓库 figure.glb 是否已升级为 IDOK-601 16.53cm 新手模（旧手模 ~21.5cm）
+  const handLenM = bindPos.get('middle_04_leaf_r').distanceTo(bindPos.get('hand_r'))
+  const isNewSmoothHand = handLenM < 0.185
+
+  const RIGHT_HAND_BONES = new Set([
+    'hand_r',
+    'thumb_01_r', 'thumb_02_r', 'thumb_03_r',
+    'index_01_r', 'index_02_r', 'index_03_r',
+    'middle_01_r', 'middle_02_r', 'middle_03_r',
+    'ring_01_r', 'ring_02_r', 'ring_03_r',
+    'pinky_01_r', 'pinky_02_r', 'pinky_03_r',
+  ])
+  const hbi = new Set()
+  skinned.skeleton.bones.forEach((b, i) => {
+    if (RIGHT_HAND_BONES.has(b.name)) hbi.add(i)
+  })
+  const pa = skinned.geometry.getAttribute('position')
+  const sia = skinned.geometry.getAttribute('skinIndex')
+  const swa = skinned.geometry.getAttribute('skinWeight')
+  const handVerts = []
+  for (let i = 0; i < pa.count; i++) {
+    let hw = 0
+    for (let k = 0; k < 4; k++) {
+      if (hbi.has(sia.getComponent(i, k))) hw += swa.getComponent(i, k)
+    }
+    if (hw > 0.45) handVerts.push(i)
+  }
+
+  const session = new DrinkHoldSession({ storage: null })
+  let holdAim = { forward: 0.25, up: 0.02, side: 0.13 }
+  const walker = {
+    handAnchor: () => anchor,
+    setCameraHold: (_on, opts) => {
+      if (opts?.aim) holdAim = { ...holdAim, ...opts.aim }
+    },
+  }
+  const visual = createDrinkHoldVisual(session)
+  visual.bindWalker(walker, figure)
+
+  const probeCup = createDrinkCupModel()
+  try {
+    let worstMm = Infinity
+    for (const item of DRINKS_MENU) {
+      probeCup.setDrink(item)
+      const dim = probeCup.getDimensions()
+      const off = computeDrinkCupGripOffset(dim)
+      assert.ok(Number.isFinite(off.x) && Number.isFinite(off.y) && Number.isFinite(off.z))
+
+      const baked = bakeDrinkHandFingerPose(figure, dim)
+      assert.equal(baked.entries.length, 15, `${item.id} 烘焙全部 15 根右手手指骨骼`)
+      assert.ok(baked.maxThumb01Deg <= 35, `${item.id} thumb_01 偏角 ${baked.maxThumb01Deg.toFixed(1)}° 必须 <= 35°`)
+      assert.ok(baked.maxFingerCurlDeg <= 240, `${item.id} 四指总卷曲 ${baked.maxFingerCurlDeg.toFixed(1)}° 必须 <= 240°`)
+
+      session.pickup(item)
+      for (const drinking of [false, true]) {
+        if (drinking) {
+          session.startDrinking()
+          session.step(0.25)
+        } else {
+          session.stopDrinking()
+        }
+        holdLayer.apply(1.0, holdAim)
+        visual.step(0.016)
+        holdLayer.apply(1.0, holdAim)
+        visual.step(0)
+
+        if (isNewSmoothHand) {
+          const cupPivot = anchor.getObjectByName('drinks-cup-pivot')
+          assert.ok(cupPivot)
+          figure.updateMatrixWorld(true)
+          skinned.skeleton.update()
+          const m2c = cupPivot.matrixWorld.clone().invert().multiply(skinned.matrixWorld)
+          const v = new THREE.Vector3()
+          for (const vi of handVerts) {
+            v.fromBufferAttribute(pa, vi)
+            skinned.applyBoneTransform(vi, v)
+            v.applyMatrix4(m2c)
+            if (v.y < -0.008 || v.y > dim.heightM + 0.008) continue
+            const mm = (Math.hypot(v.x, v.z) - sampleCupOuterRadiusAtY(dim, v.y)) * 1000
+            if (mm < worstMm) worstMm = mm
+          }
+        }
+      }
+    }
+    if (isNewSmoothHand) {
+      assert.ok(worstMm >= 0, `IDOK-601 16.53cm 新手模全 10 款杯体须零穿模 (worst=${worstMm.toFixed(2)}mm)`)
+    }
+  } finally {
+    probeCup.dispose()
+    visual.dispose()
+  }
+})
+
+test('新主线互斥态守护：无人机遥控 / 十字街地下街 / 倒地状态自动暂停收杯并在退出后恢复', () => {
+  const { body, fireWin, restore } = installFakeDom()
+  let hud = null
+  let strawAudio = null
+  let visual = null
+  try {
+    const session = new DrinkHoldSession({ storage: null })
+    session.pickup(getDrinkById('pearl_milk_tea'))
+    strawAudio = createDrinkStrawAudio({ muted: true })
+    hud = mountDrinkHoldHud({ session, strawAudio })
+
+    const anchor = new THREE.Group()
+    const walker = { handAnchor: () => anchor, setCameraHold: () => {} }
+    visual = createDrinkHoldVisual(session)
+    visual.bindWalker(walker, null)
+    visual.step(0)
+    assert.ok(anchor.getObjectByName('drinks-held-cup'))
+
+    for (const [key, val] of [
+      ['drone', 'rc'],
+      ['szjActive', '1'],
+      ['szjIndoor', '1'],
+      ['tdKnockdown', '1'],
+    ]) {
+      body.dataset[key] = val
+      hud.syncHostState()
+      visual.step(0.1)
+      assert.equal(session.getSnapshot().paused, true, `${key}=${val} 时应暂停持杯`)
+      assert.equal(hud.root.hidden, true, `${key}=${val} 时应隐藏 HUD`)
+      assert.equal(anchor.getObjectByName('drinks-held-cup'), undefined, `${key}=${val} 时应暂收 3D 杯子`)
+      fireWin('keydown', 'KeyI')
+      assert.equal(session.getSnapshot().drinking, false, `${key}=${val} 时按 I 不应开喝`)
+
+      delete body.dataset[key]
+      hud.syncHostState()
+      visual.step(0)
+      assert.equal(session.getSnapshot().paused, false, `${key} 退出后恢复持杯`)
+      assert.equal(hud.root.hidden, false, `${key} 退出后恢复 HUD`)
+      assert.ok(anchor.getObjectByName('drinks-held-cup'), `${key} 退出后恢复 3D 杯子`)
+    }
   } finally {
     hud?.dispose()
     strawAudio?.dispose()

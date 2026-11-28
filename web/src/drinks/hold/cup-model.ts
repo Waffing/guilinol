@@ -4,6 +4,39 @@ import { createPropsDrinkSkin, DEFAULT_MASTER_DRINKS_SKIN, type DrinksMasterSkin
 import { DRINK_CATALOG, type DrinkId, type DrinkLidKind, type DrinkSpec } from '../props/catalog.ts'
 import { createCaramelSwirlTexture, createCupSleeveTexture } from '../props/skins.ts'
 
+export interface DrinkCupDimensions {
+  readonly heightM: number
+  readonly topRadiusM: number
+  readonly bottomRadiusM: number
+  readonly sleeveCenterY: number
+  readonly sleeveHeightM: number
+  readonly gripYOffsetM: number
+  readonly isHot: boolean
+  readonly isSundae: boolean
+}
+
+export interface DrinkCupStageOptions {
+  /** 是否显示杯盖/封口膜/圣代奶油顶（IDOK-316 打工压膜前可隐藏） */
+  showLid?: boolean
+  /** 是否显示吸管或圣代小勺（IDOK-316 出杯插管前可隐藏） */
+  showStraw?: boolean
+  /** 是否显示杯底/杯中固态小料（IDOK-316 加料步骤控制） */
+  showToppings?: boolean
+  /** 是否显示冰块（IDOK-316 加冰步骤控制） */
+  showIce?: boolean
+  /** 是否显示杯套 */
+  showSleeve?: boolean
+}
+
+export interface DrinkCupModelOptions {
+  /**
+   * 装配坐标系模式：
+   * - `'held'`（默认，向后兼容）：用于挂在角色右手 `attach_hand_r`
+   * - `'tabletop'`：杯底严丝合缝站在 `y = 0` 且杯轴居中，供 IDOK-316 奶茶打工吧台/取餐台直接复用
+   */
+  mountMode?: 'held' | 'tabletop'
+}
+
 export interface DrinkCupVisual {
   readonly group: THREE.Group
   setDrink(
@@ -14,6 +47,9 @@ export interface DrinkCupVisual {
   ): void
   setFillRatio(ratio: number): void
   setSipTilt(progress: number): void
+  setGripOffset(x: number, y: number, z: number): void
+  setStageVisual(stage?: DrinkCupStageOptions): void
+  getDimensions(): DrinkCupDimensions
   dispose(): void
 }
 
@@ -108,6 +144,7 @@ interface DropletSlot {
  */
 export function createDrinkCupModel(
   masterSkin: DrinksMasterSkin = DEFAULT_MASTER_DRINKS_SKIN,
+  options: DrinkCupModelOptions = {},
 ): DrinkCupVisual {
   const propSkin = createPropsDrinkSkin(masterSkin, 'props')
   const geometries: THREE.BufferGeometry[] = []
@@ -136,12 +173,19 @@ export function createDrinkCupModel(
 
   const pivot = new THREE.Group()
   pivot.name = 'drinks-cup-pivot'
-  pivot.position.set(0, -0.055, -0.012)
+  if (options.mountMode === 'tabletop') {
+    pivot.position.set(0, 0, 0)
+  } else {
+    pivot.position.set(0, -0.055, -0.012)
+  }
   root.add(pivot)
 
   let cupH = DEFAULT_H
   let rTop = DEFAULT_TOP_R
   let rBot = DEFAULT_BOT_R
+  let curSleeveCenterY = DEFAULT_H * 0.36
+  let curSleeveHeightM = DEFAULT_H * 0.29
+  let curGripYOffsetM = -0.005
   let liquidMaxH = cupH - LIQUID_BOTTOM_OFFSET - LIQUID_HEADROOM
   let curRatio = 1
   let laidOut = false
@@ -151,6 +195,28 @@ export function createDrinkCupModel(
   let curLiquidOpacity = 0.88
   let curBaseLiquidOffset = LIQUID_BOTTOM_OFFSET
   let curCoconutFrac = 0.62
+  const stageFlags: Required<DrinkCupStageOptions> = {
+    showLid: true,
+    showStraw: true,
+    showToppings: true,
+    showIce: true,
+    showSleeve: true,
+  }
+  let baseIceVisible = false
+  let baseTopLemonVisible = false
+  let baseInnerLemonVisible = false
+  let baseLimeVisible = false
+  let baseSeedsVisible = false
+  let baseTopBitsVisible = false
+  let baseFlatLidVisible = true
+  let baseFlipTabVisible = false
+  let baseSipSpoutVisible = false
+  let baseHotStopperVisible = false
+  let baseDomeLidVisible = false
+  let baseCreamVisible = false
+  let baseSundaeDrizzleVisible = false
+  let baseStrawVisible = true
+  let baseSpoonVisible = false
 
   const condMistTex = createCondensationRoughnessTex()
   if (condMistTex) textures.push(condMistTex)
@@ -704,7 +770,32 @@ export function createDrinkCupModel(
       creamGroup.position.y = cupH + 0.004 - (1 - ratio) * 0.015
     }
 
-    bottomToppings.visible = bottomToppings.userData.enabled === true
+    bottomToppings.visible = stageFlags.showToppings && bottomToppings.userData.enabled === true
+  }
+
+  function applyStageVisibility(): void {
+    iceCluster.visible = stageFlags.showIce && baseIceVisible
+    topLemonWheel.group.visible = stageFlags.showToppings && baseTopLemonVisible
+    innerLemonWheel.group.visible = stageFlags.showToppings && baseInnerLemonVisible
+    limeWedgeGroup.visible = stageFlags.showToppings && baseLimeVisible
+    seedsAndDiceGroup.visible = stageFlags.showToppings && baseSeedsVisible
+    topBitsGroup.visible = stageFlags.showToppings && baseTopBitsVisible
+    bottomToppings.visible = stageFlags.showToppings && bottomToppings.userData.enabled === true
+
+    sleeve.visible = stageFlags.showSleeve
+    corrugatedRibs.visible = stageFlags.showSleeve && curIsHot
+    hotCollar.visible = stageFlags.showSleeve && curIsHot
+
+    flatLid.visible = stageFlags.showLid && baseFlatLidVisible
+    flipTabMesh.visible = stageFlags.showLid && baseFlipTabVisible
+    sipSpoutMesh.visible = stageFlags.showLid && baseSipSpoutVisible
+    hotStopperGroup.visible = stageFlags.showLid && baseHotStopperVisible
+    domeLid.visible = stageFlags.showLid && baseDomeLidVisible
+    creamGroup.visible = stageFlags.showLid && baseCreamVisible
+    sundaeDrizzleGroup.visible = stageFlags.showLid && baseSundaeDrizzleVisible
+
+    strawGroup.visible = stageFlags.showStraw && baseStrawVisible
+    spoonGroup.visible = stageFlags.showStraw && baseSpoonVisible
   }
 
   function layoutCondensation(sleeveBotY: number, sleeveTopY: number, showDroplets: boolean): void {
@@ -732,7 +823,8 @@ export function createDrinkCupModel(
     const isOpen = lid === 'open_swirl'
     const hasCream = isOpen || lid === 'hemisphere_dome'
 
-    flatLid.visible = !isDome && !isOpen
+    baseFlatLidVisible = !isDome && !isOpen
+    flatLid.visible = stageFlags.showLid && baseFlatLidVisible
     flatLid.position.y = cupH + 0.003
     flatLid.scale.set(rTop, 1, rTop)
     sealMat.color.set(
@@ -748,27 +840,33 @@ export function createDrinkCupModel(
     sealMat.opacity = lid === 'heat_seal_clear' ? 0.65 : 0.96
     sealMat.needsUpdate = true
 
-    flipTabMesh.visible = lid === 'flip_cap_clear'
-    if (flipTabMesh.visible) {
+    baseFlipTabVisible = lid === 'flip_cap_clear'
+    flipTabMesh.visible = stageFlags.showLid && baseFlipTabVisible
+    if (baseFlipTabVisible) {
       flipTabMesh.position.set(-rTop * 0.36, cupH + rTop * 0.38, -rTop * 0.38)
       flipTabMesh.rotation.set(0.25, 0.3, 0.22)
     }
 
-    sipSpoutMesh.visible = lid === 'coffee_sip_lid'
-    if (sipSpoutMesh.visible) {
+    baseSipSpoutVisible = lid === 'coffee_sip_lid'
+    sipSpoutMesh.visible = stageFlags.showLid && baseSipSpoutVisible
+    if (baseSipSpoutVisible) {
       sipSpoutMesh.position.set(0, cupH + 0.011, -rTop * 0.56)
     }
 
-    hotStopperGroup.visible = lid === 'hot_sip_lid'
-    if (hotStopperGroup.visible) {
+    baseHotStopperVisible = lid === 'hot_sip_lid'
+    hotStopperGroup.visible = stageFlags.showLid && baseHotStopperVisible
+    if (baseHotStopperVisible) {
       hotStopperGroup.position.set(0, cupH + 0.006, -rTop * 0.5)
     }
 
-    domeLid.visible = isDome
+    baseDomeLidVisible = isDome
+    domeLid.visible = stageFlags.showLid && baseDomeLidVisible
     domeLid.position.y = cupH + 0.001
     domeLid.scale.set(rTop, rTop * (lid === 'hemisphere_dome' ? 0.95 : 0.62), rTop)
 
-    creamGroup.visible = hasCream
+    baseCreamVisible = hasCream
+    baseSundaeDrizzleVisible = hasCream && isOpen
+    creamGroup.visible = stageFlags.showLid && baseCreamVisible
     if (hasCream) {
       const radialScale = rTop * (lid === 'hemisphere_dome' ? 0.82 : 1.0)
       const vertScale = rTop * (lid === 'hemisphere_dome' ? 0.62 : 1.08)
@@ -777,14 +875,15 @@ export function createDrinkCupModel(
       creamMat.color.set(
         lid === 'hemisphere_dome' ? '#ffeaf0' : masterSkin.mascot.baseCreamColor,
       )
-      sundaeDrizzleGroup.visible = isOpen
+      sundaeDrizzleGroup.visible = stageFlags.showLid && baseSundaeDrizzleVisible
     }
 
     const showStraw = !isOpen && (spec ? Boolean(spec.strawHex) : true)
     const strawR = spec?.strawRadiusM ?? 0.0046
     const aboveLid = isDome ? 0.046 : 0.028
     const strawLen = cupH - 0.008 + aboveLid
-    strawGroup.visible = showStraw
+    baseStrawVisible = showStraw
+    strawGroup.visible = stageFlags.showStraw && baseStrawVisible
     strawGroup.position.set(0.009, cupH, -0.007)
     straw.scale.set(strawR, strawLen, strawR)
     straw.position.set(0, aboveLid - strawLen * 0.5, 0)
@@ -796,7 +895,8 @@ export function createDrinkCupModel(
     strawRing.position.set(0, ringLocalY, 0)
     strawRing.scale.setScalar(ringScale)
 
-    spoonGroup.visible = isOpen
+    baseSpoonVisible = isOpen
+    spoonGroup.visible = stageFlags.showStraw && baseSpoonVisible
     spoonGroup.position.set(0, cupH, 0)
   }
 
@@ -811,6 +911,7 @@ export function createDrinkCupModel(
       cupH = spec?.cupHeightM ?? DEFAULT_H
       rTop = spec?.topRadiusM ?? DEFAULT_TOP_R
       rBot = spec?.bottomRadiusM ?? DEFAULT_BOT_R
+      curGripYOffsetM = spec?.handGripYOffsetM ?? -0.005
       curBaseLiquidOffset = curDrinkId === 'pearl_milk_tea' ? 0.026 : LIQUID_BOTTOM_OFFSET
       liquidMaxH = Math.max(0.055, cupH - curBaseLiquidOffset - LIQUID_HEADROOM)
       curIsSundae = spec ? spec.silhouette === 'sundae_bowl' : item.id === 'sundae_cup'
@@ -913,7 +1014,8 @@ export function createDrinkCupModel(
 
       // 3) 10 款饮品浮顶与杯底/杯中透视小料
       meniscusMat.color.set(spec?.liquidSecondaryHex ?? '#fffef8')
-      iceCluster.visible = !isHot && !curIsSundae && curDrinkId !== 'pearl_milk_tea'
+      baseIceVisible = !isHot && !curIsSundae && curDrinkId !== 'pearl_milk_tea'
+      iceCluster.visible = stageFlags.showIce && baseIceVisible
       cheeseFoamCap.visible =
         curDrinkId === 'taro_grape_tea' ||
         curDrinkId === 'pearl_milk_tea' ||
@@ -922,16 +1024,15 @@ export function createDrinkCupModel(
       cheeseFoamCap.scale.y = curDrinkId === 'taro_grape_tea' ? 1.25 : 0.72
 
       const hasLemon = curDrinkId === 'ice_lemon_water'
-      topLemonWheel.group.visible = hasLemon
-      innerLemonWheel.group.visible = hasLemon
-      limeWedgeGroup.visible = curDrinkId === 'passion_fruit_cup'
-      seedsAndDiceGroup.visible = curDrinkId === 'passion_fruit_cup' || curDrinkId === 'shake_milkshake'
-
-      topBitsGroup.visible =
+      baseTopLemonVisible = hasLemon
+      baseInnerLemonVisible = hasLemon
+      baseLimeVisible = curDrinkId === 'passion_fruit_cup'
+      baseSeedsVisible = curDrinkId === 'passion_fruit_cup' || curDrinkId === 'shake_milkshake'
+      baseTopBitsVisible =
         curDrinkId === 'mango_pomelo_sago' ||
         curDrinkId === 'jasmine_milk_green' ||
         curDrinkId === 'brown_sugar_milk'
-      if (topBitsGroup.visible) {
+      if (baseTopBitsVisible) {
         if (curDrinkId === 'mango_pomelo_sago') {
           topBitPrimaryMat.color.set('#ff9d00')
           topBitAccentMat.color.set('#ff4538')
@@ -979,6 +1080,8 @@ export function createDrinkCupModel(
       // 4) 锥度严密贴合的杯套 + 热饮 3D 瓦楞竖肋 + 冷凝水珠布局
       const sleeveH = isHot ? cupH * 0.44 : curIsSundae ? cupH * 0.34 : cupH * 0.29
       const sleeveY = isHot ? cupH * 0.48 : curIsSundae ? cupH * 0.38 : cupH * 0.36
+      curSleeveHeightM = sleeveH
+      curSleeveCenterY = sleeveY
       const sleeveBotY = sleeveY - sleeveH * 0.5
       const sleeveTopY = sleeveY + sleeveH * 0.5
       const sleeveRBot = lerp(rBot, rTop, clamp01(sleeveBotY / cupH)) * 1.016
@@ -998,7 +1101,7 @@ export function createDrinkCupModel(
       sleeveMat.roughness = isHot ? 0.82 : 0.62
       sleeveMat.needsUpdate = true
 
-      corrugatedRibs.visible = isHot
+      corrugatedRibs.visible = stageFlags.showSleeve && isHot
       if (isHot) {
         const midR = (sleeveRBot + sleeveRTop) * 0.5 * 1.003
         const ribSlope = Math.atan2(sleeveRTop - sleeveRBot, sleeveH)
@@ -1014,7 +1117,7 @@ export function createDrinkCupModel(
         }
       }
 
-      hotCollar.visible = isHot
+      hotCollar.visible = stageFlags.showSleeve && isHot
       if (isHot) {
         const collarFrac = clamp01((sleeveTopY + 0.008) / cupH)
         const collarR = lerp(rBot, rTop, collarFrac)
@@ -1027,6 +1130,7 @@ export function createDrinkCupModel(
       const lidKind: DrinkLidKind =
         spec?.lid ?? (item.hasCreamCrown || item.category === 'ice_cream' ? 'hemisphere_dome' : 'heat_seal_red')
       applyLidKind(lidKind, spec)
+      applyStageVisibility()
       updateLayout()
     },
 
@@ -1044,6 +1148,37 @@ export function createDrinkCupModel(
       const p = clamp01(Number.isFinite(progress) ? progress : 0)
       pivot.rotation.x = p * 0.42
       pivot.rotation.z = p * 0.08
+    },
+
+    setGripOffset(x, y, z) {
+      if (disposed) return
+      if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+        pivot.position.set(x, y, z)
+      }
+    },
+
+    setStageVisual(stage) {
+      if (disposed) return
+      stageFlags.showLid = stage?.showLid ?? true
+      stageFlags.showStraw = stage?.showStraw ?? true
+      stageFlags.showToppings = stage?.showToppings ?? true
+      stageFlags.showIce = stage?.showIce ?? true
+      stageFlags.showSleeve = stage?.showSleeve ?? true
+      applyStageVisibility()
+      updateLayout()
+    },
+
+    getDimensions() {
+      return {
+        heightM: cupH,
+        topRadiusM: rTop,
+        bottomRadiusM: rBot,
+        sleeveCenterY: curSleeveCenterY,
+        sleeveHeightM: curSleeveHeightM,
+        gripYOffsetM: curGripYOffsetM,
+        isHot: curIsHot,
+        isSundae: curIsSundae,
+      }
     },
 
     dispose() {
