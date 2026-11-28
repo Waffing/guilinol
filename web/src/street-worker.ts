@@ -239,7 +239,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     for(const pt of pts){xyz.push(pt.x,pt.y,pt.z);rgb.push(c.r,c.g,c.b)}
   }
   const checkShizijie=origin?touchesShizijieTile(origin[0],origin[1]):false
-  const repaired=repairStreetPaths(paths)
+  const repaired=repairStreetPaths(paths,origin)
   const activePaths=repaired.paths
   const skipCurbEdges=repaired.skipCurbEdges
   for(const [index,[kind,...rings]] of activePaths.entries()){

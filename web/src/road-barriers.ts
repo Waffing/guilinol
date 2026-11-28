@@ -3,6 +3,7 @@ import {
   DECOR_KIND_VERGE_METAL_RAIL,
   DECOR_KIND_VERGE_SOFT_DELINEATOR,
   DECOR_KIND_VERGE_TREE_PLANTER,
+  repairContinuousRoadDecor,
   resolveMedianDividerKind,
   resolveVergeDividerKind,
   type RoadDividerKind,
@@ -137,10 +138,11 @@ export function buildRoadBarriers(
   baseLevel: (x: number, z: number) => number,
   origin?: readonly [number, number],
 ): Float32Array {
+  const activeDecor = repairContinuousRoadDecor(decor, origin)
   const addShizijieCurbs = !!origin && touchesShizijieTile(origin[0], origin[1])
-  if (!decor.length && !addShizijieCurbs) return new Float32Array(0)
+  if (!activeDecor.length && !addShizijieCurbs) return new Float32Array(0)
   const raw: RawBarrier[] = []
-  for (const item of decor) {
+  for (const item of activeDecor) {
     const kind = item[0], east = item[1], south = item[2], heading = item[3], span = item[4] ?? 0
     const wx = origin ? origin[0] + east / 10 : undefined
     const wz = origin ? origin[1] + south / 10 : undefined

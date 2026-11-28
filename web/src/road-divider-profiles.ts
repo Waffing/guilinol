@@ -994,6 +994,7 @@ function emitMedianMetalRailChain(
   surfaceAt: (x: number, z: number) => number,
   box: BoxEmitter,
   palette: DividerPalette,
+  origin?: readonly [number, number],
 ) {
   const mergedLegs = mergeCollinearChainLegs(chain.legs, baseLevel, 12)
   const mergedBands: {s0: number; s1: number; off: number}[] = []
@@ -1039,18 +1040,20 @@ function emitMedianMetalRailChain(
       emitMedianRailPost(p.x, p.z, p.yaw, baseLevel, sampleInnerSurf(p, ps), box)
     }
   }
-  // End-cap treatments at real street openings vs grounded plinth posts at tile borders
+  // End-cap treatments at real street openings vs grounded plinth posts at tile borders or bridge joins
+  const isBridgeheadJoin = (lx: number, lz: number) =>
+    !!origin && Math.hypot(origin[0] + lx + 301.28, origin[1] + lz + 4.47) < 2.2
   const first = sampleChainAt(chain, 0)
   const last = sampleChainAt(chain, chain.totalLength)
   const startSurfOff = Math.max(sampleEndSurfaceOff(chain, true, surfaceAt), mergedOffAt(0))
   const endSurfOff = Math.max(sampleEndSurfaceOff(chain, false, surfaceAt), mergedOffAt(chain.totalLength))
-  if (chain.startOpen) {
+  if (chain.startOpen && !isBridgeheadJoin(first.x, first.z)) {
     emitOpeningEndCap(first.x, first.z, first.tx, first.tz, first.yaw, baseLevel, box, 'rail', 1, startSurfOff)
   } else {
     emitMedianRailPost(first.x, first.z, first.yaw, baseLevel, startSurfOff, box)
   }
   if (!chain.closed) {
-    if (chain.endOpen) {
+    if (chain.endOpen && !isBridgeheadJoin(last.x, last.z)) {
       emitOpeningEndCap(last.x, last.z, last.tx, last.tz, last.yaw, baseLevel, box, 'rail', -1, endSurfOff)
     } else {
       emitMedianRailPost(last.x, last.z, last.yaw, baseLevel, endSurfOff, box)
@@ -1573,6 +1576,90 @@ export function extractCollectorSoftDelineators(
 }
 
 /**
+ * Shared single-source-of-truth runtime repair for baked street decor (visual + Rapier barriers):
+ * Bridges the three false junction/ramp breaks along Jiefang East Rd central guardrail in tile 103_38
+ * (-444.6 .. -301.28, verified 100% continuous in 2023 Baidu Street View, IDOK-611) seamlessly up to
+ * the Jiefang Bridge main central railing (`jiefang-railings.ts` west start at -301.28, -4.47) and
+ * strips the stray 0.5m kind=6 fragment sitting on the median at (-417.8, -44.7). Idempotent.
+ */
+export function repairContinuousRoadDecor(
+  decor: readonly (readonly number[])[],
+  origin?: readonly [number, number],
+): readonly (readonly number[])[] {
+  if (!origin || origin[0] !== -512 || origin[1] !== -256 || !decor.length) return decor
+  const ox = origin[0], oz = origin[1]
+  const out: (readonly number[])[] = []
+  interface SpanEnd { wX: number; wZ: number; eX: number; eZ: number }
+  const jfMedians: SpanEnd[] = []
+
+  for (const item of decor) {
+    const kind = item[0]
+    const lx = item[1] / 10, lz = item[2] / 10
+    const wx = ox + lx, wz = oz + lz
+    const spanDm = item[4] ?? 0
+    // Strip isolated 0.5m stray kind=6 fragment sitting directly on the Jiefang East central median
+    if (kind === 6 && spanDm <= 10 && wx >= -420 && wx <= -415 && wz >= -47 && wz <= -43) continue
+    out.push(item)
+
+    if ((kind === 1 || kind === 2) && wx >= -460 && wx <= -299 && wz >= -65 && wz <= 2) {
+      const exact = item[8] !== undefined
+      const h = item[3] / 100
+      const dx = Math.cos(h) * (spanDm / 20)
+      const dz = Math.sin(h) * (spanDm / 20)
+      let ax = exact ? item[5] / 100 : lx - dx
+      let az = exact ? item[6] / 100 : lz - dz
+      let bx = exact ? item[7] / 100 : lx + dx
+      let bz = exact ? item[8] / 100 : lz + dz
+      if (ax > bx) { [ax, bx] = [bx, ax]; [az, bz] = [bz, az] }
+      jfMedians.push({ wX: ax, wZ: az, eX: bx, eZ: bz })
+    }
+  }
+
+  if (jfMedians.length < 2) return out
+  jfMedians.sort((a, b) => a.wX - b.wX)
+
+  const appendBridge = (ax: number, az: number, bx: number, bz: number) => {
+    const dist = Math.hypot(bx - ax, bz - az)
+    if (dist < 0.25) return
+    // Match baked WNW heading convention (~ -2.82 rad) so collinear merging works natively
+    const headingCrad = Math.round(Math.atan2(az - bz, ax - bx) * 100)
+    const count = Math.max(1, Math.round(dist / 3.0))
+    for (let k = 0; k < count; k++) {
+      const t0 = k / count, t1 = (k + 1) / count
+      const p0x = ax + (bx - ax) * t0, p0z = az + (bz - az) * t0
+      const p1x = ax + (bx - ax) * t1, p1z = az + (bz - az) * t1
+      const segLen = Math.hypot(p1x - p0x, p1z - p0z)
+      // +0.05m span margin absorbs 0.1m quantization so adjacent endpoints weld cleanly within <= 0.08m (< 0.18m)
+      out.push([
+        1,
+        Math.round((p0x + p1x) * 5),
+        Math.round((p0z + p1z) * 5),
+        headingCrad,
+        Math.round((segLen + 0.05) * 10),
+      ])
+    }
+  }
+
+  for (let i = 0; i < jfMedians.length - 1; i++) {
+    const prev = jfMedians[i], next = jfMedians[i + 1]
+    const gap = Math.hypot(next.wX - prev.eX, next.wZ - prev.eZ)
+    if (gap >= 1.5 && gap <= 45.0) {
+      appendBridge(prev.eX, prev.eZ, next.wX, next.wZ)
+    }
+  }
+
+  // Bridge final ~8.7m from eastmost baked segment (-309.48,-7.33) to Jiefang Bridge center railing (-301.28,-4.47)
+  const last = jfMedians[jfMedians.length - 1]
+  const joinX = -301.28 - ox, joinZ = -4.47 - oz
+  const joinGap = Math.hypot(joinX - last.eX, joinZ - last.eZ)
+  if (last.eX < joinX - 1.0 && joinGap <= 20.0) {
+    appendBridge(last.eX, last.eZ, joinX, joinZ)
+  }
+
+  return out
+}
+
+/**
  * Emits all central median & motor/non-motor verge divider geometry for one 256 m chunk
  * into the shared street furniture InstancedMesh buffer (0 extra draw calls, 120 m rail LOD).
  */
@@ -1589,12 +1676,13 @@ export function emitRoadDividers(
 ): void {
   const ox = origin?.[0] ?? 0
   const oz = origin?.[1] ?? 0
+  const activeDecor = repairContinuousRoadDecor(decor, origin)
   const surfaceAt = buildRaisedSurfaceLookup(paths)
   const medianSegments: DividerSegmentInput[] = []
   const vergeSegments: DividerSegmentInput[] = []
   const existingArterialPoints: [number, number][] = []
 
-  for (const item of decor) {
+  for (const item of activeDecor) {
     const kind = item[0]
     const east = item[1], south = item[2], heading = item[3], span = item[4] ?? 0
     const lx = east / 10, lz = south / 10
@@ -1674,7 +1762,7 @@ export function emitRoadDividers(
     if (chain.group === 'median_green_trees') {
       emitMedianGreenTreesChain(chain, beds, baseLevel, surfaceAt, box, origin, emitTri)
     } else {
-      emitMedianMetalRailChain(chain, baseLevel, surfaceAt, box, palette)
+      emitMedianMetalRailChain(chain, baseLevel, surfaceAt, box, palette, origin)
     }
   }
 
