@@ -381,7 +381,26 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       }else root.traverse(node=>{
         if(!(node instanceof THREE.Mesh))return
         let parent:THREE.Object3D|null=node;while(parent&&parent!==root&&!/^collision/i.test(parent.name))parent=parent.parent
-        if(!parent||parent===root)return
+        if(!parent||parent===root){
+          // IDOK-620：地标自带的道路/人行道接缝铺装（lod0_road_* / lod0_sidewalk_*）原先只有渲染没有碰撞，
+          // 人和车落到更低的地形上，看起来陷进路面（中山中学漓滨校区门口约 0.25 m）。朝上的面补成可走表面。
+          const apron=node.parent&&/^lod0_(road|sidewalk)_/i.exec(node.parent.name)
+          if(!apron)return
+          const pos=node.geometry.getAttribute('position'),rawIdx=node.geometry.index?node.geometry.index.array:null
+          const vertices=new Float32Array(pos.count*3),point=new THREE.Vector3()
+          for(let index=0;index<pos.count;index++)point.fromBufferAttribute(pos,index).applyMatrix4(node.matrixWorld).toArray(vertices,3*index)
+          const triCount=rawIdx?rawIdx.length/3:pos.count/3,up:number[]=[]
+          for(let t=0;t<triCount;t++){
+            const i0=rawIdx?rawIdx[t*3]:t*3,i1=rawIdx?rawIdx[t*3+1]:t*3+1,i2=rawIdx?rawIdx[t*3+2]:t*3+2
+            const e1x=vertices[i1*3]-vertices[i0*3],e1y=vertices[i1*3+1]-vertices[i0*3+1],e1z=vertices[i1*3+2]-vertices[i0*3+2]
+            const e2x=vertices[i2*3]-vertices[i0*3],e2y=vertices[i2*3+1]-vertices[i0*3+1],e2z=vertices[i2*3+2]-vertices[i0*3+2]
+            const nx=e1y*e2z-e1z*e2y,ny=e1z*e2x-e1x*e2z,nz=e1x*e2y-e1y*e2x,len=Math.hypot(nx,ny,nz)
+            if(len>1e-6&&ny/len>=.7)up.push(i0,i1,i2)
+          }
+          const apronDesc=up.length?weldedIndexed(vertices,up):null
+          if(apronDesc)colliders.push(add(apronDesc,apron[1].toLowerCase()==='road'?'road':'sidewalk'))
+          return
+        }
         const pos=node.geometry.getAttribute('position'),rawIdx=node.geometry.index?node.geometry.index.array:null
         const vertices=new Float32Array(pos.count*3),point=new THREE.Vector3()
         for(let index=0;index<pos.count;index++)point.fromBufferAttribute(pos,index).applyMatrix4(node.matrixWorld).toArray(vertices,3*index)
