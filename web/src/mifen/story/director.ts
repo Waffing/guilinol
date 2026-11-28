@@ -14,8 +14,13 @@ import {
   type Vec3Like,
 } from './camera-shots.ts'
 
+import { recoverFromChunkError } from '../../lib/chunk-recovery.ts'
+
 if (typeof document !== 'undefined') {
-  void import('./dialogue.css')
+  void import('./dialogue.css').catch(error => {
+    console.warn('[mifen] dialogue.css preload failed', error)
+    void recoverFromChunkError(error, { force: true })
+  })
 }
 
 export const STORY_STORAGE_KEY = 'glol.mifen.story.v1'

@@ -1,0 +1,121 @@
+// Stale dynamic chunk / Vite CSS preload failure classification and single-reload debounce.
+
+const RELOAD_STORAGE_KEY = 'glol.chunkReload'
+const CHUNK_ERROR_RE =
+  /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS for|Loading (?:CSS )?chunk .* failed/i
+
+export function isChunkLoadError(error: unknown): boolean {
+  const message =
+    typeof error === 'string'
+      ? error
+      : error instanceof Error
+        ? error.message
+        : typeof error === 'object' && error !== null && 'message' in error
+          ? String((error as { message?: unknown }).message ?? '')
+          : ''
+  return CHUNK_ERROR_RE.test(message)
+}
+
+export interface StorageLike {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+}
+
+/**
+ * Allows at most one automatic reload per build SHA inside `cooldownMs` so a broken CDN/offline
+ * network never loops indefinitely.
+ */
+export function tryDebouncedReload(
+  storage: StorageLike | null | undefined,
+  buildSha: string,
+  now = Date.now(),
+  cooldownMs = 60_000,
+): boolean {
+  if (!storage || !buildSha) return false
+  try {
+    const raw = storage.getItem(RELOAD_STORAGE_KEY)
+    if (raw) {
+      const prev = JSON.parse(raw) as { sha?: unknown; at?: unknown }
+      if (prev.sha === buildSha && typeof prev.at === 'number' && now - prev.at < cooldownMs) {
+        return false
+      }
+    }
+    storage.setItem(RELOAD_STORAGE_KEY, JSON.stringify({ sha: buildSha, at: now }))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function fetchLiveBuildSha(
+  fetchFn: typeof fetch = fetch,
+  now = Date.now(),
+): Promise<string | null> {
+  try {
+    const response = await fetchFn(`./version.json?t=${now}`, { cache: 'no-store' })
+    if (!response.ok) return null
+    const live = (await response.json()) as { sha?: unknown }
+    if (typeof live?.sha === 'string' && /^[0-9a-f]{7,40}$/.test(live.sha)) {
+      return live.sha
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export interface ChunkRecoveryOptions {
+  autoReload?: boolean
+  force?: boolean
+}
+
+export interface ChunkRecoveryRuntime {
+  buildSha: string
+  fetchLiveSha?: () => Promise<string | null>
+  storage?: StorageLike | null
+  reload: () => void
+  showRefresh: (label: string) => void
+  notifyToast: (text: string, ms?: number) => void
+}
+
+export async function runChunkRecovery(
+  error: unknown,
+  runtime: ChunkRecoveryRuntime,
+  options: ChunkRecoveryOptions = {},
+): Promise<boolean> {
+  if (!options.force && !isChunkLoadError(error)) return false
+  const fetchSha = runtime.fetchLiveSha ?? (() => fetchLiveBuildSha())
+  const liveSha = runtime.buildSha ? await fetchSha() : null
+  if (liveSha && runtime.buildSha && liveSha !== runtime.buildSha) {
+    if (options.autoReload !== false && tryDebouncedReload(runtime.storage, runtime.buildSha)) {
+      runtime.reload()
+      return true
+    }
+    runtime.showRefresh('网上桂林有新版本')
+    return true
+  }
+  runtime.showRefresh('模块加载失败，请刷新重试')
+  runtime.notifyToast('模块加载失败，请检查网络或刷新页面', 3500)
+  return true
+}
+
+export type ChunkRecoveryHandler = (error: unknown, options?: ChunkRecoveryOptions) => Promise<boolean>
+
+let registeredHandler: ChunkRecoveryHandler | null = null
+
+export function registerChunkRecoveryHandler(handler: ChunkRecoveryHandler | null): void {
+  registeredHandler = handler
+}
+
+export async function recoverFromChunkError(
+  error: unknown,
+  options: ChunkRecoveryOptions = {},
+): Promise<boolean> {
+  if (registeredHandler) return registeredHandler(error, options)
+  if (!options.force && !isChunkLoadError(error)) return false
+  if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('walk:toast', { detail: { text: '模块加载失败，请检查网络或刷新页面', ms: 3500 } }))
+    return true
+  }
+  return false
+}

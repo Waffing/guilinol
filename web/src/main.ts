@@ -33,6 +33,7 @@ import {skyClock} from './ui/sky'
 import {installWorldClock, worldNow, clockSource, clockFailures, worldSnapshot, calibrateWorldClock} from './global-time'
 import type {Host} from './play/host'
 import {streamIndicator,veil,type FullLoader,type Veil} from './ui/loading'
+import {recoverFromChunkError} from './ui/update-check'
 import {loadTiles} from './look/tiles'
 import {
   getCityUpgradeStats,
@@ -196,7 +197,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   function drawMain(){if(glGuard.lost)return;if(post)stats.shadowCasters=post.render(walker?.active?walker.position:camera.position,cabinCruise);else renderer.render(scene,camera);drawMark();tapFrame(renderer.domElement)}
   renderer.info.autoReset=false
   const hemi = new THREE.HemisphereLight(look.hemiSky,look.hemiGround,look.hemiPower); scene.add(hemi)
-  const arrivalReady=import('./arrival-programs').then(module=>warmPrograms(module.arrivalPrograms()))
+  const arrivalReady=import('./arrival-programs').then(module=>warmPrograms(module.arrivalPrograms())).catch(error=>{console.warn('Arrival warmup unavailable',error);void recoverFromChunkError(error)})
   const [left,top,width,depth] = bounds.extent
   scene.add(freezeStatic(outerGround(bounds.extent)))
   // IDOK-105: choose the opening camera pose. The camera is NOT touched here — `flight()` below sets
@@ -222,7 +223,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let cinema=false
   let walkModPromise:Promise<typeof import('./walk')>|undefined
   const prefetchWalk = ()=>{
-    walkModPromise ??= import('./walk').then(mod=>{void mod.preloadWalk();return mod})
+    walkModPromise ??= import('./walk').then(mod=>{void mod.preloadWalk();return mod}).catch(error=>{walkModPromise=undefined;void recoverFromChunkError(error);throw error})
     return walkModPromise
   }
   if(soloStart||params.get('mode')==='walk'||params.has('spawn')) void prefetchWalk()
@@ -378,7 +379,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         isInnerBusy:()=>stream.isInnerBusy(),
         onPendingChange:()=>stream.onPendingChange?.(),
       })
-    })
+    }).catch(error=>{landmarksPromise=undefined;console.warn('Landmarks unavailable',error);void recoverFromChunkError(error)})
     return landmarksPromise
   }
   function primeLanding(x:number, z:number,signal:AbortSignal){
@@ -1053,7 +1054,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     cabinCruise=heli.first&&heli.phase==='cruise'
     if(frame===1) {
       if(!first)markFirstFrame()
-      void import('./play').then(mod=>{tour=mod.play(host)})
+      void import('./play').then(mod=>{tour=mod.play(host)}).catch(error=>{console.warn('Play HUD unavailable',error);void recoverFromChunkError(error)})
     }
     if(frame===2) void ensureLandmarks()
     if(frame===2){
