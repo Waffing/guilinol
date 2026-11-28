@@ -74,6 +74,7 @@
     "qa": "node scripts/qa.mjs",
     "photo-match": "node scripts/photo-match.mjs",
     "verify:tour": "node scripts/tour.mjs",
+    "test:mission-nav": "node --import tsx --test scripts/test-mission-nav.mjs",
     "test:missions": "python3 scripts/test-mission-roads.py && tsx scripts/test-missions-economy.ts",
     "verify:missions": "node scripts/verify-missions.mjs",
     "verify:nav": "node scripts/verify-nav.mjs",
