@@ -29,14 +29,18 @@ export interface CraftState {
 /** 完整度低于这个值就是「损坏」，得走近维修。 */
 export const DAMAGE_INTEGRITY = 20
 
-/** Minutes of wall clock for a flat battery to come back — the hangar is a slow charger. */
-const CHARGE_SECONDS = 90
+/**
+ * Seconds of *game* time for a flat battery to come back. The rig scales dt by the sky clock
+ * (1 game hour = 60 s real), so a paused clock also pauses charging — 「充电速度按游戏速度」。
+ */
+export const CHARGE_SECONDS = 90
 const KEY = 'glol.drone-health'
 
 const states = new Map<DroneId,CraftState>()
 
 function blank():CraftState {
-  return {battery:100,charging:true,damage:null,integrity:100}
+  // IDOK-613: 停着的飞机不再自己回血 —— 要在机库里点「充电」才开始。
+  return {battery:100,charging:false,damage:null,integrity:100}
 }
 
 function load() {
@@ -59,6 +63,8 @@ function load() {
           x:damage.x as number,y:damage.y as number,z:damage.z as number,
           since:Number.isFinite(damage.since) ? damage.since as number : Date.now(),
         }
+        // 坏机身不能挂着「充电中」的旧状态。
+        state.charging = false
       }
     }
   } catch { /* a corrupt blob is not worth keeping a pilot out of the sky */ }
@@ -143,20 +149,41 @@ export function clearDamage(id:DroneId, battery?:number) {
   // IDOK-530: 修好就是修好 —— 扳手走完 30 秒，机身完整度一起补满。
   state.integrity = 100
   if (battery !== undefined) state.battery = clampBattery(battery)
-  state.charging = true
+  // IDOK-613: 修好不会偷偷开始充电，还是要在机库里点一下。
+  state.charging = false
   dirty = true
   flush()
 }
 
+/**
+ * IDOK-613: 机库里手动开/关充电。损坏的机身拒绝充电 —— 必须先修好。
+ * 返回是否真的改动了状态。
+ */
+export function setCharging(id:DroneId, on:boolean):boolean {
+  const state = stateOf(id)
+  if (on && state.damage) return false
+  if (state.charging === on) return false
+  state.charging = on
+  dirty = true
+  flush()
+  return true
+}
+
 /** Parked aircraft creep back to 100%; called from the drone rig every frame. */
 export function chargeFleet(dt:number) {
+  if (dt <= 0) return false
   const gain = (100 / CHARGE_SECONDS) * dt
   let changed = false
   for (const id of DRONE_IDS) {
     const state = stateOf(id)
     if (!state.charging || state.damage) continue
-    if (state.battery >= 100) continue
+    if (state.battery >= 100) {
+      // 充满了就把充电状态收掉，卡片不再挂着「充电中」。
+      state.charging = false; changed = true; dirty = true
+      continue
+    }
     state.battery = clampBattery(state.battery + gain)
+    if (state.battery >= 100) state.charging = false
     changed = true
     dirty = true
   }

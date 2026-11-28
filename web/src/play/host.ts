@@ -19,7 +19,7 @@ export interface Walker {
   waterAt?(x:number,z:number):number|null
 }
 export interface Clock {
-  hour:number; weather:Weather; flowing:boolean; goal:number|null
+  hour:number; weather:Weather; flowing:boolean; rate:number; goal:number|null
   /** IDOK-502: true while the hour follows the全服 clock; a local preview sets it false. */
   world:boolean
   /** ms time constant for easing into a new weather (manual picks use ~1.2 s, a world change ~12 s). */

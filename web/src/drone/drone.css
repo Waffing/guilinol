@@ -392,15 +392,40 @@ body[data-drone="rc"] :is(output,.hint,footer,.sky-ui,.walk-ui,.dock,.toast,.spo
   border:1px solid color-mix(in srgb,var(--ui-ok) 52%,transparent);background:var(--ui-surface-2);color:var(--ui-ok);
   font:600 10.5px/1.2 var(--ui-serif);letter-spacing:.06em;cursor:pointer;text-shadow:none}
 .rc .rc-rth-cancel:hover{background:var(--ui-paper);border-color:var(--ui-paper);color:var(--ui-ink)}
-/* IDOK-530: 避障红边 —— 四面各一层渐隐红色，透明度由 --rc-near-* 驱动（越近越浓）。 */
-.rc .rc-near{position:absolute;inset:0;z-index:1;pointer-events:none;opacity:0;transition:opacity .18s ease-out}
-.rc .rc-near[data-side="front"]{background:linear-gradient(to top,rgba(255,60,40,0),rgba(255,60,40,.92) 22%,rgba(255,60,40,0) 62%);opacity:var(--rc-near-front,0)}
-.rc .rc-near[data-side="back"]{background:linear-gradient(to bottom,rgba(255,60,40,0),rgba(255,60,40,.92) 22%,rgba(255,60,40,0) 62%);opacity:var(--rc-near-back,0)}
-.rc .rc-near[data-side="left"]{background:linear-gradient(to right,rgba(255,60,40,0),rgba(255,60,40,.92) 22%,rgba(255,60,40,0) 62%);opacity:var(--rc-near-left,0)}
-.rc .rc-near[data-side="right"]{background:linear-gradient(to left,rgba(255,60,40,0),rgba(255,60,40,.92) 22%,rgba(255,60,40,0) 62%);opacity:var(--rc-near-right,0)}
+/* IDOK-613: 机库卡片里的「充电」「挂载」——方角小键，放在损坏/完整度下面。 */
+.drone-card .drone-charge,.drone-card .drone-mount{display:inline-flex;align-items:center;align-self:flex-start;gap:4px;
+  margin-top:5px;padding:2px 9px;border-radius:var(--ui-r-xs);font-size:10px;letter-spacing:.04em;font-style:normal;
+  cursor:pointer;transition:background var(--ui-fast),border-color var(--ui-fast),color var(--ui-fast)}
+.drone-card .drone-charge{color:var(--ui-ok);border:1px solid color-mix(in srgb,var(--ui-ok) 50%,transparent);
+  background:color-mix(in srgb,var(--ui-ok) 12%,transparent)}
+.drone-card .drone-charge:hover{background:color-mix(in srgb,var(--ui-ok) 22%,transparent)}
+.drone-card .drone-charge.on{color:var(--ui-ochre);border-color:color-mix(in srgb,var(--ui-ochre) 62%,transparent);
+  background:color-mix(in srgb,var(--ui-ochre) 16%,transparent);animation:drone-charge 1.4s ease-in-out infinite}
+.drone-card .drone-mount{color:var(--ui-ochre);border:1px solid color-mix(in srgb,var(--ui-ochre) 55%,transparent);
+  background:color-mix(in srgb,var(--ui-ochre) 14%,transparent)}
+.drone-card .drone-mount:hover{background:color-mix(in srgb,var(--ui-ochre) 26%,transparent)}
+.drone-card .drone-mount.on{color:var(--ui-ink);background:var(--ui-ochre);border-color:var(--ui-ochre);font-weight:600}
+.drone-card .drone-charge-lock{display:inline-flex;align-self:flex-start;margin-top:5px;padding:2px 9px;border-radius:var(--ui-r-xs);
+  font-size:10px;letter-spacing:.04em;color:var(--ui-text-3);border:1px dashed color-mix(in srgb,var(--ui-seal-light) 45%,transparent)}
+/* IDOK-530 / IDOK-613: 避障红边 —— 只留贴边 20% 的窄光带，透明度由 --rc-near-* 驱动，贴楼时不挡图传。 */
+.rc .rc-near{position:absolute;inset:0;z-index:1;pointer-events:none;opacity:0;transition:opacity .14s ease-out}
+.rc .rc-near[data-side="front"]{background:linear-gradient(to top,rgba(255,72,48,.92),rgba(255,60,40,.34) 6%,rgba(255,60,40,0) 20%);opacity:var(--rc-near-front,0)}
+.rc .rc-near[data-side="back"]{background:linear-gradient(to bottom,rgba(255,72,48,.92),rgba(255,60,40,.34) 6%,rgba(255,60,40,0) 20%);opacity:var(--rc-near-back,0)}
+.rc .rc-near[data-side="left"]{background:linear-gradient(to right,rgba(255,72,48,.92),rgba(255,60,40,.34) 6%,rgba(255,60,40,0) 20%);opacity:var(--rc-near-left,0)}
+.rc .rc-near[data-side="right"]{background:linear-gradient(to left,rgba(255,72,48,.92),rgba(255,60,40,.34) 6%,rgba(255,60,40,0) 20%);opacity:var(--rc-near-right,0)}
 .rc[data-blocked="1"] .rc-reticle{border-color:rgba(255,90,60,.9);box-shadow:0 0 0 1px rgba(255,90,60,.35),0 0 18px rgba(255,70,40,.45)}
-.rc .rc-near-veil{position:absolute;inset:0;z-index:0;pointer-events:none;box-shadow:inset 0 0 60px 12px rgba(255,60,40,.5);
-  opacity:var(--rc-near-max,0);transition:opacity .18s ease-out}
+.rc .rc-near-veil{position:absolute;inset:0;z-index:0;pointer-events:none;box-shadow:inset 0 0 64px 6px rgba(255,60,40,.36);
+  opacity:var(--rc-near-max,0);transition:opacity .14s ease-out}
+/* 最近障碍读数：说清楚是哪一侧、还有几米，红色不再靠猜。 */
+.rc .rc-obstacle{position:absolute;left:50%;top:calc(50% + 42px);transform:translateX(-50%);z-index:4;
+  display:flex;align-items:baseline;gap:6px;padding:4px 10px;border:1px solid color-mix(in srgb,var(--ui-seal-light) 70%,transparent);
+  border-radius:var(--ui-r-xs);background:color-mix(in srgb,var(--ui-ink-950) 72%,transparent);color:var(--ui-text);
+  font:600 12px/1 var(--ui-num);font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap}
+.rc .rc-obstacle[hidden]{display:none}
+.rc .rc-obstacle b{font:600 11px/1 var(--ui-serif);color:var(--ui-text-2)}
+.rc .rc-obstacle[data-danger="1"]{border-color:var(--ui-seal-light);background:color-mix(in srgb,var(--ui-seal) 70%,var(--ui-ink-950));
+  animation:rc-obstacle-pulse .75s ease-in-out infinite}
+@keyframes rc-obstacle-pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,90,60,0)}50%{box-shadow:0 0 0 7px rgba(255,90,60,.16)}}
 .drone-panel .drone-foot{margin:4px 18px 14px;font-size:11px;opacity:.6;line-height:1.5}
 .dock-drone[data-stage="ready"]{background:rgba(224,138,46,.32);border-color:rgba(224,138,46,.66)}
 .dock-drone[data-stage="rc"]{opacity:.6}

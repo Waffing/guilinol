@@ -114,7 +114,8 @@ export function stepFlight(flight:Flight, dt:number, sticks:Sticks, groundAt:(x:
   want.addScaledVector(right,ctrl.roll * limit)
   if (flight.phase === 'landing' || flight.phase === 'returning') want.multiplyScalar(flight.phase === 'landing' ? .25 : .8)
   if (speed === 0) want.set(0,0,0)
-  const accel = 3.2 + (spec.payloadG ? 0 : 1.6)
+  // IDOK-613: 穿越机的推重比高，杆量响应要跟得上 55 m/s 的极速；运载机仍然慢吞吞。
+  const accel = spec.payloadG ? 3.2 : 7.4
   flight.vel.x += (want.x - flight.vel.x) * Math.min(1, accel * dt)
   flight.vel.z += (want.z - flight.vel.z) * Math.min(1, accel * dt)
 

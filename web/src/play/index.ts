@@ -164,7 +164,7 @@ export function play(host:Host) {
   let mapLoading:Promise<ReturnType<typeof mapView>|undefined>|undefined
   const ensureMap = (background=false)=>{if(mapLoading)return mapLoading;const done=inlineBusy(slot,'载入地图',{quiet:background});return mapLoading = import('../map/atlas').then(m=>m.loadAtlas(host.manifest)).then(loaded=>{
     atlas = loaded; return map = mapView(host,loaded,{slot,buttons,stamps,goPoint:(x,z,n)=>void goPoint(x,z,n),goSpot:s=>void goTo(s),goDock:d=>void goDock(d),goShop:sh=>void goShop(sh),
-      onNav:target=>nav.set(target),navPath:()=>nav.path()})
+      onNav:target=>nav.set(target),navPath:()=>nav.path(),droneWrecks:()=>drone.wrecks()})
   }).catch(error=>{console.warn('atlas',error); mapLoading = undefined
     // IDOK-204: a failed load used to leave the minimap gone for the rest of the session. Retry with backoff, and
     // ask whether the site was redeployed under us (old chunks 404 after a release) so the player can refresh.
@@ -340,6 +340,8 @@ export function play(host:Host) {
     raining:()=>host.clock.weather === 'rain',
     // IDOK-529: 落到水面上也算落水（openWater 没有水时返回 null）。
     waterY:(x,z)=>host.walker()?.waterAt?.(x,z) ?? null,
+    // IDOK-613: 机库损坏卡片 → 直接把步行导航设到残骸（和地图里点「导航过去」一致）。
+    navigateTo:(x,z,name)=>nav.set({x,z,name}),
   })
   drone.mountEntry(buttons)
   // IDOK-350: 街景导航（路网寻路 + 场景路线 + 转向提示）；入口仍是地图面板的「标记导航」。

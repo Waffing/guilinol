@@ -190,7 +190,7 @@ function landingGear(style:'legs'|'skids'|'transform', spread:number, height:num
 }
 
 // IDOK-458: the FPV breakaway — four ducted props on a wide X frame, nose camera pod tilted up so the
-// pilot sees the props in frame at 140 km/h. The ducts are what make it read as a 穿越机 and not a Mini.
+// pilot sees the props in frame at 198 km/h. The ducts are what make it read as a 穿越机 and not a Mini.
 function buildFpv(spec:DroneSpec):DroneMesh {
   const {root,body,props} = armature(spec,{bodyW:.115,bodyH:.048,bodyD:.17,reach:.245,motorR:.021,propR:.098})
   // duct rings: one torus around each prop, riding in the arm group so they tilt with the arms
