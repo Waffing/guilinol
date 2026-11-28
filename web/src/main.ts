@@ -72,6 +72,7 @@ import {mountLazyTianyuanMifen} from './mifen/entry'
 import {mountLazyXiaoxianggang} from './xiaoxianggang/entry'
 import {mountLazyShizijie} from './shizijie/entry'
 import {shouldMountDrinksShop} from './drinks/site'
+import {isFirstPerson,setViewMode,enterIndoorFirstPerson,leaveIndoorFirstPerson} from './walk/view-mode'
 import {
   createJiefangRailingsVisual,
   createTrafficDuty,
@@ -685,6 +686,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     { eagerVerify: params.has('mifen') },
   )
   if (shouldMountDrinksShop({ isDev: import.meta.env.DEV, search: location.search })) {
+    const sampleDrinksGroundY = (x: number, z: number): number => stream.groundAt(x, z) ?? NaN
+    const wangchengLandmark = manifest.landmarks?.find(l => l.id === 'wangcheng_mall')
+    const wangchengCanopyWorldY =
+      wangchengLandmark && Number.isFinite(wangchengLandmark.position?.[1])
+        ? wangchengLandmark.position[1] + 8.87
+        : 160.95
     void Promise.all([import('./drinks'), import('./drinks/hold/payment')]).then(([mod, pay]) => {
       const mounted = mod.mountDrinksShop({
         scene,
@@ -693,7 +700,14 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         getWalker: () => walker,
         getHour: () => clock.hour,
         getNightFactor: () => env.night,
-        sampleGroundY: sampleMissionGroundY,
+        sampleGroundY: sampleDrinksGroundY,
+        canopyClearWorldY: wangchengCanopyWorldY,
+        viewMode: {
+          isFirstPerson,
+          setViewMode,
+          enterIndoorFirstPerson,
+          leaveIndoorFirstPerson,
+        },
         walkTo,
         wallet: pay.mainGameDrinkWallet,
       })
@@ -927,7 +941,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       getStats: () => ({ ...getCityUpgradeStats(), mountedPropGroups: cityUpgradeProps.mountedCount() }),
       setEnabled: (on: boolean) => { if (setCityUpgradeEnabled(on)) applyCityUpgradeState() },
     },
-    get drinks(){return drinks?.getProbe()??null},trafficDuty,dutyTraffic,jiefangRailings,dutyOfficers,shizijieSignals,knockdown,openFineTerminal,getActiveFineTerminalSession,
+    get drinks(){return (import.meta.env.DEV || params.has('verify')) ? (drinks?.getProbe() ?? null) : null},trafficDuty,dutyTraffic,jiefangRailings,dutyOfficers,shizijieSignals,knockdown,openFineTerminal,getActiveFineTerminalSession,
     get trafficCount(){return (scene.getObjectByName('G2 traffic') as THREE.InstancedMesh|undefined)?.count??0},
     get trafficProbe(){return scene.getObjectByName('G2 traffic')?.userData},
     async trafficPixels(){return (await import('./traffic/visibility-probe')).pixelVisible(renderer,scene,camera)},

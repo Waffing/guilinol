@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import {MAX_ACTORS,MOBILE_ACTORS,Traffic,type Graph} from './sim'
 import {curbside,staticSolids,useTrafficSolids,type Solid,contactSamples,sampleContacts} from './contact'
 import {trafficModels,trafficMaterial,loadCarMeshes,resolveTwoWheelSpec,type TrafficViolation,type TwoWheelSubtype,type Variant} from './models'
-import {crowd} from './crowd'
+import {crowd,getCrowdThinningZones} from './crowd'
 import {getActiveDutyTraffic, getDutyTrafficExclusionZone} from './duty-traffic'
 import {riderPool} from './rider-pool'
 import {alignWheels} from './wheel-pose'
@@ -222,6 +222,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     camera.updateMatrixWorld()
     frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
     sim.setExternalExclusion(getDutyTrafficExclusionZone())
+    sim.setPedestrianExclusions(getCrowdThinningZones(scene))
     const elapsed=accumulator
     while(accumulator>=.05){
       const start=verify?performance.now():0;sim.step(.05,center,vehicle,visible,profile);accumulator-=.05

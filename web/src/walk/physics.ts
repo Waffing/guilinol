@@ -308,7 +308,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       const desc=R.ColliderDesc.cuboid(c.hx,c.hy,c.hz)
         .setTranslation(c.x,c.y,c.z)
         .setRotation({x:0,y:Math.sin(halfYaw),z:0,w:Math.cos(halfYaw)})
-      const coll=add(desc,'building')
+      const coll=add(desc,c.walkable?'sidewalk':'building')
       sources.set(coll.handle,`${spec.id}/${c.label}`)
       colliders.push(coll)
     }
@@ -877,7 +877,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   }
   function hasDeck(east:number,south:number){const tile=tileAt(east,south);return !!(tile&&stream.loaded.get(tile)?.deck.length)}
   function overlaps(kind:Kind){return !!world.intersectionWithShape(body.translation(),identity,shape,undefined,undefined,capsule,undefined,kind==='deck'?deckFilter:coll=>kinds.get(coll.handle)===kind)}
-  function clear(){for(const region of regions.values()){region.colliders.forEach(remove);region.barrierColliders.forEach(remove)}regions.clear();mountains.forEach(remove);mountains.clear();failedPeaks.clear();modelMountains.forEach(list=>list.forEach(remove));modelMountains.clear();trunks.forEach(remove);trunks.clear();landmarks.forEach(colliders=>colliders.forEach(remove));landmarks.clear();landmarkBounds.clear();for(const colliders of obstacleColliders.values())colliders.forEach(remove);obstacleColliders.clear()}
+  function clear(){for(const region of regions.values()){region.colliders.forEach(remove);region.barrierColliders.forEach(remove)}regions.clear();mountains.forEach(remove);mountains.clear();failedPeaks.clear();modelMountains.forEach(list=>list.forEach(remove));modelMountains.clear();trunks.forEach(remove);trunks.clear();landmarks.forEach(colliders=>colliders.forEach(remove));landmarks.clear();landmarkBounds.clear();for(const colliders of obstacleColliders.values())colliders.forEach(remove);obstacleColliders.clear();for(const spec of obstacleVolumeSpecs.values())materializeObstacleVolume(spec);if(obstacleVolumeSpecs.size)safeStep('clear')}
   function findLocalDismount(cx:number,cz:number,heading:number,bikeY:number){
     const local=probeLocalDismount({world,capsule,shape,kinds,stream,tileAt,surface,wet,insideHouse},cx,cz,heading,bikeY)
     if(local||!wet(cx,cz))return local

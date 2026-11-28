@@ -37,6 +37,7 @@ body[data-hotbar=on] .hint{bottom:calc(76px + env(safe-area-inset-bottom))}
    （230px），这里再压到 104px 会压住左摇杆和跑键（IDOK-255 回归）。 */
 @media (hover:hover) and (pointer:fine){
   body[data-hotbar=on] .vehicle-action{bottom:calc(104px + env(safe-area-inset-bottom))}
+  body[data-hotbar=on]:is([data-drinks-hold="1"],[data-drinks-staff="1"]) .vehicle-action{bottom:calc(140px + env(safe-area-inset-bottom))}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)){
   .hotbar-slot kbd{display:none}

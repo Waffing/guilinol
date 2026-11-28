@@ -14,6 +14,8 @@ export interface DrinksNpcSkinConfig {
 
 export interface DrinksNpcRendererOptions {
   scene: THREE.Scene
+  /** Optional parent group under a single root node (takes precedence over attaching directly to `scene`). */
+  parent?: THREE.Object3D
   sim: DrinksSim
   skin?: Partial<DrinksNpcSkinConfig>
   maxNpcs?: number

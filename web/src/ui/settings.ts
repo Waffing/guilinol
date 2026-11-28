@@ -3,7 +3,7 @@
 import './settings.css'
 import {DEFAULT_PREFS, onPrefs, prefs, setPrefs, THUMB_SCALE_MAX, THUMB_SCALE_MIN, type StatsPrefs, type ThumbLayout} from './prefs'
 import {ACTIONS, binding, bindingLabel, isCustom, keyLabel, reservedFor, resetBindings, setBinding, type Action} from '../input/keymap'
-import {setViewMode, viewModeLabel} from '../walk/view-mode'
+import {effectiveViewMode, isFirstPerson, onViewMode, setViewMode, viewModeLabel} from '../walk/view-mode'
 import {masterVolume,setMasterVolume,rideSoundMuted,setRideSoundMuted,RIDE_SOUND_EVENT} from '../walk/ride-sound-pref'
 
 const STAT_ROWS: [keyof StatsPrefs, string, string][] = [
@@ -147,6 +147,7 @@ function build() {
   mirror.addEventListener('change', () => setThumb({mirror: mirror.checked}))
   mask.querySelector('[data-thumb-reset]')!.addEventListener('click', () => setThumb({...DEFAULT_PREFS.thumb}))
   onPrefs(() => paintThumb())
+  onViewMode(() => paint())
   mask.querySelector('.set-block--keys .set-reset')!.addEventListener('click', () => {
     resetBindings()
     paintKeys()
@@ -195,8 +196,9 @@ function paint() {
   for (const input of Array.from(mask.querySelectorAll<HTMLInputElement>('[data-stat]'))) {
     input.checked = current.stats[input.dataset.stat as keyof StatsPrefs]
   }
+  const activeView = effectiveViewMode()
   for (const button of Array.from(mask.querySelectorAll<HTMLButtonElement>('[data-view]'))) {
-    const on = button.dataset.view === current.view
+    const on = button.dataset.view === activeView
     button.classList.toggle('on', on)
     button.setAttribute('aria-pressed', String(on))
   }
@@ -280,14 +282,15 @@ export function mountViewEntry(host: HTMLElement) {
   const entry = button(viewModeLabel(), '切换第一/第三人称（T）', 'dock-view')
   const sync = () => {
     entry.textContent = viewModeLabel()
-    entry.dataset.view = prefs().view
+    entry.dataset.view = effectiveViewMode()
     syncShortcut(entry, 'view', '切换第一/第三人称')
   }
   entry.addEventListener('click', () => {
-    setViewMode(prefs().view === 'first' ? 'third' : 'first')
+    setViewMode(isFirstPerson() ? 'third' : 'first')
     sync()
   })
   onPrefs(sync)
+  onViewMode(sync)
   sync()
   host.append(entry)
   return entry

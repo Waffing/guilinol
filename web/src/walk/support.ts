@@ -9,9 +9,12 @@ export function playerSupport(sim:Awaited<ReturnType<typeof createPhysics>>){
     const validBridge=bridge&&bridge.slope<=cfg.slope?bridge:null
     const lm=sim.surface(x,z,'landmark',refY+.35,1.4)
     const validLm=lm&&lm.y<=refY+.35&&lm.slope<=cfg.slope?lm:null
+    const sw=sim.surface(x,z,'sidewalk',refY+.35,1.4)
+    const validSw=sw&&sw.y<=refY+.35&&sw.slope<=cfg.slope?sw:null
     let elevated=validDeck
     if(validBridge&&(!elevated||validBridge.y>elevated.y))elevated=validBridge
     if(validLm&&(!elevated||validLm.y>elevated.y))elevated=validLm
+    if(validSw&&(!elevated||validSw.y>elevated.y))elevated=validSw
     return elevated??sim.surface(x,z,'sidewalk')??sim.surface(x,z,'road')??sim.surface(x,z,'ground')
   }
   function carSupportAt(x:number,z:number,refY:number){
