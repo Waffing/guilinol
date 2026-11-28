@@ -994,15 +994,17 @@ function emitMedianMetalRailChain(
   surfaceAt: (x: number, z: number) => number,
   box: BoxEmitter,
   palette: DividerPalette,
+  origin?: readonly [number, number],
 ) {
-  const mergedLegs = mergeCollinearChainLegs(chain.legs, baseLevel, 12)
+  const railBaseLevel = (lx: number, lz: number) => jiefangBridgeheadBaseLevel(lx, lz, baseLevel, origin)
+  const mergedLegs = mergeCollinearChainLegs(chain.legs, railBaseLevel, 12)
   const mergedBands: {s0: number; s1: number; off: number}[] = []
   let sAcc = 0
   for (const leg of mergedLegs) {
     const midOff = surfaceAt((leg.start.x + leg.end.x) * 0.5, (leg.start.z + leg.end.z) * 0.5)
     mergedBands.push({s0: sAcc, s1: sAcc + leg.length, off: midOff})
     sAcc += leg.length
-    const g = sampleDividerSpanGrade(leg.start.x, leg.start.z, leg.end.x, leg.end.z, baseLevel, midOff)
+    const g = sampleDividerSpanGrade(leg.start.x, leg.start.z, leg.end.x, leg.end.z, railBaseLevel, midOff)
     if (g.flatLength < 0.05) continue
     // Top white beam [y0+0.8375 .. y0+0.9225] + lower silver beam [y0+0.2475 .. y0+0.3125]
     box(g.midX, g.midY + 0.88, g.midZ, g.slopeLength, 0.085, 0.075, g.yaw, PAL.railWhite, g.pitch)
@@ -1018,6 +1020,8 @@ function emitMedianMetalRailChain(
     }
     return mergedBands.length ? mergedBands[mergedBands.length - 1].off : 0.045
   }
+  const isBridgeheadJoin = (lx: number, lz: number, radius = 2.2) =>
+    !!origin && Math.hypot(origin[0] + lx - JIEFANG_BRIDGEHEAD_JOIN_WX, origin[1] + lz - JIEFANG_BRIDGEHEAD_JOIN_WZ) < radius
   // Posts + alternating airy vertical pickets along continuous chainage
   const bayCount = Math.max(1, Math.round(chain.totalLength / 2.2))
   const postStep = chain.totalLength / bayCount
@@ -1030,30 +1034,34 @@ function emitMedianMetalRailChain(
   for (let i = 0; i < bayCount; i++) {
     const midS = (i + 0.5) * postStep
     const pm = sampleChainAt(chain, midS)
-    const ym = baseLevel(pm.x, pm.z) + sampleInnerSurf(pm, midS)
+    const ym = railBaseLevel(pm.x, pm.z) + sampleInnerSurf(pm, midS)
     // Picket [ym+0.27 .. ym+0.89] spans cleanly into both lower and upper rails
     box(pm.x, ym + 0.58, pm.z, 0.036, 0.62, 0.036, pm.yaw, PAL.railSilver)
     if (i > 0) {
       const ps = i * postStep
       const p = sampleChainAt(chain, ps)
-      emitMedianRailPost(p.x, p.z, p.yaw, baseLevel, sampleInnerSurf(p, ps), box)
+      if (!isBridgeheadJoin(p.x, p.z, 0.65)) {
+        emitMedianRailPost(p.x, p.z, p.yaw, railBaseLevel, sampleInnerSurf(p, ps), box)
+      }
     }
   }
-  // End-cap treatments at real street openings vs grounded plinth posts at tile borders
+  // End-cap treatments at real street openings; skip duplicate post/base at Jiefang Bridge west join (reuses bridge post)
   const first = sampleChainAt(chain, 0)
   const last = sampleChainAt(chain, chain.totalLength)
   const startSurfOff = Math.max(sampleEndSurfaceOff(chain, true, surfaceAt), mergedOffAt(0))
   const endSurfOff = Math.max(sampleEndSurfaceOff(chain, false, surfaceAt), mergedOffAt(chain.totalLength))
-  if (chain.startOpen) {
-    emitOpeningEndCap(first.x, first.z, first.tx, first.tz, first.yaw, baseLevel, box, 'rail', 1, startSurfOff)
-  } else {
-    emitMedianRailPost(first.x, first.z, first.yaw, baseLevel, startSurfOff, box)
-  }
-  if (!chain.closed) {
-    if (chain.endOpen) {
-      emitOpeningEndCap(last.x, last.z, last.tx, last.tz, last.yaw, baseLevel, box, 'rail', -1, endSurfOff)
+  if (!isBridgeheadJoin(first.x, first.z)) {
+    if (chain.startOpen) {
+      emitOpeningEndCap(first.x, first.z, first.tx, first.tz, first.yaw, railBaseLevel, box, 'rail', 1, startSurfOff)
     } else {
-      emitMedianRailPost(last.x, last.z, last.yaw, baseLevel, endSurfOff, box)
+      emitMedianRailPost(first.x, first.z, first.yaw, railBaseLevel, startSurfOff, box)
+    }
+  }
+  if (!chain.closed && !isBridgeheadJoin(last.x, last.z)) {
+    if (chain.endOpen) {
+      emitOpeningEndCap(last.x, last.z, last.tx, last.tz, last.yaw, railBaseLevel, box, 'rail', -1, endSurfOff)
+    } else {
+      emitMedianRailPost(last.x, last.z, last.yaw, railBaseLevel, endSurfOff, box)
     }
   }
 }
@@ -1572,6 +1580,151 @@ export function extractCollectorSoftDelineators(
   return out
 }
 
+// Exact Jiefang Bridge west center_median post world XZ (`jiefang-railings.ts`, local x = -140.5, z = 0)
+export const JIEFANG_BRIDGEHEAD_JOIN_WX = -301.2783
+export const JIEFANG_BRIDGEHEAD_JOIN_WZ = -4.4704
+const JIEFANG_BRIDGEHEAD_RAMP_START_WX = -309.5
+const JIEFANG_BRIDGEHEAD_RAMP_START_WZ = -7.33
+const JIEFANG_BRIDGEHEAD_RAMP_START_BASE_Y = 151.800
+// Bridge west top beam top sits at 152.974..152.980 m (deck 151.920 + 1.06 m); ground rail top is
+// baseLevel + 0.195 + 0.9225, so ramping baseLevel to 151.859 m lands ground top beam top at 152.9765 m.
+const JIEFANG_BRIDGEHEAD_JOIN_BASE_Y = 151.859
+
+/**
+ * Smoothly grades the final ~8.2 m central median & guardrail approach on tile `103_38`
+ * (`wx in [-309.5 .. -301.2783]`) from the flat approach elevation (`151.800 m`) up to the
+ * Jiefang Bridge west deck join (`151.859 m`), preventing the east riverbank `underlay`/`roadCtrl`
+ * slope drop (`151.645 m`) from creating a ~21 cm vertical cliff at the bridgehead join (IDOK-611).
+ */
+export function jiefangBridgeheadBaseLevel(
+  lx: number,
+  lz: number,
+  baseLevel: (x: number, z: number) => number,
+  origin?: readonly [number, number],
+): number {
+  const raw = baseLevel(lx, lz)
+  if (!origin || origin[0] !== -512 || origin[1] !== -256) return raw
+  const wx = origin[0] + lx
+  const wz = origin[1] + lz
+  if (wx < JIEFANG_BRIDGEHEAD_RAMP_START_WX - 0.5 || wx > JIEFANG_BRIDGEHEAD_JOIN_WX + 0.8) return raw
+  const adx = JIEFANG_BRIDGEHEAD_JOIN_WX - JIEFANG_BRIDGEHEAD_RAMP_START_WX
+  const adz = JIEFANG_BRIDGEHEAD_JOIN_WZ - JIEFANG_BRIDGEHEAD_RAMP_START_WZ
+  const alen = Math.hypot(adx, adz)
+  const ux = adx / alen, uz = adz / alen
+  const rx = wx - JIEFANG_BRIDGEHEAD_RAMP_START_WX
+  const rz = wz - JIEFANG_BRIDGEHEAD_RAMP_START_WZ
+  const perp = Math.abs(rx * (-uz) + rz * ux)
+  if (perp > 1.5) return raw
+  const t = Math.max(0, Math.min(1, (rx * ux + rz * uz) / alen))
+  const rampY = JIEFANG_BRIDGEHEAD_RAMP_START_BASE_Y + t * (JIEFANG_BRIDGEHEAD_JOIN_BASE_Y - JIEFANG_BRIDGEHEAD_RAMP_START_BASE_Y)
+  return Math.max(raw, rampY)
+}
+
+/**
+ * Shared single-source-of-truth runtime repair for baked street decor (visual + Rapier barriers):
+ * Bridges the three false junction/ramp breaks along Jiefang East Rd central guardrail in tile 103_38
+ * (-444.6 .. -301.28, verified 100% continuous in 2023 Baidu Street View, IDOK-611) seamlessly up to
+ * the Jiefang Bridge main central railing (`jiefang-railings.ts` west start at -301.2783, -4.4704) and
+ * strips the stray 0.5m kind=6 fragment sitting on the median at (-417.8, -44.7). Idempotent.
+ */
+export function repairContinuousRoadDecor(
+  decor: readonly (readonly number[])[],
+  origin?: readonly [number, number],
+): readonly (readonly number[])[] {
+  if (!origin || origin[0] !== -512 || origin[1] !== -256 || !decor.length) return decor
+  const ox = origin[0], oz = origin[1]
+  const out: (readonly number[])[] = []
+  interface SpanEnd { wX: number; wZ: number; eX: number; eZ: number }
+  const jfMedians: SpanEnd[] = []
+
+  for (const item of decor) {
+    const kind = item[0]
+    const lx = item[1] / 10, lz = item[2] / 10
+    const wx = ox + lx, wz = oz + lz
+    const spanDm = item[4] ?? 0
+    // Strip isolated 0.5m stray kind=6 fragment sitting directly on the Jiefang East central median
+    if (kind === 6 && spanDm <= 10 && wx >= -420 && wx <= -415 && wz >= -47 && wz <= -43) continue
+    out.push(item)
+
+    if ((kind === 1 || kind === 2) && wx >= -460 && wx <= -299 && wz >= -65 && wz <= 2) {
+      const exact = item[8] !== undefined
+      const h = item[3] / 100
+      const dx = Math.cos(h) * (spanDm / 20)
+      const dz = Math.sin(h) * (spanDm / 20)
+      let ax = exact ? item[5] / 100 : lx - dx
+      let az = exact ? item[6] / 100 : lz - dz
+      let bx = exact ? item[7] / 100 : lx + dx
+      let bz = exact ? item[8] / 100 : lz + dz
+      if (ax > bx) { [ax, bx] = [bx, ax]; [az, bz] = [bz, az] }
+      jfMedians.push({ wX: ax, wZ: az, eX: bx, eZ: bz })
+    }
+  }
+
+  if (jfMedians.length < 2) return out
+  jfMedians.sort((a, b) => a.wX - b.wX)
+
+  const appendBridge = (ax: number, az: number, bx: number, bz: number, exactEnd = false) => {
+    const dist = Math.hypot(bx - ax, bz - az)
+    if (dist < 0.25) return
+    // Match baked WNW heading convention (~ -2.82 rad) so collinear merging works natively
+    const headingCrad = Math.round(Math.atan2(az - bz, ax - bx) * 100)
+    const count = Math.max(1, Math.round(dist / 3.0))
+    for (let k = 0; k < count; k++) {
+      const t0 = k / count, t1 = (k + 1) / count
+      const p0x = ax + (bx - ax) * t0, p0z = az + (bz - az) * t0
+      const p1x = ax + (bx - ax) * t1, p1z = az + (bz - az) * t1
+      const segLen = Math.hypot(p1x - p0x, p1z - p0z)
+      if (exactEnd) {
+        // 9-tuple cm-exact endpoints: start welds exactly (0 mm) to `last.eX/eZ`, east end lands at
+        // exact bridge west post (-301.280, -4.470) without 0.1 m quantization overshoot or Z drift.
+        const axCm = k === 0 ? p0x * 100 : Math.round(p0x * 100)
+        const azCm = k === 0 ? p0z * 100 : Math.round(p0z * 100)
+        const bxCm = k === count - 1 ? Math.floor(bx * 100) : Math.round(p1x * 100)
+        const bzCm = k === count - 1 ? Math.round(bz * 100) : Math.round(p1z * 100)
+        const exactLen = Math.hypot(bxCm - axCm, bzCm - azCm) / 100
+        out.push([
+          1,
+          Math.round((axCm + bxCm) / 20),
+          Math.round((azCm + bzCm) / 20),
+          headingCrad,
+          Math.round(exactLen * 10),
+          axCm,
+          azCm,
+          bxCm,
+          bzCm,
+        ])
+      } else {
+        // +0.05m span margin absorbs 0.1m quantization so adjacent endpoints weld cleanly within <= 0.08m (< 0.18m)
+        out.push([
+          1,
+          Math.round((p0x + p1x) * 5),
+          Math.round((p0z + p1z) * 5),
+          headingCrad,
+          Math.round((segLen + 0.05) * 10),
+        ])
+      }
+    }
+  }
+
+  for (let i = 0; i < jfMedians.length - 1; i++) {
+    const prev = jfMedians[i], next = jfMedians[i + 1]
+    const gap = Math.hypot(next.wX - prev.eX, next.wZ - prev.eZ)
+    if (gap >= 1.5 && gap <= 45.0) {
+      appendBridge(prev.eX, prev.eZ, next.wX, next.wZ, false)
+    }
+  }
+
+  // Bridge final ~8.2m from eastmost baked segment (-309.48,-7.33) to exact Jiefang Bridge west center post (-301.2783,-4.4704)
+  const last = jfMedians[jfMedians.length - 1]
+  const joinX = JIEFANG_BRIDGEHEAD_JOIN_WX - ox, joinZ = JIEFANG_BRIDGEHEAD_JOIN_WZ - oz
+  const joinGap = Math.hypot(joinX - last.eX, joinZ - last.eZ)
+  if (last.eX < joinX - 1.0 && joinGap <= 20.0) {
+    appendBridge(last.eX, last.eZ, joinX, joinZ, true)
+  }
+
+  return out
+}
+
 /**
  * Emits all central median & motor/non-motor verge divider geometry for one 256 m chunk
  * into the shared street furniture InstancedMesh buffer (0 extra draw calls, 120 m rail LOD).
@@ -1589,12 +1742,13 @@ export function emitRoadDividers(
 ): void {
   const ox = origin?.[0] ?? 0
   const oz = origin?.[1] ?? 0
+  const activeDecor = repairContinuousRoadDecor(decor, origin)
   const surfaceAt = buildRaisedSurfaceLookup(paths)
   const medianSegments: DividerSegmentInput[] = []
   const vergeSegments: DividerSegmentInput[] = []
   const existingArterialPoints: [number, number][] = []
 
-  for (const item of decor) {
+  for (const item of activeDecor) {
     const kind = item[0]
     const east = item[1], south = item[2], heading = item[3], span = item[4] ?? 0
     const lx = east / 10, lz = south / 10
@@ -1674,7 +1828,7 @@ export function emitRoadDividers(
     if (chain.group === 'median_green_trees') {
       emitMedianGreenTreesChain(chain, beds, baseLevel, surfaceAt, box, origin, emitTri)
     } else {
-      emitMedianMetalRailChain(chain, baseLevel, surfaceAt, box, palette)
+      emitMedianMetalRailChain(chain, baseLevel, surfaceAt, box, palette, origin)
     }
   }
 
