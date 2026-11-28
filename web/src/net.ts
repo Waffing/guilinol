@@ -8,6 +8,8 @@ import type {MpStatus} from './ui/mp-pref'
 import {setRoster,clearRoster,type RosterPlayer} from './mp-roster'
 import {fingerprint,deviceSummary} from './fingerprint'
 import {bindTravel,prepareTravel,rejectTravel,travelTarget,type TravelReply} from './mp-travel'
+import {fault} from './telemetry'
+import {WS_MALFORMED_CLOSE_CODE,parseWsFrame} from './lib/ws-frame'
 
 import type {CaptureClientContext, CheatCapturePacket} from './cheat-capture'
 
@@ -107,10 +109,20 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
       const previous=socket
       if(previous){previous.onopen=previous.onmessage=previous.onclose=previous.onerror=null;try{previous.close(1000,'replace')}catch{}}
       const ws=new WebSocket(endpoint);socket=ws;welcomed=false
-      ws.onopen=()=>{if(version===generation){const initial=getActivity?.();lastActKey=initial?`${initial.act}|${initial.detail??''}`:'';const mob=getMobility?.();lastMobKey=mob?`${mob.mode}|${mob.id??''}`:'';send({t:'join',ticket,fp:fingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1'],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival,...(arrival==='restore'?{}:getPose())})}}
+      let badFrames=0
+      ws.onopen=()=>{badFrames=0;if(version===generation){const initial=getActivity?.();lastActKey=initial?`${initial.act}|${initial.detail??''}`:'';const mob=getMobility?.();lastMobKey=mob?`${mob.mode}|${mob.id??''}`:'';send({t:'join',ticket,fp:fingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1'],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival,...(arrival==='restore'?{}:getPose())})}}
       ws.onmessage=async event=>{
         if(version!==generation)return
-        const msg=JSON.parse(event.data)
+        const parsed=parseWsFrame(event.data)
+        if(!parsed.ok){
+          badFrames++
+          console.warn('[net] malformed WS frame',{badFrames,reason:parsed.reason,snippet:parsed.snippet})
+          if(badFrames===1)fault('error','net.ts',113,new SyntaxError(parsed.reason))
+          if(badFrames>=3){try{ws.close(WS_MALFORMED_CLOSE_CODE,'malformed')}catch{}}
+          return
+        }
+        badFrames=0
+        const msg=parsed.msg as any
         switch(msg.t){
           case 'travel_result':if(msg.seq===travelSequence)travelReply?.(msg);break
           case 'cheat_capture':{

@@ -469,6 +469,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(await walkTo(point.x,point.z,point.yaw,'solo'))return
     titleTransition?.signal.throwIfAborted()
     if(await walkTo(gate.x,gate.z,gate.yaw,'solo-fallback'))return
+    titleTransition?.signal.throwIfAborted()
+    const cause=walker?.lastEnterFailure?.()
+    if(cause==='collision-load-timeout')throw Error('附近街区或建筑加载超时，请检查网络后重试')
     throw Error('单人模式未找到可落脚的位置')
   }
   function takeFlight() {
@@ -495,7 +498,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(isGlobalHotkeyBlocked(event.target))return
     if(event.code==='KeyV'&&!event.repeat)void toggle().then(showMode)
   })
-  const touch=touchUi(),hint=document.querySelector<HTMLElement>('.hint')!,toast=document.querySelector<HTMLElement>('.toast')!
+  const touch=touchUi(),hint=document.querySelector<HTMLElement>('.hint')!,toast=document.querySelector<HTMLElement>('.toast')
   const modeButton=document.createElement('button');modeButton.className='btn-mode'
   modeButton.addEventListener('pointerenter',()=>void prefetchWalk())
   modeButton.addEventListener('touchstart',()=>void prefetchWalk(),{passive:true})
@@ -523,8 +526,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   onPrefs(showMode)
   new MutationObserver(()=>showMode()).observe(document.body,{attributes:true,attributeFilter:['data-aboard','data-ride','data-td-duty-active']})
   let toastTimer=0
-  const showToast=(text:string,ms=3200)=>{toast.textContent=text;toast.classList.add('show')
-    clearTimeout(toastTimer);toastTimer=window.setTimeout(()=>toast.classList.remove('show'),ms)}
+  const showToast=(text:string,ms=3200)=>{
+    const el=toast??document.querySelector<HTMLElement>('.toast')
+    if(!el){console.info('[toast]',text);return}
+    el.textContent=text;el.classList.add('show')
+    clearTimeout(toastTimer);toastTimer=window.setTimeout(()=>el.classList.remove('show'),ms)
+  }
   window.addEventListener('walk:spawn-failed',()=>showToast('这里没有可以落脚的地方，飞近岸边或街道再试'))
   window.addEventListener('walk:toast',event=>{const detail=(event as CustomEvent<{text?:string;message?:string;ms?:number}|string>).detail
     const text=typeof detail==='string'?detail:detail?.text??detail?.message

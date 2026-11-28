@@ -1853,9 +1853,12 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     }
     return ready
   }
+  let lastEnterFailureCause:string|null=null
   async function enter(x:number,z:number,heading:number,reason:string,override=false,signal?:AbortSignal,progress?:(fraction:number,detail:string)=>void,targetY?:number){
     const started=performance.now()
+    lastEnterFailureCause=null
     function fail(cause:string,detail:object={}){
+      lastEnterFailureCause=cause
       console.warn('walk:enter-failed',JSON.stringify({reason,x,z,cause,elapsedMs:Math.round(performance.now()-started),loaded:stream.loaded.size,queued:stream.queuedTiles,pending:stream.pending.size,...detail}))
       return false
     }
@@ -4278,6 +4281,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       figure.getObjectByName('hand_r')?.getWorldPosition(holdEffector)
       return {aim:{...holdAim},blend:camHoldBlend,hand:[holdEffector.x,holdEffector.y,holdEffector.z],target:[holdTarget.x,holdTarget.y,holdTarget.z]}
     },
+    lastEnterFailure(){return lastEnterFailureCause},
     get position(){const pos=rides?.boat?.position??sim.body.translation();return posOut.set(pos.x,pos.y,pos.z)},
     get footPosition(){const pos=rides?.boat?.position??sim.body.translation();return footOut.set(pos.x,rides?.boat?pos.y:pos.y-cfg.height/2,pos.z)}}
 }
