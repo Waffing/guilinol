@@ -217,6 +217,9 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
           case 'leave':peers.remove(msg.id);break
           case 'pos':peers.move(msg.id,msg);break
           case 'emote':peers.emote(msg.from,msg.id,msg.s);break
+          // IDOK-613: 无人机挂真人需要在场的本人确认；服务端只做定向转发。
+          case 'drone_mount_req':window.dispatchEvent(new CustomEvent('glol:drone-mount-req',{detail:{from:msg.from,name:msg.name,req:msg.req}}));break
+          case 'drone_mount_res':window.dispatchEvent(new CustomEvent('glol:drone-mount-res',{detail:{from:msg.from,req:msg.req,ok:!!msg.ok}}));break
           case 'avatar':peers.avatar(msg.id,msg.avatar);break
         }
       }

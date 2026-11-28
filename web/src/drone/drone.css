@@ -426,6 +426,49 @@ body[data-drone="rc"] :is(output,.hint,footer,.sky-ui,.walk-ui,.dock,.toast,.spo
 .rc .rc-obstacle[data-danger="1"]{border-color:var(--ui-seal-light);background:color-mix(in srgb,var(--ui-seal) 70%,var(--ui-ink-950));
   animation:rc-obstacle-pulse .75s ease-in-out infinite}
 @keyframes rc-obstacle-pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,90,60,0)}50%{box-shadow:0 0 0 7px rgba(255,90,60,.16)}}
+/* IDOK-629: 「附近可挂载」——与导航盘同一块墨青匾，排在它右侧，不压摇杆。 */
+.rc .rc-mounts{position:absolute;left:calc(178px + env(safe-area-inset-left));top:calc(144px + env(safe-area-inset-top));z-index:5;
+  box-sizing:border-box;width:210px;max-height:min(264px,40vh);overflow:auto;padding:10px 9px 9px;border-radius:var(--ui-plaque-r);
+  background:var(--ui-plaque);outline:1px solid var(--ui-plaque-frame);outline-offset:calc(-1px - var(--ui-plaque-inset));
+  color:var(--ui-text);text-shadow:none;pointer-events:auto}
+.rc .rc-mounts[hidden]{display:none}
+.rc .rc-mounts>b{display:block;margin:0 2px 2px;font:500 10.5px/1.4 var(--ui-serif);letter-spacing:.1em;color:var(--ui-text-2)}
+.rc .rc-mount-item,.rc .rc-mount-current{box-sizing:border-box;display:flex;width:100%;min-height:32px;align-items:center;justify-content:space-between;gap:8px;
+  padding:4px 8px;margin-top:5px;border-radius:var(--ui-r-xs);border:1px solid var(--ui-line-strong);background:var(--ui-fill);
+  color:var(--ui-text);font:500 12px/1.2 var(--ui-serif);text-align:left;cursor:pointer}
+.rc .rc-mount-item:hover:not(:disabled){background:var(--ui-wash-hover)}
+.rc .rc-mount-item:disabled{opacity:.42;cursor:not-allowed}
+.rc .rc-mount-item b{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rc .rc-mount-item span{flex:none;font-size:10.5px;color:var(--ui-text-2);white-space:nowrap}
+.rc .rc-mount-current span{min-width:0;overflow-wrap:anywhere}
+.rc .rc-mount-current{border-color:var(--ui-ochre);cursor:default}
+.rc .rc-mount-current button{flex:none;min-height:24px;padding:0 10px;border:0;border-radius:var(--ui-r-xs);
+  background:var(--ui-paper);color:var(--ui-ink);font:600 11px/1 var(--ui-serif);cursor:pointer}
+.rc .rc-mount-pending{margin-top:5px;padding:6px 8px;border-radius:var(--ui-r-xs);border:1px dashed var(--ui-line-strong);
+  font-size:11px;line-height:1.5;color:var(--ui-text-2)}
+@media (max-height:520px){
+  .rc .rc-mounts{left:calc(50% + 70px);top:calc(86px + env(safe-area-inset-top));width:156px;max-height:128px}
+  .rc .rc-mount-item{flex-direction:column;align-items:flex-start;gap:1px}
+  .rc .rc-mount-item b{max-width:100%}
+}
+@media (max-width:520px) and (orientation:portrait){
+  .rc .rc-mounts{left:calc(178px + env(safe-area-inset-left));top:calc(176px + env(safe-area-inset-top));
+    width:calc(100vw - 192px);max-height:200px}
+  .rc .rc-mount-item{flex-direction:column;align-items:flex-start;gap:1px}
+  .rc .rc-mount-item b{max-width:100%}
+  .rc .rc-mount-current{flex-direction:column;align-items:stretch;gap:5px}
+}
+/* 联机被请求挂载时的确认卡（不属于遥控界面，独立浮层）。 */
+.drone-consent{position:fixed;left:50%;top:calc(132px + env(safe-area-inset-top));transform:translateX(-50%);z-index:95;box-sizing:border-box;
+  display:flex;flex-direction:column;gap:6px;width:min(92vw,320px);padding:14px 16px;border-radius:var(--ui-plaque-r);
+  background:var(--ui-plaque);outline:1px solid var(--ui-plaque-frame);outline-offset:calc(-1px - var(--ui-plaque-inset));
+  color:var(--ui-text);font-family:var(--ui-serif)}
+.drone-consent b{font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+.drone-consent span{font-size:11.5px;color:var(--ui-text-2)}
+.drone-consent div{display:flex;gap:8px;margin-top:4px}
+.drone-consent button{flex:1;min-height:40px;border-radius:var(--ui-r-xs);border:1px solid var(--ui-line-strong);
+  background:var(--ui-fill);color:var(--ui-text);font:500 13px/1 var(--ui-serif);letter-spacing:.08em;cursor:pointer}
+.drone-consent button[data-ok="1"]{border-color:transparent;background:var(--ui-paper);color:var(--ui-ink);font-weight:600}
 .drone-panel .drone-foot{margin:4px 18px 14px;font-size:11px;opacity:.6;line-height:1.5}
 .dock-drone[data-stage="ready"]{background:rgba(224,138,46,.32);border-color:rgba(224,138,46,.66)}
 .dock-drone[data-stage="rc"]{opacity:.6}

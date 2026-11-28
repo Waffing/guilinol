@@ -8,6 +8,7 @@ import {photoMode} from './photo'
 import {mapView} from './map'
 import {isAdminUserFromDom, isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {getPlayMode,soloServices,onPlayMode} from '../game/play-mode'
+import {soloOffline} from '../ui/mp-pref'
 import {checkForUpdate} from '../ui/update-check'
 import {type ShopTriggerDef} from '../game/shops'
 import {getState, onState} from '../game/state'
@@ -158,7 +159,9 @@ export function play(host:Host) {
   void fogBoot()
   // 套件用：读已探明格子数/面积，或直接点亮一格（走在路上太慢，验证只看迷雾层对不对）。
   // open/close 也走这里：加载遮罩（.ld-veil）在流式加载期间有 document 级捕获监听，合成点击到不了小地图。
+  let fogProbe = 0
   ;(window as unknown as {mapFog?:unknown}).mapFog = {count:fogCount,area:fogAreaKm2,reveal:fogRevealAt,
+    walkAt:(x:number,z:number,radius=10)=>fogWalk(x,z,radius,performance.now()+fogProbe++*300),
     open:async()=>{const view = await ensureMap(); view?.open()}, close:()=>map?.close()}
   // Atlas loads only after the scene has been running a couple of seconds, never inside the first-frame budget.
   let mapLoading:Promise<ReturnType<typeof mapView>|undefined>|undefined
@@ -414,8 +417,12 @@ export function play(host:Host) {
     pulse += dt
     if(!mapRequested&&pulse>mapRetryAt){mapRequested = true; loadMap()}
     const walker = host.walker(), walking = !!walker?.active, p = walking?walker!.position:host.camera.position
-    // IDOK-588：走到哪儿，地图开到哪儿；遥控无人机飞出去的航线不算「走过」。
-    if(!drone.active) fogWalk(p.x,p.z)
+    // IDOK-588/629：个人模式全图直接开，不跑迷雾；其余走到哪儿开到哪儿，
+    // 遥控无人机飞过的航线也算探索，按机身坐标开 20 m（步行 10 m）。
+    if(!soloOffline()) {
+      const sky = drone.active ? drone.position() : null
+      if(sky) fogWalk(sky.x,sky.z,20); else fogWalk(p.x,p.z)
+    }
     // IDOK-238（Rock）：默认空手、手臂跟走路动画；底部物品栏切到「相机」才拿机身、抬到胸前。
     // 每帧都喂一次 setCameraShown：walker 是首帧之后才拿到的，只在状态翻转时调用会漏掉持机姿势。
     const onFoot = walking && !photo.active && !isRackOpen() && !riding()

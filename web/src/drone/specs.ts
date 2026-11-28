@@ -39,14 +39,14 @@ export interface DroneSpec {
 export const DRONES:Record<DroneId,DroneSpec> = {
   fpv:{
     id:'fpv', name:'GLI FPV 穿越机', short:'FPV', maker:'GLI',
-    tagline:'198 km/h 穿越机，贴着树梢飞', weightG:795, flightMin:20, speed:55, ascent:18, descent:16,
+    tagline:'270 km/h 穿越机，贴着树梢飞', weightG:795, flightMin:20, speed:75, ascent:24, descent:20,
     ceiling:6000, wind:13, rangeKm:32, transmitKm:20,
     gimbal:{tiltMin:-90, tiltMax:45},
     camera:{sensor:'1/2.3 英寸 CMOS', mp:12, lens:'14mm 等效超广角', aperture:'f/2.8'},
     video:{res:'4K', fps:60}, rc:'pro', span:.55, height:.12, props:4,
     color:{shell:'#2a2f36', accent:'#e0553f', dark:'#15181c', metal:'#7f8792'},
     battery:{label:'FPV 智能飞行电池', wh:44.4},
-    notes:'手动模式 55 m/s（198 km/h）、20 分钟、O3 20 km；四片涵道桨，起飞后默认专业遥控。',
+    notes:'手动模式 75 m/s（270 km/h）、20 分钟、O3 20 km；四片涵道桨，起飞后默认专业遥控。',
   },
   flycart200:{
     id:'flycart200', name:'GLI FlyCart 200', short:'FlyCart 200', maker:'GLI',

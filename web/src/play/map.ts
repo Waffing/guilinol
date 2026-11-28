@@ -17,6 +17,7 @@ import {listShops, type ShopTriggerDef} from '../game/shops'
 import {roster, bearing, type RosterPlayer} from '../mp-roster'
 import {requestRoster} from '../net'
 import {touchUi} from '../ui/input-mode'
+import {soloOffline} from '../ui/mp-pref'
 import type {DroneWreck} from '../drone'
 
 // 地图 (M4): one canvas painter shared by the minimap and the full map. North up, world z grows south.
@@ -166,6 +167,8 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     return value - Math.floor(value)
   }
   function paintFog(g:CanvasRenderingContext2D, w:number, h:number, dpr:number, cx:number, cz:number, scale:number, mini:boolean) {
+    // IDOK-629: 个人模式整张图默认全开；联机虽然也跑在 solo 玩法层上，迷雾照画。
+    if(soloOffline()) return
     const pw = Math.max(1,Math.round(w*dpr)), ph = Math.max(1,Math.round(h*dpr)), pad = Math.round(FOG_PAD*dpr)
     if(fogLayer.width!==pw+pad*2||fogLayer.height!==ph+pad*2){fogLayer.width = pw+pad*2; fogLayer.height = ph+pad*2}
     const mg = fogLayer.getContext('2d'); if(!mg) return
@@ -588,7 +591,9 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     const g = canvas.getContext('2d')!; paint(g,w,h,dpr,view.x,view.z,view.scale,false)
     const explored = fogAreaKm2()
     // IDOK-605：8 m 一格之后，走一段街才 0.01 km²，用公顷报出来更直观。
-    fogText.textContent = `已探明 ${explored >= 1 ? `${explored.toFixed(1)} km²` : `${(explored * 100).toFixed(1)} 公顷`} `
+    fogText.textContent = soloOffline()
+      ? '个人模式 · 全图已开 · '
+      : `已探明 ${explored >= 1 ? `${explored.toFixed(1)} km²` : `${(explored * 100).toFixed(1)} 公顷`} `
     if(pin) {
       const x = w/2+(pin.x-view.x)*view.scale, y = h/2+(pin.z-view.z)*view.scale
       if(pin.landmark&&view.scale<.09){
