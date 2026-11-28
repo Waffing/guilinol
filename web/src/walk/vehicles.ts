@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {pickups} from '../traffic/contact'
+import {pickups,type Solid} from '../traffic/contact'
 import type {Stream} from '../stream'
 import type {ParkedBike} from '../batch'
 import {onJiefangJunction} from '../game/car-free'
@@ -126,6 +126,7 @@ export interface VehiclesEnv {
   externalArbiter?: boolean
   isFootAnimBusy?: () => boolean
   supportYAt?: (x: number, z: number, refY: number) => number
+  carSupportYAt?: (x: number, z: number, refY: number) => number | undefined
   kickstandStrict?: () => boolean
   onUnsupportedDismount?: (info: UnsupportedDismountInfo) => void
   onCarDismount?: (mesh: T.Mesh, info: CarDismountInfo) => boolean
@@ -231,7 +232,7 @@ export async function vehicles(
   scene.add(group)
   const mMask = data.motorMask ? await roadBits(data.motorMask, data.maskEncoding) : mask
   const [mLeft, mTop, mWidth, mHeight, mStep] = data.motorGrid ?? data.grid
-  type Spawn = {kind: 'bike' | 'bicycle' | 'car'; row: Data['bikes'][number]; shared: boolean; spawnKey?: string; pickup?: () => void}
+  type Spawn = {kind: 'bike' | 'bicycle' | 'car'; row: Data['bikes'][number]; shared: boolean; spawnKey?: string; pickup?: () => void; solid?: Solid}
   type ParkingCell = {pending: Spawn[]; group?: T.Group}
   const cells = new Map<string, ParkingCell>()
   const visibleCells = new Set<T.Group>()
@@ -289,6 +290,7 @@ export async function vehicles(
 
   const parkedCells = new WeakMap<T.Group, ParkedBatches>()
   const pickupHandles=new WeakMap<T.Object3D,()=>void>()
+  const pickupSolids=new WeakMap<T.Object3D,Solid>()
   const models = new Map<string, ReturnType<typeof parkedParts>>()
 
   function marker(kind: string, paint: number, shared = false) {
@@ -337,9 +339,11 @@ export async function vehicles(
     return cell
   }
 
-  function store(mesh: T.Object3D, pickup?: () => void) {
+  function store(mesh: T.Object3D, pickup?: () => void, solid?: Solid) {
     if (mesh.name === 'car') {
-      pickupHandles.set(mesh, pickup ?? pickups.add({...mesh.position, yaw: mesh.rotation.y, halfWidth: .9 * CAR_SCALE, halfLength: 2.12 * CAR_SCALE, height: 1.5}))
+      const carSolid = solid ?? {x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, yaw: mesh.rotation.y, halfWidth: .9 * CAR_SCALE, halfLength: 2.12 * CAR_SCALE, height: 1.5}
+      pickupSolids.set(mesh, carSolid)
+      pickupHandles.set(mesh, pickup ?? pickups.add(carSolid))
     }
     const cell = parkingCell(mesh.position.x, mesh.position.z)
     if (!cell.group) {
@@ -407,14 +411,15 @@ export async function vehicles(
       const [x, y, z, yaw] = row
       if (kind==='bike') occupiedBays.add(bikeCoordKey(x,z))
       // Traffic queries these solids even when the player cannot see the parked cars.
-      const pickup = kind === 'car' ? pickups.add({x, y, z, yaw, halfWidth: .9 * CAR_SCALE, halfLength: 2.12 * CAR_SCALE, height: 1.5}) : undefined
-      parkingCell(x, z).pending.push({kind, row, shared, pickup, spawnKey})
+      const solid: Solid | undefined = kind === 'car' ? {x, y, z, yaw, halfWidth: .9 * CAR_SCALE, halfLength: 2.12 * CAR_SCALE, height: 1.5} : undefined
+      const pickup = solid ? pickups.add(solid) : undefined
+      parkingCell(x, z).pending.push({kind, row, shared, pickup, solid, spawnKey})
     }
   }
 
   function loadParkingCell(cell: ParkingCell) {
     if (cell.pending.length === 0) return cell.group!
-    for (const {kind, row, shared, pickup, spawnKey} of cell.pending) {
+    for (const {kind, row, shared, pickup, solid, spawnKey} of cell.pending) {
       const [x, y, z, angle, paint] = row
       if (kind === 'bike') {
         addBike(x, y, z, angle, paint, shared ? 'shared' : undefined, spawnKey)
@@ -422,7 +427,8 @@ export async function vehicles(
         const mesh = marker(kind, paint)
         mesh.position.set(x, y, z)
         mesh.rotation.y = angle
-        store(mesh, pickup)
+        mesh.userData.bakedY = y
+        store(mesh, pickup, solid)
       }
     }
     cell.pending.length = 0
@@ -1205,6 +1211,27 @@ export async function vehicles(
                 mesh.position.y=ground; mesh.updateMatrix()
                 parkedCells.get(cell)!.invalidate(mesh.userData.parkedModel); visibilityChanged=true
               }
+            }
+          } else if (visible && isCar && mesh.userData.parkedModel && distance < 75 && !rolling && !damaged && env?.carSupportYAt && now >= (mesh.userData.nextGroundProbe ?? 0)) {
+            const refY = typeof mesh.userData.bakedY === 'number' ? mesh.userData.bakedY : mesh.position.y
+            const ground = env.carSupportYAt(mesh.position.x, mesh.position.z, mesh.position.y)
+            if (typeof ground === 'number' && Number.isFinite(ground) && Math.abs(ground - refY) <= 0.8) {
+              if (Math.abs(mesh.position.y - ground) > 0.008) {
+                mesh.position.y = ground
+                mesh.updateMatrix()
+                const carSolid = pickupSolids.get(mesh)
+                if (carSolid) carSolid.y = ground
+                parkedCells.get(cell)!.invalidate(mesh.userData.parkedModel)
+                visibilityChanged = true
+                mesh.userData.groundStable = 1
+                mesh.userData.nextGroundProbe = now + 1000
+              } else {
+                const stable = (mesh.userData.groundStable ?? 0) + 1
+                mesh.userData.groundStable = stable
+                mesh.userData.nextGroundProbe = now + (stable >= 3 ? 8000 : 1000)
+              }
+            } else {
+              mesh.userData.nextGroundProbe = now + 1500
             }
           }
           if (visible !== mesh.visible && mesh.userData.parkedModel) visibilityChanged = true

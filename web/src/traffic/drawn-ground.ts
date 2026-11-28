@@ -28,7 +28,7 @@ import * as THREE from 'three'
  * `undefined`: not known yet (a tile or its street surface still being taken in) — ask again later;
  * `null`: nothing drawn there that can be read.
  */
-export type DrawnGroundAt = (x: number, z: number, near: number) => number | null | undefined
+export type DrawnGroundAt = (x: number, z: number, near: number, roadOnly?: boolean) => number | null | undefined
 
 const TILE = 256
 /** What counts as the ground at a point: the same band the posts accept around their collider (`bollards.ts` `HEIGHT_BAND`). A wider reach lets a deck edge 0.8 m up hide the pavement under it. */
@@ -166,7 +166,7 @@ export function drawnGround(scene: THREE.Scene, streetMaterial: THREE.Material, 
   }
 
   /** Street surface height at a point, `null` if none within reach, `undefined` while the tile's buckets are being filled. */
-  function streetY(tile: GroundTile, x: number, z: number, near: number) {
+  function streetY(tile: GroundTile, x: number, z: number, near: number, roadOnly: boolean) {
     const slice = sliceOf(tile)
     if (!slice) {
       for (const key of buckets.keys()) if ((key as Slice['tile']).x === tile.x && (key as Slice['tile']).z === tile.z) buckets.delete(key)
@@ -174,8 +174,11 @@ export function drawnGround(scene: THREE.Scene, streetMaterial: THREE.Material, 
     }
     const position = sliceLayer!.geometry.getAttribute('position')
     if (!position || (position as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute) return null
+    const surface = roadOnly ? sliceLayer!.geometry.getAttribute('aSurface') : undefined
+    const surfaceArray = surface && !(surface as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? surface.array : undefined
     const p = position.array, base = slice.vertexStart, ids = slice.indices
-    const vertex = (corner: number) => (base + (ids ? ids[corner] : corner)) * 3
+    const vertexIndex = (corner: number) => base + (ids ? ids[corner] : corner)
+    const vertex = (corner: number) => vertexIndex(corner) * 3
     let entry = buckets.get(slice.tile)
     if (!entry || entry.indices !== ids || entry.count !== slice.count) {
       // A tile reloaded: start over. Tiles that are gone are dropped as they are found.
@@ -204,6 +207,7 @@ export function drawnGround(scene: THREE.Scene, streetMaterial: THREE.Material, 
     const col = Math.min(BUCKETS - 1, Math.max(0, Math.floor((x - tile.x) / BUCKET))), row = Math.min(BUCKETS - 1, Math.max(0, Math.floor((z - tile.z) / BUCKET)))
     let best: number | null = null
     for (const t of entry.cells[row * BUCKETS + col] ?? []) {
+      if (surfaceArray && surfaceArray[vertexIndex(t * 3)] !== 0) continue
       const i = vertex(t * 3), j = vertex(t * 3 + 1), k = vertex(t * 3 + 2)
       const y = heightIn(p[i], p[i + 1], p[i + 2], p[j], p[j + 1], p[j + 2], p[k], p[k + 1], p[k + 2], x, z)
       if (y !== undefined && Math.abs(y - near) <= DRAWN_REACH && (best === null || y > best)) best = y
@@ -211,11 +215,12 @@ export function drawnGround(scene: THREE.Scene, streetMaterial: THREE.Material, 
     return best
   }
 
-  return (x, z, near) => {
+  return (x, z, near, roadOnly = false) => {
     const tile = tileAt(x, z)
     if (!tile) return undefined
-    const street = streetY(tile, x, z, near)
+    const street = streetY(tile, x, z, near, roadOnly)
     if (street === undefined) return undefined
+    if (roadOnly) return street
     const ground = groundY(tile, x, z)
     // The ground was cut away here (tunnel mouth, underpass): what is drawn instead is not read.
     if (ground === null) return null
