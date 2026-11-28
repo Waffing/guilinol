@@ -637,7 +637,8 @@ export interface DrinkHoldHudController {
 /**
  * 连续能量条手捧饮品 HUD：
  * - 长按「按住喝 / KeyI」连续消耗能量与杯内液面并播放吸管吸吮声；松手即刻暂停
- * - 极简 Linear / Apple Notes 胶囊布局：无标语、无渐变、无 emoji，单朱砂主按钮
+ * - 山水印墨青匾（drink-action.css）：名 + 余量 + 刻度尺 + 主键「按住喝」+「收起」，无标语、无渐变、无 emoji；
+ *   主键四态由 data-phase（idle / priming / drawing / low / empty）+ data-low + is-drinking 驱动，DOM 结构即钩子，勿增删节点
  */
 export function mountDrinkHoldHud(opts: DrinkHoldHudOptions): DrinkHoldHudController {
   const host = opts.container ?? document.body
