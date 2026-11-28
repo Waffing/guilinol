@@ -7,7 +7,7 @@ import {emotePlayback} from '../emote/playback'
 import {createTicketHandover, bindTicketHandover} from '../emote/ticket-handover'
 import {interrupted,emotesEnabled,dutyEmoteByKey} from '../emote/emotes'
 import {createDutyProps} from '../gear/duty-props'
-import {createTrafficMotionTracker,evaluateHighFallImpact,evaluateObstacleTripImpact,knockdown,triggerBikeSlipKnockdown,triggerKnockdown,isDown as isKnockdownDown,type BikeSlipKnockdownOptions,type KnockdownKind,type TrafficSlotSample} from './knockdown'
+import {createTrafficMotionTracker,evaluateHighFallImpact,evaluateObstacleTripImpact,evaluateVehicleHit,knockdown,triggerBikeSlipKnockdown,triggerKnockdown,isDown as isKnockdownDown,type BikeSlipKnockdownOptions,type KnockdownKind,type TrafficSlotSample} from './knockdown'
 import {takeCigaretteIntent, smokeEnabled} from '../citizen/use-item'
 import {selectSlot,hotbarSlot,showSmokeDiscard,showFishingSlot} from '../ui/hotbar'
 import {nearestFishingShore} from '../fishing/zones'
@@ -416,20 +416,6 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
     }
     return null
-  }
-  function hitsStaticTrafficSolid(x:number,footY:number,z:number,radius:number){
-    let found=false
-    staticSolids(x,z,(solid:Solid)=>{
-      if(found||footY>=solid.y+solid.height||footY+1.5<=solid.y)return
-      const dx=x-solid.x,dz=z-solid.z
-      const reach=radius+solid.halfWidth+solid.halfLength
-      if(dx*dx+dz*dz>reach*reach)return
-      const cs=Math.cos(solid.yaw),sn=Math.sin(solid.yaw)
-      const lateral=dx*cs-dz*sn,along=dx*sn+dz*cs
-      const ow=Math.max(0,Math.abs(lateral)-solid.halfWidth),ol=Math.max(0,Math.abs(along)-solid.halfLength)
-      if(Math.hypot(ow,ol)<radius+.05)found=true
-    })
-    return found
   }
   function updateTrafficActorVelocities(){
     trafficCountMesh ??= scene.getObjectByName('G2 traffic') as THREE.InstancedMesh|undefined
@@ -3486,13 +3472,14 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           vx=vz=0
           if(!aboardGround&&!knockdown.isDown&&!standUpSession&&!pickupSession&&!combat.f.down&&(!trafficDutyRef||trafficDutyRef.getSnapshot().phase!=='active')){
             const nowMs=performance.now()
-            if(hitSlot&&hitSlot.speed>=2.0){
+            const vehHit=hitSlot?evaluateVehicleHit({vx:hitSlot.vx,vz:hitSlot.vz,pushX,pushZ}):null
+            if(hitSlot&&vehHit){
               if(nowMs-prevContactKnockdownAt>=1500&&(!trafficDutyRef||trafficDutyRef.canStartKnockdown())){
                 const pDir=pushMag>1e-3?{x:pushX/pushMag,z:pushZ/pushMag}:{x:0,z:0}
                 const vLen=Math.hypot(hitSlot.vx,hitSlot.vz)
                 const hitDir=vLen>.1?{x:(hitSlot.vx/vLen)*.7+pDir.x*.3,z:(hitSlot.vz/vLen)*.7+pDir.z*.3}:pDir
-                const relSpd=hitSlot.speed
-                const sev=THREE.MathUtils.clamp((relSpd-2.0)/8.5,0.28,1.0)
+                const relSpd=vehHit.impactSpeed
+                const sev=vehHit.severity
                 emote.stop();cancelSmoke();jumpTimer=0;crouching=false;resetAirTracker()
                 knockdown.triggerKnockdown('vehicle_hit',hitDir,sev,{
                   yaw:figure.rotation.y,
@@ -3502,28 +3489,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
                 prevContactKnockdownAt=nowMs
                 syncKnockdownDomState(true)
               }
-            }else if(nowMs-prevObstacleTripAt>=1500&&grounded&&!blockedWater&&(!trafficDutyRef||trafficDutyRef.canStartKnockdown())){
-              const staticHit=hitsStaticTrafficSolid(preContactX,contactFootY,preContactZ,cfg.radius)
-              const trip=evaluateObstacleTripImpact({
-                vx:preContactVx,
-                vz:preContactVz,
-                pushX,
-                pushZ,
-                blockedByStatic:true,
-                blocked:staticHit||pushMag>0,
-                yaw:figure.rotation.y,
-              })
-              if(trip){
-                emote.stop();cancelSmoke();jumpTimer=0;crouching=false;resetAirTracker()
-                knockdown.triggerKnockdown('obstacle_trip',trip.dir,trip.severity,{
-                  yaw:figure.rotation.y,
-                  impactSpeed:trip.impactSpeed,
-                  fromRide:false,
-                })
-                prevObstacleTripAt=nowMs
-                syncKnockdownDomState(true)
-              }
             }
+            // IDOK-620：人走/跑向车（静止或低速）只被挡住，不再判定绊倒。
           }
         }
         if(!sim.withinBounds(next.x,next.z)){next.x=pos.x;next.z=pos.z;vx=vz=0}

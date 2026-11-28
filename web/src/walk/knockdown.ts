@@ -1773,6 +1773,43 @@ export function triggerBikeSlipKnockdown(opts: BikeSlipKnockdownOptions = {}): K
   })
 }
 
+/**
+ * IDOK-620（Rock 直播反馈：靠近车太容易摔倒）：只有车速明显、且车头冲着人撞上来才倒地。
+ * 静止 / 低速车、侧面擦过、人自己走向车 —— 只推开或挡住，不摔。
+ */
+export const VEHICLE_HIT_THRESHOLDS = {
+  /** 车辆对地速度下限（m/s）：15 km/h。原先 2.0 m/s（7 km/h）蹭一下就倒。 */
+  minSpeedMs: 4.2,
+  /** 车辆速度方向与人被推开方向夹角余弦下限：≥0.5 视为正面撞上，以下算擦过。 */
+  minFrontalCos: 0.5,
+} as const
+
+export interface VehicleHitInput {
+  /** 车辆速度（m/s）。 */
+  vx: number
+  vz: number
+  /** 本帧碰撞把人推开的位移。 */
+  pushX?: number
+  pushZ?: number
+}
+
+/** 判断车辆接触是否算“被车撞倒”；返回 null 表示只推开不倒地。 */
+export function evaluateVehicleHit(input: VehicleHitInput): {severity: number; impactSpeed: number} | null {
+  const vx = Number.isFinite(input.vx) ? input.vx : 0
+  const vz = Number.isFinite(input.vz) ? input.vz : 0
+  const speed = Math.hypot(vx, vz)
+  if (speed < VEHICLE_HIT_THRESHOLDS.minSpeedMs) return null
+  const px = Number.isFinite(input.pushX) ? (input.pushX as number) : 0
+  const pz = Number.isFinite(input.pushZ) ? (input.pushZ as number) : 0
+  const pushMag = Math.hypot(px, pz)
+  if (pushMag > 1e-3) {
+    const cos = (vx * px + vz * pz) / (speed * pushMag)
+    if (cos < VEHICLE_HIT_THRESHOLDS.minFrontalCos) return null
+  }
+  const severity = Math.min(1, Math.max(0.28, (speed - VEHICLE_HIT_THRESHOLDS.minSpeedMs) / 8.5 + 0.28))
+  return {severity, impactSpeed: speed}
+}
+
 export const OBSTACLE_TRIP_THRESHOLDS = {
   /** 仅疾跑冲刺触发，明显高于正常步行 walk=1.65 m/s。 */
   minSpeedMs: 5.2,
