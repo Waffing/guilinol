@@ -6,13 +6,15 @@ import {mapLandmarks, type MapLandmark} from './map-landmarks'
 import type {Host} from './host'
 import {photoMode} from './photo'
 import {mapView} from './map'
-import {isGlobalHotkeyBlocked, shouldPhotoYieldKeyPFromDom} from '../walk/input-guard'
+import {isAdminUserFromDom, isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {getPlayMode,soloServices,onPlayMode} from '../game/play-mode'
 import {checkForUpdate} from '../ui/update-check'
 import {type ShopTriggerDef} from '../game/shops'
 import {getState, onState} from '../game/state'
 import {mountLandscapeEntry} from '../ui/orientation'
 import {mountSettingsEntry,mountViewEntry} from '../ui/settings'
+import {isAdminUser,isCurrentUserAdmin,onUser} from '../ui/account'
+import {bindKeyPShortcuts,getKeyPHotkeyHint} from '../ui/hotkeys'
 import {bindRackGuard,isRackOpen,mountRackEntry} from '../ui/gear-rack'
 import {hotbarSlot,mountHotbar,riding,showHotbar} from '../ui/hotbar'
 import {setCameraShown} from '../gear/hand'
@@ -155,7 +157,9 @@ export function play(host:Host) {
   // IDOK-588：开图进度——先用本地存的，登录了再跟服务端并一次（离线/未登录只是不同步）。
   void fogBoot()
   // 套件用：读已探明格子数/面积，或直接点亮一格（走在路上太慢，验证只看迷雾层对不对）。
-  ;(window as unknown as {mapFog?:unknown}).mapFog = {count:fogCount,area:fogAreaKm2,reveal:fogRevealAt}
+  // open/close 也走这里：加载遮罩（.ld-veil）在流式加载期间有 document 级捕获监听，合成点击到不了小地图。
+  ;(window as unknown as {mapFog?:unknown}).mapFog = {count:fogCount,area:fogAreaKm2,reveal:fogRevealAt,
+    open:async()=>{const view = await ensureMap(); view?.open()}, close:()=>map?.close()}
   // Atlas loads only after the scene has been running a couple of seconds, never inside the first-frame budget.
   let mapLoading:Promise<ReturnType<typeof mapView>|undefined>|undefined
   const ensureMap = (background=false)=>{if(mapLoading)return mapLoading;const done=inlineBusy(slot,'载入地图',{quiet:background});return mapLoading = import('../map/atlas').then(m=>m.loadAtlas(host.manifest)).then(loaded=>{
@@ -169,11 +173,41 @@ export function play(host:Host) {
   const loadMap = ()=>void ensureMap(true)
   let mapRequested = !(host.manifest as {atlas?:unknown}).atlas
   const feedbackEntry=button('反馈','反馈','dock-feedback');buttons.append(feedbackEntry)
+  let feedbackOpening = false
+  const openFeedbackPanel = () => {
+    if (feedbackOpening || document.querySelector('.fb-panel[open],.fb-aim-bar')) return
+    feedbackOpening = true
+    document.exitPointerLock?.()
+    // IDOK-622: the panel shows itself right away; this flag only debounces double-taps, so release it promptly
+    // instead of waiting for the whole open flow (screenshot + /api/me) to settle.
+    const release = setTimeout(() => { feedbackOpening = false }, 1500)
+    void import('../ui/feedback')
+      .then(module => module.openFeedback(host, () => { mapRequested = true; return ensureMap() }))
+      .catch(error => {
+        // A stale tab whose feedback chunk was replaced by a release lands here — say so instead of doing nothing.
+        console.error('feedback open failed', error)
+        void checkForUpdate(true)
+        window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text: '反馈面板加载失败，可能刚发布了新版本，请刷新页面后再试', ms: 4200}}))
+      })
+      .finally(() => { clearTimeout(release); feedbackOpening = false })
+  }
+  const syncAdminKeyPHints = (admin: boolean) => {
+    const hint = getKeyPHotkeyHint(admin)
+    feedbackEntry.setAttribute('aria-label', hint.feedbackLabel)
+    feedbackEntry.title = hint.feedbackLabel
+    if (hint.feedbackKey) feedbackEntry.setAttribute('aria-keyshortcuts', hint.feedbackKey)
+    else feedbackEntry.removeAttribute('aria-keyshortcuts')
+    shutter.setAttribute('aria-label', hint.photoLabel)
+    shutter.title = hint.photoLabel
+    shutter.setAttribute('aria-keyshortcuts', hint.photoKey)
+  }
+  syncAdminKeyPHints(isCurrentUserAdmin() || isAdminUserFromDom(document))
+  onUser(user => syncAdminKeyPHints(isAdminUser(user)))
   window.addEventListener('glol:mp-ban',event=>{
     const detail=(event as CustomEvent).detail
     void import('../ui/mp-ban').then(module=>module.showMpBan(detail,recordId=>void import('../ui/feedback').then(feedback=>feedback.openFeedback(host,()=>{mapRequested=true;return ensureMap()},undefined,recordId))))
   })
-  feedbackEntry.onclick=()=>void import('../ui/feedback').then(module=>module.openFeedback(host,()=>{mapRequested = true; return ensureMap()}))
+  feedbackEntry.onclick=()=>openFeedbackPanel()
   const feedbackId=new URLSearchParams(location.search).get('feedback');if(feedbackId&&/^[\w-]{1,128}$/.test(feedbackId))void import('../ui/feedback').then(module=>module.openFeedback(host,()=>{mapRequested=true;return ensureMap()},feedbackId))
   // IDOK-144: portrait phones can tap back into landscape after dismissing the gate (see ui/orientation.ts).
   mountLandscapeEntry(buttons)
@@ -310,16 +344,20 @@ export function play(host:Host) {
   drone.mountEntry(buttons)
   // IDOK-350: 街景导航（路网寻路 + 场景路线 + 转向提示）；入口仍是地图面板的「标记导航」。
   const nav = navigation(host,{visible:()=>!photo.active&&!drone.active&&document.body.dataset.photo!=='on',onEnd:()=>map?.setNavTarget(null,false)})
+  bindKeyPShortcuts({
+    isAdmin: () => isCurrentUserAdmin() || isAdminUserFromDom(document),
+    isDroneActive: () => drone.active,
+    isPhotoActive: () => photo.active,
+    openPhoto: () => photo.open(),
+    closePhoto: () => photo.close(),
+    openFeedback: openFeedbackPanel,
+  })
   window.addEventListener('keydown',event=>{
     if(event.repeat) return
     if(drone.active) return
     if(event.code==='Escape') {if(photo.active) photo.close(); else if(!map?.active) closeAll(); return}
     if(isGlobalHotkeyBlocked(event.target,{allowPhoto:photo.active})) return
     if(event.code==='KeyJ'&&!photo.active) sheet.hidden?openBook():closeBook()
-    if(event.code==='KeyP'){
-      if(shouldPhotoYieldKeyPFromDom(event,photo.active)) return
-      photo.active?photo.close():photo.open()
-    }
   })
 
   function nearestName() {

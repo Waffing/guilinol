@@ -1,12 +1,16 @@
-// 走过才解锁的地图迷雾（IDOK-588）
+// 走过才解锁的地图迷雾（IDOK-588 / IDOK-605）
 //
-// 规则：走到哪儿，就把周围 FOG_REVEAL 米的一圈格子点亮；没点亮的地方在地图上是黑的。
+// 规则：走到哪儿，就把周围 FOG_REVEAL 米（10 m）的一圈格子点亮；没点亮的地方在地图上是雾。
 // 进度先写 localStorage（离线也能攒），登录后按「只增不减」的并集同步到 /api/walk/fog：
 // 服务端记的是每个账号走过的格子号，换设备接着开图，多人之间互不影响。
+//
+// IDOK-605：格子从 32 m 收到 8 m，本地缓存换到 v2；v1 的旧格子号在新网格上没有意义，读到就丢。
 
-import {fogCell, fogReveal, FOG_POST_LIMIT, fogValidKey} from '../../../lib/fog'
+import {fogCell, fogReveal, FOG_CELL_KM2, FOG_POST_LIMIT, fogValidKey} from '../../../lib/fog'
 
-const STORAGE_KEY = 'glol.fog.v1'
+const STORAGE_KEY = 'glol.fog.v2'
+/** 32 m 时代的缓存键，读到就删掉，免得白占空间。 */
+const STALE_KEY = 'glol.fog.v1'
 /** 本地这份进度属于哪个账号：换号登录时不把上一个人的开图并到新账号上。 */
 const OWNER_KEY = 'glol.fog.owner'
 /** 走路时多久记一次（毫秒）——比每帧便宜，也不会漏掉路口。 */
@@ -35,13 +39,14 @@ export function fogCells():ReadonlySet<number> { load(); return cells }
 /** 已探明的格子数，配合格子面积换成「已探索 N km²」。 */
 export function fogCount():number { return cells.size }
 
-/** 已探明面积（平方公里），32 m 一格 = 0.001024 km²。 */
-export function fogAreaKm2():number { return cells.size * 32 * 32 / 1e6 }
+/** 已探明面积（平方公里），8 m 一格 = 0.000064 km²。 */
+export function fogAreaKm2():number { return cells.size * FOG_CELL_KM2 }
 
 function load() {
   if (booted) return
   booted = true
   try {
+    try { localStorage.removeItem(STALE_KEY) } catch {}
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]')
     if (Array.isArray(raw)) for (const key of raw) if (fogValidKey(key)) cells.add(key)
   } catch {}
