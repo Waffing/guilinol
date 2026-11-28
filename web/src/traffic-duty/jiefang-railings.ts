@@ -679,7 +679,8 @@ export function createJiefangRailingsVisual(): JiefangRailingsVisual {
       for (let i = 0; i <= bayCount; i++) {
         const x = span.minX + (spanLen * i) / bayCount
         const y = jiefangDeckRoadLocalY(x)
-        const terminal = i === 0 || i === bayCount
+        // West center_median post (-140.5, z=0) joins continuously with Jiefang East Rd guardrail (IDOK-611)
+        const terminal = (i === 0 && !median) || i === bayCount
         posts.push({x, y, z: track.z, height: track.visualHeight, median, terminal})
         if (i < bayCount) {
           const xNext = span.minX + (spanLen * (i + 1)) / bayCount

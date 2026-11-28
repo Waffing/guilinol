@@ -537,7 +537,8 @@ export function repairStreetPaths(
         const N4: Pair = [16205, 23444], S4: Pair = [16185, 23500]
         const N5: Pair = [17728, 23963], S5: Pair = [17710, 24017]
         const N6: Pair = [20260, 24844], S6: Pair = [20244, 24890]
-        const N7: Pair = [21071, 25133], S7: Pair = [21059, 25169]
+        // Stop green median curb cleanly 25 cm west of Jiefang Bridge west post base (-301.28,-4.47) & expansion joint
+        const N7: Pair = [21044, 25122], S7: Pair = [21032, 25158]
         outPaths[islandIndices[0]] = [4, [N0, N1, N1a, N1b, N2, S2, S1b, S1a, S1, S0, M0]]
         outPaths[islandIndices[1]] = [4, [N2, N3, N4, S4, S3, S2]]
         outPaths[islandIndices[2]] = [4, [N4, N5, N6, N7, S7, S6, S5, S4]]
@@ -552,8 +553,8 @@ export function repairStreetPaths(
 
     // North sidewalk corner (#4): replace trapped dead-end cycleway (path[45]) & 0.11m^2 verge sliver (path[34])
     // in-place with two flush non-overlapping kind=1 sidewalk polygons that seal the bare-terrain west wedge,
-    // cover the residual grass tip along [9661,20005]..[9614,20150], meet jiefang_bridge's full-height north
-    // sidewalk cleanly at [10278,19919]..[10184,20204], and suppress every internal seam curb.
+    // cover the residual grass tip along [9661,20005]..[9614,20150], tuck 20 cm south onto jiefang_bridge's
+    // north sidewalk (151.98 m, 2.5 cm below kind=1 -> 0 Z-fighting, 0 grass seam bleed), and suppress internal curbs.
     for (let i = 0; i < outPaths.length; i++) {
       const p = outPaths[i]
       if (!p[1] || p[1].length < 3) continue
@@ -561,20 +562,21 @@ export function repairStreetPaths(
       const b = ringBounds(pShell)
       if (p[0] === 5 && b.minX >= 9550 && b.maxX <= 10750 && b.minZ >= 19600 && b.maxZ <= 20000) {
         outPaths[i] = [1, [
-          [10698, 19959], [10514, 19942], [10278, 19919], [9520, 19865],
-          [9566, 19721], [9615, 19675], [9704, 19634],
+          [10698, 19959], [10700, 19979], [10514, 19962], [10278, 19939],
+          [9520, 19865], [9566, 19721], [9615, 19675], [9704, 19634],
         ]]
         skipCurbEdges.add(curbEdgeKeyCm(10698, 19959, 9704, 19634))
-        skipCurbEdges.add(curbEdgeKeyCm(10698, 19959, 10514, 19942))
-        skipCurbEdges.add(curbEdgeKeyCm(10514, 19942, 10278, 19919))
-        skipCurbEdges.add(curbEdgeKeyCm(10278, 19919, 9520, 19865))
+        skipCurbEdges.add(curbEdgeKeyCm(10698, 19959, 10700, 19979))
+        skipCurbEdges.add(curbEdgeKeyCm(10700, 19979, 10514, 19962))
+        skipCurbEdges.add(curbEdgeKeyCm(10514, 19962, 10278, 19939))
+        skipCurbEdges.add(curbEdgeKeyCm(10278, 19939, 9520, 19865))
         repairedRoadSlots++
       } else if (p[0] === 4 && pShell.length === 3 && b.minX >= 9600 && b.maxX <= 9750 && b.minZ >= 19900 && b.maxZ <= 20050) {
         outPaths[i] = [1, [
-          [10278, 19919], [10184, 20204], [9614, 20150], [9445, 20097], [9520, 19865],
+          [10278, 19939], [10184, 20204], [9614, 20150], [9445, 20097], [9520, 19865],
         ]]
-        skipCurbEdges.add(curbEdgeKeyCm(10278, 19919, 10184, 20204))
-        skipCurbEdges.add(curbEdgeKeyCm(9520, 19865, 10278, 19919))
+        skipCurbEdges.add(curbEdgeKeyCm(10278, 19939, 10184, 20204))
+        skipCurbEdges.add(curbEdgeKeyCm(9520, 19865, 10278, 19939))
         repairedRoadSlots++
       }
     }

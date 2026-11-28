@@ -3,6 +3,7 @@ import {
   DECOR_KIND_VERGE_METAL_RAIL,
   DECOR_KIND_VERGE_SOFT_DELINEATOR,
   DECOR_KIND_VERGE_TREE_PLANTER,
+  jiefangBridgeheadBaseLevel,
   repairContinuousRoadDecor,
   resolveMedianDividerKind,
   resolveVergeDividerKind,
@@ -144,24 +145,33 @@ export function buildRoadBarriers(
   const raw: RawBarrier[] = []
   for (const item of activeDecor) {
     const kind = item[0], east = item[1], south = item[2], heading = item[3], span = item[4] ?? 0
-    const wx = origin ? origin[0] + east / 10 : undefined
-    const wz = origin ? origin[1] + south / 10 : undefined
+    const exact = item[8] !== undefined
+    const exactAx = exact ? item[5] / 100 : 0
+    const exactAz = exact ? item[6] / 100 : 0
+    const exactBx = exact ? item[7] / 100 : 0
+    const exactBz = exact ? item[8] / 100 : 0
+    const midLx = exact ? (exactAx + exactBx) * 0.5 : east / 10
+    const midLz = exact ? (exactAz + exactBz) * 0.5 : south / 10
+    const wx = origin ? origin[0] + midLx : undefined
+    const wz = origin ? origin[1] + midLz : undefined
     if (addShizijieCurbs && wx !== undefined && wz !== undefined && isShizijieDecorSuppressed(wx, wz, kind)) continue
-    const spec = resolveRoadBarrierSpec(kind, wx, wz, heading / 100)
+    const headingRad = exact ? Math.atan2(exactBz - exactAz, exactBx - exactAx) : heading / 100
+    const spec = resolveRoadBarrierSpec(kind, wx, wz, headingRad)
     if (!spec) continue
-    const length = span / 10 + spec.padX * 2
+    const length = (exact ? Math.hypot(exactBx - exactAx, exactBz - exactAz) : span / 10) + spec.padX * 2
     if (length < .1) continue
-    const angle = -heading / 100
+    const angle = -headingRad
     // Bake asymmetric verge fence offset into the cuboid center before half-circle angle normalization.
-    const cx = east / 10 + spec.offZ * Math.sin(angle)
-    const cz = south / 10 + spec.offZ * Math.cos(angle)
+    const cx = midLx + spec.offZ * Math.sin(angle)
+    const cz = midLz + spec.offZ * Math.cos(angle)
     const a = normalizeHalfCircle(angle)
     const tx = Math.cos(a), tz = -Math.sin(a)
     const nx = Math.sin(a), nz = Math.cos(a)
     const halfL = length * .5
-    const yMid = baseLevel(cx, cz)
-    const yA = baseLevel(cx - tx * halfL, cz - tz * halfL)
-    const yB = baseLevel(cx + tx * halfL, cz + tz * halfL)
+    const sampleY = (x: number, z: number) => jiefangBridgeheadBaseLevel(x, z, baseLevel, origin)
+    const yMid = sampleY(cx, cz)
+    const yA = sampleY(cx - tx * halfL, cz - tz * halfL)
+    const yB = sampleY(cx + tx * halfL, cz + tz * halfL)
     raw.push({
       group: spec.group,
       a,
