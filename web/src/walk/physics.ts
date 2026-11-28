@@ -381,7 +381,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       }else root.traverse(node=>{
         if(!(node instanceof THREE.Mesh))return
         let parent:THREE.Object3D|null=node;while(parent&&parent!==root&&!/^collision/i.test(parent.name))parent=parent.parent
-        if(!parent||parent===root)return
+        if(!parent||parent===root||parent.userData.skipCollision||node.userData.skipCollision)return
         const pos=node.geometry.getAttribute('position'),rawIdx=node.geometry.index?node.geometry.index.array:null
         const vertices=new Float32Array(pos.count*3),point=new THREE.Vector3()
         for(let index=0;index<pos.count;index++)point.fromBufferAttribute(pos,index).applyMatrix4(node.matrixWorld).toArray(vertices,3*index)

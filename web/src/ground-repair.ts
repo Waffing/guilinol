@@ -501,12 +501,82 @@ function evalRoadCtrlLocal([baseMm, deltas]: RoadCtrl, lx: number, lz: number): 
 type FrontageBuilding = readonly [number,number,Pair[][],number,number,number,...unknown[]]
 
 export const isRenminTile=(x:number,z:number)=>x===-768&&z===256
+export const isWangchengTerrainTile=(x:number,z:number)=>(x===-768||x===-512)&&z===-256
+
+const WANGCHENG_KNOT_X=[-602,-596,-592,-580,-568,-556,-544,-528,-512,-496,-480,-464,-448]
+const WANGCHENG_KNOT_Y=[155.7,157.16,157.22,157.22,157.08,156.82,156.34,155.52,154.56,153.6,152.68,152.0,151.72]
+
+function smooth01(edge0:number,edge1:number,x:number){
+  const t=Math.max(0,Math.min(1,(x-edge0)/(edge1-edge0)))
+  return t*t*(3-2*t)
+}
+
+function interpProfile(xs:readonly number[],ys:readonly number[],x:number){
+  if(x<=xs[0])return ys[0]
+  const last=xs.length-1
+  if(x>=xs[last])return ys[last]
+  for(let i=0;i<last;i++){
+    if(x<=xs[i+1]){
+      const f=(x-xs[i])/(xs[i+1]-xs[i])
+      return ys[i]+f*(ys[i+1]-ys[i])
+    }
+  }
+  return ys[last]
+}
+
+/**
+ * Pure world-coordinate elevation lift filling the sunken DEM trough south of Jiefang East Rd
+ * across Wangcheng Mall and the adjacent east frontage (IDOK-609). Strictly zero for X <= -602.5
+ * (preserving zhengyang.glb grounding) and Z >= -2 (preserving the Z = 0 tile seam).
+ */
+export function wangchengGradedHeightDm(wx:number,wz:number,origDm:number){
+  if(wx<=-602.5||wx>=-436||wz<=-88||wz>=-2)return origDm
+  const zCurb=-76.7+(wx+594.3)*.2555
+  const dSouth=wz-zCurb
+  const wNorth=smooth01(-11,-3,dSouth)
+  const wWest=smooth01(-602.5,-595.5,wx)
+  const wEast=1-smooth01(-452,-436,wx)
+  const wSouth=1-smooth01(-22,-4,wz)
+  const w=wNorth*wWest*wEast*wSouth
+  if(w<=1e-4)return origDm
+  const yRoad=interpProfile(WANGCHENG_KNOT_X,WANGCHENG_KNOT_Y,wx)
+  const yTarget=yRoad-.018*Math.max(0,dSouth)
+  const orig=origDm/10
+  if(yTarget<=orig)return origDm
+  const blended=Math.min(yRoad,orig+w*(yTarget-orig))
+  return Math.max(origDm,Math.round(blended*10))
+}
 
 function meshHeight(field:Int16Array,east:number,south:number,step:number){
   const column=Math.min(256/step-1,Math.floor(east/step)),row=Math.min(256/step-1,Math.floor(south/step))
   const u=east/step-column,v=south/step-row,stride=step/4,index=(65*row+column)*stride
   const northWest=field[index],northEast=field[index+stride],southWest=field[index+65*stride],southEast=field[index+66*stride]
   return (u+v<=1?northWest+(northEast-northWest)*u+(southWest-northWest)*v:southEast+(southWest-southEast)*(1-u)+(northEast-southEast)*(1-v))/10
+}
+
+export function gradeWangchengShoulder(tileX:number,tileZ:number,terrain:Int16Array,underlay:Int16Array,water:Int16Array){
+  if(!isWangchengTerrainTile(tileX,tileZ))return
+  const before=underlay.slice(),step=water.some(value=>value!==-32768)?4:8
+  for(let row=0;row<65;row++){
+    const wz=tileZ+row*4
+    if(wz<=-88||wz>=-2)continue
+    for(let col=0;col<65;col++){
+      const wx=tileX+col*4
+      if(wx<=-602.5||wx>=-436)continue
+      const idx=row*65+col
+      if(water[idx]!==-32768)continue
+      const nextT=wangchengGradedHeightDm(wx,wz,terrain[idx])
+      const nextU=wangchengGradedHeightDm(wx,wz,underlay[idx])
+      if(nextT>terrain[idx])terrain[idx]=nextT
+      if(nextU>underlay[idx])underlay[idx]=nextU
+    }
+  }
+  const after=underlay.slice()
+  const lowering=(east:number,south:number)=>meshHeight(before,east,south,step)-meshHeight(after,east,south,step)
+  return {lowering,rootHeight:(east:number,south:number,baked:number)=>{
+    const raised=meshHeight(after,east,south,step)
+    return lowering(east,south)<0?Math.max(baked,raised):baked
+  }}
 }
 
 export function gradeRenminShoulder(tileX:number,tileZ:number,terrain:Int16Array,underlay:Int16Array,water:Int16Array,ctrl:RoadCtrl|null|undefined,buildings:readonly FrontageBuilding[]){

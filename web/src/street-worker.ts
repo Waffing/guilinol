@@ -11,7 +11,7 @@ import {railwayGeometry,type RailSection,type RailFace,type CrossingSign} from '
 import {buildRoadBarriers} from './road-barriers'
 import {emitRoadDividers} from './road-divider-profiles'
 import {isShizijieCrosswalkRing,isShizijieDecorSuppressed,isShizijieSignalSuppressed,touchesShizijieTile} from './shizijie-zone.ts'
-import {curbEdgeKeyCm,repairStreetPaths} from './ground-repair'
+import {curbEdgeKeyCm,isWangchengTerrainTile,repairStreetPaths} from './ground-repair'
 import {isOuterOsmanthusBed} from './outer-osmanthus'
 import * as THREE from 'three'
 import {look} from './look/config'
@@ -330,8 +330,9 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
         }else{
           const topP=vector(p,height),topQ=vector(q,height),botP=vector(p,.045),botQ=vector(q,.045)
           if(!platformPath&&!lowerPath){
-            botP.y=Math.max(botP.y-.6,Math.min(botP.y,ground(p.x,p.y)-.02))
-            botQ.y=Math.max(botQ.y-.6,Math.min(botQ.y,ground(q.x,q.y)-.02))
+            const maxDrop=origin&&isWangchengTerrainTile(origin[0],origin[1])?.85:.6
+            botP.y=Math.max(botP.y-maxDrop,Math.min(botP.y,ground(p.x,p.y)-.02))
+            botQ.y=Math.max(botQ.y-maxDrop,Math.min(botQ.y,ground(q.x,q.y)-.02))
           }
           triangle(botP,topP,topQ,1,0,0,0,true)
           triangle(botP,topQ,botQ,1,0,0,0,true)

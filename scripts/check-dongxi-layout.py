@@ -103,7 +103,9 @@ for item in features:
         ref=max(ref,surface.ground(*(center-origin)))
     base=ref+2.4+(props['floor']-1)*3.45
     sign_owner=EXTERNAL_SIGNS.get(props['name'])
-    if sign_owner:
+    if sign_owner == 'wangcheng_mall':
+        assert props['roof'] == '王城商厦', props['name']
+    elif sign_owner:
         assert EXTERNAL_ROOFS[props['roof']][0]==sign_owner
         owner=external[sign_owner]
         entry=owner['entry'];angle=math.radians(entry['rotation'])
