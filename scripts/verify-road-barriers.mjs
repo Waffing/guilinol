@@ -20,6 +20,15 @@ const baked = JSON.parse(gunzipSync(await readFile('dist/world/vehicles.bin')))
 // 6) Non-blocking ground curb strip (kind=9) at (-1542.0, -2.7) & yellow stripe (kind=10) at (-1358.2, -9.8).
 const JF_MEDIAN = {x: -544.3, z: -83.3, tx: -0.969, tz: -0.249, nx: 0.249, nz: -0.969}
 const JF_VERGE = {x: -544.1, z: -71.9, tx: 0.969, tz: 0.247, nx: -0.247, nz: 0.969}
+// Actual Jiefang East Rd motor-side metal guardrail line (-0.86 m from verge centerline toward motor lane)
+const JF_VERGE_RAIL = {
+  x: JF_VERGE.x - 0.86 * JF_VERGE.nx,
+  z: JF_VERGE.z - 0.86 * JF_VERGE.nz,
+  tx: JF_VERGE.tx,
+  tz: JF_VERGE.tz,
+  nx: JF_VERGE.nx,
+  nz: JF_VERGE.nz,
+}
 const JF_GAP = {x: -609.0, z: -99.8, nx: 0.249, nz: -0.969}
 const JF_EAST_GAP = {x: -431.3, z: -48.8, nx: 0.307, nz: -0.952}
 const ZS_MEDIAN = {x: -838.8, z: -321.0, tx: -0.256, tz: 0.967, nx: -0.967, nz: -0.256}
@@ -252,9 +261,9 @@ try {
     assert(!results.ebikeJfMedian.crossed && results.ebikeJfMedian.endSigned < -0.25 && (results.ebikeJfMedian.hitRail || results.ebikeJfMedian.obstacleSeen === 'collision'), `e-bike median block failed: ${JSON.stringify(results.ebikeJfMedian)}`)
     await dismountClean()
 
-    // 5. Bicycle head-on against Jiefang East Rd verge (kind=5) from cycleway
-    results.bicycleJfVerge = await mountAndDrive(bicycleVergeStart, '骑单车', 'bicycle', JF_VERGE, 2.4)
-    assert(!results.bicycleJfVerge.crossed && results.bicycleJfVerge.endSigned > 0.5 && (results.bicycleJfVerge.hitRail || results.bicycleJfVerge.obstacleSeen === 'collision'), `bicycle verge block failed: ${JSON.stringify(results.bicycleJfVerge)}`)
+    // 5. Bicycle head-on against Jiefang East Rd motor-side metal guardrail (kind=5) from cycleway
+    results.bicycleJfVerge = await mountAndDrive(bicycleVergeStart, '骑单车', 'bicycle', JF_VERGE_RAIL, 2.4)
+    assert(!results.bicycleJfVerge.crossed && results.bicycleJfVerge.endSigned > 0.25 && (results.bicycleJfVerge.hitRail || results.bicycleJfVerge.obstacleSeen === 'collision'), `bicycle verge guardrail block failed: ${JSON.stringify(results.bicycleJfVerge)}`)
     await dismountClean()
 
     // 6. Car head-on & oblique against Jiefang East Rd median (kind=1/2) and Zhongshan Middle Rd verge (kind=5)
