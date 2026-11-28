@@ -13,7 +13,7 @@ import {accountEntry, consumeCreatorSpawn, onUser, requireUser} from './ui/accou
 import {isDeepLink} from './deeplink'
 import {cancelRestore} from './lastview'
 import {fullLoader,veil,inlineBusy,type FullLoader,type Veil} from './ui/loading'
-import {watchForUpdates} from './ui/update-check'
+import {recoverFromChunkError,watchForUpdates} from './ui/update-check'
 import {registerPrecache} from './precache'
 
 // Page entry. A plain visit lands on the title screen (ui/home.ts) and the 3D city (main.ts, three.js + world data)
@@ -27,7 +27,7 @@ onUser(user => markSession(user?.uid ?? null))
 const harness = deepLink && ['127.0.0.1', 'localhost'].includes(location.hostname)
 
 let engine: Promise<typeof import('./main')> | undefined
-const loadEngine = () => engine ??= import('./main')
+const loadEngine = () => engine ??= import('./main').catch(error => { engine = undefined; void recoverFromChunkError(error); throw error })
 let started = false
 
 import {mpEnabled,setMpEnabled,waitForOnline} from './ui/mp-pref'

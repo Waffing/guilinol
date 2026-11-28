@@ -59,9 +59,15 @@ export {
   type DrinksSiteId,
 } from './site.ts'
 
+import { recoverFromChunkError } from '../lib/chunk-recovery.ts'
+
 if (typeof document !== 'undefined' && typeof window !== 'undefined' && 'CSS' in globalThis) {
-  void import('./ui/order-panel.css')
-  void import('./hold/drink-action.css')
+  const onCssFail = (name: string) => (error: unknown) => {
+    console.warn(`[drinks] ${name} preload failed`, error)
+    void recoverFromChunkError(error, { force: true })
+  }
+  void import('./ui/order-panel.css').catch(onCssFail('order-panel.css'))
+  void import('./hold/drink-action.css').catch(onCssFail('drink-action.css'))
 }
 
 export const DRINKS_VOLUME_ID = 'wangcheng_drinks_shop'
