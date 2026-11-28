@@ -28,6 +28,7 @@ export async function inspect(id:string){
   const stage=dialog.querySelector<HTMLElement>('.fi-stage')!
   const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});renderer.outputColorSpace=THREE.SRGBColorSpace
   renderer.setPixelRatio(Math.min(2,devicePixelRatio));stage.append(renderer.domElement)
+  renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();renderer.setAnimationLoop(null)})
   const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(30,1,.01,20),fish=buildFish(row.id)
   scene.add(fish,new THREE.HemisphereLight(0xfff6e6,0x2a3a36,2));const key=new THREE.DirectionalLight(0xffffff,2);key.position.set(1,2,2.5);scene.add(key)
   const rim=new THREE.DirectionalLight(0x9fe0d0,1.2);rim.position.set(-2,.5,-2);scene.add(rim)

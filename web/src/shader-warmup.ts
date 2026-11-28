@@ -2,39 +2,121 @@ import type {Camera,Object3D,Scene,WebGLRenderer} from 'three'
 
 type Program=NonNullable<WebGLRenderer['info']['programs']>[number]
 type Pending={resolve:()=>void,reject:(error:unknown)=>void,promise:Promise<void>}
+type QueueState={
+  enqueue:(program:Program)=>Promise<void>|undefined
+  invalidate:()=>void
+}
 
-function reflectionQueue(renderer:WebGLRenderer){
+export function isRendererContextLost(renderer:WebGLRenderer|null|undefined):boolean{
+  if(!renderer||typeof renderer.getContext!=='function')return false
+  try{
+    const gl=renderer.getContext()
+    return Boolean(gl&&typeof gl.isContextLost==='function'&&gl.isContextLost())
+  }catch{
+    return true
+  }
+}
+
+export type RenderLoopCallback=(now:number)=>void
+export interface WebGLContextGuard{
+  readonly lost:boolean
+  setLoop:(callback:RenderLoopCallback|null)=>void
+  dispose:()=>void
+}
+
+export function createWebGLContextGuard(
+  renderer:Pick<WebGLRenderer,'domElement'|'setAnimationLoop'|'getContext'>,
+  hooks:{onLost?:()=>void;onRestored?:()=>void}={},
+):WebGLContextGuard{
+  let lost=isRendererContextLost(renderer as WebGLRenderer)
+  let activeLoop:RenderLoopCallback|null=null
+  const handleLost=(event:Event)=>{
+    event.preventDefault()
+    lost=true
+    invalidateShaderWarmup(renderer as WebGLRenderer)
+    renderer.setAnimationLoop(null)
+    hooks.onLost?.()
+  }
+  const handleRestored=()=>{
+    lost=false
+    invalidateShaderWarmup(renderer as WebGLRenderer)
+    hooks.onRestored?.()
+    if(activeLoop&&!isRendererContextLost(renderer as WebGLRenderer)){
+      renderer.setAnimationLoop(activeLoop)
+    }
+  }
+  renderer.domElement?.addEventListener?.('webglcontextlost',handleLost)
+  renderer.domElement?.addEventListener?.('webglcontextrestored',handleRestored)
+  return {
+    get lost(){return lost||isRendererContextLost(renderer as WebGLRenderer)},
+    setLoop(callback){
+      activeLoop=callback
+      renderer.setAnimationLoop(lost||isRendererContextLost(renderer as WebGLRenderer)?null:callback)
+    },
+    dispose(){
+      renderer.domElement?.removeEventListener?.('webglcontextlost',handleLost)
+      renderer.domElement?.removeEventListener?.('webglcontextrestored',handleRestored)
+    },
+  }
+}
+
+function reflectionQueue(renderer:WebGLRenderer):QueueState{
   const complete=new WeakSet<Program>(),pending=new Map<Program,Pending>()
-  let scheduled=false
+  let scheduled=false,rafId=0
+  const invalidate=()=>{
+    if(rafId&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(rafId)
+    rafId=0
+    for(const job of pending.values())job.resolve()
+    pending.clear()
+    scheduled=false
+  }
+  renderer.domElement?.addEventListener?.('webglcontextlost',invalidate)
   function slice(){
+    rafId=0
+    if(isRendererContextLost(renderer)){invalidate();return}
     const deadline=performance.now()+8
     for(const [program,job] of pending){
+      if(isRendererContextLost(renderer)){invalidate();return}
       try{
-        if(renderer.info.programs?.includes(program)){
-          if(!(program as Program&{isReady():boolean}).isReady())continue
-          program.getUniforms();program.getAttributes();complete.add(program)
+        const programs=renderer.info?.programs
+        if(program&&Array.isArray(programs)&&programs.includes(program)){
+          const readyFn=(program as Program&{isReady?:()=>boolean}).isReady
+          if(typeof readyFn==='function'&&!readyFn.call(program))continue
+          if(typeof program.getUniforms==='function')program.getUniforms()
+          if(typeof program.getAttributes==='function')program.getAttributes()
+          complete.add(program)
         }
         job.resolve()
-      }catch(error){job.reject(error)}
+      }catch(error){
+        if(isRendererContextLost(renderer)){invalidate();return}
+        job.reject(error)
+      }
       pending.delete(program)
       if(performance.now()>=deadline)break
     }
     scheduled=pending.size>0
-    if(scheduled)requestAnimationFrame(slice)
+    if(scheduled)rafId=requestAnimationFrame(slice)
   }
-  return (program:Program)=>{
-    if(complete.has(program))return
+  const enqueue=(program:Program)=>{
+    if(!program||isRendererContextLost(renderer)||complete.has(program))return
     if(!pending.has(program)){
       let resolve!:()=>void,reject!:(error:unknown)=>void
       const promise=new Promise<void>((ok,fail)=>{resolve=ok;reject=fail})
       pending.set(program,{promise,resolve,reject})
-      if(!scheduled){scheduled=true;requestAnimationFrame(slice)}
+      if(!scheduled){scheduled=true;rafId=requestAnimationFrame(slice)}
     }
-    return pending.get(program)!.promise
+    return pending.get(program)?.promise
   }
+  return {enqueue,invalidate}
 }
-const queues=new WeakMap<WebGLRenderer,ReturnType<typeof reflectionQueue>>()
+const queues=new WeakMap<WebGLRenderer,QueueState>()
 export type WarmBudget={signal:AbortSignal,progress:()=>void}
+
+export function invalidateShaderWarmup(renderer:WebGLRenderer|null|undefined){
+  if(!renderer)return
+  const state=queues.get(renderer)
+  if(state){state.invalidate();queues.delete(renderer)}
+}
 
 export function shouldWarmLanding(reason:string,touch:boolean,parallelCompile:boolean){
   return reason!=='flight'||!touch||parallelCompile
@@ -54,15 +136,17 @@ export function landingWarmBudget(start:number){
 }
 
 export async function warmShaders(renderer:WebGLRenderer,root:Object3D,camera:Camera,scene:Scene,budget?:WarmBudget){
-  if(budget?.signal.aborted)return
-  renderer.compile(root,camera,scene)
-  let enqueue=queues.get(renderer)
-  if(!enqueue){enqueue=reflectionQueue(renderer);queues.set(renderer,enqueue)}
+  if(budget?.signal.aborted||isRendererContextLost(renderer))return
+  if(typeof renderer.compile==='function')renderer.compile(root,camera,scene)
+  if(budget?.signal.aborted||isRendererContextLost(renderer))return
+  let state=queues.get(renderer)
+  if(!state){state=reflectionQueue(renderer);queues.set(renderer,state)}
   const seen=new Set<Program>()
   do{
-    const batch=(renderer.info.programs??[]).filter(program=>!seen.has(program))
+    if(isRendererContextLost(renderer))break
+    const batch=(renderer.info?.programs??[]).filter((program):program is Program=>Boolean(program)&&!seen.has(program))
     if(!batch.length)break
     for(const program of batch)seen.add(program)
-    await Promise.all(batch.map(async program=>{await enqueue(program);budget?.progress()}))
-  }while(root===scene&&!budget?.signal.aborted)
+    await Promise.all(batch.map(async program=>{await state!.enqueue(program);budget?.progress()}))
+  }while(root===scene&&!budget?.signal.aborted&&!isRendererContextLost(renderer))
 }

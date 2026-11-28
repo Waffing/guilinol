@@ -5,7 +5,7 @@ import {inRegion,nearestPlayable} from '../../lib/play-region'
 import {installGeolocation} from './geolocation'
 import {identifyWorld,instrument,operation,record} from './telemetry'
 import * as THREE from 'three'
-import {landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
+import {createWebGLContextGuard,isRendererContextLost,landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
 import {vehicleModel} from './walk/vehicle-model'
 import {bytes, fetchAsset, measureFirstWorldBytes, openingTerrain, startOverview, type Manifest} from './world'
 import {Stream} from './stream'
@@ -133,7 +133,46 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const bounds=terrain??previousWorld!
   const renderer = new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',preserveDrawingBuffer:params.has('verify')})
   renderer.debug.checkShaderErrors = import.meta.env.DEV || params.has('debug')
+  // Declare lifecycle state BEFORE binding WebGL context listeners so an early context loss
+  // during presentOpening()/loadFullScene() never hits TDZ or deadlocks the active opening loop.
+  let previous=0, first=0, frame=0, sum=0, samples=0
+  let walkProgramsReady=false, prepareLandingContent:(()=>Promise<void>)|undefined
+  let onResizeReady:(()=>void)|undefined
+  let notifyToast:((text:string,ms?:number)=>void)|undefined
+  let contextLostBanner: HTMLDivElement | null = null
+  const showContextLostBanner = () => {
+    if (contextLostBanner) return
+    const bar = document.createElement('div')
+    bar.className = 'update-pill show'
+    bar.setAttribute('role', 'alert')
+    bar.innerHTML = '<i aria-hidden="true">!</i><span>画面上下文已中断，正在恢复…</span><b role="button" tabindex="0">刷新</b>'
+    const reload = () => location.reload()
+    bar.querySelector('b')?.addEventListener('click', reload)
+    bar.querySelector('b')?.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') reload() })
+    document.body.append(bar)
+    contextLostBanner = bar
+  }
+  const hideContextLostBanner = () => {
+    contextLostBanner?.remove()
+    contextLostBanner = null
+  }
+  const glGuard = createWebGLContextGuard(renderer, {
+    onLost() {
+      walkProgramsReady = false
+      showContextLostBanner()
+      console.warn('[webgl] context lost; rendering paused until restored')
+    },
+    onRestored() {
+      walkProgramsReady = false
+      hideContextLostBanner()
+      onResizeReady?.()
+      previous = 0
+      notifyToast?.('画面已恢复', 2400)
+      console.info('[webgl] context restored; rendering resumed')
+    },
+  })
   const warmPrograms=async(root:THREE.Object3D,budget?:WarmBudget)=>{
+    if(glGuard.lost)return
     try{await warmShaders(renderer,root,camera,scene,budget)}catch(error){console.warn('Shader warmup unavailable',error)}
   }
   renderer.toneMapping = THREE.NoToneMapping; renderer.toneMappingExposure = look.exposure
@@ -154,7 +193,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // tapFrame：录像在这里、present 之前拷帧（IDOK-383，主画布没开 preserveDrawingBuffer）。
   let cabinCruise=false
   const drawMark=sessionMarkPass(renderer)
-  function drawMain(){if(post)stats.shadowCasters=post.render(walker?.active?walker.position:camera.position,cabinCruise);else renderer.render(scene,camera);drawMark();tapFrame(renderer.domElement)}
+  function drawMain(){if(glGuard.lost)return;if(post)stats.shadowCasters=post.render(walker?.active?walker.position:camera.position,cabinCruise);else renderer.render(scene,camera);drawMark();tapFrame(renderer.domElement)}
   renderer.info.autoReset=false
   const hemi = new THREE.HemisphereLight(look.hemiSky,look.hemiGround,look.hemiPower); scene.add(hemi)
   const arrivalReady=import('./arrival-programs').then(module=>warmPrograms(module.arrivalPrograms()))
@@ -233,12 +272,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     renderer.setPixelRatio(currentDpr); renderer.setSize(innerWidth,innerHeight)
     camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix()
   }
+  onResizeReady=resize
   resize(); window.addEventListener('resize',resize)
   const clock = skyClock(params)
   // IDOK-502: start the全服 clock calibration early so the opening frame is already on world time.
   installWorldClock(params)
   if(!soloStart)setPreset(camera,params.get('cam')??params.get('spawn'),bounds.bbox)
-  let previous=0, first=0, frame=0, sum=0, samples=0
   const flightAhead=new THREE.Vector3()
   const stats = {firstMs:0,readyMs:0,openingRingMs:0,firstWorldBytes:0,ms:0,calls:0,shadowCasters:0,frame:0,loaded:0,pending:0,visited:0,failures:0,
     geometries:0,textures:0,dpr:currentDpr}
@@ -265,7 +304,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     // animation callback marks the first presented frame on both paths.
     await new Promise<void>(resolve=>{
       let rendered=false
-      renderer.setAnimationLoop(now=>{
+      glGuard.setLoop(now=>{
+        if(glGuard.lost)return
         if(rendered && !first){
           markFirstFrame()
           document.querySelector('output')!.value='正在载入街区…'
@@ -304,7 +344,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   }
   function ringProgress(done:number,total:number){loader.stage('ring',total?done:1,total||1,`街区 ${done} / ${total}`)}
   const {manifest,base,peaks}=await loadFullScene().finally(()=>{
-    if(terrain){renderer.setAnimationLoop(null);terrain.dispose()}
+    if(terrain){glGuard.setLoop(null);terrain.dispose()}
   })
   entrySignal?.throwIfAborted()
   scene.add(base.mesh,peaks)
@@ -317,7 +357,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       entrySignal?.throwIfAborted()
       await stream.loadOpeningRing(camera.position,ringProgress)
       entrySignal?.throwIfAborted()
-    }finally{renderer.setAnimationLoop(null)}
+    }finally{glGuard.setLoop(null)}
   }
   stats.openingRingMs=performance.now()
   if(first)void finishLoading()
@@ -530,6 +570,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const text=typeof detail==='string'?detail:detail?.text??detail?.message
     if(text)showToast(text,typeof detail==='object'&&detail?.ms?detail.ms:2600)})
   modeButton.onclick=()=>void toggle().then(showMode);document.body.append(modeButton);void touch
+  notifyToast=showToast
   showMode()
   // IDOK-221: 按键卡 + 玩法指南 + 首次进城的新手引导（测试和分享/反馈链接不自动弹引导，?tour 强制）。
   mountGuide({autoTour:params.has('tour')||!(params.has('verify')||params.has('view')||params.has('debug'))})
@@ -602,7 +643,6 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       showMode()
     })()
   })
-  let walkProgramsReady=false,prepareLandingContent:(()=>Promise<void>)|undefined
   await syncSolo()
   const renderUi = renderRangeControl({
     gfx,
@@ -905,13 +945,15 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     setPreset(name:string){if(getPlayMode()==='solo')return {ok:false,code:'FLIGHT_DISABLED_IN_SOLO'}
       setPreset(camera,name,manifest.bbox);camera.updateMatrixWorld();return stats.frame},
     freeze(){return new Promise<void>(resolve=>requestAnimationFrame(()=>{
-      renderer.setAnimationLoop(null)
-      const gl=renderer.getContext()
-      gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4))
+      glGuard.setLoop(null)
+      if(!glGuard.lost){
+        const gl=renderer.getContext()
+        gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4))
+      }
       resolve()
     }))},
     ...(params.has('verify')?{redrawGfx(){if(!post)throw Error('Graphics pipeline not ready');drawMain()}}:{}),
-    resume(){previous=0;renderer.setAnimationLoop(animate)},
+    resume(){previous=0;glGuard.setLoop(animate)},
     probeFoot(){
       const ray = new THREE.Raycaster(camera.position,new THREE.Vector3(0,-1,0))
       ray.layers.enable(MAIN_DETAIL_LAYER)
@@ -939,6 +981,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     readLastViewNow:()=>readLastView(),
     applyLastViewNow:(view:FeedbackView)=>getPlayMode()==='solo'?{ok:false,code:'FLIGHT_DISABLED_IN_SOLO'}:restoreOpening(view)}})
   function draw(){
+    if(glGuard.lost)return
     if(xxg.render()||szj.render())return
     renderer.info.reset()
     base.update(camera,heli.phase==='cruise')
@@ -997,6 +1040,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   }
   const trafficOverride=params.get('traffic')
   function animate(now:number){
+    if(glGuard.lost)return
     const start=profiling?performance.now():0
     let streamMs=0
     geoTick()
@@ -1105,7 +1149,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     staticAudit=await makeStaticVerifier(host);publishViewer()
   }
   if(!walkProgramsReady)await warmPrograms(scene)
-  renderer.setAnimationLoop(animate)
+  glGuard.setLoop(animate)
   const token=params.get('view')
   if(soloStart||creatorSpawn)return
   if(token){try{if(token.length>4096)throw Error();await host.setView(JSON.parse(atob(token.replace(/-/g,'+').replace(/_/g,'/'))))}catch{console.warn('Invalid feedback view')}}

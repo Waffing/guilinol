@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { XxgCrowdAgent } from './crowd.ts'
+import { isRendererContextLost, warmShaders } from '../../shader-warmup.ts'
 
 type Street = typeof import('../../traffic/crowd.ts')
 type Character = typeof import('../../walk/character.ts')
@@ -100,8 +101,9 @@ export function createXxgCrowdFigures(opts: { readonly slots: number; readonly s
       const staged = looks.filter((l): l is Look => Boolean(l)).map(l => l.template.scene)
       group.add(...staged)
       try {
-        if (typeof renderer.compileAsync === 'function') await renderer.compileAsync(scene, camera)
-        else renderer.compile(scene, camera)
+        if (!disposed && !isRendererContextLost(renderer) && typeof renderer.compile === 'function') {
+          await warmShaders(renderer, scene, camera, scene)
+        }
       } finally {
         group.remove(...staged)
       }

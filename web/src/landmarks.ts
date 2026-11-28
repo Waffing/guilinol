@@ -1,6 +1,6 @@
 import {record} from './telemetry'
 import * as THREE from 'three'
-import {warmShaders} from './shader-warmup'
+import {isRendererContextLost,warmShaders} from './shader-warmup'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js'
 import {nightLit} from './look/night'
@@ -500,7 +500,7 @@ export function landmarkStream(
     states.set(group,state)
 
     // Pre-upload unique textures for this single landmark so turning the camera never stalls on texStorage2D.
-    for(const texture of collectTextures(group))renderer.initTexture(texture)
+    if(!isRendererContextLost(renderer))for(const texture of collectTextures(group))renderer.initTexture(texture)
 
     // If this landmark enters inside the fade zone, build the fade variant before compileAsync so it compiles off-frame too.
     if(distance<fadeCutoff&&distance>fadeCutoff-60){
