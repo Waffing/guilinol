@@ -23,6 +23,7 @@ import { SZJ_STAIR_DOOR, szjDoorCentre } from '../look/stairwell-geometry.ts'
 import { SHIZIJIE_B1_LAYOUT } from '../layout/index.ts'
 import { buildSzjWayfinding, type SzjHangingSign } from '../wayfinding/index.ts'
 import { createStairEyeSmoother, projectWorldToStair, type StairPlacement } from '../../locomotion/stairs/index.ts'
+import { isRendererContextLost, warmShaders } from '../../shader-warmup.ts'
 import {
   buildSzjCollisionWorld,
   clampSzjPitch,
@@ -435,9 +436,9 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
           for (const v of Object.values(m)) if ((v as THREE.Texture | null)?.isTexture) textures.add(v as THREE.Texture)
         }
       })
+      if (isRendererContextLost(renderer)) return
       if (typeof renderer.initTexture === 'function') for (const t of textures) renderer.initTexture(t)
-      if (typeof renderer.compileAsync === 'function') await renderer.compileAsync(scene, camera)
-      else if (typeof renderer.compile === 'function') renderer.compile(scene, camera)
+      if (typeof renderer.compile === 'function') await warmShaders(renderer, scene, camera, scene)
     } catch {
       // Headless mock renderers may omit these; the first indoor frame compiles instead.
     }
