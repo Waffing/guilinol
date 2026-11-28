@@ -14,6 +14,7 @@ export class SolidGrid {
     }
     return ()=>{this.revision++;for(const key of keys){const bin=this.bins.get(key);if(bin?.delete(solid)&&!bin.size)this.bins.delete(key)}}
   }
+  touch(){this.revision++}
   clear(){this.revision++;this.bins.clear()}
   near:Visit=(x,z,callback)=>{
     const bin=this.bins.get(cellKey(Math.floor(x/16),Math.floor(z/16)));if(bin)for(const solid of bin)callback(solid)

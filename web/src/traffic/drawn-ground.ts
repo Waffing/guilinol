@@ -176,6 +176,7 @@ export function drawnGround(scene: THREE.Scene, streetMaterial: THREE.Material, 
     if (!position || (position as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute) return null
     const surface = roadOnly ? sliceLayer!.geometry.getAttribute('aSurface') : undefined
     const surfaceArray = surface && !(surface as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? surface.array : undefined
+    if (roadOnly && !surfaceArray) return null
     const p = position.array, base = slice.vertexStart, ids = slice.indices
     const vertexIndex = (corner: number) => base + (ids ? ids[corner] : corner)
     const vertex = (corner: number) => vertexIndex(corner) * 3

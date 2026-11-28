@@ -93,6 +93,7 @@ type CachedPose = {
   source: ParkedGroundSource
   hadCollider: boolean
   looks: number
+  dueAt: number
 }
 
 export function parkedCarKey(x: number, z: number, yaw: number) {
@@ -104,6 +105,7 @@ export function parkedGrounding<V>(
   groundAt?: GroundAt,
   drawnAt?: DrawnGroundAt,
   surfaceAt?: SurfaceAt,
+  onSolidMoved?: () => void,
 ) {
   let slots: Slot<V>[] = []
   let cache = new Map<string, CachedPose>()
@@ -163,7 +165,7 @@ export function parkedGrounding<V>(
       }
       return {status: 'ok', y: colY, source: 'collider', offRoad, hasCollider: true}
     }
-    if (dr === undefined || col === undefined) {
+    if (drawnAt ? dr === undefined : col === undefined) {
       return {status: 'pending', bucketed: budget.drawnPending}
     }
     return {status: 'none'}
@@ -204,27 +206,50 @@ export function parkedGrounding<V>(
 
     const solve = (pts: readonly {lx: number; lz: number; h: number}[], allowRoll: boolean) => {
       const count = pts.length
-      let sumX = 0, sumZ = 0, sumH = 0, sumXX = 0, sumZZ = 0, sumXH = 0, sumZH = 0
+      let sumX = 0, sumZ = 0, sumH = 0, sumXX = 0, sumZZ = 0, sumXZ = 0, sumXH = 0, sumZH = 0
       for (const p of pts) {
         sumX += p.lx; sumZ += p.lz; sumH += p.h
-        sumXX += p.lx * p.lx; sumZZ += p.lz * p.lz
+        sumXX += p.lx * p.lx; sumZZ += p.lz * p.lz; sumXZ += p.lx * p.lz
         sumXH += p.lx * p.h; sumZH += p.lz * p.h
       }
       const meanX = sumX / count, meanZ = sumZ / count, meanH = sumH / count
       const widthVar = sumXX - sumX * meanX
       const lengthVar = sumZZ - sumZ * meanZ
-      const lateral = allowRoll && widthVar > 1e-4 ? (sumXH - sumX * meanH) / widthVar : 0
-      const longitudinal = lengthVar > 1e-4 ? (sumZH - sumZ * meanH) / lengthVar : 0
+      const covXZ = sumXZ - sumX * meanZ
+      const covXH = sumXH - sumX * meanH
+      const covZH = sumZH - sumZ * meanH
+      const det = widthVar * lengthVar - covXZ * covXZ
+      let lateral = 0, longitudinal = 0
+      if (allowRoll && det > 1e-4) {
+        lateral = (lengthVar * covXH - covXZ * covZH) / det
+        longitudinal = (widthVar * covZH - covXZ * covXH) / det
+      } else if (lengthVar > 1e-4) {
+        longitudinal = covZH / lengthVar
+      } else if (allowRoll && widthVar > 1e-4) {
+        lateral = covXH / widthVar
+      }
       const y = meanH - meanX * lateral - meanZ * longitudinal
       return {lateral, longitudinal, y}
     }
 
     let fit = solve(accepted, accepted.length >= 3)
-    // If one side clipped a kerb or verge, drop cross-slope and fit longitudinal grade on carriageway-level wheels.
+    // If one side clipped a kerb or verge, drop cross-slope and fit longitudinal grade on the carriageway side.
+    // Checking each side's predicted height at z = 0 keeps this invariant to steep longitudinal grades.
     if (Math.abs(fit.lateral) > MAX_ROLL_SLOPE) {
-      const level = accepted.filter(p => Math.abs(p.support - centerY) <= WHEEL_CENTER_KEEP)
-      if (level.length >= 2) fit = solve(level, false)
-      else return {status: 'ok', y: centerY - baseOffset, pitch: 0, roll: 0, hasCollider: anyCollider}
+      const targetCenter = centerY - baseOffset
+      let bestSide: {lateral: number; longitudinal: number; y: number} | undefined
+      let bestErr = WHEEL_CENTER_KEEP
+      for (const side of [accepted.filter(p => p.lx < 0), accepted.filter(p => p.lx > 0)]) {
+        if (side.length < 2) continue
+        const candidate = solve(side, false)
+        const err = Math.abs(candidate.y - targetCenter)
+        if (err <= bestErr) {
+          bestErr = err
+          bestSide = candidate
+        }
+      }
+      if (bestSide) fit = bestSide
+      else return {status: 'ok', y: targetCenter, pitch: 0, roll: 0, hasCollider: anyCollider}
     }
     if (Math.abs(fit.longitudinal) > MAX_PITCH_SLOPE) {
       return {status: 'ok', y: centerY - baseOffset, pitch: 0, roll: 0, hasCollider: anyCollider}
@@ -270,15 +295,17 @@ export function parkedGrounding<V>(
       slot.roll = fitted.roll
       slot.looks = 1
       item.solid.y = fitted.y
+      onSolidMoved?.()
       apply(item, fitted.y, fitted.pitch, fitted.roll)
     } else {
       slot.looks++
     }
+    slot.dueAt = elapsed + (slot.looks < SETTLE_LOOKS ? RECHECK : SETTLED_RECHECK)
     cache.set(slot.key, {
       y: slot.y, pitch: slot.pitch, roll: slot.roll,
       source: slot.source, hadCollider: slot.hadCollider, looks: slot.looks,
+      dueAt: slot.dueAt,
     })
-    slot.dueAt = elapsed + (slot.looks < SETTLE_LOOKS ? RECHECK : SETTLED_RECHECK)
   }
 
   return {
@@ -295,7 +322,7 @@ export function parkedGrounding<V>(
             y: known.y, pitch: known.pitch, roll: known.roll,
             source: known.source, hadCollider: known.hadCollider,
             looks: known.looks, wrong: 0,
-            dueAt: known.looks >= SETTLE_LOOKS ? elapsed + SETTLED_RECHECK : 0,
+            dueAt: colliderSeen && !known.hadCollider ? 0 : known.dueAt,
           }
           : {
             key, item,

@@ -139,7 +139,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   // One reader of the ground as drawn, shared by the posts and the bus stops.
   const drawn=drawnGround(scene,streetSurfaceMat)
   // IDOK-595: ground curbside parked cars onto the drawn carriageway / road collider and match slopes.
-  const parked=parkedGrounding<Variant>((item,y,pitch,roll)=>show(item.slot,item.variant,item.x,y,item.z,item.yaw,1,false,pitch,roll),sampleGround,drawn,surfaceAt)
+  const parked=parkedGrounding<Variant>((item,y,pitch,roll)=>show(item.slot,item.variant,item.x,y,item.z,item.yaw,1,false,pitch,roll),sampleGround,drawn,surfaceAt,()=>curbside.touch())
   if(verify)mesh.userData.parkedGround=parked.probe
   const posts=heads&&sampleGround&&surfaceAt&&bollards(scene,sampleGround,surfaceAt,drawn)
   if(posts)void warm?.(posts.mesh)

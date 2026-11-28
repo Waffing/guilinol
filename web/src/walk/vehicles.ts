@@ -5,6 +5,7 @@ import type {ParkedBike} from '../batch'
 import {onJiefangJunction} from '../game/car-free'
 import {CAR_SCALE} from '../drive/scale'
 import {ParkedBatches, parkedParts} from './parked-batches'
+import {probeParkedPickupCarGround, resetReparkedCarGroundState} from './parked-car-ground'
 import {fetchAsset} from '../world'
 import {createFreeBoats, type MooringSlot} from './boat'
 import type {createPhysics} from './physics'
@@ -659,6 +660,7 @@ export async function vehicles(
       if (saved) bikeStates.set(record, saved)
       mesh.removeFromParent()
     }
+    resetReparkedCarGroundState(record)
     if (activeUnlockedShared && record.userData.sharedUnlockSession === activeUnlockedShared.sessionKey) {
       activeUnlockedShared.mesh = record
     }
@@ -1213,25 +1215,9 @@ export async function vehicles(
               }
             }
           } else if (visible && isCar && mesh.userData.parkedModel && distance < 75 && !rolling && !damaged && env?.carSupportYAt && now >= (mesh.userData.nextGroundProbe ?? 0)) {
-            const refY = typeof mesh.userData.bakedY === 'number' ? mesh.userData.bakedY : mesh.position.y
-            const ground = env.carSupportYAt(mesh.position.x, mesh.position.z, mesh.position.y)
-            if (typeof ground === 'number' && Number.isFinite(ground) && Math.abs(ground - refY) <= 0.8) {
-              if (Math.abs(mesh.position.y - ground) > 0.008) {
-                mesh.position.y = ground
-                mesh.updateMatrix()
-                const carSolid = pickupSolids.get(mesh)
-                if (carSolid) carSolid.y = ground
-                parkedCells.get(cell)!.invalidate(mesh.userData.parkedModel)
-                visibilityChanged = true
-                mesh.userData.groundStable = 1
-                mesh.userData.nextGroundProbe = now + 1000
-              } else {
-                const stable = (mesh.userData.groundStable ?? 0) + 1
-                mesh.userData.groundStable = stable
-                mesh.userData.nextGroundProbe = now + (stable >= 3 ? 8000 : 1000)
-              }
-            } else {
-              mesh.userData.nextGroundProbe = now + 1500
+            if (probeParkedPickupCarGround(mesh, env.carSupportYAt, now, pickupSolids.get(mesh), pickups)) {
+              parkedCells.get(cell)!.invalidate(mesh.userData.parkedModel)
+              visibilityChanged = true
             }
           }
           if (visible !== mesh.visible && mesh.userData.parkedModel) visibilityChanged = true
