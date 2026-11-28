@@ -21,8 +21,22 @@ import { inline } from './loading'
 import './feedback.css'
 
 type MapApi = ReturnType<typeof mapView>
+type Capture = Awaited<ReturnType<Host['captureView']>>
+interface Message {
+  id: number
+  author_kind: string
+  author_name: string
+  body: string
+  created_at: number
+}
+interface StatusEvent {
+  status: string
+  message: string
+  created_at: number
+  screenshot_url: string | null
+}
 interface Item {
-  messages: { id: number; author_kind: string; author_name: string; body: string; created_at: number }[]
+  messages: Message[]
   view: FeedbackView | null
   has_view_shot: boolean
   id: string
@@ -36,8 +50,14 @@ interface Item {
   submitted_at?: number | null
   updated_at?: number
   photos: { n: number }[]
-  events: { status: string; message: string; created_at: number; screenshot_url: string | null }[]
+  events: StatusEvent[]
 }
+/** 页眉标签：'' = 两个都不高亮（续传 / 补充 / 未登录） */
+type Tab = 'new' | 'mine' | ''
+/** 列表筛选：进行中 = 处理流程里；待补充 = 等你动手（需要补充 / 草稿）；已完结 = 终态 */
+type Filter = 'all' | 'open' | 'todo' | 'done'
+type ViewKey = 'form-new' | 'form-item' | 'list' | 'detail' | 'login'
+type Look = 'primary' | 'quiet' | ''
 
 async function api<T>(path: string, data?: object): Promise<T> {
   const response = await fetch(
@@ -60,6 +80,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className 
 
 const ROUTE = '【沿路拍摄】'
 const truncateChars = (value: string, max: number) => Array.from(value).slice(0, max).join('')
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const when = (seconds: number) =>
   new Date(seconds * 1000).toLocaleString('zh-CN', {
     month: 'numeric',
@@ -69,6 +90,17 @@ const when = (seconds: number) =>
   })
 
 const TERMINAL = new Set<string>(TERMINAL_STATUSES)
+const NEEDS_YOU = new Set<string>(['need_info', 'draft'])
+const FILTERS: ReadonlyArray<readonly [Filter, string]> = [
+  ['all', '全部'],
+  ['open', '进行中'],
+  ['todo', '待补充'],
+  ['done', '已完结'],
+]
+const bucketOf = (status: string): Exclude<Filter, 'all'> =>
+  TERMINAL.has(status) ? 'done' : NEEDS_YOU.has(status) ? 'todo' : 'open'
+const titleOf = (item: Item) => item.title || '（未命名草稿）'
+
 const LAST_BAN_KEY = 'glol.lastMpBan'
 const LAST_BAN_KEEP_MS = 24 * 60 * 60 * 1000
 function readRecentBanId(): string {
@@ -86,8 +118,56 @@ function readRecentBanId(): string {
   }
 }
 
+/** 状态印签：就地改 class / 文案，节点不换（详情刷新时不闪） */
+function setPill(node: HTMLElement, status: string) {
+  const className = `fb-pill fb-status--${status}`
+  const text = labels[status] ?? status
+  if (node.className !== className) node.className = className
+  if (node.textContent !== text) node.textContent = text
+  node.title = text
+}
 function pill(status: string) {
-  return el('span', labels[status] ?? status, `fb-pill fb-status--${status}`)
+  const node = el('span')
+  setPill(node, status)
+  return node
+}
+
+/** 骨架条：静态色块，无循环动画 */
+function bar(width: string, className = '') {
+  const node = el('span', '', 'fb-skel-bar' + (className ? ' ' + className : ''))
+  node.style.width = width
+  return node
+}
+
+function splitBody(body: string): [string, string] {
+  if (!body.startsWith(ROUTE)) return ['', body]
+  const parts = body.slice(ROUTE.length).split('\n\n')
+  return [parts[0] ?? '', parts.slice(1).join('\n\n')]
+}
+
+function eventNode(event: StatusEvent) {
+  const line = el('li', '', `fb-status--${event.status}`)
+  line.append(el('b', labels[event.status] ?? event.status), el('time', when(event.created_at)))
+  if (event.message && event.message !== labels[event.status]) line.append(el('p', event.message))
+  if (event.screenshot_url) {
+    const link = el('a', '查看建模截图')
+    link.href = event.screenshot_url
+    link.rel = 'noreferrer'
+    link.target = '_blank'
+    line.append(link)
+  }
+  return line
+}
+
+function messageNode(message: Message) {
+  const node = el('li', '', `fb-msg fb-msg--${message.author_kind}`),
+    meta = el('span', '', 'fb-msg-meta')
+  meta.append(
+    el('b', message.author_kind === 'user' ? '我' : message.author_name),
+    el('time', when(message.created_at)),
+  )
+  node.append(meta, el('p', message.body, 'fb-msg-body'))
+  return node
 }
 
 function pickDefaultPosition(host: Host, view?: FeedbackView | null) {
@@ -147,6 +227,13 @@ function describeLocation(
   return parts.join(' · ')
 }
 
+/**
+ * 反馈弹窗（IDOK-600）。几何约定：
+ * - dialog.fb-panel 宽高全由 CSS 定死（不随内容），首帧就是终态尺寸，无位移动画 → 打开 / 切换 / 刷新时外框 0px 变化；
+ * - 页眉、.fb-note 提示槽都是定高；.fb-body 只换内容，先挂与目标同几何的骨架，数据到了再整块替换；
+ * - viewSeq 单调递增：每次切视图 +1，异步结果回来时序号不对就丢弃，快速连点不会被旧结果覆盖；
+ * - 详情刷新（刷新进度 / 15 秒轮询 / 发送回复）只就地改标题、印签、时间线和按钮，截图 <img> 与滚动位置保留。
+ */
 export async function openFeedback(
   host: Host,
   ensureMap: () => Promise<MapApi | undefined>,
@@ -165,12 +252,41 @@ export async function openFeedback(
     note = el('p', '', 'fb-note')
   close.type = 'button'
   note.setAttribute('role', 'status')
+  tabs.setAttribute('aria-label', '反馈视图')
   header.append(title, tabs, close)
   dialog.append(header, body, note)
   document.body.append(dialog)
 
+  let dispose = () => {},
+    busy = false,
+    booting = true,
+    closed = false,
+    viewSeq = 0,
+    mode: ViewKey | '' = '',
+    onPaste: ((files: File[]) => void) | undefined
+  const listState: { filter: Filter; page: number; lastId: string } = { filter: 'all', page: 0, lastId: '' }
+  const live = (seq: number) => !closed && seq === viewSeq
+
+  // 页眉标签只建一次：切换时只改 aria-pressed，按钮节点、位置都不动
+  const tabButtons = new Map<'new' | 'mine', HTMLButtonElement>()
+  for (const [key, label] of [
+    ['new', '新反馈'],
+    ['mine', '我的反馈'],
+  ] as const) {
+    const node = el('button', label, 'fb-tab')
+    node.type = 'button'
+    node.setAttribute('aria-pressed', 'false')
+    node.onclick = () => {
+      if (busy || booting) return
+      if (key === 'mine') void showList()
+      else if (mode !== 'form-new') void showForm()
+    }
+    tabs.append(node)
+    tabButtons.set(key, node)
+  }
+
   const canCapture = typeof host.captureView === 'function'
-  let captured: Awaited<ReturnType<Host['captureView']>> | undefined
+  let captured: Capture | undefined
   let initialCaptureAttempted = false
   let initialCaptureFailed = false
   if (canCapture && !initialId && !banId) {
@@ -182,15 +298,13 @@ export async function openFeedback(
       // 默认取景失败不阻断反馈弹窗打开，用户可稍后重截或按类型无图提交
     }
   }
-  dialog.showModal()
-  requestAnimationFrame(() => dialog.classList.add('fb-open'))
-  close.onclick = () => dialog.close()
 
-  let dispose = () => {},
-    busy = false,
-    onPaste: ((files: File[]) => void) | undefined
+  close.onclick = () => dialog.close()
   dialog.onclose = () => {
+    closed = true
+    viewSeq += 1
     dispose()
+    dispose = () => {}
     dialog.remove()
   }
   dialog.oncancel = (event) => {
@@ -209,168 +323,497 @@ export async function openFeedback(
     onPaste(files)
   })
 
+  /** 定高提示槽：只换文字，不改高度；长句单行省略，完整内容在 title 里 */
+  function say(message: string, error = false) {
+    if (note.textContent !== message) note.textContent = message
+    if (message) note.title = message
+    else note.removeAttribute('title')
+    note.classList.toggle('fb-note--error', error && !!message)
+  }
+
   async function run(work: () => Promise<void>) {
     if (busy) return
     busy = true
     dialog.classList.add('fb-busy')
-    note.textContent = ''
-    note.classList.remove('fb-note--error')
+    say('')
     try {
       await work()
     } catch (error) {
-      note.textContent = String((error as Error).message)
-      note.classList.add('fb-note--error')
+      say(errorText(error), true)
     } finally {
       busy = false
       dialog.classList.remove('fb-busy')
     }
   }
 
-  function reset(heading: string, tab: 'new' | 'mine' | '') {
-    dispose()
-    dispose = () => {}
-    onPaste = undefined
-    title.textContent = heading
-    body.replaceChildren()
-    note.textContent = ''
-    note.classList.remove('fb-note--error')
-    tabs.replaceChildren()
-    for (const [key, label, go] of [
-      ['new', '新反馈', () => form()],
-      ['mine', '我的反馈', list],
-    ] as const) {
-      const b = el('button', label, 'fb-tab')
-      b.type = 'button'
-      b.setAttribute('aria-pressed', String(key === tab))
-      b.onclick = () => void run(go)
-      tabs.append(b)
-    }
+  function chrome(heading: string, tab: Tab) {
+    if (title.textContent !== heading) title.textContent = heading
+    tabs.classList.remove('fb-tabs--off')
+    for (const [key, node] of tabButtons) node.setAttribute('aria-pressed', String(key === tab))
+  }
+
+  function mount(node: HTMLElement) {
+    body.replaceChildren(node)
     body.scrollTop = 0
   }
 
-  function button(parent: HTMLElement, text: string, work: () => Promise<void>, kind = '') {
-    const node = el('button', text, 'fb-btn' + (kind ? ' fb-btn--' + kind : ''))
+  /** 进入一个视图：序号 +1、立刻切标签与标题、立刻挂骨架（同一种骨架已在就不重挂） */
+  function begin(heading: string, tab: Tab, key: ViewKey, skeleton?: () => HTMLElement) {
+    const seq = ++viewSeq
+    if (closed) return seq
+    dispose()
+    dispose = () => {}
+    onPaste = undefined
+    mode = key
+    chrome(heading, tab)
+    say('')
+    if (skeleton && body.firstElementChild?.getAttribute('data-skel') !== key) mount(skeleton())
+    body.setAttribute('aria-busy', 'true')
+    return seq
+  }
+  function settle(seq: number) {
+    if (live(seq)) body.removeAttribute('aria-busy')
+  }
+
+  /** 点击的节点被换掉后焦点会掉回 body：只在焦点丢失时补回到合理位置 */
+  function refocus(target: HTMLElement | null | undefined) {
+    const active = document.activeElement
+    if (!target || !dialog.open) return
+    if (active && active !== document.body && active !== dialog && dialog.contains(active)) return
+    target.focus({ preventScroll: true })
+  }
+
+  function button(parent: HTMLElement, text: string, work: () => Promise<void>, look: Look = '') {
+    const node = el('button', text, 'fb-btn' + (look ? ' fb-btn--' + look : ''))
     node.type = 'button'
     node.onclick = () => void run(work)
     parent.append(node)
     return node
   }
-
-  async function list() {
-    const items = await api<Item[]>('feedback?mine=1')
-    reset('我的反馈', 'mine')
-    if (!items.length) {
-      const empty = el('div', '', 'fb-empty')
-      empty.append(
-        el('p', '还没有提交过反馈。点开新反馈会自动带上当前画面和位置，写一句说明就能提交。'),
-      )
-      button(empty, '提交第一条反馈', () => form(), 'primary')
-      body.append(empty)
-      return
+  function navButton(text: string, go: () => void, className: string) {
+    const node = el('button', text, className)
+    node.type = 'button'
+    node.onclick = () => {
+      if (!busy && !booting) go()
     }
-    const ul = el('ul', '', 'fb-list')
-    for (const item of items) {
-      const li = el('li'),
-        b = el('button', '', 'fb-card')
-      b.type = 'button'
-      const head = el('span', '', 'fb-card-head')
-      head.append(el('b', item.title || '（未命名草稿）'), pill(item.status))
-      const t = item.updated_at ?? item.submitted_at
-      b.append(head, el('small', `${item.kind ?? ''}${t ? ' · 更新于 ' + when(t) : ''}`))
-      b.onclick = () => void run(() => detail(item.id))
-      li.append(b)
-      ul.append(li)
-    }
-    body.append(ul)
+    return node
   }
 
-  async function detail(id: string) {
-    const item = await api<Item>('feedback/' + id)
-    reset('反馈详情', 'mine')
-    const head = el('div', '', 'fb-detail-head')
-    head.append(el('h3', item.title), pill(item.status))
-    body.append(head)
-    if (item.has_view_shot) {
-      const image = el('img', '', 'fb-view-shot')
+  function emptyBlock(text: string, label: string, work: () => Promise<void>) {
+    const box = el('div', '', 'fb-empty')
+    box.append(el('p', text))
+    button(box, label, work, 'primary')
+    return box
+  }
+  function failure(text: string, label: string, go: () => void) {
+    const box = el('div', '', 'fb-empty')
+    box.append(el('p', text), navButton(label, go, 'fb-btn'))
+    return box
+  }
+
+  // ───────────────────────── 我的反馈：列表 ─────────────────────────
+
+  /** 每页条数 = 列表舞台能整行放下的条数（行高由 CSS 的 --fb-row 定死），2–8 条 */
+  function pageSize(stage: HTMLElement) {
+    const row = parseFloat(getComputedStyle(stage).getPropertyValue('--fb-row')) || 61
+    return Math.max(2, Math.min(8, Math.floor((stage.clientHeight + 1) / row)))
+  }
+
+  /** 骨架与真列表共用同一个外壳：工具条 / 舞台 / 分页槽三段定高，替换时几何完全一致 */
+  function listShell(skeleton: boolean) {
+    const root = el('section', '', skeleton ? 'fb-listview fb-list-skeleton' : 'fb-listview')
+    const toolbar = el('div', '', 'fb-list-bar'),
+      filters = el('div', '', 'fb-filters')
+    filters.setAttribute('role', 'group')
+    filters.setAttribute('aria-label', '按状态筛选')
+    const chips = FILTERS.map(([key, label]) => {
+      const chip = el('button', '', 'fb-filter')
+      chip.type = 'button'
+      chip.dataset.filter = key
+      chip.disabled = skeleton
+      chip.setAttribute('aria-pressed', String(key === listState.filter))
+      chip.append(el('span', label), el('span', skeleton ? '·' : '0', 'fb-filter-n ui-num'))
+      filters.append(chip)
+      return chip
+    })
+    const hint = el('span', '点一条看进度与对话', 'fb-list-hint'),
+      refresh = el('button', '刷新', 'fb-mini-btn fb-mini-btn--quiet fb-list-refresh')
+    refresh.type = 'button'
+    refresh.disabled = skeleton
+    toolbar.append(filters, hint, refresh)
+    const stage = el('div', '', 'fb-list-stage'),
+      pager = el('nav', '', 'fb-pager'),
+      prev = el('button', '上一页', 'fb-page-btn'),
+      info = el('span', '', 'fb-page-info ui-num'),
+      next = el('button', '下一页', 'fb-page-btn')
+    pager.setAttribute('aria-label', '翻页')
+    prev.type = next.type = 'button'
+    prev.disabled = next.disabled = true
+    if (skeleton) info.append(el('span', '', 'ui-spin'), el('span', '正在载入'))
+    pager.append(prev, info, next)
+    root.append(toolbar, stage, pager)
+    return { root, chips, refresh, stage, prev, info, next }
+  }
+
+  function fillSkeletonRows(stage: HTMLElement) {
+    const rows = el('ul', '', 'fb-skel-list')
+    rows.setAttribute('aria-hidden', 'true')
+    for (let index = 0; index < pageSize(stage); index++) {
+      const row = el('li', '', 'fb-skel-row'),
+        head = el('span', '', 'fb-skel-head')
+      head.append(bar(`${44 + ((index * 17) % 30)}%`), bar('84px', 'fb-skel-pill'))
+      row.append(head, bar(`${26 + ((index * 11) % 18)}%`, 'fb-skel-sub'))
+      rows.append(row)
+    }
+    stage.replaceChildren(rows)
+  }
+
+  function card(item: Item) {
+    const li = el('li'),
+      node = el('button', '', 'fb-card')
+    node.type = 'button'
+    node.dataset.id = item.id
+    const head = el('span', '', 'fb-card-head'),
+      name = el('b', titleOf(item), 'fb-card-title')
+    name.title = titleOf(item)
+    head.append(name, pill(item.status))
+    const stamp = item.updated_at ?? item.submitted_at
+    const sub = [item.kind ?? '', stamp ? '更新于 ' + when(stamp) : ''].filter(Boolean).join(' · ')
+    node.append(head, el('small', sub, 'fb-card-sub'))
+    node.onclick = () => {
+      if (busy || booting) return
+      listState.lastId = item.id
+      void showDetail(item.id)
+    }
+    li.append(node)
+    return li
+  }
+
+  /** 列表：soft = 已在列表里点「刷新」，不挂骨架，旧列表留到新数据到再整块换（几何相同） */
+  async function showList(soft = false) {
+    const keep = soft && mode === 'list'
+    const seq = begin('我的反馈', 'mine', 'list', keep ? undefined : () => {
+      const shell = listShell(true)
+      shell.root.dataset.skel = 'list'
+      return shell.root
+    })
+    if (!live(seq)) return
+    const skeletonStage = body.querySelector<HTMLElement>('.fb-list-skeleton .fb-list-stage')
+    if (skeletonStage && !skeletonStage.firstChild) fillSkeletonRows(skeletonStage)
+    const refresh = keep ? body.querySelector<HTMLButtonElement>('.fb-list-refresh') : null
+    if (refresh) refresh.disabled = true
+    try {
+      const items = await api<Item[]>('feedback?mine=1')
+      if (!live(seq)) return
+      renderList(items)
+    } catch (error) {
+      if (!live(seq)) return
+      say(errorText(error), true)
+      if (refresh) refresh.disabled = false
+      else mount(failure('没能载入我的反馈，请稍后再试。', '重新载入', () => void showList()))
+    } finally {
+      settle(seq)
+    }
+  }
+
+  function renderList(items: Item[]) {
+    const view = listShell(false)
+    mount(view.root)
+    const counts: Record<Filter, number> = { all: items.length, open: 0, todo: 0, done: 0 }
+    for (const item of items) counts[bucketOf(item.status)] += 1
+    const list = el('ul', '', 'fb-list')
+    let size = pageSize(view.stage)
+
+    const paint = () => {
+      size = pageSize(view.stage)
+      const shown = items.filter((item) => listState.filter === 'all' || bucketOf(item.status) === listState.filter)
+      const pages = Math.max(1, Math.ceil(shown.length / size))
+      listState.page = Math.max(0, Math.min(listState.page, pages - 1))
+      for (const chip of view.chips) chip.setAttribute('aria-pressed', String(chip.dataset.filter === listState.filter))
+      if (!items.length) {
+        view.stage.replaceChildren(
+          emptyBlock(
+            '还没有提交过反馈。点开新反馈会自动带上当前画面和位置，写一句说明就能提交。',
+            '提交第一条反馈',
+            () => showForm(),
+          ),
+        )
+      } else if (!shown.length) {
+        view.stage.replaceChildren(el('p', '这一类暂时没有反馈。', 'fb-list-none'))
+      } else {
+        const start = listState.page * size
+        list.replaceChildren(...shown.slice(start, start + size).map(card))
+        if (list.parentNode !== view.stage) view.stage.replaceChildren(list)
+      }
+      view.stage.scrollTop = 0
+      view.info.textContent = `第 ${listState.page + 1} / ${pages} 页 · 共 ${shown.length} 条`
+      view.prev.disabled = listState.page === 0
+      view.next.disabled = listState.page >= pages - 1
+    }
+    const turn = (delta: number, from: HTMLButtonElement, other: HTMLButtonElement) => {
+      listState.page += delta
+      paint()
+      if (from.disabled && !other.disabled) other.focus({ preventScroll: true })
+    }
+
+    for (const chip of view.chips) {
+      const key = (chip.dataset.filter ?? 'all') as Filter
+      chip.lastElementChild!.textContent = String(counts[key])
+      chip.onclick = () => {
+        if (listState.filter === key) return
+        listState.filter = key
+        listState.page = 0
+        paint()
+      }
+    }
+    view.prev.onclick = () => turn(-1, view.prev, view.next)
+    view.next.onclick = () => turn(1, view.next, view.prev)
+    view.refresh.onclick = () => {
+      if (!busy) void showList(true)
+    }
+    // 视口变了（转屏 / 拉窗）就按新舞台高度重排，保持当前第一条仍在页内
+    const onResize = () => {
+      const next = pageSize(view.stage)
+      if (next === size) return
+      listState.page = Math.floor((listState.page * size) / next)
+      paint()
+    }
+    window.addEventListener('resize', onResize)
+    dispose = () => window.removeEventListener('resize', onResize)
+
+    paint()
+    const back = listState.lastId
+      ? Array.from(view.stage.querySelectorAll<HTMLElement>('.fb-card')).find((node) => node.dataset.id === listState.lastId)
+      : undefined
+    refocus(back ?? view.chips.find((chip) => chip.getAttribute('aria-pressed') === 'true'))
+  }
+
+  // ───────────────────────── 反馈详情 ─────────────────────────
+
+  /** 详情外壳：定高头部（返回 + 标题 + 印签）/ 16:10 概览卡 / 内部滚动的进度对话 / 底部回复与操作 */
+  function detailShell(skeleton: boolean) {
+    const root = el('section', '', skeleton ? 'fb-detail fb-detail-skeleton' : 'fb-detail'),
+      head = el('div', '', 'fb-detail-head'),
+      back = navButton('返回列表', () => void showList(), 'fb-back'),
+      heading = el('h3', '', 'fb-detail-title'),
+      overview = el('div', '', 'fb-overview'),
+      frame = el('figure', '', 'fb-shot'),
+      feed = el('div', '', 'fb-detail-feed'),
+      dock = el('div', '', 'fb-detail-dock')
+    head.append(back, heading)
+    overview.append(frame)
+    feed.append(overview)
+    root.append(head, feed, dock)
+    return { root, head, back, heading, overview, frame, feed, dock }
+  }
+
+  function detailSkeleton() {
+    const shell = detailShell(true)
+    shell.root.dataset.skel = 'detail'
+    shell.heading.append(bar('46%'))
+    shell.head.append(bar('104px', 'fb-skel-pill'))
+    shell.frame.append(el('span', '', 'ui-spin'))
+    const facts = el('div', '', 'fb-skel-facts')
+    for (const width of ['36%', '58%', '82%', '64%']) {
+      const row = el('span', '', 'fb-skel-fact')
+      row.append(bar('2.6em'), bar(width))
+      facts.append(row)
+    }
+    shell.overview.append(facts)
+    const feed = el('div', '', 'fb-skel-feed')
+    for (const width of ['52%', '68%', '44%']) feed.append(bar(width, 'fb-skel-bubble'))
+    shell.feed.append(feed)
+    const compose = el('div', '', 'fb-skel-compose'),
+      actions = el('div', '', 'fb-skel-actions')
+    actions.append(bar('88px', 'fb-skel-btn'), bar('104px', 'fb-skel-btn'))
+    shell.dock.append(compose, actions)
+    return shell.root
+  }
+
+  async function showDetail(id: string) {
+    const seq = begin('反馈详情', 'mine', 'detail', detailSkeleton)
+    if (!live(seq)) return false
+    try {
+      const item = await api<Item>('feedback/' + id)
+      if (!live(seq)) return false
+      renderDetail(seq, item)
+      return true
+    } catch (error) {
+      if (!live(seq)) return false
+      say(errorText(error), true)
+      mount(failure('没能打开这条反馈，请稍后再试。', '返回列表', () => void showList()))
+      return false
+    } finally {
+      settle(seq)
+    }
+  }
+
+  function renderDetail(seq: number, first: Item) {
+    const id = first.id
+    let current = first
+    const shell = detailShell(false)
+    const status = pill(first.status)
+    shell.head.append(status)
+
+    // 概览卡：16:10 视角截图（固定比例盒 + 深墨青底，解码前后 0px 跳变）+ 要点
+    if (first.has_view_shot) {
+      const link = el('a', '', 'fb-shot-link'),
+        image = el('img', '', 'fb-view-shot')
+      link.href = `/api/feedback/${id}/view-shot`
+      link.target = '_blank'
+      link.rel = 'noreferrer'
       image.alt = '反馈时看到的画面'
-      image.src = `/api/feedback/${id}/view-shot`
-      body.append(image)
+      image.decoding = 'async'
+      image.src = link.href
+      link.append(image)
+      shell.frame.append(link)
+      if (first.view?.target) shell.frame.append(el('span', '＋', 'fb-view-cross'))
+    } else {
+      shell.frame.classList.add('fb-shot--none')
+      shell.frame.append(el('figcaption', '未附画面', 'fb-shot-none'))
     }
-    const [route, text] = item.body.startsWith(ROUTE)
-      ? [
-          item.body.slice(ROUTE.length).split('\n\n')[0],
-          item.body.slice(ROUTE.length).split('\n\n').slice(1).join('\n\n'),
-        ]
-      : ['', item.body]
     const facts = el('dl', '', 'fb-facts')
-    const fact = (k: string, v: string) => v && facts.append(el('dt', k), el('dd', v))
-    fact('类型', item.kind ?? '')
-    fact('记录编号', item.ban_record_id ?? '')
-    if (item.kind !== APPEAL || Math.abs(item.lat) > 1e-4 || Math.abs(item.lon) > 1e-4) {
-      fact('位置', `${item.lat.toFixed(5)}, ${item.lon.toFixed(5)}`)
+    shell.overview.append(facts)
+
+    // 进度与对话：在受控滚动区里全量渲染（时间线在前、照片墙在后，优先露出进度与对话）
+    const photoBox = el('section', '', 'fb-feed-photos'),
+      photoTitle = el('h4', '', 'fb-section-title'),
+      gallery = el('div', '', 'fb-grid fb-grid--view'),
+      timeline = el('ol', '', 'fb-timeline fb-chat')
+    photoBox.append(photoTitle, gallery)
+    shell.feed.append(el('h4', '进度与对话', 'fb-section-title'), timeline, photoBox)
+
+    const actions = el('div', '', 'fb-actions')
+    shell.dock.append(actions)
+
+    let factsSig = ''
+    const paintFacts = (item: Item) => {
+      const [route, text] = splitBody(item.body)
+      const pairs: [string, string][] = []
+      const fact = (key: string, value: string) => {
+        if (value) pairs.push([key, value])
+      }
+      fact('类型', item.kind ?? '')
+      fact('记录编号', item.ban_record_id ?? '')
+      if (item.kind !== APPEAL || Math.abs(item.lat) > 1e-4 || Math.abs(item.lon) > 1e-4) {
+        fact('位置', `${item.lat.toFixed(5)}, ${item.lon.toFixed(5)}`)
+      }
+      fact('行走路径', route)
+      fact('描述', text)
+      const sig = JSON.stringify(pairs)
+      if (sig === factsSig) return
+      factsSig = sig
+      facts.replaceChildren(...pairs.flatMap(([key, value]) => [el('dt', key), el('dd', value)]))
     }
-    fact('行走路径', route)
-    fact('描述', text)
-    body.append(facts)
-    if (item.photos.length) {
-      const gallery = el('div', '', 'fb-grid fb-grid--view')
+
+    const photoNodes = new Map<number, HTMLElement>()
+    const paintPhotos = (item: Item) => {
+      const wanted = new Set(item.photos.map((photo) => photo.n))
+      for (const [n, node] of photoNodes) {
+        if (wanted.has(n)) continue
+        node.remove()
+        photoNodes.delete(n)
+      }
       for (const photo of item.photos) {
-        const a = el('a', '', 'fb-photo fb-photo--done')
-        a.href = `/api/feedback/${id}/photos/${photo.n}`
-        a.target = '_blank'
-        a.rel = 'noreferrer'
-        const image = el('img')
+        if (photoNodes.has(photo.n)) continue
+        const link = el('a', '', 'fb-photo fb-photo--done'),
+          image = el('img')
+        link.href = `/api/feedback/${id}/photos/${photo.n}`
+        link.target = '_blank'
+        link.rel = 'noreferrer'
+        link.dataset.n = String(photo.n)
         image.alt = `照片 ${photo.n}`
         image.loading = 'lazy'
-        image.src = a.href
-        a.append(image)
-        gallery.append(a)
+        image.decoding = 'async'
+        image.src = link.href
+        link.append(image)
+        const after = Array.from(photoNodes.entries())
+          .filter(([n]) => n > photo.n)
+          .sort((a, b) => a[0] - b[0])[0]?.[1]
+        gallery.insertBefore(link, after ?? null)
+        photoNodes.set(photo.n, link)
       }
-      body.append(gallery)
+      photoBox.hidden = !item.photos.length
+      photoTitle.textContent = `照片 · ${item.photos.length} 张`
     }
-    body.append(el('h4', '进度与对话', 'fb-section-title'))
-    const timeline = el('ol', '', 'fb-timeline')
-    const paintChat = (record: Item) => {
-      timeline.replaceChildren()
-      head.replaceChildren(el('h3', record.title), pill(record.status))
-      for (const event of [...record.events, ...record.messages].sort(
+
+    // 时间线按 key 就地对齐：已有的 <li> 原样保留，只插入新增、替换改动、移除消失的
+    const rows = new Map<string, { node: HTMLLIElement; sig: string }>()
+    const paintTimeline = (item: Item) => {
+      const entries: { key: string; sig: string; make: () => HTMLLIElement }[] = []
+      const seen = new Map<string, number>()
+      const ordered: (StatusEvent | Message)[] = [...item.events, ...item.messages].sort(
         (left, right) => left.created_at - right.created_at,
-      )) {
-        if ('author_kind' in event) {
-          const msg = el('li', '', `fb-msg fb-msg--${event.author_kind}`),
-            meta = el('span', '', 'fb-msg-meta')
-          meta.append(
-            el('b', event.author_kind === 'user' ? '我' : event.author_name),
-            el('time', when(event.created_at)),
-          )
-          msg.append(meta, el('p', event.body, 'fb-msg-body'))
-          timeline.append(msg)
+      )
+      for (const entry of ordered) {
+        if ('author_kind' in entry) {
+          entries.push({
+            key: `m${entry.id}`,
+            sig: JSON.stringify([entry.author_kind, entry.author_name, entry.body, entry.created_at]),
+            make: () => messageNode(entry),
+          })
           continue
         }
-        const line = el('li', '', `fb-status--${event.status}`)
-        line.append(el('b', labels[event.status] ?? event.status), el('time', when(event.created_at)))
-        if (event.message && event.message !== labels[event.status]) line.append(el('p', event.message))
-        if (event.screenshot_url) {
-          const link = el('a', '查看建模截图')
-          link.href = event.screenshot_url
-          link.rel = 'noreferrer'
-          link.target = '_blank'
-          line.append(link)
-        }
-        timeline.append(line)
+        const base = `e${entry.status}@${entry.created_at}`
+        const n = seen.get(base) ?? 0
+        seen.set(base, n + 1)
+        entries.push({
+          key: `${base}#${n}`,
+          sig: JSON.stringify([entry.message, entry.screenshot_url]),
+          make: () => eventNode(entry),
+        })
       }
-      if (!record.events.length) timeline.append(el('li', '还没有进度记录', 'fb-status--draft'))
+      if (!item.events.length) {
+        entries.push({ key: 'none', sig: '', make: () => el('li', '还没有进度记录', 'fb-status--draft fb-timeline-empty') })
+      }
+      const keep = new Set<string>()
+      let cursor: ChildNode | null = timeline.firstChild
+      for (const entry of entries) {
+        keep.add(entry.key)
+        let row = rows.get(entry.key)
+        if (row && row.sig !== entry.sig) {
+          const fresh = entry.make()
+          row.node.replaceWith(fresh)
+          if (cursor === row.node) cursor = fresh
+          row = { node: fresh, sig: entry.sig }
+          rows.set(entry.key, row)
+        }
+        if (!row) {
+          row = { node: entry.make(), sig: entry.sig }
+          rows.set(entry.key, row)
+        }
+        if (row.node === cursor) cursor = cursor.nextSibling
+        else timeline.insertBefore(row.node, cursor)
+      }
+      for (const [key, row] of rows) {
+        if (keep.has(key)) continue
+        row.node.remove()
+        rows.delete(key)
+      }
+      const steps = Array.from(timeline.children).filter(
+        (node) => !node.classList.contains('fb-msg') && !node.classList.contains('fb-timeline-empty'),
+      )
+      steps.forEach((node, index) => node.classList.toggle('fb-now', index === steps.length - 1))
     }
-    paintChat(item)
-    timeline.classList.add('fb-chat')
-    body.append(timeline)
-    const actions = el('div', '', 'fb-actions')
-    body.append(actions)
-    if (item.status !== 'draft' && !TERMINAL.has(item.status)) {
-      const input = el('textarea'),
+
+    let asked = 0,
+      shown = 0
+    /** 就地刷新：只取最新一次请求的结果，旧请求晚到直接丢 */
+    const pull = async (toEnd = false) => {
+      const ticket = ++asked
+      const latest = await api<Item>('feedback/' + id)
+      if (!live(seq) || ticket < shown) return
+      shown = ticket
+      current = latest
+      paint(latest, toEnd)
+    }
+
+    const buildCompose = () => {
+      const root = el('div', '', 'fb-compose'),
+        input = el('textarea'),
         photo = el('input'),
-        compose = el('div', '', 'fb-compose'),
         attach = el('label', '', 'fb-compose-attach'),
+        attachText = el('span', '附照片'),
         tools = el('div', '', 'fb-compose-tools')
       input.maxLength = 1000
       input.rows = 2
@@ -379,14 +822,12 @@ export async function openFeedback(
       photo.type = 'file'
       photo.accept = 'image/jpeg,image/png,image/webp'
       photo.setAttribute('aria-label', '回复照片')
-      attach.append(photo, el('span', '附照片'))
+      attach.append(photo, attachText)
       photo.onchange = () => {
-        attach.querySelector('span')!.textContent = photo.files?.[0] ? '已选 1 张' : '附照片'
+        attachText.textContent = photo.files?.[0] ? '已选 1 张' : '附照片'
       }
       tools.append(attach)
-      compose.append(input, tools)
-      body.insertBefore(compose, actions)
-      button(tools, '发送回复', async () => {
+      const send = button(tools, '发送回复', async () => {
         let message = input.value.trim()
         if (!message) throw Error('请输入回复')
         const attachment = photo.files?.[0]
@@ -400,72 +841,172 @@ export async function openFeedback(
           if (!upload.ok) throw Error('照片上传失败')
         }
         await api(`feedback/${id}/messages`, { body: message })
-        await detail(id)
+        input.value = ''
+        photo.value = ''
+        attachText.textContent = '附照片'
+        await pull(true)
       })
-    }
-    const refresh = async () => {
-      if (document.hidden || !timeline.isConnected) return
-      try {
-        const latest = await api<Item>('feedback/' + id)
-        if (timeline.isConnected) paintChat(latest)
-      } catch {
-        /* ignore background refresh errors */
+      root.append(input, tools)
+      return {
+        root,
+        setPrimary: (primary: boolean) => send.classList.toggle('fb-btn--primary', primary),
       }
+    }
+
+    const flyTo = async () => {
+      if (getPlayMode() === 'solo') return
+      if (current.view) {
+        await host.setView(current.view)
+        dialog.close()
+        return
+      }
+      const { x, z } = ll2xz(current.lat, current.lon)
+      host.fly()
+      host.camera.position.set(x, Math.max(host.camera.position.y, 350), z)
+      dialog.close()
+    }
+
+    // 底部操作：「刷新进度」常驻（节点不换，焦点不丢）；其余按状态变化才重排。全屏只留一枚朱砂主动作
+    const refreshBtn = button(actions, '刷新进度', () => pull())
+    refreshBtn.classList.add('fb-act-refresh')
+    let compose: ReturnType<typeof buildCompose> | undefined
+    let dockSig = ''
+    const paintDock = (item: Item) => {
+      const open = item.status !== 'draft' && !TERMINAL.has(item.status)
+      const extra = item.status === 'need_info' ? '补充信息' : item.status === 'draft' ? '继续上传' : ''
+      const fly = getPlayMode() === 'tour' && (!!item.view || item.status === 'live')
+      const sig = `${open}|${extra}|${fly}|${item.status === 'draft'}`
+      if (sig === dockSig) return
+      dockSig = sig
+      if (open && !compose) {
+        compose = buildCompose()
+        shell.dock.prepend(compose.root)
+      } else if (!open && compose) {
+        compose.root.remove()
+        compose = undefined
+      }
+      compose?.setPrimary(!extra)
+      while (refreshBtn.nextSibling) refreshBtn.nextSibling.remove()
+      if (item.status === 'draft')
+        button(
+          actions,
+          '删除草稿',
+          async () => {
+            if (!confirm('确定删除草稿和照片？')) return
+            const response = await fetch(`/api/feedback/${id}`, { method: 'DELETE' })
+            if (!response.ok) throw Error(await jsonError(response))
+            await showList()
+          },
+          'quiet',
+        )
+      if (fly) button(actions, '飞过去看看', flyTo, !extra && !open ? 'primary' : '')
+      if (extra) actions.append(navButton(extra, () => void showForm(current), 'fb-btn fb-btn--primary'))
+    }
+
+    const paint = (item: Item, toEnd = false) => {
+      const feed = shell.feed
+      const follow = toEnd || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 24
+      const name = titleOf(item)
+      if (shell.heading.textContent !== name) shell.heading.textContent = name
+      shell.heading.title = name
+      setPill(status, item.status)
+      paintFacts(item)
+      paintPhotos(item)
+      paintTimeline(item)
+      paintDock(item)
+      // 发送回复后对齐时间线末尾（避免照片墙在下方时滚过头）；本来就在底部才跟到最新
+      const last = timeline.lastElementChild
+      if (toEnd && last) {
+        feed.scrollTop += last.getBoundingClientRect().bottom - feed.getBoundingClientRect().bottom + 8
+      } else if (follow) {
+        feed.scrollTop = feed.scrollHeight
+      }
+    }
+
+    paint(first)
+    mount(shell.root)
+    shell.feed.scrollTop = 0
+    refocus(shell.back)
+
+    const refresh = () => {
+      if (document.hidden || busy || !live(seq)) return
+      void pull().catch(() => {
+        /* ignore background refresh errors */
+      })
     }
     const timer = setInterval(refresh, 15000)
     document.addEventListener('visibilitychange', refresh)
-    const previous = dispose
     dispose = () => {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', refresh)
-      previous()
     }
-    if (getPlayMode() === 'tour' && (item.view || item.status === 'live'))
-      button(
-        actions,
-        '飞过去看看',
-        async () => {
-          if (getPlayMode() === 'solo') return
-          if (item.view) {
-            await host.setView(item.view)
-            dialog.close()
-            return
-          }
-          const { x, z } = ll2xz(item.lat, item.lon)
-          host.fly()
-          host.camera.position.set(x, Math.max(host.camera.position.y, 350), z)
-          dialog.close()
-        },
-        'primary',
-      )
-    if (item.status === 'need_info' || item.status === 'draft')
-      button(actions, item.status === 'draft' ? '继续上传' : '补充信息', () => form(item), 'primary')
-    button(actions, '刷新进度', () => detail(id))
-    if (item.status === 'draft')
-      button(
-        actions,
-        '删除草稿',
-        async () => {
-          if (!confirm('确定删除草稿和照片？')) return
-          const response = await fetch(`/api/feedback/${id}`, { method: 'DELETE' })
-          if (!response.ok) throw Error(await jsonError(response))
-          await list()
-        },
-        'quiet',
-      )
   }
 
-  async function form(item?: Item) {
+  // ───────────────────────── 新反馈 / 续传 / 补充 ─────────────────────────
+
+  /** 表单骨架：与一页表单同结构、同几何（截图卡 / 位置条 / 类型签 / 两栏输入 / 提交条） */
+  function formSkeleton(legacy: boolean) {
+    const root = el('div', '', 'fb-form fb-form--onepage fb-form--skel')
+    root.dataset.skel = legacy ? 'form-item' : 'form-new'
+    root.setAttribute('aria-hidden', 'true')
+    const media = el('div', '', 'fb-media'),
+      frame = el('div', '', 'fb-view-frame'),
+      main = el('div', '', 'fb-media-main'),
+      tools = el('div', '', 'fb-skel-tools')
+    tools.append(bar('46px', 'fb-skel-btn'), bar('46px', 'fb-skel-btn'), bar('46px', 'fb-skel-btn'))
+    main.append(bar('58%'), tools)
+    frame.append(el('span', '', 'ui-spin'))
+    media.append(frame, main)
+    root.append(media)
+    if (!legacy) {
+      root.append(el('div', '', 'fb-skel-loc'))
+      const chips = el('div', '', 'fb-chips')
+      for (const width of ['72px', '112px', '72px', '72px', '72px', '48px']) chips.append(bar(width, 'fb-skel-chip'))
+      root.append(chips)
+    }
+    const fields = el('div', '', 'fb-fields')
+    if (!legacy) {
+      const name = el('div', '', 'fb-field')
+      name.append(bar('2.6em'), el('span', '', 'fb-skel-input'))
+      fields.append(name)
+    }
+    const describe = el('div', '', 'fb-field fb-field--grow')
+    describe.append(bar('5em'), el('span', '', 'fb-skel-input fb-skel-area'))
+    fields.append(describe)
+    const submit = el('div', '', 'fb-submit'),
+      count = el('span', '', 'fb-skel-count')
+    count.append(el('span', '', 'ui-spin'), el('span', '正在准备画面与位置'))
+    submit.append(count, bar('112px', 'fb-skel-btn fb-skel-send'))
+    root.append(fields, submit)
+    return root
+  }
+
+  async function showForm(item?: Item) {
     const supplement = item?.status === 'need_info'
-    reset(supplement ? '补充信息' : item ? '继续上传' : '反馈', item ? '' : 'new')
+    const key: ViewKey = item ? 'form-item' : 'form-new'
+    const seq = begin(supplement ? '补充信息' : item ? '继续上传' : '反馈', item ? '' : 'new', key, () =>
+      formSkeleton(!!item),
+    )
+    if (!live(seq)) return
+    try {
+      await buildForm(seq, item, supplement)
+    } catch (error) {
+      if (!live(seq)) return
+      say(errorText(error), true)
+      mount(failure('表单没能打开，请稍后再试。', '重试', () => void showForm(item)))
+    } finally {
+      settle(seq)
+    }
+  }
+
+  async function buildForm(seq: number, item: Item | undefined, supplement: boolean) {
     const formEl = el('form', '', item ? 'fb-form fb-form--legacy' : 'fb-form fb-form--onepage')
-    body.append(formEl)
 
     let id = item?.id
     let draftSignature = ''
     let mediaResetSeq = 0
     let captureFailed = false
-    let selection: Awaited<ReturnType<Host['captureView']>> | undefined
+    let selection: Capture | undefined
     if (!item && !banId) {
       if (captured) {
         selection = captured
@@ -483,6 +1024,7 @@ export async function openFeedback(
           captureFailed = true
           // 切回新反馈时自动取景失败不阻断表单，按类型在界面提示
         }
+        if (!live(seq)) return
       }
     }
     let useDefaultShot = !!selection
@@ -551,6 +1093,7 @@ export async function openFeedback(
       const view = selection?.view
       locSummary = describeLocation(host, activePos.x, activePos.z, view, mapApi)
       locName.textContent = locSummary
+      locName.title = locSummary
       const headingText = view ? ` · 朝向 ${Math.round(view.heading)}°` : ''
       locCoords.textContent = `${location.lat.toFixed(5)}, ${location.lon.toFixed(5)}${headingText}`
     }
@@ -564,7 +1107,7 @@ export async function openFeedback(
       })
     }
 
-    // —— 3. 类型、标题与文字描述 ——
+    // —— 3. 类型、标题与文字描述（描述框吃掉剩余高度：一页刚好填满，不溢出也不留空洞） ——
     if (!item) {
       const what = el('div', '', 'fb-what')
       kind.setAttribute('role', 'radiogroup')
@@ -584,8 +1127,8 @@ export async function openFeedback(
       what.append(kind)
 
       const fields = el('div', '', 'fb-fields')
-      const field = (label: string, control: HTMLElement) => {
-        const wrapper = el('label', '', 'fb-field')
+      const field = (label: string, control: HTMLElement, grow = false) => {
+        const wrapper = el('label', '', grow ? 'fb-field fb-field--grow' : 'fb-field')
         wrapper.append(el('span', label), control)
         fields.append(wrapper)
         return wrapper
@@ -619,25 +1162,25 @@ export async function openFeedback(
       fields.append(appealReasonWrap)
 
       description.maxLength = 1400
-      description.rows = 3
+      description.rows = 2
       if (banId) name.value = APPEAL
       description.placeholder = '补充细节（可选，不填标题也会自动按位置命名）'
-      describeField = field('描述（可选）', description)
+      describeField = field('描述（可选）', description, true)
       what.append(fields)
       formEl.append(what)
     } else if (supplement) {
-      const what = el('div', '', 'fb-fields')
-      const wrapper = el('label', '', 'fb-field')
+      const what = el('div', '', 'fb-fields fb-fields--grow')
+      const wrapper = el('label', '', 'fb-field fb-field--grow')
       description.required = true
       description.maxLength = 1000
-      description.rows = 3
+      description.rows = 2
       description.placeholder = '按处理意见补充信息（最多 1000 字）'
       wrapper.append(el('span', '补充内容'), description)
       what.append(wrapper)
       formEl.append(what)
     }
 
-    // —— 4. 底部提交栏 ——
+    // —— 4. 底部提交栏（贴底，位置不随上面内容变化） ——
     const footer = el('div', '', 'fb-submit'),
       count = el('span', '', 'fb-count'),
       send = el('button', supplement ? '提交补充' : '提交反馈', 'fb-btn fb-btn--primary')
@@ -657,10 +1200,7 @@ export async function openFeedback(
     const picker = photoPicker(
       pickerHost,
       item?.photos.map((photo) => photo.n) ?? [],
-      (message) => {
-        note.textContent = message
-        note.classList.add('fb-note--error')
-      },
+      (message) => say(message, true),
       () => id,
       run,
       (n) => {
@@ -676,8 +1216,7 @@ export async function openFeedback(
             try {
               return await shootFeedbackPhoto()
             } catch (error) {
-              note.textContent = String((error as Error).message ?? error)
-              note.classList.add('fb-note--error')
+              say(errorText(error), true)
               return null
             } finally {
               document.body.append(dialog)
@@ -812,13 +1351,13 @@ export async function openFeedback(
     const startAim = () => {
       dialog.remove()
       dialog.removeAttribute('open')
-      const bar = el('aside', '', 'fb-aim-bar'),
+      const aimBar = el('aside', '', 'fb-aim-bar'),
         take = el('button', '截取'),
         cancel = el('button', '取消')
-      bar.append('移动到要反馈的位置，对准物体后点“截取”', take, cancel)
-      document.body.append(bar)
+      aimBar.append('移动到要反馈的位置，对准物体后点“截取”', take, cancel)
+      document.body.append(aimBar)
       const restore = () => {
-        bar.remove()
+        aimBar.remove()
         document.exitPointerLock?.()
         document.body.append(dialog)
         dialog.showModal()
@@ -836,13 +1375,11 @@ export async function openFeedback(
           activePos = pickDefaultPosition(host, selection.view)
           location = xz2ll(activePos.x, activePos.z)
           updateLocationDisplay()
-          note.textContent = ''
-          note.classList.remove('fb-note--error')
+          say('')
           syncSummary()
         } catch (error) {
           captureFailed = true
-          note.textContent = String((error as Error)?.message || error)
-          note.classList.add('fb-note--error')
+          say(errorText(error), true)
           syncSummary()
         } finally {
           restore()
@@ -902,15 +1439,14 @@ export async function openFeedback(
     }
 
     syncSummary()
+    mount(formEl)
     onPaste = (files) => {
       if (!busy) picker.add(files)
     }
-    const prevDispose = dispose
     dispose = () => {
       formDisposed = true
       clearShotUrl()
       picker.dispose()
-      prevDispose()
     }
 
     formEl.onsubmit = (event) => {
@@ -1065,42 +1601,71 @@ export async function openFeedback(
         } finally {
           send.textContent = supplement ? '提交补充' : '提交反馈'
         }
-        await detail(id)
-        note.textContent = appeal
-          ? '申诉已提交，我们会尽快核实并在进度中回复。'
-          : skippedDefaultShot
-            ? '已提交（默认截图上传失败，已自动改为无图提交）。'
-            : '已提交，我们会尽快处理。进度会显示在这里。'
+        // 新提交的一条排在列表最前：回列表时从第一页、全部看起
+        listState.filter = 'all'
+        listState.page = 0
+        listState.lastId = id
+        if (!(await showDetail(id)) || closed) return
+        say(
+          appeal
+            ? '申诉已提交，我们会尽快核实并在进度中回复。'
+            : skippedDefaultShot
+              ? '已提交（默认截图上传失败，已自动改为无图提交）。'
+              : '已提交，我们会尽快处理。进度会显示在这里。',
+        )
       })
     }
   }
 
-  await run(async () => {
-    const me = await fetch('/api/me')
-    if (me.status === 401) {
-      reset('反馈', '')
-      tabs.replaceChildren()
-      const empty = el('div', '', 'fb-empty')
-      empty.append(
-        el(
-          'p',
-          '发现哪里建得不像、位置不对或遇到问题？登录后点开反馈即可自动带上当前画面和位置，一键提交。',
-        ),
-      )
-      button(
-        empty,
+  // ───────────────────────── 未登录 / 启动 ─────────────────────────
+
+  function showLogin() {
+    begin('反馈', '', 'login')
+    tabs.classList.add('fb-tabs--off')
+    mount(
+      emptyBlock(
+        '发现哪里建得不像、位置不对或遇到问题？登录后点开反馈即可自动带上当前画面和位置，一键提交。',
         '登录 / 注册',
         async () => {
           dialog.close()
           document.querySelector<HTMLButtonElement>('.account-entry')?.click()
         },
-        'primary',
-      )
-      body.append(empty)
-      return
+      ),
+    )
+    body.removeAttribute('aria-busy')
+  }
+
+  async function boot() {
+    booting = true
+    const seq = begin(
+      initialId ? '反馈详情' : '反馈',
+      initialId ? 'mine' : 'new',
+      initialId ? 'detail' : 'form-new',
+      initialId ? detailSkeleton : () => formSkeleton(false),
+    )
+    try {
+      const me = await fetch('/api/me')
+      if (!live(seq)) return
+      booting = false
+      if (me.status === 401) {
+        showLogin()
+        return
+      }
+      if (!me.ok) throw Error('账号暂时不可用')
+      if (initialId) await showDetail(initialId)
+      else await showForm()
+    } catch (error) {
+      booting = false
+      if (!live(seq)) return
+      say(errorText(error), true)
+      mount(failure('暂时连不上反馈服务，请稍后再试。', '重试', () => void boot()))
+      settle(seq)
     }
-    if (!me.ok) throw Error('账号暂时不可用')
-    if (initialId) await detail(initialId)
-    else await form()
-  })
+  }
+
+  // 骨架先挂好再 showModal：第一帧就是终态尺寸 + 同几何占位；只做纯透明度淡入，不做位移
+  const started = boot()
+  dialog.showModal()
+  requestAnimationFrame(() => dialog.classList.add('fb-open'))
+  await started
 }
