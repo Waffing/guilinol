@@ -34,7 +34,7 @@ export function createDrinksNpcRenderer(options: DrinksNpcRendererOptions): Drin
     options.showBadges ?? true,
     options.maxVisibleBadges ?? 8,
   )
-  scene.add(pool.group)
+  ;(options.parent ?? scene).add(pool.group)
 
   const smoothed = new Map<string, SmoothedTransform>()
   const poses: NpcRenderPose[] = []

@@ -1106,7 +1106,16 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     const nearShop=shopHit
       ? {shopId:shopHit.shop.shopId,brandName:shopHit.shop.brandName,displayName:shopHit.shop.displayName,distance:shopHit.distance}
       : drinksCand
-        ? {shopId:drinksCand.shopId,brandName:drinksCand.brandName,displayName:drinksCand.hasReadyOrder?`取杯 · ${drinksCand.brandName}`:drinksCand.brandName,distance:drinksCand.distanceM}
+        ? {
+            shopId: drinksCand.shopId,
+            brandName: drinksCand.brandName,
+            displayName: drinksCand.hasReadyOrder
+              ? `取杯 · ${drinksCand.brandName}`
+              : drinksCand.insideShop
+                ? `点单 · ${drinksCand.brandName}`
+                : drinksCand.brandName,
+            distance: drinksCand.distanceM,
+          }
         : null
     const serviceHit=soloEnabled && findNearbyServiceBay(pos.x,pos.z,footY,{playerInQuietZone:!!quietZone})
     const nearServiceBay=serviceHit?{shopId:serviceHit.shop.shopId,displayName:serviceHit.shop.displayName,distance:serviceHit.distance}:null

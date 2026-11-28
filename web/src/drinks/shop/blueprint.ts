@@ -15,6 +15,8 @@
  * - `无资料`：首层门口/退界/室内被公交车、小车、树冠或外墙遮挡，按 sim 对齐或行业定尺占位
  */
 
+import { DRINKS_SHOP_DOORWAY, DRINKS_SHOP_INTERIOR } from './anchors.ts'
+
 export type BlueprintEvidenceTag = '实拍可见' | '推算' | '无资料'
 
 export type DrinksCandidateId = 'poi_zhengyang208' | 'wangcheng_mall'
@@ -90,21 +92,21 @@ const SHARED_INTERIOR_NO_DATA_ENTRIES: readonly BlueprintDimensionEntry[] = [
     id: 'door_width',
     label: '正门双开玻璃门净宽',
     zone: 'facade',
-    valueM: 2.2,
+    valueM: DRINKS_SHOP_DOORWAY.widthM,
     unit: 'm',
     tag: '无资料',
-    source: '无资料（04/06/08 首层开门尺度被车流遮挡）；按大客流双开平开门通行净宽对齐 entrance x=0.20,z=2.80',
-    notes: '门口范围 x ∈ [-0.90, +1.30]，常开状态保障高峰 30 NPC 顺畅通行。',
+    source: '无资料（04/06/08 首层开门尺度被车流遮挡）；按无障碍双开大客流通行净宽 >=2.40m 定尺 2.80m 并对齐 anchors.ts entrance x=0.20,z=2.80',
+    notes: '门口范围 x ∈ [-1.20, +1.60]，常开状态保障玩家与 NPC 顺畅步行进出。',
   },
   {
     id: 'door_height',
     label: '正门门洞净高',
     zone: 'facade',
-    valueM: 2.5,
+    valueM: DRINKS_SHOP_DOORWAY.heightM,
     unit: 'm',
     tag: '无资料',
-    source: '无资料（04/06/08 首层被车流遮挡）；按商业玻璃门框通用净高 2.4–2.6m 定尺',
-    notes: '上方衔接亮面吊楣横框。',
+    source: '无资料（04/06/08 首层被车流遮挡）；按商业落地玻璃双开门净高 2.75m 定尺',
+    notes: '上方衔接透明亮框吊楣与 1F 嵌入式红白门头。',
   },
   {
     id: 'front_counter_length',
@@ -244,13 +246,13 @@ const WANGCHENG_MALL_SITE: DrinksShopCandidateSite = {
 const WANGCHENG_MALL_ENTRIES: readonly BlueprintDimensionEntry[] = [
   {
     id: 'facade_podium_storeys',
-    label: '转角旗舰红色裙房包装层数',
+    label: '转角旗舰嵌入王城商厦 1F 凹槽层数',
     zone: 'facade',
-    valueM: 3,
+    valueM: 1,
     unit: 'storeys',
     tag: '实拍可见',
-    source: 'docs/refs/rock/walk-shizijie-wangcheng/04_IMG_1393.jpg(画面中左x≈23%-40%)、06_IMG_1395.jpg(x≈23%-49%)、08_IMG_1397.jpg(x≈33%-48%)',
-    notes: '明确跨越王城·商厦底部 1–3 层，红色包框顶缘与 3F「王城·商厦」窗顶及 4F「5/6楼」窗下檐齐平。',
+    source: 'IDOK-609 王城商厦 NW 1F 专用凹槽（y1f=161.48m）及 06_IMG_1395.jpg 街面首层透视',
+    notes: '精准嵌入王城商厦 1F 挑檐下，完整露出商厦 2F 玻璃幕墙与 NW 弧形屋顶招牌，杜绝上层穿模。',
   },
   {
     id: 'host_visible_storeys',
@@ -336,7 +338,7 @@ const WANGCHENG_MALL_ENTRIES: readonly BlueprintDimensionEntry[] = [
     id: 'floor1_height',
     label: '首层营业大厅层高',
     zone: 'facade',
-    valueM: 3.3,
+    valueM: DRINKS_SHOP_INTERIOR.ceilingHeightM,
     unit: 'm',
     tag: '推算',
     source: '由 06_IMG_1395.jpg 裙房 1–3 层竖向比例及商业首层吊顶风管净高要求推算',
@@ -364,33 +366,33 @@ const WANGCHENG_MALL_ENTRIES: readonly BlueprintDimensionEntry[] = [
   },
   {
     id: 'podium_total_height',
-    label: '1–3F 转角红色裙房总高',
+    label: '1F 嵌入式旗舰门头封顶高度',
     zone: 'facade',
-    valueM: 9.5,
+    valueM: DRINKS_SHOP_INTERIOR.defaultCanopyClearM,
     unit: 'm',
     tag: '推算',
-    source: '由实拍 3 层通高红盒按 3.30 + 3.10 + 3.10m 商业层高累加推算（上接 4–6F 幕墙示廓）',
-    notes: '对齐 04/06/08 所见 1–3F 齐平高度。',
+    source: '按 IDOK-609 王城商厦 NW 1F 挑檐底面 worldY=161.48m 减室内完成地坪 157.29m 留 2cm 收口缝动态推算',
+    notes: '紧贴商厦 1F 挑檐底面，不穿入 2F 幕墙且无顶缝黑洞。',
   },
   {
     id: 'fascia_height',
-    label: '2–3F 主立面巨幅红色门头板高',
+    label: '1F 嵌入式横向红色门头灯箱高',
     zone: 'facade',
-    valueM: 4.8,
+    valueM: 0.82,
     unit: 'm',
     tag: '推算',
-    source: '由 06_IMG_1395.jpg 主红展面跨 2F 上半至 3F 顶且高宽比约 1:2 比例推算',
-    notes: '板面含白边压顶、雪花底纹、原创标题与皇冠徽标。',
+    source: '位于首层 3.30m 玻璃幕墙上方至商厦 1F 挑檐底面之间（3.30..4.16m）',
+    notes: '板面含奶油白压顶、雪花纹饰、原创标题与皇冠徽标。',
   },
   {
     id: 'corner_pillar_width',
-    label: '右侧转角外凸竖向包柱招牌宽',
+    label: '转角两侧红白包柱宽度',
     zone: 'facade',
-    valueM: 1.65,
+    valueM: 0.42,
     unit: 'm',
     tag: '推算',
-    source: '按 04/06/08 右侧外凸红柱约占 1.5–1.7 格幕墙分格宽推算（高 9.5m、约 4:1 高宽比）',
-    notes: 'x ∈ [+4.05, +5.70]，z = +2.85。',
+    source: '按 1F 嵌入式凹槽边柱收口比例定尺，最大化正立面透明橱窗开敞度',
+    notes: '位于东西两端，同时东侧补 0.36m 石材填缝柱严密贴合商厦墙墩。',
   },
   {
     id: 'awning_projection',

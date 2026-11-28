@@ -8,6 +8,7 @@ export interface DrinksShopMaterialPack {
   readonly wallCreamMat: THREE.MeshStandardMaterial
   readonly wainscotWoodMat: THREE.MeshStandardMaterial
   readonly floorTileMat: THREE.MeshStandardMaterial
+  readonly plinthStoneMat: THREE.MeshStandardMaterial
   readonly sidewalkMat: THREE.MeshStandardMaterial
   readonly tactilePathMat: THREE.MeshStandardMaterial
   readonly curbStripeMat: THREE.MeshStandardMaterial
@@ -441,23 +442,24 @@ export function createDrinksShopMaterials(skinOverride?: Partial<DrinkSkinConfig
     }),
   )
 
-  const roofMat = std({ color: '#e6e1d8', roughness: 0.86, emissive: '#645e56' }, 0.02, 0.14)
-  const wallCreamMat = std({ color: '#f6f2ea', roughness: 0.82, emissive: '#fff2de' }, 0.04, 0.34)
-  const wainscotWoodMat = std({ color: '#d7be98', roughness: 0.72, emissive: '#e5cc9e' }, 0.03, 0.25)
-  const floorTileMat = std({ ...(floorTex ? { map: floorTex } : {}), color: 0xffffff, roughness: 0.72, emissive: '#fff4df' }, 0.03, 0.28)
+  const roofMat = std({ color: '#ede8df', roughness: 0.82, emissive: '#a89f92' }, 0.12, 0.22)
+  const wallCreamMat = std({ color: '#f8f4ec', roughness: 0.78, emissive: '#fff4e2' }, 0.14, 0.36)
+  const wainscotWoodMat = std({ color: '#d9c29e', roughness: 0.72, emissive: '#ebd3a8' }, 0.08, 0.26)
+  const floorTileMat = std({ ...(floorTex ? { map: floorTex } : {}), color: 0xffffff, roughness: 0.7, emissive: '#fff5e2' }, 0.12, 0.3)
+  const plinthStoneMat = std({ color: '#b4afa7', roughness: 0.86, metalness: 0.03, emissive: '#625e57' }, 0.14, 0.24)
   const sidewalkMat = std({ ...(sidewalkTex ? { map: sidewalkTex } : {}), color: 0xffffff, roughness: 0.9, emissive: '#585752' }, 0, 0.1)
   const tactilePathMat = std({ ...(blindTex ? { map: blindTex } : {}), color: 0xffffff, roughness: 0.88, emissive: '#c8a62a' }, 0, 0.12)
   const curbStripeMat = std({ ...(curbTex ? { map: curbTex } : {}), color: 0xffffff, roughness: 0.85, emissive: '#5a5020' }, 0, 0.1)
-  const podiumRedMat = std({ color: skin.primaryHex, roughness: 0.56, emissive: skin.primaryHex }, 0.1, 0.42)
-  const podiumTrimCreamMat = std({ color: skin.creamHex, roughness: 0.62, emissive: '#fff3de' }, 0.08, 0.38)
-  const curtainMullionMat = std({ color: '#242930', roughness: 0.45, metalness: 0.35, emissive: '#1e2228' }, 0, 0.1)
-  const curtainGlassMat = std({ color: '#dff1f7', roughness: 0.1, metalness: 0.08, transparent: true, opacity: 0.16, emissive: '#ffefd4' }, 0.02, 0.12)
+  const podiumRedMat = std({ color: skin.primaryHex, roughness: 0.52, emissive: skin.primaryHex }, 0.14, 0.44)
+  const podiumTrimCreamMat = std({ color: skin.creamHex, roughness: 0.6, emissive: '#fff3de' }, 0.12, 0.38)
+  const curtainMullionMat = std({ color: '#3c444e', roughness: 0.44, metalness: 0.32, emissive: '#2e353d' }, 0.05, 0.14)
+  const curtainGlassMat = std({ color: '#dff1f7', roughness: 0.1, metalness: 0.08, transparent: true, opacity: 0.16, emissive: '#ffefd4' }, 0.03, 0.12)
   const upperCurtainMat = std({ ...(upperCurtainTex ? { map: upperCurtainTex } : {}), color: 0xffffff, roughness: 0.28, metalness: 0.35, emissive: '#35485b' }, 0.05, 0.22)
-  const doorGlassMat = std({ color: '#c4e3ee', roughness: 0.12, metalness: 0.08, transparent: true, opacity: 0.26, emissive: '#ffe9cb' }, 0.03, 0.16)
+  const doorGlassMat = std({ color: '#c4e3ee', roughness: 0.12, metalness: 0.08, transparent: true, opacity: 0.24, emissive: '#ffe9cb' }, 0.04, 0.16)
   const awningStripeMat = std({ ...(awningTex ? { map: awningTex } : {}), color: 0xffffff, roughness: 0.72, emissive: '#fff0dc' }, 0.04, 0.28)
-  const counterBodyMat = std({ color: '#f5efe3', roughness: 0.68, emissive: '#ffeed9' }, 0.04, 0.3)
-  const counterTopMat = std({ color: '#ffffff', roughness: 0.36, emissive: '#fff9ef' }, 0.05, 0.34)
-  const stainlessMat = std({ color: '#b7c0c7', roughness: 0.32, metalness: 0.55, emissive: '#8f98a0' }, 0.02, 0.22)
+  const counterBodyMat = std({ color: '#f7f1e6', roughness: 0.66, emissive: '#ffefd8' }, 0.1, 0.32)
+  const counterTopMat = std({ color: '#ffffff', roughness: 0.34, emissive: '#fff9ef' }, 0.1, 0.34)
+  const stainlessMat = std({ color: '#bfc8cf', roughness: 0.3, metalness: 0.5, emissive: '#9ba4ac' }, 0.06, 0.22)
   const darkEquipmentMat = std({ color: '#272d36', roughness: 0.55, metalness: 0.18, emissive: '#343c47' }, 0.02, 0.18)
   const goldAccentMat = std({ color: skin.goldHex, roughness: 0.35, metalness: 0.3, emissive: skin.goldHex }, 0.08, 0.45)
   const woodTableMat = std({ color: '#f6f1e6', roughness: 0.58, emissive: '#ffeeda' }, 0.03, 0.28)
@@ -476,8 +478,8 @@ export function createDrinksShopMaterials(skinOverride?: Partial<DrinkSkinConfig
   const prepZoneFruitMat = std({ ...(prepFruitTex ? { map: prepFruitTex } : {}), color: 0xffffff, roughness: 0.35, emissive: 0xffffff }, 0.35, 0.86)
   const prepZoneTeaMat = std({ ...(prepTeaTex ? { map: prepTeaTex } : {}), color: 0xffffff, roughness: 0.35, emissive: 0xffffff }, 0.35, 0.86)
   const prepZoneCreamMat = std({ ...(prepCreamTex ? { map: prepCreamTex } : {}), color: 0xffffff, roughness: 0.35, emissive: 0xffffff }, 0.35, 0.86)
-  const ceilingLampMat = std({ color: '#fff8e8', roughness: 0.25, emissive: '#ffefc8' }, 0.62, 0.95)
-  const iceCrownMat = std({ color: '#ffffff', roughness: 0.38, emissive: '#fff5e4' }, 0.1, 0.42)
+  const ceilingLampMat = std({ color: '#fffaf0', roughness: 0.22, emissive: '#fff2d2' }, 0.85, 1.0)
+  const iceCrownMat = std({ color: '#ffffff', roughness: 0.38, emissive: '#fff5e4' }, 0.14, 0.42)
 
   return {
     skin,
@@ -485,6 +487,7 @@ export function createDrinksShopMaterials(skinOverride?: Partial<DrinkSkinConfig
     wallCreamMat,
     wainscotWoodMat,
     floorTileMat,
+    plinthStoneMat,
     sidewalkMat,
     tactilePathMat,
     curbStripeMat,

@@ -379,7 +379,7 @@ export function play(host:Host) {
   // --- Per-frame: marker placement/fade, arrival, summit pill.
   // Indoor & shop-building occlusion keeps distant scenic stamps (秀/街/巷/楼) from floating through walls.
   // Both shops are added straight under the scene by their own modules, and only once the player is near.
-  const mifenShop = namedChild(host.scene,'tianyuan_mifen_shop'), drinksShop = namedChild(host.scene,'wangcheng_drinks_shop')
+  const mifenShop = namedChild(host.scene,'tianyuan_mifen_shop'), drinksShop = namedChild(host.scene,'wangcheng_drinks_root')
   const tmpLocalA = new THREE.Vector3(), tmpLocalB = new THREE.Vector3(), tmpMarkWorld = new THREE.Vector3()
   const shopObjs:{mifen:THREE.Object3D|null, drinks:THREE.Object3D|null} = {mifen: null, drinks: null}
   function resolveShopObjs() {
@@ -430,6 +430,7 @@ export function play(host:Host) {
     setCameraShown(onFoot && hotbarSlot() === 'camera', walker)
     const shops = resolveShopObjs()
     const indoors = document.body.dataset.mifenIndoor==='1'
+      || document.body.dataset.drinksIndoor==='1'
       || (!!shops.mifen&&(pointInsideMifenShop(host.camera.position,shops.mifen)||pointInsideMifenShop(p,shops.mifen)))
       || (!!shops.drinks&&(pointInsideDrinksShop(host.camera.position,shops.drinks)||pointInsideDrinksShop(p,shops.drinks)))
     const nearMifen = !!shops.mifen&&host.camera.position.distanceTo(shops.mifen.position)<55

@@ -1,8 +1,14 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import type { DrinksDoorwayBounds, DrinksInteriorBounds } from '../contract.ts'
 import type { DrinkSkinConfig } from '../props/skins.ts'
-import { createDefaultDrinksLayout } from '../sim/menu.ts'
 import type { DrinkShopLayout } from '../sim/types.ts'
+import {
+  DRINKS_DOOR_LANDING_STEPS,
+  DRINKS_SHOP_DOORWAY,
+  DRINKS_SHOP_INTERIOR,
+  createDrinksShopLayoutFromAnchors,
+} from './anchors.ts'
 import {
   getDrinksBlueprint,
   validateDrinksBlueprint,
@@ -25,6 +31,8 @@ export interface DrinksShopBuildOptions {
   layout?: Partial<DrinkShopLayout>
   skin?: Partial<DrinkSkinConfig>
   cutaway?: boolean
+  /** Safe upper ceiling for exterior fascia/parapet in shop-local meters (prevents clipping host 2F canopy). */
+  maxFacadeHeightM?: number
 }
 
 export interface DrinksShopMetrics {
@@ -46,6 +54,9 @@ export interface DrinksShopBuildResult {
   readonly blueprintEntries: readonly BlueprintDimensionEntry[]
   readonly colliders: readonly DrinksCollider[]
   readonly materials: DrinksShopMaterialPack
+  readonly doorway: DrinksDoorwayBounds
+  readonly interiorBounds: DrinksInteriorBounds
+  readonly facadeTopY: number
   setCutaway(open: boolean): void
   setNight(night: number): void
   step(dtSec: number, timeSec: number, night: number): void
@@ -202,7 +213,7 @@ export function buildDrinksShopMesh(options: DrinksShopBuildOptions = {}): Drink
   const candidate: DrinksCandidateId = options.candidate ?? 'wangcheng_mall'
   const bpProfile = getDrinksBlueprint(candidate)
   const bp = bpProfile.map
-  const layout = createDefaultDrinksLayout(options.layout)
+  const layout = createDrinksShopLayoutFromAnchors(options.layout)
   const mats = createDrinksShopMaterials(
     options.skin ??
       (candidate === 'poi_zhengyang208' ? { brandLabel: '正阳冰茶铺' } : { brandLabel: '蜜雪林城' }),
@@ -226,32 +237,77 @@ export function buildDrinksShopMesh(options: DrinksShopBuildOptions = {}): Drink
 
   const W = layout.width // 11.40 m (x ∈ [-5.70, +5.70])
   const halfW = W * 0.5 // 5.70 m
-  const zBack = -4.6
-  const zFront = 2.8
+  const zBack = DRINKS_SHOP_INTERIOR.minZ // -4.60 m
+  const zFront = DRINKS_SHOP_INTERIOR.maxZ // +2.80 m
   const zDepthIn = zFront - zBack // 7.40 m
   const zCenterIn = (zBack + zFront) * 0.5 // -0.90 m
-  const H1 = bp.floor1_height.valueM
+  const H1 = bp.floor1_height.valueM // 3.30 m
   const wallT = 0.22
-  const doorHalfW = bp.door_width.valueM * 0.5 // 1.10 m
-  const doorCx = layout.entrance.x // 0.20 m -> [-0.90, +1.30]
-  const doorH = bp.door_height.valueM // 2.50 m
-  const doorMinX = doorCx - doorHalfW // -0.90 m
-  const doorMaxX = doorCx + doorHalfW // +1.30 m
+  const doorW = Math.max(2.4, bp.door_width.valueM) // 2.80 m (>= 2.4m Stage 1 freeze)
+  const doorHalfW = doorW * 0.5 // 1.40 m
+  const doorCx = layout.entrance.x // 0.20 m -> [-1.20, +1.60]
+  const doorH = bp.door_height.valueM // 2.75 m
+  const doorMinX = doorCx - doorHalfW // -1.20 m
+  const doorMaxX = doorCx + doorHalfW // +1.60 m
+  const doorway: DrinksDoorwayBounds = Object.freeze({
+    centerX: doorCx,
+    minX: doorMinX,
+    maxX: doorMaxX,
+    widthM: doorW,
+    z: zFront,
+    heightM: doorH,
+  })
+  const interiorBounds: DrinksInteriorBounds = DRINKS_SHOP_INTERIOR
 
-  // ─── 1. 实拍石板人行道地坪 + 黑黄路缘石（微抬避开 GL04 共面 Z-fighting）+ 室内地砖 ───
-  baseBatch.addBox(20.0, 0.08, 6.2, 0.8, -0.025, 5.7, mats.sidewalkMat)
-  baseBatch.addBox(20.0, 0.14, 0.22, 0.8, 0.035, 8.7, mats.curbStripeMat)
-  baseBatch.addBox(W + 0.2, 0.04, zDepthIn + 0.2, 0, 0.01, zCenterIn, mats.floorTileMat)
+  // ─── 1. 单店轻贴地基座围裙 + 入口紧凑踏步 + 齐平 y=0 室内地砖（绝无巨型外扩水泥板与人工台基） ───
+  baseBatch.addBox(W + 0.08, 0.06, zDepthIn + 0.08, 0, -0.03, zCenterIn, mats.floorTileMat)
+  if (candidate === 'wangcheng_mall') {
+    // 严格缩在店铺单店底影内的轻量化花岗岩裙脚（0.85m 浅嵌水平广场，零浮空零外扩）
+    baseBatch.addBox(W + 0.04, 0.85, zDepthIn + 0.04, 0, -0.455, zCenterIn, mats.plinthStoneMat)
+    // 门前低矮齐平石材踏步，平滑衔接 2.80m 门洞与王城花岗岩前广场
+    for (const step of DRINKS_DOOR_LANDING_STEPS) {
+      const sw = step.maxX - step.minX
+      const sd = step.maxZ - step.minZ
+      const sh = step.topY - step.bottomY
+      const scx = (step.minX + step.maxX) * 0.5
+      const scz = (step.minZ + step.maxZ) * 0.5
+      const scy = (step.topY + step.bottomY) * 0.5
+      baseBatch.addBox(sw, sh, sd, scx, scy, scz, mats.plinthStoneMat)
+      if (step.id === 'step:landing') {
+        baseBatch.addBox(sw - 0.04, 0.02, sd - 0.04, scx, step.topY - 0.008, scz, mats.floorTileMat)
+      }
+    }
+  } else {
+    baseBatch.addBox(W + 0.4, 0.08, 2.4, 0, -0.04, zFront + 1.2, mats.sidewalkMat)
+  }
 
-  // ─── 2. 首层四面围合结构（共用的后墙、东西墙、全透落地玻璃窗与外开双开正门） ───
+  // ─── 2. 首层四面围合结构（共用的后墙、东墙、西侧转角橱窗与北面落地玻璃+外开双开正门） ───
   baseBatch.addBox(W, H1, wallT, 0, H1 * 0.5, zBack, mats.wallCreamMat)
   baseBatch.addBox(W - 0.3, 1.05, 0.04, 0, 0.525, zBack + wallT * 0.5 + 0.02, mats.wainscotWoodMat)
   addCol(-halfW, halfW, zBack - 0.15, zBack + 0.15, 'wall:back')
 
+  // 东墙 (-X，紧邻商厦邻铺实墙)
   baseBatch.addBox(wallT, H1, zDepthIn, -halfW, H1 * 0.5, zCenterIn, mats.wallCreamMat)
-  baseBatch.addBox(wallT, H1, zDepthIn, halfW, H1 * 0.5, zCenterIn, mats.wallCreamMat)
   baseBatch.addBox(0.04, 1.05, zDepthIn - 0.3, -halfW + wallT * 0.5 + 0.02, 0.525, zCenterIn, mats.wainscotWoodMat)
-  baseBatch.addBox(0.04, 1.05, zDepthIn - 0.3, halfW - wallT * 0.5 - 0.02, 0.525, zCenterIn, mats.wainscotWoodMat)
+  if (candidate === 'wangcheng_mall') {
+    // 西墙 (+X，临正阳步行街转角)：后场段实墙 [-4.60, -0.30] + 前厅段通透转角落地玻璃橱窗 [-0.30, +2.50]
+    const westSolidMaxZ = -0.3
+    const westSolidD = westSolidMaxZ - zBack
+    const westSolidCz = (zBack + westSolidMaxZ) * 0.5
+    baseBatch.addBox(wallT, H1, westSolidD, halfW, H1 * 0.5, westSolidCz, mats.wallCreamMat)
+    baseBatch.addBox(0.04, 1.05, westSolidD - 0.2, halfW - wallT * 0.5 - 0.02, 0.525, westSolidCz, mats.wainscotWoodMat)
+
+    const westWinMaxZ = zFront - 0.3
+    const westWinD = westWinMaxZ - westSolidMaxZ // 2.80 m
+    const westWinCz = (westSolidMaxZ + westWinMaxZ) * 0.5
+    baseBatch.addBox(0.06, H1 - 0.14, westWinD, halfW, H1 * 0.5, westWinCz, mats.curtainGlassMat)
+    baseBatch.addBox(0.14, 0.14, westWinD, halfW, 0.07, westWinCz, mats.curtainMullionMat)
+    baseBatch.addBox(0.14, 0.14, westWinD, halfW, H1 - 0.07, westWinCz, mats.curtainMullionMat)
+    baseBatch.addBox(0.12, H1, 0.06, halfW, H1 * 0.5, westWinCz, mats.curtainMullionMat)
+  } else {
+    baseBatch.addBox(wallT, H1, zDepthIn, halfW, H1 * 0.5, zCenterIn, mats.wallCreamMat)
+    baseBatch.addBox(0.04, 1.05, zDepthIn - 0.3, halfW - wallT * 0.5 - 0.02, 0.525, zCenterIn, mats.wainscotWoodMat)
+  }
   addCol(-halfW - 0.15, -halfW + 0.15, zBack, zFront, 'wall:west')
   addCol(halfW - 0.15, halfW + 0.15, zBack, zFront, 'wall:east')
 
@@ -291,101 +347,59 @@ export function buildDrinksShopMesh(options: DrinksShopBuildOptions = {}): Drink
   baseBatch.addBox(doorHalfW * 2, 0.12, 0.14, doorCx, doorH + 0.06, zFront, mats.curtainMullionMat)
   baseBatch.addBox(doorHalfW * 2, H1 - doorH - 0.12, 0.06, doorCx, (doorH + H1) * 0.5, zFront, mats.curtainGlassMat)
 
-  // 1F 天花板顶板 + 亮白灯带
-  upperBatch.addBox(W, 0.16, zDepthIn, 0, H1 + 0.08, zCenterIn, mats.roofMat)
+  // 1F 天花板顶板（严格内缩于外门头之后，与红白门头顶面零共面 Z-fighting）+ 亮白灯带
+  upperBatch.addBox(W - 0.12, 0.12, zDepthIn - 0.2, 0, H1 + 0.06, zCenterIn - 0.1, mats.roofMat)
   for (const lz of [-2.8, -0.4, 1.6]) {
     baseBatch.addBox(8.6, 0.04, 0.14, 0, H1 - 0.02, lz, mats.ceilingLampMat)
   }
 
-  // ─── 3. 按候选点位差异构建外立面体块与上部构造 ───
+  // ─── 3. 按候选点位差异构建 1F 嵌入式外立面体块与封顶构造 ───
+  let facadeTopY = bp.podium_total_height?.valueM ?? bp.parapet_height?.valueM ?? H1 + 0.42
   if (candidate === 'wangcheng_mall') {
-    const H2 = bp.floor2_height.valueM // 3.10 m
-    const H3 = bp.floor3_height.valueM // 3.10 m
-    const HPodium = H1 + H2 + H3 // 9.50 m (1–3F 通高红框裙房，贴合 04/06/08)
-    const hostH = 5.4 // 4F–6F 上部幕墙示廓 -> 屋檐总高 14.90m
+    // 100% 精准嵌入王城商厦 1F 西北角凹口（与 1F 连续挑檐底面 160.95m 齐平，零外凸、零顶穿、零 Z-fighting）
+    const requestedTop =
+      typeof options.maxFacadeHeightM === 'number' && Number.isFinite(options.maxFacadeHeightM)
+        ? options.maxFacadeHeightM
+        : facadeTopY
+    facadeTopY = Math.max(doorH + 0.65, Math.min(3.95, requestedTop))
+    const trimH = 0.05
+    const fasciaBotY = doorH + 0.05 // 2.80 m (aligns horizontally with adjacent mall shop fascias)
+    const fasciaTopY = facadeTopY - trimH
+    const fasciaH = Math.max(0.45, fasciaTopY - fasciaBotY)
+    const fasciaMidY = fasciaBotY + fasciaH * 0.5
 
-    // 入口金属平雨棚（置于 upperBatch 以便 cutaway 俯视客席完全无遮挡）
-    upperBatch.addBox(doorHalfW * 2 + 0.9, 0.08, 1.05, doorCx, 2.78, zFront + 0.54, mats.curtainMullionMat)
+    // 东侧 (-X) 0.18m 齐平石材收口柱：严密填补 recess_clear(0.16m) 接缝，顶高严守商厦 1F 挑檐底面
+    const eastSeamW = 0.18
+    const eastSeamH = facadeTopY + 0.85
+    baseBatch.addBox(
+      eastSeamW,
+      eastSeamH,
+      zDepthIn + 0.02,
+      -halfW - eastSeamW * 0.5,
+      -0.85 + eastSeamH * 0.5,
+      zCenterIn,
+      mats.plinthStoneMat,
+    )
 
-    // 1–3F 东侧转角通高红色竖向包柱：底部踢脚留驻底座，外包红柱护壳归入 upperBatch，以便 cutaway 剖视时彻底露出东内侧 3 席客座
-    const cornerCx = glassRightMax + pillarW * 0.5 // +4.875 m
-    baseBatch.addBox(pillarW, 0.24, 0.44, cornerCx, 0.12, zFront + 0.06, mats.podiumRedMat)
-    baseBatch.addBox(pillarW, H1 - 0.24, 0.06, cornerCx, 0.24 + (H1 - 0.24) * 0.5, zFront, mats.curtainGlassMat)
-    upperBatch.addBox(pillarW, HPodium - 0.24, 0.46, cornerCx, 0.24 + (HPodium - 0.24) * 0.5, zFront + 0.08, mats.podiumRedMat)
-    upperBatch.addBox(pillarW * 0.82, 0.14, 0.48, cornerCx, H1 - 0.12, zFront + 0.08, mats.podiumTrimCreamMat)
-    upperBatch.addPlane(pillarW * 0.84, 3.85, cornerCx, 7.22, zFront + 0.32, mats.verticalPillarMat)
-    upperBatch.addPlane(1.06, 1.06, cornerCx, 4.18, zFront + 0.325, mats.pillarBadgeMat)
-    upperBatch.addPlane(1.12, 3.85, halfW + 0.18, 7.22, zFront - 0.28, mats.verticalPillarMat, Math.PI * 0.5)
-    upperBatch.addPlane(0.98, 0.98, halfW + 0.18, 4.18, zFront - 0.28, mats.pillarBadgeMat, Math.PI * 0.5)
-    addCol(glassRightMax, halfW, zFront - 0.15, zFront + 0.32, 'facade:corner-pillar')
+    // 西北 (+X, +Z) 转角 90° 红白收口柱（不超出 +halfW = +5.70m，与北/西双立面自然交圈）
+    const cornerCx = glassRightMax + pillarW * 0.5
+    baseBatch.addBox(pillarW, fasciaBotY, 0.36, cornerCx, fasciaBotY * 0.5, zFront - 0.04, mats.podiumRedMat)
+    baseBatch.addBox(pillarW * 0.9, 0.08, 0.38, cornerCx, fasciaBotY - 0.04, zFront - 0.04, mats.podiumTrimCreamMat)
+    addCol(glassRightMax, halfW, zFront - 0.15, zFront + 0.22, 'facade:corner-pillar')
 
-    // 2F–3F 主展面红色大盒体包框 + 白顶装饰带 + 巨幅招牌（upperCutaway）
-    const fasciaW = W - pillarW // 9.75 m
-    const fasciaCx = (-halfW + glassRightMax) * 0.5 // -0.825 m
-    const upperPodiumH = H2 + H3 // 6.20 m
-    const upperMidY = H1 + upperPodiumH * 0.5
+    // 北立面（解放东路）+ 西立面（正阳步行街）双面转角红底门头灯箱 + 奶油白顶部收口压条（上下错开零共面 Z-fighting）
+    upperBatch.addBox(W + 0.04, fasciaH, 0.24, 0, fasciaMidY, zFront + 0.04, mats.podiumRedMat)
+    upperBatch.addPlane(Math.min(9.6, W - 0.9), Math.max(0.32, fasciaH - 0.14), 0, fasciaMidY, zFront + 0.17, mats.fasciaSignMat)
+    upperBatch.addBox(W + 0.08, trimH, 0.28, 0, facadeTopY - trimH * 0.5, zFront + 0.05, mats.podiumTrimCreamMat)
 
-    upperBatch.addBox(W, upperPodiumH, wallT, 0, upperMidY, zBack, mats.curtainMullionMat)
-    upperBatch.addBox(wallT, upperPodiumH, zDepthIn, -halfW, upperMidY, zCenterIn, mats.curtainMullionMat)
-    upperBatch.addBox(wallT, upperPodiumH, zDepthIn, halfW, upperMidY, zCenterIn, mats.curtainMullionMat)
-    upperBatch.addBox(W + 0.24, 0.2, zDepthIn + 0.36, 0, HPodium + 0.1, zCenterIn + 0.08, mats.roofMat)
-
-    const fasciaH = bp.fascia_height.valueM // 4.80 m
-    const mainSignW = 7.1
-    const mainSignCx = -halfW + mainSignW * 0.5
-    upperBatch.addBox(mainSignW, fasciaH + 0.4, 0.38, mainSignCx, H1 + 3.05, zFront + 0.12, mats.podiumRedMat)
-    upperBatch.addPlane(mainSignW - 0.42, fasciaH * 0.52, mainSignCx, H1 + 3.65, zFront + 0.32, mats.fasciaSignMat)
-    upperBatch.addBox(fasciaW, 0.52, 0.42, fasciaCx, HPodium - 0.26, zFront + 0.12, mats.snowflakeStripMat)
-    upperBatch.addBox(W, 0.18, 0.46, 0, HPodium + 0.02, zFront + 0.12, mats.podiumTrimCreamMat)
-
-    // 2F–3F 右侧全高橱窗围合亮箱（背板 + 左右侧折边亮壁，从任何侧视角看零暗角黑边）
-    const win2Left = mainSignCx + mainSignW * 0.5
-    const win2W = glassRightMax - win2Left
-    const win2Cx = (win2Left + glassRightMax) * 0.5
-    upperBatch.addBox(win2W + 0.3, H2 + H3, 0.18, win2Cx, H1 + (H2 + H3) * 0.5, zFront - 1.15, mats.wallCreamMat)
-    upperBatch.addBox(0.16, H2 + H3, 1.25, win2Left + 0.06, H1 + (H2 + H3) * 0.5, zFront - 0.55, mats.wallCreamMat)
-    upperBatch.addBox(0.16, H2 + H3, 1.25, glassRightMax - 0.06, H1 + (H2 + H3) * 0.5, zFront - 0.55, mats.wallCreamMat)
-    upperBatch.addBox(win2W + 0.3, 0.3, 0.18, win2Cx, H1 + H2 + 1.5, zFront + 0.02, mats.podiumRedMat)
-    upperBatch.addBox(win2W + 0.2, H3 - 0.25, 0.22, win2Cx, H1 + H2 + H3 * 0.5, zFront + 0.08, mats.podiumRedMat)
-    upperBatch.addBox(win2W, 0.2, 0.9, win2Cx, H1 + 0.1, zFront - 0.4, mats.podiumTrimCreamMat)
-    upperBatch.addBox(win2W, H2 - 0.3, 0.06, win2Cx, H1 + H2 * 0.5, zFront, mats.curtainGlassMat)
-    upperBatch.addBox(win2W, 0.24, 0.36, win2Cx, H1 + H2 + 0.12, zFront + 0.1, mats.podiumRedMat)
-    addIceCrownMascot(upperBatch, mats, 2.75, H1 + 0.2, zFront + 0.16, 1.32, -0.15)
-    addIceCrownMascot(upperBatch, mats, 1.98, H1 + 0.2, zFront - 0.56, 0.52)
-
-    // 4F–6F 商厦主体（含西侧 3 格相邻商铺延伸，还原 06_IMG_1395 宽幅街区尺度，z <= 2.8 不侵占道路）
-    const hostCy = HPodium + hostH * 0.5
-    upperBatch.addBox(W + 3.6, hostH, zDepthIn + 0.2, -1.6, hostCy, zCenterIn, mats.upperCurtainMat)
-    upperBatch.addBox(W + 3.7, 0.32, zDepthIn + 0.35, -1.6, HPodium + hostH + 0.16, zCenterIn, mats.curtainMullionMat)
-    // 西侧相邻 1–3F 商铺背景体块（x ∈ [-9.1, -5.7]，与主店无缝相接）
-    upperBatch.addBox(3.4, HPodium, zDepthIn, -halfW - 1.7, HPodium * 0.5, zCenterIn, mats.upperCurtainMat)
-    upperBatch.addBox(3.4, 0.35, 0.2, -halfW - 1.7, H1, zFront - 0.04, mats.curtainMullionMat)
-
-    // 东侧 8 格落地无缝弧角幕墙转角翼（y=0..14.90 全高落地，贴合 04/06/08 弧形转角且 z <= 2.8 避开人行道）
-    const curveR = 4.6
-    const curveCx = halfW
-    const curveCz = zFront - curveR // -1.80 m
-    const curveSegs = 8
-    const curveSpan = Math.PI * 0.44
-    const totalMallH = HPodium + hostH
-    // 弧翼内芯亮背体块（消除透明间隙与浮空感）
-    upperBatch.addBox(curveR - 0.3, totalMallH, 3.6, halfW + (curveR - 0.3) * 0.5 - 0.2, totalMallH * 0.5, zFront - 2.35, mats.wallCreamMat)
-    for (let seg = 0; seg < curveSegs; seg++) {
-      const t0 = (seg / curveSegs) * curveSpan
-      const t1 = ((seg + 1) / curveSegs) * curveSpan
-      const tm = (t0 + t1) * 0.5
-      const chordW = 2 * curveR * Math.sin((t1 - t0) * 0.5) + 0.06
-      const ax = curveCx + Math.sin(tm) * curveR
-      const az = curveCz + Math.cos(tm) * curveR
-      // 1F 石材踢脚底座 + 全高玻璃弧面 + 竖梃 + 檐顶女儿墙压顶
-      upperBatch.addBox(chordW, 0.45, 0.26, ax, 0.225, az, mats.sidewalkMat, tm)
-      upperBatch.addBox(chordW, totalMallH - 0.45, 0.22, ax, 0.45 + (totalMallH - 0.45) * 0.5, az, mats.upperCurtainMat, tm)
-      upperBatch.addBox(0.08, totalMallH, 0.26, ax + Math.cos(tm) * chordW * 0.5, totalMallH * 0.5, az - Math.sin(tm) * chordW * 0.5, mats.curtainMullionMat, tm)
-      upperBatch.addBox(chordW, 0.32, 0.3, ax, totalMallH + 0.16, az, mats.curtainMullionMat, tm)
-    }
+    // 西立面 (+X) 转角延伸红底门头灯箱与压条
+    upperBatch.addBox(0.24, fasciaH, zDepthIn + 0.14, halfW + 0.04, fasciaMidY, zCenterIn + 0.04, mats.podiumRedMat)
+    upperBatch.addPlane(Math.min(6.0, zDepthIn - 1.0), Math.max(0.32, fasciaH - 0.14), halfW + 0.17, fasciaMidY, zCenterIn + 0.15, mats.fasciaSignMat, Math.PI * 0.5)
+    upperBatch.addBox(0.28, trimH, zDepthIn + 0.18, halfW + 0.05, facadeTopY - trimH * 0.5, zCenterIn + 0.04, mats.podiumTrimCreamMat)
   } else {
     // 候选点位 A (`poi_zhengyang208`)：正阳路单层平铺沿街大开间 + 横向条招 + 红白条纹遮阳篷 + 侧挑刀旗
     const HParapet = bp.parapet_height.valueM // 4.60 m
+    facadeTopY = HParapet
     const fasciaH = bp.fascia_height.valueM // 1.32 m
 
     baseBatch.addBox(0.32, H1, 0.38, glassRightMax + 0.16, H1 * 0.5, zFront + 0.04, mats.wallCreamMat)
@@ -440,18 +454,14 @@ export function buildDrinksShopMesh(options: DrinksShopBuildOptions = {}): Drink
     baseBatch.addCyl(0.053, 0.053, 0.03, slot.x, frontH + 0.22, frontZ + 0.03, mats.podiumTrimCreamMat, 8)
   }
 
-  // 悬挂式发光价目灯箱 + 取餐叫号屏（抬高至 y=2.74，位于 NPC 对话气泡上方防压字）
-  baseBatch.addBox(3.35, 0.88, 0.12, -1.4, 2.74, frontZ, mats.darkEquipmentMat)
-  baseBatch.addPlane(3.2, 0.78, -1.4, 2.74, frontZ + 0.07, mats.menuBoardMat)
-  baseBatch.addBox(2.65, 0.68, 0.12, 2.4, 2.74, frontZ, mats.darkEquipmentMat)
-  baseBatch.addPlane(2.5, 0.58, 2.4, 2.74, frontZ + 0.07, mats.callScreenMat)
+  // 悬挂式发光价目灯箱 + 取餐叫号屏（抬高至 y=2.72，位于 NPC 对话气泡上方防压字，贴齐 H1 天花板）
+  baseBatch.addBox(3.35, 0.84, 0.12, -1.4, 2.72, frontZ, mats.darkEquipmentMat)
+  baseBatch.addPlane(3.2, 0.74, -1.4, 2.72, frontZ + 0.07, mats.menuBoardMat)
+  baseBatch.addBox(2.65, 0.66, 0.12, 2.4, 2.72, frontZ, mats.darkEquipmentMat)
+  baseBatch.addPlane(2.5, 0.56, 2.4, 2.72, frontZ + 0.07, mats.callScreenMat)
   for (const sx of [-2.7, -0.1, 1.35, 3.45]) {
-    baseBatch.addBox(0.04, 0.22, 0.04, sx, 3.22, frontZ, mats.curtainMullionMat)
+    baseBatch.addBox(0.04, 0.16, 0.04, sx, H1 - 0.08, frontZ, mats.curtainMullionMat)
   }
-
-  // 门口迎宾立牌看板（避开 menuBoardSlots (-1.1,2.02) 与门口 [-0.9,+1.3]）
-  baseBatch.addBox(1.22, 1.62, 0.08, -1.78, 1.26, zFront - 0.22, mats.darkEquipmentMat)
-  baseBatch.addPlane(1.1, 0.82, -1.78, 1.54, zFront - 0.27, mats.menuBoardMat, Math.PI)
 
   // ─── 5. 后场开放式三区操作台（鲜果碎冰、摇茶封口、冰淇淋奶浆三区明晰分区） ───
   const prepLen = bp.prep_bar_length.valueM // 8.00 m
@@ -544,19 +554,23 @@ export function buildDrinksShopMesh(options: DrinksShopBuildOptions = {}): Drink
       upperBatch.addCyl(0.06, 0.88, 0.3, tx, 2.95, tz, mats.parasolRedMat, 10)
     }
   }
-  // 西内侧三人卡桌 (-4.05, 0.95)
+  // 东内侧三人卡桌 (-4.05, 0.95)
   addCafeTable(-4.05, 0.95, 0.54, 1.32, false)
-  // 东内侧 3 席紧凑饮品小桌（x=4.22 严密贴合 seat_in_4..6(4.75) 并远避 waitingSpots）
+  // 西内侧 3 席紧凑饮品小桌（x=4.22 严密贴合 seat_in_4..6(4.75) 并远避 waitingSpots）
   addCafeTable(4.22, 0.45, 0.42, 0.42, false)
   addCafeTable(4.22, 1.45, 0.42, 0.42, false)
   addCafeTable(4.22, 2.35, 0.42, 0.42, false)
-  // 门前东西外摆遮阳伞桌（避开 entrance x=0.20 及 seat_out z=3.68）
-  addCafeTable(-3.3, 4.28, 1.36, 0.56, true)
-  addCafeTable(3.1, 4.28, 1.3, 0.56, true)
-
-  // 西南窗前紧贴门面迎宾立体「皇冠冰晶精灵」打卡雕塑（退至 z=3.02 避让 approachLeft->door 主行人动线）
-  addIceCrownMascot(baseBatch, mats, -5.25, 0, 3.02, 0.92, 0.28)
-  addCol(-5.7, -4.8, 2.6, 3.45, 'decor:mascot-statue')
+  if (candidate === 'wangcheng_mall') {
+    // 王城嵌入式 1F 门前为缓坡且已有商厦 2F 大雨棚，取消门前悬空伞桌；吉祥物移至室内东窗角落地零悬空
+    addIceCrownMascot(baseBatch, mats, -4.95, 0, 2.28, 0.72, 0.35)
+    addCol(-5.32, -4.58, 1.92, 2.62, 'decor:mascot-statue')
+  } else {
+    // 正阳路平铺保留门前外摆遮阳伞桌与室外打卡立像
+    addCafeTable(-3.3, 4.28, 1.36, 0.56, true)
+    addCafeTable(3.1, 4.28, 1.3, 0.56, true)
+    addIceCrownMascot(baseBatch, mats, -5.25, 0, 3.02, 0.92, 0.28)
+    addCol(-5.7, -4.8, 2.6, 3.45, 'decor:mascot-statue')
+  }
 
   baseBatch.flush(group, mergedGeos)
   upperBatch.flush(upperCutawayGroup, mergedGeos)
@@ -579,6 +593,9 @@ export function buildDrinksShopMesh(options: DrinksShopBuildOptions = {}): Drink
     blueprintEntries: bpProfile.entries,
     colliders,
     materials: mats,
+    doorway,
+    interiorBounds,
+    facadeTopY,
     setCutaway,
     setNight: night => mats.setNight(night),
     step(_dtSec, _timeSec, night) {

@@ -29,10 +29,10 @@ test('双候选蓝图每条尺寸均含有效「实拍可见」「推算」「�
   }
 
   assert.equal(DRINKS_SHOP_CANDIDATES.poi_zhengyang208.map.facade_podium_storeys.valueM, 1)
-  assert.equal(DRINKS_SHOP_CANDIDATES.wangcheng_mall.map.facade_podium_storeys.valueM, 3)
+  assert.equal(DRINKS_SHOP_CANDIDATES.wangcheng_mall.map.facade_podium_storeys.valueM, 1)
 })
 
-test('双候选点位几何结构对齐营业工位/座位/门洞/候餐点，零灯光且合并后轻量', () => {
+test('双候选点位几何结构对齐营业工位/座位/门洞/候餐点，零灯光、嵌入式 1F 零外扩且合并后轻量', () => {
   for (const candidate of DRINKS_CANDIDATE_IDS) {
     const built = buildDrinksShopMesh({ candidate })
     const metrics = built.getMetrics()
@@ -42,12 +42,18 @@ test('双候选点位几何结构对齐营业工位/座位/门洞/候餐点，�
     assert.ok(metrics.triangles > 300 && metrics.triangles <= 12000, `${candidate} polycount ${metrics.triangles}`)
     assert.ok(metrics.meshes <= 60, `${candidate} expected batched draw meshes <= 60, got ${metrics.meshes}`)
     assert.equal(metrics.blueprintValid, true)
+    assert.ok(built.doorway.widthM >= 2.4, `${candidate} doorway width must be >= 2.4m, got ${built.doorway.widthM}`)
+    assert.equal(built.doorway.widthM, 2.8)
 
     const layout = built.layout
     const box = new THREE.Box3().setFromObject(built.group)
     assert.ok(box.max.x - box.min.x >= layout.width, `${candidate} width must contain layout`)
     if (candidate === 'wangcheng_mall') {
-      assert.ok(box.max.y >= 14.5, `${candidate} expected full host podium >= 14.5m, got ${box.max.y}`)
+      assert.ok(box.max.y >= 3.4 && box.max.y <= 3.95, `${candidate} expected embedded 1F height 3.4..3.95m, got ${box.max.y}`)
+      // 严禁复现旧 2F-6F 假商厦、东侧抢占邻居与西侧 8 格弧翼外扩
+      assert.ok(box.min.x >= -6.0, `${candidate} east seam exceeded recess: minX=${box.min.x}`)
+      assert.ok(box.max.x <= 6.0, `${candidate} west wing protruded past curb: maxX=${box.max.x}`)
+      assert.ok(box.max.z <= 4.0, `${candidate} front footprint exceeded landing steps: maxZ=${box.max.z}`)
     } else {
       assert.ok(box.max.y >= 4.4 && box.max.y <= 5.5, `${candidate} expected 1F pavilion 4.4..5.5m, got ${box.max.y}`)
     }
@@ -83,9 +89,17 @@ test('双候选点位几何结构对齐营业工位/座位/门洞/候餐点，�
   }
 })
 
+test('wangcheng_mall 外立面严格遵守 maxFacadeHeightM 雨棚封顶约束', () => {
+  const capped = buildDrinksShopMesh({ candidate: 'wangcheng_mall', maxFacadeHeightM: 3.55 })
+  const box = new THREE.Box3().setFromObject(capped.group)
+  assert.ok(capped.facadeTopY <= 3.55 + 1e-6)
+  assert.ok(box.max.y <= 3.58, `facade top ${box.max.y} exceeded canopy cap 3.55`)
+  capped.dispose()
+})
+
 test('drinks/shop 源码零 mifen 依赖且零真实商业商标字样', () => {
   const dir = new URL('.', import.meta.url).pathname
-  for (const file of ['blueprint.ts', 'materials.ts', 'mesh.ts', 'index.ts']) {
+  for (const file of ['anchors.ts', 'blueprint.ts', 'materials.ts', 'mesh.ts', 'index.ts']) {
     const text = readFileSync(join(dir, file), 'utf8')
     assert.equal(/\.\.\/mifen|\/mifen\//.test(text), false, `${file} 不应引用 mifen`)
     assert.equal(/蜜雪冰城|Mixue|雪王/.test(text), false, `${file} 不应含真实商业商标`)

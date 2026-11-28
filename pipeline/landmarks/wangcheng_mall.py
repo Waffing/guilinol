@@ -36,12 +36,13 @@ TEX_DIR = ROOT / 'public' / 'textures' / 'landmarks' / 'wangcheng_mall'
 sys.path.insert(0, str(ROOT / 'pipeline'))
 from common import ll2xz, load_osm  # noqa: E402
 
-# Optional `?drinks=1` corner shop world XZ envelope (back_l, back_r, front_r, front_l)
+# Optional `?drinks=1` corner shop world XZ envelope (back_e, back_w, front_w, front_e)
+# 100% flush inside Wangcheng Mall 1F NW corner (IDOK-313: zero north/west protrusion past 2F podium).
 _DRINKS_CORNERS_WORLD = np.array([
-    (-590.90, -65.05),
-    (-602.02, -67.53),
-    (-599.89, -77.10),
-    (-588.76, -74.61),
+    (-586.03, -60.85),
+    (-597.11, -63.50),
+    (-595.39, -70.70),
+    (-584.31, -68.05),
 ])
 
 SWATCH_ORDER = (
@@ -696,7 +697,7 @@ def _facade_frame(a, b):
 
 
 def _build_street_shopfronts(m: WangchengBuilder, a, b, y1f, y2f, recess_clear,
-                             brand_offset=0, primary=True, skip_corner_2f=0.0):
+                             brand_offset=0, primary=True, skip_corner_2f=0.0, corner_clear=None):
     """Build 1F transparent retail showcases + unified continuous canopy + 2F transparent gallery."""
     mx, mz, full_len, nx, nz = _facade_frame(a, b)
     tx, tz = nz, -nx
@@ -711,59 +712,76 @@ def _build_street_shopfronts(m: WangchengBuilder, a, b, y1f, y2f, recess_clear,
     if m.detail:
         m.box(0.0, y1f - 0.53, canopy_d * 0.52, full_len - 0.2, 0.05, 0.22, 'soffit_cream:shop_lit')
 
-    # 1F segments outside the optional ?drinks=1 NW corner recess
-    segs = list(outer.geoms) if hasattr(outer, 'geoms') else [outer]
-    bay_idx = brand_offset
-    for seg in segs:
-        if seg.is_empty or seg.length < 1.2:
-            continue
-        p0 = np.asarray(seg.coords[0], dtype=float)
-        p1 = np.asarray(seg.coords[-1], dtype=float)
-        if float(np.dot(p1 - p0, [tx, tz])) < 0:
-            p0, p1 = p1, p0
-        sl = float(np.linalg.norm(p1 - p0))
-        smx, smz = float((p0[0] + p1[0]) / 2.0), float((p0[1] + p1[1]) / 2.0)
-        m.set_frame(smx, 0.0, smz, nx, nz)
+    def _emit_1f_segments(geom, start_idx):
+        segs = list(geom.geoms) if hasattr(geom, 'geoms') else [geom]
+        idx = start_idx
+        for seg in segs:
+            if seg.is_empty or seg.length < 1.2:
+                continue
+            p0 = np.asarray(seg.coords[0], dtype=float)
+            p1 = np.asarray(seg.coords[-1], dtype=float)
+            if float(np.dot(p1 - p0, [tx, tz])) < 0:
+                p0, p1 = p1, p0
+            sl = float(np.linalg.norm(p1 - p0))
+            smx, smz = float((p0[0] + p1[0]) / 2.0), float((p0[1] + p1[1]) / 2.0)
+            m.set_frame(smx, 0.0, smz, nx, nz)
 
-        bays = max(1, round(sl / (4.9 if primary else 5.4)))
-        bay_w = sl / bays
-        for i in range(bays + 1):
-            px = -sl / 2.0 + i * bay_w
-            w_p = 0.64 if primary else 0.54
-            m.box(px, 0.0, 0.14, w_p, y1f, 0.36, 'granite_light', collide=False, footing=True)
-            if m.detail:
-                wx, wz = smx + px * tx + 0.16 * nx, smz + px * tz + 0.16 * nz
-                gp = m.ground(wx, wz)
-                m.box(px, gp - 0.05, 0.18, w_p + 0.08, 0.62, 0.42, 'granite_dark', footing=True)
-        # 1F fascia header backing
-        m.box(0.0, y1f - 1.54, 0.16, sl + 0.12, 1.06, 0.42, 'granite_dark')
-
-        for i in range(bays):
-            cx = -sl / 2.0 + (i + 0.5) * bay_w
-            wx, wz = smx + cx * tx, smz + cx * tz
-            gb = m.ground(wx, wz)
-            win_y0 = gb + 0.46
-            win_y1 = y1f - 1.52
-            inner_w = bay_w - (0.70 if primary else 0.60)
-            if win_y1 > win_y0 + 0.8 and inner_w > 1.0:
-                inter_mat = 'shop_interior:shop_lit' if (bay_idx % 2 == 0) else 'shop_interior_2:shop_lit'
-                m.box(cx, win_y0, 0.02, inner_w, win_y1 - win_y0, 0.08, inter_mat)
-                m.box(cx, win_y0, 0.16, inner_w, win_y1 - win_y0, 0.04, 'shop_glass')
-                m.box(cx, gb - 0.05, 0.14, inner_w + 0.06, 0.54, 0.24, 'granite_dark', footing=True)
+            bays = max(1, round(sl / (4.9 if primary else 5.4)))
+            bay_w = sl / bays
+            for i in range(bays + 1):
+                px = -sl / 2.0 + i * bay_w
+                w_p = 0.64 if primary else 0.54
+                m.box(px, 0.0, 0.14, w_p, y1f, 0.36, 'granite_light', collide=False, footing=True)
                 if m.detail:
-                    sub = max(2, round(inner_w / 1.45))
-                    for k in range(1, sub):
-                        mx_sub = cx - inner_w / 2.0 + k * (inner_w / sub)
-                        m.box(mx_sub, win_y0, 0.18, 0.07, win_y1 - win_y0, 0.09, 'alum_dark')
-                    transom_y = min(win_y1 - 0.55, gb + 2.75)
-                    if transom_y > win_y0 + 0.6:
-                        m.box(cx, transom_y, 0.18, inner_w, 0.08, 0.09, 'alum_dark')
-                    if primary and (i % 2 == 1) and win_y1 - gb > 2.4:
-                        for side in (-0.12, 0.12):
-                            m.box(cx + side, gb + 1.05, 0.19, 0.04, 0.82, 0.10, 'gold_trim')
-            if primary and inner_w >= 2.2:
-                m.sign_quad(cx, y1f - 1.44, 0.39, min(inner_w - 0.18, 4.1), 0.90, f'shop_{bay_idx % 8}')
-            bay_idx += 1
+                    wx, wz = smx + px * tx + 0.16 * nx, smz + px * tz + 0.16 * nz
+                    gp = m.ground(wx, wz)
+                    m.box(px, gp - 0.05, 0.18, w_p + 0.08, 0.62, 0.42, 'granite_dark', footing=True)
+            # 1F fascia header backing
+            m.box(0.0, y1f - 1.54, 0.16, sl + 0.12, 1.06, 0.42, 'granite_dark')
+
+            for i in range(bays):
+                cx = -sl / 2.0 + (i + 0.5) * bay_w
+                wx, wz = smx + cx * tx, smz + cx * tz
+                gb = m.ground(wx, wz)
+                win_y0 = gb + 0.46
+                win_y1 = y1f - 1.52
+                inner_w = bay_w - (0.70 if primary else 0.60)
+                if win_y1 > win_y0 + 0.8 and inner_w > 1.0:
+                    inter_mat = 'shop_interior:shop_lit' if (idx % 2 == 0) else 'shop_interior_2:shop_lit'
+                    m.box(cx, win_y0, 0.02, inner_w, win_y1 - win_y0, 0.08, inter_mat)
+                    m.box(cx, win_y0, 0.16, inner_w, win_y1 - win_y0, 0.04, 'shop_glass')
+                    m.box(cx, gb - 0.05, 0.14, inner_w + 0.06, 0.54, 0.24, 'granite_dark', footing=True)
+                    if m.detail:
+                        sub = max(2, round(inner_w / 1.45))
+                        for k in range(1, sub):
+                            mx_sub = cx - inner_w / 2.0 + k * (inner_w / sub)
+                            m.box(mx_sub, win_y0, 0.18, 0.07, win_y1 - win_y0, 0.09, 'alum_dark')
+                        transom_y = min(win_y1 - 0.55, gb + 2.75)
+                        if transom_y > win_y0 + 0.6:
+                            m.box(cx, transom_y, 0.18, inner_w, 0.08, 0.09, 'alum_dark')
+                        if primary and (i % 2 == 1) and win_y1 - gb > 2.4:
+                            for side in (-0.12, 0.12):
+                                m.box(cx + side, gb + 1.05, 0.19, 0.04, 0.82, 0.10, 'gold_trim')
+                if primary and inner_w >= 2.2:
+                    m.sign_quad(cx, y1f - 1.44, 0.39, min(inner_w - 0.18, 4.1), 0.90, f'shop_{idx % 8}')
+                idx += 1
+        return idx
+
+    # 1F segments outside the optional ?drinks=1 NW corner recess (always visible)
+    next_idx = _emit_1f_segments(outer, brand_offset)
+
+    # 1F retail bays that occupy the ?drinks=1 recess when ?drinks=0 (default):
+    # placed in `nw_infill` so `?drinks=0` keeps a 100% seamless storefront while `?drinks=1` clears the full 11.4x7.4m pocket.
+    infill_span = line.intersection(recess_clear)
+    if corner_clear is not None and not infill_span.is_empty:
+        infill_span = infill_span.difference(corner_clear)
+    if not infill_span.is_empty:
+        prev_infill = m.infill_mode
+        m.infill_mode = True
+        try:
+            _emit_1f_segments(infill_span, next_idx)
+        finally:
+            m.infill_mode = prev_infill
 
     # Full-length 2F panoramic commercial showcase band (deep reflective glass + alternating warm/dim bays!)
     m.set_frame(mx, 0.0, mz, nx, nz)
@@ -922,7 +940,10 @@ def build_wangcheng_mall(m: WangchengBuilder):
     if way is not None:
         fp_world = np.array([ll2xz(v['lat'], v['lon']) for v in way['geometry'][:-1]])
     else:
-        gj = json.loads((ROOT / 'docs/layout/zhengyang.geojson').read_text())
+        gj_path = ROOT / 'pipeline/data/layout/zhengyang.geojson'
+        if not gj_path.exists():
+            gj_path = ROOT / 'docs/layout/zhengyang.geojson'
+        gj = json.loads(gj_path.read_text())
         ring = next(f['geometry']['coordinates'][0] for f in gj['features'] if f.get('id') == 'way/264901525')
         fp_world = np.array([ll2xz(lat, lon) for lon, lat in ring[:-1]])
 
@@ -998,7 +1019,7 @@ def build_wangcheng_mall(m: WangchengBuilder):
     m.quad(right_bot[-1], left_bot[-1], left_top[-1], right_top[-1], 'granite_dark', collide=False)
 
     # 2. 1F Main Podium Body + 2F Full-Perimeter Podium + Recessed NW Corner Main Entrance (`nw_infill`)
-    recess_clear = Polygon(_DRINKS_CORNERS_WORLD - origin).buffer(0.35, join_style=2)
+    recess_clear = Polygon(_DRINKS_CORNERS_WORLD - origin).buffer(0.16, join_style=2)
     lower_poly = mall_poly.difference(recess_clear)
     if lower_poly.geom_type == 'MultiPolygon':
         lower_poly = max(lower_poly.geoms, key=lambda g: g.area)
@@ -1010,12 +1031,27 @@ def build_wangcheng_mall(m: WangchengBuilder):
     m.soffit(nw_poly, y1f, 'soffit_cream')
     _build_nw_recessed_entrance(m, nw_poly, fp, y1f)
 
+    # Clear radius around the recessed diagonal NW entrance notch (for `?drinks=0` infill shopfront segments)
+    dir_e_nw = (fp[1] - fp[0]) / np.linalg.norm(fp[1] - fp[0])
+    dir_s_nw = (fp[9] - fp[0]) / np.linalg.norm(fp[9] - fp[0])
+    nw_corner_clear = Polygon([
+        fp[0] - (dir_e_nw + dir_s_nw) * 1.5,
+        fp[0] + dir_e_nw * 4.4 - dir_s_nw * 1.5,
+        fp[0] + dir_e_nw * 4.4 + dir_s_nw * 4.4,
+        fp[0] - dir_e_nw * 1.5 + dir_s_nw * 4.4,
+    ])
+
     # 3. 1F/2F Architectural Facade Articulation (distinct brand_offset per frontage -> zero adjacent repeats!)
     edge_offsets = {0: 0, 9: 2, 8: 1, 7: 4}
     for i in range(len(fp)):
         a, b = fp[i], fp[(i + 1) % len(fp)]
         if i in edge_offsets:
-            _build_street_shopfronts(m, a, b, y1f, y2f, recess_clear, brand_offset=edge_offsets[i], primary=True)
+            _build_street_shopfronts(
+                m, a, b, y1f, y2f, recess_clear,
+                brand_offset=edge_offsets[i],
+                primary=True,
+                corner_clear=nw_corner_clear if i in (0, 9) else None,
+            )
         else:
             _build_side_back_podium(m, a, b, y1f, y2f)
 

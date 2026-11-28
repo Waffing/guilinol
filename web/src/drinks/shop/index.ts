@@ -19,6 +19,18 @@ export {
 export { createDrinksShopMaterials, type DrinksShopMaterialPack } from './materials.ts'
 
 export {
+  DRINKS_SHOP_DOORWAY,
+  DRINKS_SHOP_INTERIOR,
+  DRINKS_SHOP_PATIO,
+  DRINKS_DOOR_LANDING_STEPS,
+  DRINKS_CROWD_THINNING_DEFAULTS,
+  DRINKS_SHOP_ANCHORS,
+  createDrinksShopLayoutFromAnchors,
+  sampleEntranceLandingLocalY,
+  type DrinksExtendedAnchors,
+} from './anchors.ts'
+
+export {
   buildDrinksShopMesh,
   type DrinksCollider,
   type DrinksShopBuildOptions,
