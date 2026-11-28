@@ -25,10 +25,27 @@ function rapierExternalWasm(): Plugin {
   }
 }
 
+// 旧浏览器补丁：必须在所有 module 之前执行，所以注入 <head> 最前，而不是靠 import 顺序
+function legacyPolyfills(): Plugin {
+  const sha = buildSha()
+  return {
+    name: 'legacy-polyfills',
+    transformIndexHtml() {
+      return [{ tag: 'script', attrs: { src: `/polyfills/${sha}.js` }, injectTo: 'head-prepend' }]
+    },
+    closeBundle() {
+      if (pwaBuildFailed) return
+      const dist = join(root, 'dist')
+      mkdirSync(join(dist, 'polyfills'), { recursive: true })
+      writeFileSync(join(dist, 'polyfills', sha + '.js'), readFileSync(join(root, 'web/polyfills.js'), 'utf8'))
+    },
+  }
+}
+
 export default defineConfig({
   define:{__BUILD_SHA__:JSON.stringify(buildSha())},
   publicDir: '../public',
-  plugins: [rapierExternalWasm(), {name:'world-preloads',transformIndexHtml(_,ctx){
+  plugins: [legacyPolyfills(), rapierExternalWasm(), {name:'world-preloads',transformIndexHtml(_,ctx){
     if(ctx.filename!==join(root,'web/index.html'))return []
     const chunks=Object.values(ctx.bundle??{}).filter(chunk=>chunk.type==='chunk')
     const main=chunks.find(chunk=>chunk.facadeModuleId?.endsWith('/src/main.ts'))
