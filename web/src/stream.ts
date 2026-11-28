@@ -1,4 +1,5 @@
 import {fault,record} from './telemetry'
+import {createExpectedAbort} from './lib/error-normalize'
 import * as THREE from 'three'
 import {ChunkBatcher} from './batch'
 import {DistantBuildings} from './distant-buildings'
@@ -276,7 +277,7 @@ export class Stream {
     this.updateBatches(position,metrics)
 
     for(const [tile,controller] of this.pending){
-      if(!keep(tile)) controller.abort()
+      if(!keep(tile)) controller.abort(createExpectedAbort('stream-evict'))
     }
 
     this.queueIsInner=innerBusy

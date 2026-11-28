@@ -4,6 +4,7 @@ import {bindingLabel, hits} from './input/keymap'
 import {inRegion,nearestPlayable} from '../../lib/play-region'
 import {installGeolocation} from './geolocation'
 import {identifyWorld,instrument,operation,record} from './telemetry'
+import {createExpectedAbort,isAbortError} from './lib/error-normalize'
 import * as THREE from 'three'
 import {landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
 import {vehicleModel} from './walk/vehicle-model'
@@ -384,7 +385,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const interrupted=new Promise<never>((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
     void interrupted.catch(()=>{})
     const parent=transition?.view
-    const cover=parent??veil(reason==='flight'||reason.startsWith('solo')?'正在落地':reason==='creator'?'正在进入桂林':`正在前往${name?' '+name:'目的地'}`,{onCancel:titleTransition?.cancel??(()=>controller.abort()),destination:name})
+    const cover=parent??veil(reason==='flight'||reason.startsWith('solo')?'正在落地':reason==='creator'?'正在进入桂林':`正在前往${name?' '+name:'目的地'}`,{onCancel:titleTransition?.cancel??(()=>controller.abort(createExpectedAbort('land-cancel'))),destination:name})
     try{
       signal.throwIfAborted();primeLanding(x,z,signal)
       const player=await Promise.race([loadWalker(),interrupted])
@@ -454,8 +455,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         if(!checkedCards){checkedCards=true; void import('./ui/update-cards').then(module=>module.startCards(params.has('verify'))).catch(()=>{})}
       }
       return completed
-    }catch(error){completed=false;if(signal.aborted&&signal.reason?.name==='AbortError')return false;throw error}
-    finally{clearTimeout(deadline);controller.abort();operation('teleport',start,completed);switching=false;showMode();if(!parent)await cover.done()}
+    }catch(error){completed=false;if(isAbortError(error)||(signal.aborted&&isAbortError(signal.reason)))return false;throw error}
+    finally{clearTimeout(deadline);controller.abort(createExpectedAbort('land-done'));operation('teleport',start,completed);switching=false;showMode();if(!parent)await cover.done()}
   }
   async function landSolo(initial:boolean) {
     if(walker?.active)return

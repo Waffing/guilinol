@@ -1,7 +1,11 @@
 import {getPlayMode} from './game/play-mode'
 import {sessionMetrics, visitor, vitals} from './session-metrics'
+import {describeRejectionReason, installExpectedAbortGuard, isCrossOriginScriptError, isExpectedAbort, sendTelemetryPayload} from './lib/error-normalize'
 import type {WebGLRenderer} from 'three'
 import {breadcrumb, captureSignal, setSentryState} from './sentry'
+
+// Idempotent fallback if telemetry is loaded outside entry.ts/sentry-boot.ts.
+installExpectedAbortGuard()
 
 const enabled = typeof crypto.randomUUID==='function' && Math.random() < Number(import.meta.env.VITE_TELEMETRY_SAMPLE_RATE ?? 1)
 const sid = enabled ? crypto.randomUUID() : ''
@@ -14,14 +18,16 @@ let currentState:(()=>State)|undefined
 const session=enabled?sessionMetrics(()=>currentState?.()):undefined
 export function fault(errorKind:string,filename='',line=0,reason?:unknown) {
   if(!enabled)return
-  if(!filename && reason instanceof Error && typeof reason.stack==='string'){
-    // Examine stack frames locally. Only the basename hash leaves the browser.
-    const frame=reason.stack.split('\n').slice(1).join('\n').match(/(?:https?:\/\/[^\s)]+\/)([^/\s)]+?):(\d+):\d+(?:\)|$)/m)
-    if(frame){filename=frame[1];line=Number(frame[2])}
+  let signatureSource=''
+  if(!filename && reason!==undefined){
+    const info=describeRejectionReason(reason)
+    if(info.filename){filename=info.filename;line=info.line}
+    else if(info.summary)signatureSource=info.summary
   }
   const file=filename.split(/[?#]/)[0].split('/').pop()??''
+  const key=file?file+':'+line:(signatureSource||':0')
   let hash=2166136261
-  for(const c of file+':'+line) hash=Math.imul(hash^c.charCodeAt(0),16777619)
+  for(const c of key) hash=Math.imul(hash^c.charCodeAt(0),16777619)
   record('error',{count:1,errorKind,signature:(hash>>>0).toString(16).padStart(8,'0')})
 }
 export function record(kind: string, fields: Fields) {
@@ -48,7 +54,7 @@ function flush() {
       rows.push(event)
       blob = next
     }
-    if (!rows.length || !navigator.sendBeacon('/api/t', blob)) break
+    if (!rows.length || !sendTelemetryPayload('/api/t', blob)) break
     queue.splice(0, rows.length)
   }
 }
@@ -111,8 +117,16 @@ if (enabled) {
   Object.assign(context,visitor())
   const getVitals=vitals()
   const checkpoint=()=>{record('session',{...session!.snapshot(),playMode:getPlayMode()});const values=getVitals();if(Object.keys(values).length)record('vitals',values);report()}
-  addEventListener('error',e=>fault('error',e.filename,e.lineno))
-  addEventListener('unhandledrejection',e=>fault('rejection','',0,e.reason))
+  addEventListener('error',e=>{
+    if(isCrossOriginScriptError(e))fault('script','',0)
+    else fault('error',e.filename,e.lineno,e.error)
+  })
+  addEventListener('unhandledrejection',e=>{
+    if(isExpectedAbort(e.reason))return
+    const info=describeRejectionReason(e.reason)
+    if(info.isPlainObject)console.warn('[telemetry] non-Error rejection:',info.summary)
+    fault('rejection',info.filename,info.line,e.reason)
+  })
   setInterval(report,30000)
   addEventListener('pagehide',checkpoint)
   document.addEventListener('visibilitychange',()=>{if(document.hidden)checkpoint();else session?.sample()})
