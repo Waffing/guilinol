@@ -12,6 +12,7 @@ dialog.fb-panel{
   --fb-ctl:30px;      /* 条内小控件高 */
   --fb-row:61px;      /* 列表一行 = 60px 卡 + 1px 发丝线。TS 读它算每页条数，必须是 px 字面量 */
   --fb-shot-w:208px;  /* 详情概览截图宽，16:10 → 130px 高 */
+  --fb-cue-h:16px;    /* 详情界行小签槽高（骨架 / 真详情同值）：上借 8px 间距、下压 4px，桌面只比旧发丝线多占 3px */
   box-sizing:border-box;
   width:min(40rem,calc(100% - 24px));
   height:min(92vh,650px);
@@ -449,6 +450,9 @@ a.fb-photo{color:inherit}
   color:var(--ui-text-2)
 }
 .fb-empty p{margin:0;max-width:30em}
+/* 提交后详情没拉到的回执：朱砂「重试查看详情」（本屏唯一一枚）+ 线框「返回列表」，左对齐同排，点区 ≥ 40px（触屏 42） */
+.fb-empty-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:2px}
+.fb-empty-actions .fb-btn{min-height:max(40px,var(--fb-ctl));padding:0 18px}
 
 /* —— 状态印签：墨线小签 + 状态色小点；状态色只上点和短字，不铺底 —— */
 .fb-pill{
@@ -632,7 +636,7 @@ a.fb-photo{color:inherit}
   grid-template-columns:var(--fb-shot-w) minmax(0,1fr);
   align-items:start;
   gap:12px;
-  margin-bottom:10px;
+  margin-bottom:8px;
   padding:8px;
   border-radius:var(--ui-r-md);
   background:var(--ui-fill)
@@ -667,7 +671,15 @@ a.fb-photo{color:inherit}
 .fb-skel-facts{display:grid;align-content:start;gap:12px;padding-top:6px;min-width:0}
 .fb-skel-fact{display:flex;align-items:center;gap:12px;min-width:0}
 
+/* 进度对话区：外框高度由 .fb-detail 的 flex 定死，这里只改内容区，不影响 CLS。
+   - padding-bottom 14px：滚到底时末条气泡 / 照片墙离下沿留一口气，圆角不再被切平；
+   - 下沿不再铺固定深度的渐隐带。TS 逐块量出「正被下沿截断的那一块」，只给它从第一条被切的行起到下沿
+     铺 --fb-cut 深的 mask，尾端透明度 --fb-cut-a；完整露出的气泡与整行文字始终 100% 不透明。
+     下沿正好落在两块之间时 --fb-cut 为 0，没有任何渐隐。mask 只改透明度，不铺颜色、不改几何；
+   - 「下方还有」的明示交给 dock 上沿界行里的小签（.fb-feed-cue），不压进度区一像素。 */
 .fb-detail-feed{
+  --fb-cut:0px;
+  --fb-cut-a:1;
   flex:1 1 0;
   min-height:96px;
   overflow-y:auto;
@@ -675,8 +687,11 @@ a.fb-photo{color:inherit}
   scrollbar-gutter:stable;
   scrollbar-width:thin;
   scrollbar-color:var(--ui-line-strong) transparent;
-  padding:2px 4px 2px 0
+  padding:2px 4px 14px 0;
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - var(--fb-cut)),rgb(0 0 0/var(--fb-cut-a)));
+  mask-image:linear-gradient(to bottom,#000 calc(100% - var(--fb-cut)),rgb(0 0 0/var(--fb-cut-a)))
 }
+.fb-detail-feed:focus{outline:none}
 .fb-feed-photos{margin:14px 0 4px}
 .fb-section-title{margin:0 0 8px;font:600 var(--ui-fs-xs)/1.4 var(--ui-serif);letter-spacing:.14em;color:var(--ui-text-3)}
 .fb-skel-feed{display:grid;gap:14px;padding:6px 0 0 18px}
@@ -716,7 +731,44 @@ a.fb-photo{color:inherit}
 .fb-msg--user .fb-msg-meta{justify-content:flex-end}
 .fb-msg--user .fb-msg-body{margin-left:auto;background:var(--ui-fill-2);text-align:left}
 
-.fb-detail-dock{flex:none;display:grid;gap:8px;padding-top:8px;border-top:1px solid var(--ui-line)}
+.fb-detail-dock{flex:none;display:grid;gap:8px}
+/* 界行：进度区与回复区之间那道发丝线，画在 .fb-feed-cue 正中（桌面恰在 .fb-detail-dock 上沿，与旧 border-top 同位）。
+   - 槽高 --fb-cue-h 定值，骨架与真详情同一节点结构 → 小签在不在、文案长短，dock 上沿与回复框都 0px 位移；
+   - margin-top:-8px 只借 .fb-detail 的行间距，槽顶恰好贴着进度区下沿，绝不压进可视区；
+   - 下方还有内容时，线正中让出一枚墨青纸小签「下方还有 N 条对话 · M 张照片 ⌄」：灰字 + 青玉小折角，非朱砂、
+     无渐变、无模糊；只做透明度淡入淡出，点它翻到下一块，滚到底自动退场。 */
+.fb-feed-cue{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;height:var(--fb-cue-h);margin:-8px 0 -4px}
+.fb-feed-cue::before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:var(--ui-line)}
+.fb-feed-cue-btn{
+  position:relative;
+  -webkit-appearance:none;
+  appearance:none;
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  box-sizing:border-box;
+  max-width:calc(100% - 32px);
+  height:100%;
+  min-height:0;
+  margin:0;
+  padding:0 12px;
+  border:0;
+  border-radius:0;
+  background:var(--ui-surface);
+  color:var(--ui-text-2);
+  font:500 var(--ui-fs-xs)/1 var(--ui-serif);
+  letter-spacing:.08em;
+  white-space:nowrap;
+  cursor:pointer;
+  opacity:0;
+  visibility:hidden;
+  transition:opacity var(--ui-fast) var(--ui-ease),visibility 0s linear var(--ui-fast),color var(--ui-fast) var(--ui-ease)
+}
+.fb-feed-cue-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.fb-feed-cue-btn::after{content:"";flex:none;width:5px;height:5px;margin-top:-3px;border-right:1.5px solid var(--ui-jade-300);border-bottom:1.5px solid var(--ui-jade-300);transform:rotate(45deg)}
+.fb-feed-cue--on .fb-feed-cue-btn{opacity:1;visibility:visible;transition-delay:0s}
+.fb-feed-cue-btn:hover{color:var(--ui-text)}
+.fb-feed-cue-btn:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:-1px}
 .fb-compose{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:stretch}
 .fb-panel .fb-compose textarea{align-self:stretch;height:auto;min-height:60px}
 .fb-compose-tools{display:flex;flex-direction:column;justify-content:space-between;gap:6px}
@@ -741,6 +793,7 @@ a.fb-photo{color:inherit}
 .fb-compose-attach input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
 .fb-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;height:var(--fb-bar-h);min-width:0}
 .fb-actions .fb-act-refresh{margin-right:auto}
+/* 骨架回复框 = 真回复框行高：桌面 60（textarea min-height 60 / 附照片 24 + 6 + 发送 30）、手机 64、触屏 90 */
 .fb-skel-compose{height:60px;border-radius:var(--ui-r-sm);background:var(--ui-fill)}
 .fb-skel-actions{display:flex;align-items:center;justify-content:space-between;height:var(--fb-bar-h)}
 
@@ -869,7 +922,11 @@ a.fb-photo{color:inherit}
   .fb-facts{font-size:var(--ui-fs-xs);gap:3px 8px}
   .fb-facts dt{line-height:18px}
   .fb-skel-facts{gap:8px;padding-top:2px}
+  /* 手机字号 16px：rows=2 的 textarea 自然高 2×23.2+18 = 64.4px，带小数会让分隔线发虚并与骨架差 0.4px；行高钉 23px → 整 64px */
+  .fb-panel .fb-compose textarea{line-height:23px}
   .fb-skel-compose{height:64px}
+  .fb-empty-actions{align-self:stretch}
+  .fb-empty-actions .fb-btn{flex:1 1 0;min-width:0;padding:0 12px}
   /* 操作条等分列：最多 4 枚（刷新 / 删除草稿 / 飞过去 / 继续上传），每枚 ≥ 76px，字号收到 xs 保证一行 */
   .fb-actions{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
   .fb-actions .fb-btn{display:block;min-width:0;height:var(--fb-ctl);padding:0 6px;font-size:var(--ui-fs-xs);line-height:calc(var(--fb-ctl) - 2px);letter-spacing:.04em;text-align:center;overflow:hidden;text-overflow:ellipsis}
@@ -877,10 +934,12 @@ a.fb-photo{color:inherit}
 }
 /* 触屏：可点区 ≥ 42px，条高随之放大（仍是定值，TS 按 --fb-row 重新算每页条数） */
 @media (pointer:coarse) and (not (any-pointer:fine)){
-  dialog.fb-panel{--fb-head-h:56px;--fb-bar-h:44px;--fb-ctl:42px;--fb-row:65px}
+  dialog.fb-panel{--fb-head-h:56px;--fb-bar-h:44px;--fb-ctl:42px;--fb-row:65px;--fb-cue-h:24px}
   .fb-mini-btn{min-height:36px}
   .fb-chip span{min-height:36px}
   .fb-compose-attach{height:42px}
   .fb-panel .fb-compose textarea{min-height:90px}
+  /* 与真回复框同高（textarea 90 = 附照片 42 + 6 + 发送 42），骨架换真详情时 dock 上沿分隔线不跳 */
+  .fb-skel-compose{height:90px}
 }
-@media (prefers-reduced-motion:reduce){dialog.fb-panel{transition:none}}
+@media (prefers-reduced-motion:reduce){dialog.fb-panel,.fb-feed-cue-btn{transition:none}}

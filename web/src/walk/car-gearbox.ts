@@ -91,7 +91,9 @@ export interface CarGearboxPersisted {
 export function resolveCarStrict(ctx: {verify: boolean; param: string | null}): boolean {
   if (ctx.param === '1' || ctx.param === 'true') return true
   if (ctx.param === '0' || ctx.param === 'false') return false
-  return !ctx.verify
+  // IDOK-620（Rock 直播反馈）：默认回到自动挡，不再要求点火/手动挂 PRND；?carStrict=1 仍可开严格模式。
+  void ctx.verify
+  return false
 }
 
 export interface CarGearboxController {

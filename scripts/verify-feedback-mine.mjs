@@ -1,9 +1,23 @@
 // IDOK-600 无头浏览器实测：「我的反馈」一页显示 + 全流程零布局波动（getBoundingClientRect delta <= 1px）
 import assert from 'node:assert/strict'
 import { mkdir, readFile } from 'node:fs/promises'
+import net from 'node:net'
 import { join } from 'node:path'
 import { createServer as createViteServer } from 'vite'
 import { chromium } from 'playwright'
+
+async function pickFreePort() {
+  return await new Promise((resolve, reject) => {
+    const srv = net.createServer()
+    srv.unref()
+    srv.on('error', reject)
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address()
+      const port = typeof addr === 'object' && addr ? addr.port : 0
+      srv.close((err) => (err ? reject(err) : resolve(port)))
+    })
+  })
+}
 
 const root = process.cwd()
 const shotDir = process.env.IDOK600_SHOT_DIR || '/tmp/idok-600-shots'
@@ -42,7 +56,9 @@ function makeHtml() {
     import '/src/ui/loading.css'
     import { openFeedback } from '/src/ui/feedback.ts'
 
-    async function makeShotBlob() {
+    let cachedShotBlobPromise
+    function makeShotBlob() {
+      if (cachedShotBlobPromise) return cachedShotBlobPromise
       const c = document.createElement('canvas')
       c.width = 640
       c.height = 400
@@ -53,7 +69,13 @@ function makeHtml() {
       ctx.fillRect(80, 90, 480, 220)
       ctx.fillStyle = '#a9503c'
       ctx.fillRect(290, 170, 60, 60)
-      return await new Promise((resolve) => c.toBlob((b) => resolve(b), 'image/jpeg', 0.85))
+      cachedShotBlobPromise = new Promise((resolve, reject) =>
+        c.toBlob((b) => (b ? resolve(b) : reject(new Error('canvas toBlob returned null'))), 'image/jpeg', 0.85),
+      ).catch((err) => {
+        cachedShotBlobPromise = null
+        throw err
+      })
+      return cachedShotBlobPromise
     }
 
     const sampleView = {
@@ -75,7 +97,9 @@ function makeHtml() {
 
     const host = {
       async captureView() {
-        await new Promise((r) => setTimeout(r, window.__MOCK_DELAY_CAPTURE ?? 90))
+        window.__captureStarted = (window.__captureStarted || 0) + 1
+        if (window.__waitCaptureGate) await window.__waitCaptureGate()
+        else await new Promise((r) => setTimeout(r, window.__MOCK_DELAY_CAPTURE ?? 90))
         return { view: sampleView, shot: await makeShotBlob() }
       },
       async setView() {},
@@ -192,6 +216,41 @@ function buildMockDataset() {
   return items
 }
 
+function withTimeout(promise, ms, label) {
+  let timer
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Timeout (${ms}ms): ${label}`)), ms)
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer)
+  })
+}
+
+async function decodeImgs(locator, desc = 'images') {
+  await withTimeout(
+    locator.evaluateAll(async (imgs) => {
+      await Promise.all(
+        imgs.map(async (img) => {
+          if (!img.getAttribute('src')) throw new Error('missing img src before decode')
+          if (img.loading === 'lazy') img.scrollIntoView({ block: 'nearest' })
+          if (!img.complete) {
+            await new Promise((resolve, reject) => {
+              const t = setTimeout(() => reject(new Error(`img load timeout: ${img.src}`)), 12000)
+              img.addEventListener('load', () => { clearTimeout(t); resolve() }, { once: true })
+              img.addEventListener('error', () => { clearTimeout(t); reject(new Error(`img failed: ${img.src}`)) }, { once: true })
+            })
+          }
+          await img.decode()
+        }),
+      )
+    }),
+    15000,
+    desc,
+  )
+}
+
 async function measureBox(page) {
   return await page.evaluate(() => {
     const d = document.querySelector('dialog.fb-panel')
@@ -244,29 +303,58 @@ function assertOnePage(box, label) {
 
 async function runViewportScenario(context, origin, jpgBytes, vp, label, { checkPhotosForm = false, savePrefix = '' } = {}) {
   const page = await context.newPage()
-  page.on('pageerror', (err) => console.error('PAGEERROR:', err))
-  page.on('console', (msg) => { if (msg.type() === 'error') console.error('CONSOLE_ERROR:', msg.text()) })
+  const pageErrors = []
+  const consoleErrors = []
+  let expectHttpError = false
+  page.on('pageerror', (err) => {
+    pageErrors.push(String(err))
+    console.error('PAGEERROR:', err)
+  })
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      const text = msg.text()
+      if (expectHttpError && /status of 500/i.test(text)) return
+      consoleErrors.push(text)
+      console.error('CONSOLE_ERROR:', text)
+    }
+  })
   const items = buildMockDataset()
   let emptyMode = false
+  let listErrorMode = false
+  let listGate = null
+  let onListReqSeen = null
   let detailDelay = 120
+  let detailGate = null
+  let onDetailReqSeen = null
+  let detailGetCount = 0
   let listDelay = 140
   let meDelay = 100
   let submitDelay = 0
+  let submitGate = null
+  let onSubmitReqSeen = null
   const detailGetsAfterSubmit = []
   let trackSubmitDetailGets = false
+  const submitTrace = []
 
   await page.route('**/api/**', async (route) => {
     const req = route.request()
     const url = new URL(req.url())
     const path = url.pathname.replace(/^\/api\//, '')
     const method = req.method()
+    if (trackSubmitDetailGets) submitTrace.push(`${method} ${path}`)
 
     if (path === 'me') {
       await new Promise((r) => setTimeout(r, meDelay))
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'u1', nickname: '漓江访客', verified: true }) })
     }
     if (path === 'feedback' && method === 'GET') {
-      await new Promise((r) => setTimeout(r, listDelay))
+      onListReqSeen?.()
+      onListReqSeen = null
+      if (listGate) await listGate
+      else await new Promise((r) => setTimeout(r, listDelay))
+      if (listErrorMode) {
+        return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { message: '列表刷新模拟失败' } }) })
+      }
       const summary = emptyMode
         ? []
         : items.map(({ id, title, kind, status, updated_at }) => ({ id, title, kind, status, updated_at }))
@@ -295,15 +383,22 @@ async function runViewportScenario(context, origin, jpgBytes, vp, label, { check
     }
     const submitMatch = /^feedback\/([^/]+)\/submit$/.exec(path)
     if (submitMatch && method === 'POST') {
-      if (submitDelay) await new Promise((r) => setTimeout(r, submitDelay))
+      onSubmitReqSeen?.()
+      onSubmitReqSeen = null
+      if (submitGate) await submitGate
+      else if (submitDelay) await new Promise((r) => setTimeout(r, submitDelay))
       const found = items.find((x) => x.id === submitMatch[1])
       if (found) found.status = 'submitted'
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
     }
     const detailMatch = /^feedback\/([^/]+)$/.exec(path)
     if (detailMatch && method === 'GET') {
+      detailGetCount += 1
       if (trackSubmitDetailGets && detailMatch[1] === 'fb-new') detailGetsAfterSubmit.push(Date.now())
-      await new Promise((r) => setTimeout(r, detailDelay))
+      onDetailReqSeen?.()
+      onDetailReqSeen = null
+      if (detailGate) await detailGate
+      else await new Promise((r) => setTimeout(r, detailDelay))
       const found = items.find((x) => x.id === detailMatch[1])
       if (!found) return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: { message: '未找到' } }) })
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(found) })
@@ -343,7 +438,7 @@ async function runViewportScenario(context, origin, jpgBytes, vp, label, { check
 
   // 等新反馈表单渲染完成
   await fb.locator('.fb-form--onepage:not(.fb-form--skel)').waitFor()
-  await fb.locator('.fb-view-shot').evaluate((img) => img.decode())
+  await decodeImgs(fb.locator('.fb-view-shot'))
   await page.waitForTimeout(220) // 等 opacity 淡入结束
   const formBox = await measureBox(page)
   assertBoxDelta(openBox, formBox, `${label} [open->form]`)
@@ -359,7 +454,7 @@ async function runViewportScenario(context, origin, jpgBytes, vp, label, { check
       { name: 'p3.jpg', mimeType: 'image/jpeg', buffer: jpgBytes },
       { name: 'p4.jpg', mimeType: 'image/jpeg', buffer: jpgBytes },
     ])
-    await fb.locator('.fb-grid--compact img').nth(3).evaluate((img) => img.decode())
+    await decodeImgs(fb.locator('.fb-grid--compact img'))
     const photosBox = await measureBox(page)
     assertBoxDelta(openBox, photosBox, `${label} [form-with-4-photos]`)
     assertOnePage(photosBox, `${label} [form-with-4-photos]`)
@@ -413,11 +508,22 @@ async function runViewportScenario(context, origin, jpgBytes, vp, label, { check
 
   await fb.getByRole('button', { name: '上一页', exact: true }).click()
 
-  // 4) 点第一条进入详情 → 骨架态 → 数据到达（图片未解码）→ 图片解码后 → 刷新进度 → 发送回复
+  // 4) 点第一条进入详情 → 门控稳态量骨架与内部分割线 → 数据到达（图片未解码）→ 图片解码后 → 刷新进度 → 发送回复
+  let releaseInitDetail
+  detailGate = new Promise((r) => {
+    releaseInitDetail = r
+  })
   await fb.locator('.fb-list .fb-card').first().click()
+  await fb.locator('.fb-detail-skeleton .fb-skel-compose').waitFor()
   const detailSkelBox = await measureBox(page)
   assertBoxDelta(openBox, detailSkelBox, `${label} [detail-skeleton]`)
+  const skelLayout = await fb.evaluate((dialog) => ({
+    composeH: dialog.querySelector('.fb-skel-compose')?.getBoundingClientRect().height ?? 0,
+    dockTop: dialog.querySelector('.fb-detail-dock')?.getBoundingClientRect().top ?? 0,
+  }))
   records.push({ stage: 'detail-skeleton', ...detailSkelBox })
+  detailGate = null
+  releaseInitDetail()
 
   await fb.locator('.fb-detail:not(.fb-detail-skeleton)').waitFor()
   const detailPreImgBox = await measureBox(page)
@@ -425,21 +531,45 @@ async function runViewportScenario(context, origin, jpgBytes, vp, label, { check
   assertOnePage(detailPreImgBox, `${label} [detail-before-img]`)
   records.push({ stage: 'detail-before-img', ...detailPreImgBox })
 
-  await fb.locator('.fb-view-shot').evaluate((img) => img.decode())
-  await fb.locator('.fb-grid--view img').evaluateAll((imgs) => Promise.all(imgs.map((img) => img.decode())))
+  await decodeImgs(fb.locator('.fb-view-shot'))
+  // 照片墙使用 loading="lazy"，先滚到底触发加载并验证底部消隐 .fb-detail-feed--more，再回顶部做初始视口截图
+  const feedScrollable = await fb.evaluate((dialog) => {
+    const feed = dialog.querySelector('.fb-detail-feed')
+    if (!feed) return false
+    const over = feed.scrollHeight - feed.clientHeight > 1
+    if (over) feed.scrollTop = feed.scrollHeight
+    return over
+  })
+  if (feedScrollable) {
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    const atBottomMore = await fb.evaluate((dialog) => dialog.querySelector('.fb-detail-feed')?.classList.contains('fb-detail-feed--more') ?? false)
+    assert.equal(atBottomMore, false, `${label}: 详情滚动到底后应撤掉 .fb-detail-feed--more`)
+  }
+  await decodeImgs(fb.locator('.fb-grid--view img'))
+  await fb.evaluate((dialog) => {
+    const feed = dialog.querySelector('.fb-detail-feed')
+    if (feed) feed.scrollTop = 0
+  })
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
   const detailAfterImgBox = await measureBox(page)
   assertBoxDelta(openBox, detailAfterImgBox, `${label} [detail-after-img]`)
   assertOnePage(detailAfterImgBox, `${label} [detail-after-img]`)
   records.push({ stage: 'detail-after-img', ...detailAfterImgBox })
-  // 要点不裁切且进度对话区留出充足视高
+  // 要点不裁切、骨架与真详情内分割线对齐、可滚动时挂出 .fb-detail-feed--more 且进度对话区留出充足视高
   const detailMetrics = await fb.evaluate((dialog) => {
     const facts = dialog.querySelector('.fb-facts')
     const feed = dialog.querySelector('.fb-detail-feed')
+    const textarea = dialog.querySelector('.fb-compose textarea')
+    const dock = dialog.querySelector('.fb-detail-dock')
     window.__fbShotRef = dialog.querySelector('.fb-view-shot')
     return {
       factsScrollH: facts?.scrollHeight ?? 0,
       factsClientH: facts?.clientHeight ?? 0,
       feedClientH: feed?.clientHeight ?? 0,
+      feedScrollH: feed?.scrollHeight ?? 0,
+      hasMoreClass: feed?.classList.contains('fb-detail-feed--more') ?? false,
+      composeH: textarea?.getBoundingClientRect().height ?? 0,
+      dockTop: dock?.getBoundingClientRect().top ?? 0,
       titleText: dialog.querySelector('.fb-detail-title')?.textContent ?? '',
     }
   })
@@ -451,11 +581,35 @@ async function runViewportScenario(context, origin, jpgBytes, vp, label, { check
     detailMetrics.feedClientH >= 180,
     `${label}: 详情正文区高度过矮 (${detailMetrics.feedClientH}px)`,
   )
+  assert.ok(
+    Math.abs(skelLayout.composeH - detailMetrics.composeH) <= 1.5,
+    `${label}: 骨架回复框与真实 textarea 高度未对齐 skel=${skelLayout.composeH} real=${detailMetrics.composeH}`,
+  )
+  assert.ok(
+    Math.abs(skelLayout.dockTop - detailMetrics.dockTop) <= 1.5,
+    `${label}: 骨架切详情时 .fb-detail-dock 分割线发生跳动 skel=${skelLayout.dockTop} real=${detailMetrics.dockTop}`,
+  )
+  if (detailMetrics.feedScrollH > detailMetrics.feedClientH + 1) {
+    assert.equal(detailMetrics.hasMoreClass, true, `${label}: 详情滚动区有溢出但未标记 .fb-detail-feed--more`)
+  }
   if (saveShots && savePrefix) await page.screenshot({ path: join(shotDir, `${savePrefix}-detail.png`) })
 
   // 刷新进度 & 发送回复 & 验证提示槽 (.fb-note) 出现时外框零跳动且截图节点不重建
+  let releaseDetailGate
+  detailGate = new Promise((r) => {
+    releaseDetailGate = r
+  })
+  const detailReqSeen = new Promise((r) => {
+    onDetailReqSeen = r
+  })
+  const detailGetsBeforeRefresh = detailGetCount
   await fb.getByRole('button', { name: '刷新进度', exact: true }).click()
-  await fb.locator('.fb-panel.fb-busy').waitFor({ state: 'detached' })
+  await withTimeout(detailReqSeen, 30000, `${label}: detailReqSeen`)
+  await page.locator('dialog.fb-panel.fb-busy').waitFor({ state: 'visible' })
+  detailGate = null
+  releaseDetailGate()
+  await page.locator('dialog.fb-panel.fb-busy').waitFor({ state: 'detached' })
+  assert.ok(detailGetCount >= detailGetsBeforeRefresh + 1, `${label}: 刷新进度未真实完成详情 GET 请求 (${detailGetsBeforeRefresh} -> ${detailGetCount})`)
   const sameShotNode = await fb.evaluate((dialog) => dialog.querySelector('.fb-view-shot') === window.__fbShotRef)
   assert.equal(sameShotNode, true, `${label}: 刷新进度时不应重建截图 <img> 节点`)
   const afterRefreshBox = await measureBox(page)
@@ -475,7 +629,7 @@ async function runViewportScenario(context, origin, jpgBytes, vp, label, { check
   assertBoxDelta(openBox, afterReplyBox, `${label} [detail-after-reply]`)
   assertOnePage(afterReplyBox, `${label} [detail-after-reply]`)
 
-  // 5) 返回列表并记忆页码/焦点（包括第 2 页进详情再返回仍在第 2 页），再切回「新反馈」
+  // 5) 返回列表并记忆页码/焦点（包括第 2 页进详情再返回仍在第 2 页），再测软刷新失败仍保留 resize 监听
   await fb.getByRole('button', { name: '返回列表', exact: true }).click()
   await fb.locator('.fb-list .fb-card').first().waitFor()
   const backBox = await measureBox(page)
@@ -490,14 +644,62 @@ async function runViewportScenario(context, origin, jpgBytes, vp, label, { check
   const pageAfterBack = await fb.locator('.fb-page-info').textContent()
   assert.match(pageAfterBack ?? '', /^第 2 \/ \d+ 页/, `${label}: 从第 2 页进详情返回后未保持页码 (${pageAfterBack})`)
 
-  // 6) 验证快速连点切换视图时序号防串台 + 0 波动
-  listDelay = 300
-  await clickTab('新反馈')
-  await page.waitForTimeout(30)
-  await clickTab('我的反馈')
-  await page.waitForTimeout(30)
+  // 软刷新失败时旧列表应保留且 window.resize 仍按新窗口重算页容量
+  const prevPageBtn = fb.getByRole('button', { name: '上一页', exact: true })
+  if (!(await prevPageBtn.isDisabled())) await prevPageBtn.click()
+  const cardsBeforeResize = await fb.locator('.fb-list .fb-card').count()
+  listErrorMode = true
+  expectHttpError = true
+  await fb.locator('.fb-list-refresh').click()
+  await fb.locator('.fb-note--error').waitFor()
+  await fb.locator('.fb-list-refresh:not([disabled])').waitFor()
+  expectHttpError = false
+  listErrorMode = false
+  const shortHeight = Math.max(360, Math.min(vp.height - 260, 520))
+  await page.setViewportSize({ width: vp.width, height: shortHeight })
+  await page.waitForFunction(
+    (prev) => {
+      const count = document.querySelectorAll('dialog.fb-panel .fb-list .fb-card').length
+      return prev <= 2 ? count >= 2 : count < prev
+    },
+    cardsBeforeResize,
+  )
+  const cardsAfterFailedSoftRefreshResize = await fb.locator('.fb-list .fb-card').count()
+  assert.ok(
+    cardsAfterFailedSoftRefreshResize <= cardsBeforeResize &&
+      (cardsBeforeResize <= 2 || cardsAfterFailedSoftRefreshResize < cardsBeforeResize),
+    `${label}: 软刷新失败后 window.resize 失效 (${cardsBeforeResize} -> ${cardsAfterFailedSoftRefreshResize} at h=${shortHeight})`,
+  )
+  await page.setViewportSize(vp)
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll('dialog.fb-panel .fb-list .fb-card').length >= expected,
+    cardsBeforeResize,
+  )
+
+  // 6) 验证快速连点切换视图：用显式 gate 放行被取消的旧列表响应后，确认新反馈表单未被覆盖且 0 波动
   await clickTab('新反馈')
   await fb.locator('.fb-form--onepage:not(.fb-form--skel)').waitFor()
+  let releaseStaleList
+  listGate = new Promise((r) => {
+    releaseStaleList = r
+  })
+  const staleListReqSeen = new Promise((r) => {
+    onListReqSeen = r
+  })
+  await clickTab('我的反馈')
+  await withTimeout(staleListReqSeen, 30000, `${label}: staleListReqSeen`)
+  await clickTab('新反馈')
+  await fb.locator('.fb-form--onepage:not(.fb-form--skel)').waitFor()
+  listGate = null
+  releaseStaleList()
+  await page.waitForTimeout(80)
+  assert.equal(await fb.locator('.fb-form--onepage:not(.fb-form--skel)').count(), 1, `${label}: 滞后列表响应覆盖了新反馈表单`)
+  assert.equal(await fb.locator('.fb-listview').count(), 0, `${label}: 滞后列表响应仍渲染了列表视图`)
+  assert.equal(
+    await fb.getByRole('button', { name: '新反馈', exact: true }).getAttribute('aria-pressed'),
+    'true',
+    `${label}: 快速切换后新反馈 tab 高亮异常`,
+  )
   const raceBox = await measureBox(page)
   assertBoxDelta(openBox, raceBox, `${label} [rapid-tab-switch]`)
   assertOnePage(raceBox, `${label} [rapid-tab-switch]`)
@@ -554,22 +756,97 @@ async function runViewportScenario(context, origin, jpgBytes, vp, label, { check
   const draftPlaceholderNow = await fb.locator('.fb-timeline-empty.fb-now').count()
   assert.equal(draftPlaceholderNow, 0, `${label}: 草稿占位行不应点亮 .fb-now`)
 
-  // 9) Opus 终审回归：提交中途点「关闭」，关闭后不触发 detail 请求且不泄漏 15 秒轮询定时器
+  // 9) Opus 终审回归：门控等待 POST /submit 入网后再点「关闭」，放行响应确认不触发 detail GET 且不泄漏定时器
   await fb.getByRole('button', { name: '关闭', exact: true }).click()
   await fb.waitFor({ state: 'detached' })
   assert.equal(await page.evaluate(() => window.__activeIntervals.size), 0, `${label}: 弹窗关闭后仍残留定时器`)
 
-  submitDelay = 450
+  let releaseSubmitGate
+  submitGate = new Promise((r) => {
+    releaseSubmitGate = r
+  })
+  const submitReqSeen = new Promise((r) => {
+    onSubmitReqSeen = r
+  })
   trackSubmitDetailGets = true
   await page.click('#open-btn')
   await fb.locator('.fb-form--onepage:not(.fb-form--skel)').waitFor()
   await fb.getByLabel('标题').fill('慢提交关闭回归测试')
   await fb.getByRole('button', { name: '提交反馈', exact: true }).click()
+  try {
+    await withTimeout(submitReqSeen, 30000, `${label}: submitReqSeen`)
+  } catch (err) {
+    const state = await fb.evaluate((d) => ({
+      note: d.querySelector('.fb-note')?.textContent ?? '',
+      send: d.querySelector('.fb-submit button[type=submit]')?.textContent ?? '',
+      meta: d.querySelector('.fb-media-meta')?.textContent ?? '',
+      busy: d.classList.contains('fb-busy'),
+    })).catch(() => null)
+    throw new Error(`${err.message} | trace=${JSON.stringify(submitTrace)} state=${JSON.stringify(state)}`)
+  }
   await fb.getByRole('button', { name: '关闭', exact: true }).click()
   await fb.waitFor({ state: 'detached' })
-  await page.waitForTimeout(700)
+  submitGate = null
+  releaseSubmitGate()
+  await page.waitForTimeout(200)
   assert.equal(detailGetsAfterSubmit.length, 0, `${label}: 提交途中关闭后仍请求了详情接口`)
   assert.equal(await page.evaluate(() => window.__activeIntervals.size), 0, `${label}: 提交途中关闭后泄漏了轮询定时器`)
+
+  // 10) IDOK-622 + IDOK-600 合并回归：慢 captureView（400ms+ 门控）首帧立现骨架、tab 高亮、拦截按键、唯一 showModal、截屏中途关闭彻底退场且不再重弹
+  await page.evaluate(() => {
+    window.__captureStarted = 0
+    window.__leakedKeys = []
+    if (!window.__keySpyAttached) {
+      window.__keySpyAttached = true
+      window.addEventListener('keydown', (e) => window.__leakedKeys.push(e.key))
+    }
+    let releaseCapture
+    window.__waitCaptureGate = () =>
+      new Promise((resolve) => {
+        releaseCapture = resolve
+      })
+    window.__releaseCapture = () => {
+      window.__waitCaptureGate = null
+      releaseCapture?.()
+    }
+  })
+  await page.click('#open-btn')
+  await page.waitForFunction(() => (window.__captureStarted ?? 0) >= 1)
+  const duringCapture = await page.evaluate(() => {
+    const dialogs = document.querySelectorAll('dialog.fb-panel')
+    const d = dialogs[0]
+    const body = d?.querySelector('.fb-body')
+    const newTab = Array.from(d?.querySelectorAll('.fb-tab') ?? []).find((el) => el.textContent === '新反馈')
+    return {
+      dialogCount: dialogs.length,
+      openBeforeClose: !!d?.hasAttribute('open'),
+      bodyChildrenDuringCapture: body?.children.length ?? 0,
+      hasFormSkeleton: !!body?.querySelector('.fb-form--skel'),
+      newTabPressed: newTab?.getAttribute('aria-pressed'),
+      noteText: d?.querySelector('.fb-note')?.textContent ?? '',
+    }
+  })
+  assert.equal(duringCapture.dialogCount, 1, `${label}: 存在重复 dialog 实例`)
+  assert.equal(duringCapture.openBeforeClose, true, `${label}: 慢截屏首帧弹窗未立即打开`)
+  assert.ok(duringCapture.bodyChildrenDuringCapture > 0 && duringCapture.hasFormSkeleton, `${label}: 慢截屏首帧空白壳无骨架`)
+  assert.equal(duringCapture.newTabPressed, 'true', `${label}: 慢截屏首帧「新反馈」tab 未高亮`)
+  assert.equal(duringCapture.noteText, '正在截取当前画面…', `${label}: 慢截屏未显示取景状态提示`)
+
+  const captureBox = await measureBox(page)
+  assertBoxDelta(openBox, captureBox, `${label} [during-slow-capture]`)
+  await page.keyboard.press('KeyW')
+  await page.keyboard.press('KeyF')
+  assert.equal(await page.evaluate(() => window.__leakedKeys.length), 0, `${label}: 慢截屏期间键盘事件穿透到场景`)
+
+  await fb.getByRole('button', { name: '关闭', exact: true }).click()
+  await fb.waitFor({ state: 'detached' })
+  await page.evaluate(() => window.__releaseCapture?.())
+  await page.waitForTimeout(300)
+  assert.equal(await page.locator('dialog.fb-panel').count(), 0, `${label}: 慢截屏途中点关闭后弹窗僵尸重弹`)
+  assert.equal(await page.evaluate(() => window.__activeIntervals.size), 0, `${label}: 慢截屏取消后泄漏定时器`)
+
+  assert.equal(pageErrors.length, 0, `${label}: 出现未捕获 PAGEERROR: ${pageErrors.join(' | ')}`)
+  assert.equal(consoleErrors.length, 0, `${label}: 出现 CONSOLE_ERROR: ${consoleErrors.join(' | ')}`)
 
   const maxDelta = records.reduce(
     (acc, r) => ({
@@ -590,12 +867,13 @@ try {
   if (saveShots) await mkdir(shotDir, { recursive: true })
   const jpgBytes = await readFile(join(root, 'public/og.jpg'))
 
+  const vitePort = await pickFreePort()
   vite = await createViteServer({
     configFile: false,
     root: join(root, 'web'),
     publicDir: join(root, 'public'),
     optimizeDeps: { noDiscovery: true, include: ['exifr'] },
-    server: { host: '127.0.0.1', port: 0, strictPort: false, hmr: false },
+    server: { host: '127.0.0.1', port: vitePort, strictPort: true, hmr: false },
     logLevel: 'silent',
     plugins: [
       {

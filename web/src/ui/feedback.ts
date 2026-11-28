@@ -241,7 +241,10 @@ export async function openFeedback(
   banId?: string,
 ) {
   record('funnel', { step: 'feedbackOpen' })
-  if (document.querySelector('.fb-panel,.fb-aim-bar')) return
+  // IDOK-622: only an open panel (or the aim bar) blocks a new one. A panel left behind closed/unopened by an
+  // earlier failed attempt used to swallow every later click silently.
+  if (document.querySelector('.fb-panel[open],.fb-aim-bar')) return
+  document.querySelectorAll('.fb-panel:not([open])').forEach((stale) => stale.remove())
   const dialog = el('dialog', '', 'about-panel fb-panel')
   dialog.setAttribute('aria-label', '反馈')
   const header = el('header'),
@@ -289,15 +292,6 @@ export async function openFeedback(
   let captured: Capture | undefined
   let initialCaptureAttempted = false
   let initialCaptureFailed = false
-  if (canCapture && !initialId && !banId) {
-    initialCaptureAttempted = true
-    try {
-      captured = await host.captureView()
-    } catch {
-      initialCaptureFailed = true
-      // 默认取景失败不阻断反馈弹窗打开，用户可稍后重截或按类型无图提交
-    }
-  }
 
   close.onclick = () => dialog.close()
   dialog.onclose = () => {
@@ -358,11 +352,19 @@ export async function openFeedback(
   }
 
   /** 进入一个视图：序号 +1、立刻切标签与标题、立刻挂骨架（同一种骨架已在就不重挂） */
-  function begin(heading: string, tab: Tab, key: ViewKey, skeleton?: () => HTMLElement) {
+  function begin(
+    heading: string,
+    tab: Tab,
+    key: ViewKey,
+    skeleton?: () => HTMLElement,
+    preserveDispose = false,
+  ) {
     const seq = ++viewSeq
     if (closed) return seq
-    dispose()
-    dispose = () => {}
+    if (!preserveDispose) {
+      dispose()
+      dispose = () => {}
+    }
     onPaste = undefined
     mode = key
     chrome(heading, tab)
@@ -492,11 +494,19 @@ export async function openFeedback(
   /** 列表：soft = 已在列表里点「刷新」，不挂骨架，旧列表留到新数据到再整块换（几何相同） */
   async function showList(soft = false) {
     const keep = soft && mode === 'list'
-    const seq = begin('我的反馈', 'mine', 'list', keep ? undefined : () => {
-      const shell = listShell(true)
-      shell.root.dataset.skel = 'list'
-      return shell.root
-    })
+    const seq = begin(
+      '我的反馈',
+      'mine',
+      'list',
+      keep
+        ? undefined
+        : () => {
+            const shell = listShell(true)
+            shell.root.dataset.skel = 'list'
+            return shell.root
+          },
+      keep,
+    )
     if (!live(seq)) return
     const skeletonStage = body.querySelector<HTMLElement>('.fb-list-skeleton .fb-list-stage')
     if (skeletonStage && !skeletonStage.firstChild) fillSkeletonRows(skeletonStage)
@@ -505,7 +515,7 @@ export async function openFeedback(
     try {
       const items = await api<Item[]>('feedback?mine=1')
       if (!live(seq)) return
-      renderList(items)
+      renderList(items, keep)
     } catch (error) {
       if (!live(seq)) return
       say(errorText(error), true)
@@ -516,13 +526,20 @@ export async function openFeedback(
     }
   }
 
-  function renderList(items: Item[]) {
+  function renderList(items: Item[], soft = false) {
+    dispose()
+    dispose = () => {}
     const view = listShell(false)
     mount(view.root)
     const counts: Record<Filter, number> = { all: items.length, open: 0, todo: 0, done: 0 }
     for (const item of items) counts[bucketOf(item.status)] += 1
     const list = el('ul', '', 'fb-list')
     let size = pageSize(view.stage)
+    if (listState.lastId) {
+      const shown0 = items.filter((item) => listState.filter === 'all' || bucketOf(item.status) === listState.filter)
+      const hit = shown0.findIndex((item) => item.id === listState.lastId)
+      if (hit >= 0) listState.page = Math.floor(hit / size)
+    }
 
     const paint = () => {
       size = pageSize(view.stage)
@@ -551,6 +568,7 @@ export async function openFeedback(
       view.next.disabled = listState.page >= pages - 1
     }
     const turn = (delta: number, from: HTMLButtonElement, other: HTMLButtonElement) => {
+      listState.lastId = ''
       listState.page += delta
       paint()
       if (from.disabled && !other.disabled) other.focus({ preventScroll: true })
@@ -561,6 +579,7 @@ export async function openFeedback(
       chip.lastElementChild!.textContent = String(counts[key])
       chip.onclick = () => {
         if (listState.filter === key) return
+        listState.lastId = ''
         listState.filter = key
         listState.page = 0
         paint()
@@ -571,11 +590,13 @@ export async function openFeedback(
     view.refresh.onclick = () => {
       if (!busy) void showList(true)
     }
-    // 视口变了（转屏 / 拉窗）就按新舞台高度重排，保持当前第一条仍在页内
+    // 视口变了（转屏 / 拉窗）就按新舞台高度重排，保持当前关注条或页首仍在页内
     const onResize = () => {
       const next = pageSize(view.stage)
       if (next === size) return
-      listState.page = Math.floor((listState.page * size) / next)
+      const shown = items.filter((item) => listState.filter === 'all' || bucketOf(item.status) === listState.filter)
+      const hit = listState.lastId ? shown.findIndex((item) => item.id === listState.lastId) : -1
+      listState.page = hit >= 0 ? Math.floor(hit / next) : Math.floor((listState.page * size) / next)
       paint()
     }
     window.addEventListener('resize', onResize)
@@ -585,7 +606,8 @@ export async function openFeedback(
     const back = listState.lastId
       ? Array.from(view.stage.querySelectorAll<HTMLElement>('.fb-card')).find((node) => node.dataset.id === listState.lastId)
       : undefined
-    refocus(back ?? view.chips.find((chip) => chip.getAttribute('aria-pressed') === 'true'))
+    // 软刷新：焦点原本在被整块换掉的「刷新」上，还给新「刷新」；其余回到刚看过的那条 / 当前筛选签
+    refocus(soft ? view.refresh : (back ?? view.chips.find((chip) => chip.getAttribute('aria-pressed') === 'true')))
   }
 
   // ───────────────────────── 反馈详情 ─────────────────────────
@@ -599,12 +621,20 @@ export async function openFeedback(
       overview = el('div', '', 'fb-overview'),
       frame = el('figure', '', 'fb-shot'),
       feed = el('div', '', 'fb-detail-feed'),
-      dock = el('div', '', 'fb-detail-dock')
+      dock = el('div', '', 'fb-detail-dock'),
+      // 界行小签：dock 的第一行，骨架与真详情共用同一定高槽 → 有无「下方还有」都不动 dock 上沿
+      cue = el('div', '', 'fb-feed-cue'),
+      cueBtn = el('button', '', 'fb-feed-cue-btn'),
+      cueText = el('span', '', 'fb-feed-cue-text')
     head.append(back, heading)
     overview.append(frame)
     feed.append(overview)
+    cueBtn.type = 'button'
+    cueBtn.append(cueText)
+    cue.append(cueBtn)
+    dock.append(cue)
     root.append(head, feed, dock)
-    return { root, head, back, heading, overview, frame, feed, dock }
+    return { root, head, back, heading, overview, frame, feed, dock, cue, cueBtn, cueText }
   }
 
   function detailSkeleton() {
@@ -630,7 +660,8 @@ export async function openFeedback(
     return shell.root
   }
 
-  async function showDetail(id: string) {
+  async function showDetail(id: string, afterSubmit = false) {
+    listState.lastId = id
     const seq = begin('反馈详情', 'mine', 'detail', detailSkeleton)
     if (!live(seq)) return false
     try {
@@ -640,6 +671,19 @@ export async function openFeedback(
       return true
     } catch (error) {
       if (!live(seq)) return false
+      if (afterSubmit) {
+        say('已提交反馈，暂未拉取到详情，可重试查看。')
+        const box = el('div', '', 'fb-empty'),
+          row = el('div', '', 'fb-empty-actions')
+        box.append(el('p', '你的反馈已成功提交并保存。当前网络波动，暂未拉取到详情页，无需重复提交。'))
+        row.append(
+          navButton('重试查看详情', () => void showDetail(id, true), 'fb-btn fb-btn--primary'),
+          navButton('返回列表', () => void showList(), 'fb-btn'),
+        )
+        box.append(row)
+        mount(box)
+        return false
+      }
       say(errorText(error), true)
       mount(failure('没能打开这条反馈，请稍后再试。', '返回列表', () => void showList()))
       return false
@@ -655,22 +699,36 @@ export async function openFeedback(
     const status = pill(first.status)
     shell.head.append(status)
 
-    // 概览卡：16:10 视角截图（固定比例盒 + 深墨青底，解码前后 0px 跳变）+ 要点
-    if (first.has_view_shot) {
-      const link = el('a', '', 'fb-shot-link'),
-        image = el('img', '', 'fb-view-shot')
-      link.href = `/api/feedback/${id}/view-shot`
-      link.target = '_blank'
-      link.rel = 'noreferrer'
-      image.alt = '反馈时看到的画面'
-      image.decoding = 'async'
-      image.src = link.href
-      link.append(image)
-      shell.frame.append(link)
-      if (first.view?.target) shell.frame.append(el('span', '＋', 'fb-view-cross'))
-    } else {
-      shell.frame.classList.add('fb-shot--none')
-      shell.frame.append(el('figcaption', '未附画面', 'fb-shot-none'))
+    // 概览卡：16:10 视角截图（固定比例盒 + 深墨青底，解码前后 0px 跳变；就地刷新仅变更时更新，图不变不闪）+ 要点
+    let shotSig = ''
+    const paintShot = (item: Item) => {
+      const sig = `${item.has_view_shot ? 1 : 0}:${item.view?.target ? 1 : 0}`
+      if (sig === shotSig) return
+      shotSig = sig
+      shell.frame.classList.toggle('fb-shot--none', !item.has_view_shot)
+      if (item.has_view_shot) {
+        let link = shell.frame.querySelector<HTMLAnchorElement>('.fb-shot-link')
+        if (!link) {
+          link = el('a', '', 'fb-shot-link')
+          const image = el('img', '', 'fb-view-shot')
+          link.href = `/api/feedback/${id}/view-shot`
+          link.target = '_blank'
+          link.rel = 'noreferrer'
+          image.alt = '反馈时看到的画面'
+          image.decoding = 'async'
+          image.src = link.href
+          link.append(image)
+          shell.frame.replaceChildren(link)
+        }
+        let cross = shell.frame.querySelector<HTMLElement>('.fb-view-cross')
+        if (item.view?.target && !cross) {
+          shell.frame.append(el('span', '＋', 'fb-view-cross'))
+        } else if (!item.view?.target && cross) {
+          cross.remove()
+        }
+      } else {
+        shell.frame.replaceChildren(el('figcaption', '未附画面', 'fb-shot-none'))
+      }
     }
     const facts = el('dl', '', 'fb-facts')
     shell.overview.append(facts)
@@ -880,7 +938,7 @@ export async function openFeedback(
       dockSig = sig
       if (open && !compose) {
         compose = buildCompose()
-        shell.dock.prepend(compose.root)
+        shell.cue.after(compose.root)
       } else if (!open && compose) {
         compose.root.remove()
         compose = undefined
@@ -903,30 +961,140 @@ export async function openFeedback(
       if (extra) actions.append(navButton(extra, () => void showForm(current), 'fb-btn fb-btn--primary'))
     }
 
+    // 「下方还有」：两件事，都不动几何
+    //  1) 只淡被下沿截断的那一块：从它第一条被切的文字行（文字都完整时从末行之下）起到下沿为止；
+    //     完整露出的气泡 / 整行文字永远 100% 不透明。尾端透明度随「还藏着多少」连续变化，滚动中不闪不跳。
+    //  2) 回复区上沿界行正中的小签「下方还有 N 条对话 · M 张照片」，点它翻到下一块，滚到底自动退场。
+    //  .fb-detail-feed--more 仍按几何判定（还能往下滚 > 1px），样式与 scripts/verify-feedback-mine.mjs 共用。
+    const feed = shell.feed
+    const UNITS = ':scope > .fb-overview, .fb-section-title, .fb-timeline > li > *, .fb-timeline-empty, .fb-grid > *'
+    const FADE_MAX = 40, // 渐隐最长 40px：高照片只淡尾端
+      FADE_SOFT = 16 // 非文字部分（气泡内边距 / 照片）还藏 ≥16px 时尾端才淡到全透明
+    const lineRange = document.createRange()
+    const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
+    const below = (node: Element, edge: number) => node.getBoundingClientRect().bottom > edge + 0.5
+    const measure = () => {
+      const box = feed.getBoundingClientRect(),
+        edge = box.top + feed.clientTop + feed.clientHeight
+      let cut = edge,
+        alpha = 1,
+        next = Infinity
+      for (const unit of Array.from(feed.querySelectorAll(UNITS))) {
+        const rect = unit.getBoundingClientRect()
+        if (!rect.height || rect.bottom <= edge + 0.5) continue
+        next = Math.min(next, rect.top)
+        if (rect.top >= edge) continue
+        let lastFull = rect.top,
+          cutLine: DOMRect | undefined
+        const texts = document.createTreeWalker(unit, NodeFilter.SHOW_TEXT)
+        for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+          lineRange.selectNodeContents(text)
+          for (const line of Array.from(lineRange.getClientRects())) {
+            if (!line.height) continue
+            if (line.bottom <= edge + 0.5) lastFull = Math.max(lastFull, line.bottom)
+            else if (line.top < edge && (!cutLine || line.top < cutLine.top)) cutLine = line
+          }
+        }
+        cut = Math.min(cut, cutLine && lastFull > rect.top + 0.5 ? cutLine.top : lastFull)
+        alpha = Math.min(
+          alpha,
+          cutLine
+            ? 1 - (cutLine.bottom - edge) / Math.max(cutLine.height / 2, 1)
+            : 1 - (rect.bottom - edge) / FADE_SOFT,
+        )
+      }
+      let steps = 0,
+        talk = 0,
+        pics = 0
+      for (let row = timeline.lastElementChild; row; row = row.previousElementSibling) {
+        const parts = Array.from(row.children)
+        if (!(parts.length ? parts.some((part) => below(part, edge)) : below(row, edge))) break
+        if (row.classList.contains('fb-msg')) talk++
+        else if (!row.classList.contains('fb-timeline-empty')) steps++
+      }
+      if (!photoBox.hidden) for (const tile of Array.from(gallery.children)) if (below(tile, edge)) pics++
+      const depth = Math.min(FADE_MAX, Math.max(0, edge - cut))
+      return { top: box.top, next, steps, talk, pics, depth: depth < 0.5 ? 0 : depth, alpha: depth < 0.5 ? 1 : clamp01(alpha) }
+    }
+    let moreFrame = 0,
+      cutSig = ''
+    const syncMore = () => {
+      if (moreFrame) cancelAnimationFrame(moreFrame)
+      moreFrame = 0
+      if (!live(seq) || !feed.isConnected) return
+      const more = feed.scrollHeight - feed.scrollTop - feed.clientHeight > 1
+      feed.classList.toggle('fb-detail-feed--more', more)
+      const m = measure(),
+        sig = `${m.depth.toFixed(1)}px|${m.alpha.toFixed(3)}`
+      if (sig !== cutSig) {
+        cutSig = sig
+        feed.style.setProperty('--fb-cut', `${m.depth.toFixed(1)}px`)
+        feed.style.setProperty('--fb-cut-a', m.alpha.toFixed(3))
+      }
+      const parts: string[] = []
+      if (m.steps) parts.push(`${m.steps} 条进度`)
+      if (m.talk) parts.push(`${m.talk} 条对话`)
+      if (m.pics) parts.push(`${m.pics} 张照片`)
+      const on = more && parts.length > 0
+      // 退场时保留旧文案，让淡出那 150ms 里字不变空
+      if (on) {
+        const text = `下方还有 ${parts.join(' · ')}`
+        if (shell.cueText.textContent !== text) shell.cueText.textContent = text
+      }
+      if (!on && document.activeElement === shell.cueBtn) {
+        // 点小签翻到底后它会隐去：焦点交给进度区本身，键盘可继续上下滚
+        feed.tabIndex = -1
+        feed.focus({ preventScroll: true })
+      }
+      shell.cue.classList.toggle('fb-feed-cue--on', on)
+    }
+    // 点小签：把第一块没完整露出的内容翻到可视区顶部（留 8px）；这一块比 1/3 屏还靠上时就整屏翻
+    shell.cueBtn.onclick = () => {
+      if (!live(seq)) return
+      const m = measure()
+      if (!Number.isFinite(m.next)) return
+      let step = m.next - m.top - 8
+      if (step < feed.clientHeight / 3) step = feed.clientHeight - 48
+      const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+      feed.scrollBy({ top: step, behavior: calm ? 'auto' : 'smooth' })
+    }
+    const queueMore = () => {
+      if (!moreFrame) moreFrame = requestAnimationFrame(syncMore)
+    }
+
     const paint = (item: Item, toEnd = false) => {
-      const feed = shell.feed
       const follow = toEnd || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 24
       const name = titleOf(item)
       if (shell.heading.textContent !== name) shell.heading.textContent = name
       shell.heading.title = name
       setPill(status, item.status)
+      paintShot(item)
       paintFacts(item)
       paintPhotos(item)
       paintTimeline(item)
       paintDock(item)
-      // 发送回复后对齐时间线末尾（避免照片墙在下方时滚过头）；本来就在底部才跟到最新
+      // 发送回复后：最新一条（含行尾 10px 间距）底边离下沿再留 6px，整条完整露出 → 不在截断带里、不会被淡化；
+      // 下方照片墙仍藏在下沿外，由界行小签提示。若这一条比可视区还高，优先露出它的顶部。本来就在底部的后台刷新才跟到最新
       const last = timeline.lastElementChild
       if (toEnd && last) {
-        feed.scrollTop += last.getBoundingClientRect().bottom - feed.getBoundingClientRect().bottom + 8
+        const box = feed.getBoundingClientRect(),
+          row = last.getBoundingClientRect()
+        feed.scrollTop += Math.min(row.bottom - (box.bottom - 6), row.top - (box.top + 8))
       } else if (follow) {
         feed.scrollTop = feed.scrollHeight
       }
+      syncMore()
     }
 
     paint(first)
     mount(shell.root)
-    shell.feed.scrollTop = 0
+    feed.scrollTop = 0
+    syncMore()
     refocus(shell.back)
+    feed.addEventListener('scroll', queueMore, { passive: true })
+    // 外框不变，但转屏 / 软键盘会改 feed 视高，图文增删会改内容高：都重新判断一次
+    const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(queueMore) : undefined
+    if (sizes) for (const node of [feed, ...Array.from(feed.children)]) sizes.observe(node)
 
     const refresh = () => {
       if (document.hidden || busy || !live(seq)) return
@@ -939,6 +1107,10 @@ export async function openFeedback(
     dispose = () => {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', refresh)
+      feed.removeEventListener('scroll', queueMore)
+      sizes?.disconnect()
+      if (moreFrame) cancelAnimationFrame(moreFrame)
+      moreFrame = 0
     }
   }
 
@@ -1605,7 +1777,7 @@ export async function openFeedback(
         listState.filter = 'all'
         listState.page = 0
         listState.lastId = id
-        if (!(await showDetail(id)) || closed) return
+        if (!(await showDetail(id, true)) || closed) return
         say(
           appeal
             ? '申诉已提交，我们会尽快核实并在进度中回复。'
@@ -1643,9 +1815,39 @@ export async function openFeedback(
       initialId ? 'detail' : 'form-new',
       initialId ? detailSkeleton : () => formSkeleton(false),
     )
+    const needCapture = canCapture && !initialId && !banId && !initialCaptureAttempted
+    if (needCapture) say('正在截取当前画面…')
+    const meTask = fetch('/api/me').then(
+      (res) => ({ res }),
+      (error: unknown) => ({ error }),
+    )
     try {
-      const me = await fetch('/api/me')
-      if (!live(seq)) return
+      if (needCapture) {
+        initialCaptureAttempted = true
+        // IDOK-622: 首帧弹窗与骨架先完成绘制，再执行可能触发同步 WebGL/raycast 的默认截图
+        await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+        if (!live(seq) || !dialog.isConnected || !dialog.open) return
+        let capTimer: ReturnType<typeof setTimeout> | undefined
+        try {
+          captured = await Promise.race([
+            host.captureView(),
+            new Promise<never>((_, reject) => {
+              capTimer = setTimeout(() => reject(Error('截图超时')), 6000)
+            }),
+          ])
+        } catch {
+          initialCaptureFailed = true
+          // 默认取景失败不阻断反馈弹窗打开，用户可稍后重截或按类型无图提交
+        } finally {
+          if (capTimer !== undefined) clearTimeout(capTimer)
+        }
+        if (!live(seq) || !dialog.isConnected || !dialog.open) return
+        if (note.textContent === '正在截取当前画面…') say('')
+      }
+      const meResult = await meTask
+      if (!live(seq) || !dialog.isConnected || !dialog.open) return
+      if ('error' in meResult) throw meResult.error
+      const me = meResult.res
       booting = false
       if (me.status === 401) {
         showLogin()
@@ -1656,16 +1858,30 @@ export async function openFeedback(
       else await showForm()
     } catch (error) {
       booting = false
-      if (!live(seq)) return
+      if (!live(seq) || !dialog.isConnected || !dialog.open) return
       say(errorText(error), true)
       mount(failure('暂时连不上反馈服务，请稍后再试。', '重试', () => void boot()))
       settle(seq)
     }
   }
 
-  // 骨架先挂好再 showModal：第一帧就是终态尺寸 + 同几何占位；只做纯透明度淡入，不做位移
+  // 事件绑定与骨架先行就位，再执行唯一一次 showModal + 纯透明度淡入
   const started = boot()
-  dialog.showModal()
-  requestAnimationFrame(() => dialog.classList.add('fb-open'))
+  try {
+    dialog.showModal()
+  } catch (error) {
+    // showModal 抛错（不支持 / 状态异常）时 onclose 不会触发：就地收尾，不留下未打开的空壳挡住下一次点击
+    closed = true
+    viewSeq += 1
+    dispose()
+    dispose = () => {}
+    dialog.remove()
+    throw error // boot() 自身吞掉所有异常、下一次 await 后见 closed 即退出，不会再动 DOM
+  }
+  // 先让「已打开、透明度 0」落一次样式，下一帧加 fb-open 才会真的走淡入过渡（只读样式，不触发布局）
+  void getComputedStyle(dialog).opacity
+  requestAnimationFrame(() => {
+    if (!closed && dialog.isConnected && dialog.open) dialog.classList.add('fb-open')
+  })
   await started
 }
