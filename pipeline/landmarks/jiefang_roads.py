@@ -93,10 +93,35 @@ def street(model,way):
                 model.box(p[0],p[1],p[2],.12,1.0,.12,'granite')
 
 
-def stairs(model,way):
+STAIR_PARAPET_Z=21.1
+
+
+def stair_section(way):
+    """OSM stair stations clipped to the deck parapet line.
+
+    The OSM ways start inside the non-motorised lane. Building from that node
+    ran the stair paving and white handrails across the pavement and parapet
+    onto the carriageway, so the stair now begins at the balustrade opening.
+    """
     xy,n,along,_=section(way)
-    # Start where the stair exits the bridge pavement; the first metres lie on deck.
-    y=UPPER+.18-(UPPER+.18-LOWER-.12)*np.clip((along-4)/(along[-1]-4),0,1)
+    outside=np.abs(xy[:,1])>=STAIR_PARAPET_Z
+    first=int(np.argmax(outside))
+    if first==0:
+        return xy,n,along
+    a,b=xy[first-1],xy[first]
+    t=(STAIR_PARAPET_Z-abs(a[1]))/(abs(b[1])-abs(a[1]))
+    start=a+(b-a)*t
+    tangent=(b-a)/np.linalg.norm(b-a)
+    xy=np.vstack([start,xy[first:]])
+    n=np.vstack([tangent[::-1]*[-1,1],n[first:]])
+    along=np.r_[0,along[first:]-along[first-1]-t*(along[first]-along[first-1])]
+    return xy,n,along
+
+
+def stairs(model,way):
+    xy,n,along=stair_section(way)
+    # The top step sits in the parapet opening; descend from there to the bank.
+    y=UPPER+.18-(UPPER+.18-LOWER-.12)*np.clip(along/along[-1],0,1)
     for i,(a,b) in enumerate(zip(xy,xy[1:])):
         count=max(1,int(np.ceil(abs(y[i]-y[i+1])/.17)))
         for u,v in zip(np.arange(count)/count,np.arange(1,count+1)/count):
