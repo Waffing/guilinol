@@ -1,6 +1,7 @@
 import './sentry-boot'
 import {getPlayMode, lastPlayMode, linkedPlayMode, setPlayMode, type PlayMode} from './game/play-mode'
 import './telemetry'
+import {createExpectedAbort} from './lib/error-normalize'
 import './ui/theme.css'
 import './ui/hud.css'
 registerPrecache()
@@ -44,7 +45,7 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
   const wasOnline=mpEnabled(),changed=previous!==mode||wasOnline!==online
   let loader:FullLoader|undefined,cover:Veil|undefined,timer=0,cancelTimer=0
   let main:typeof import('./main')|undefined
-  const cancel=()=>{controller.abort();if(initial)location.replace(location.pathname)}
+  const cancel=()=>{controller.abort(createExpectedAbort('entry-cancel'));if(initial)location.replace(location.pathname)}
   try {
     if (!harness) {
       const user = await requireUser()

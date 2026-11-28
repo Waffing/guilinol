@@ -1,4 +1,5 @@
 import {TileGrid, streamBudget, tileEdgeDistance} from './tile-grid'
+import {createExpectedAbort} from './lib/error-normalize'
 import * as THREE from 'three'
 import {applyTreeVariant, setTreeFar, sharedProxyAssets, TREE_SPECIES_COUNT, treeFar, treeNearAsset} from './look/trees'
 import {look} from './look/config'
@@ -170,7 +171,7 @@ export class Forest{
     for(const tile of this.loaded.keys()){
       if(distance(tile)>this.range.treeUnloadRadius){this.loaded.delete(tile);this.dirty=true;this.queueDirty=true}
     }
-    for(const [tile,control] of this.pending)if(distance(tile)>this.range.treeUnloadRadius){control.abort();this.queueDirty=true}
+    for(const [tile,control] of this.pending)if(distance(tile)>this.range.treeUnloadRadius){control.abort(createExpectedAbort('forest-evict'));this.queueDirty=true}
     const limit=deferOuter?Math.min(this.range.treeLoadRadius,streamBudget.priorityTreeRadius+128):this.range.treeLoadRadius
     this.requestLimit=deferOuter?1:streamBudget.treeRequests
     const now=performance.now()

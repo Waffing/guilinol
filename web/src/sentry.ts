@@ -1,6 +1,7 @@
 // Sentry 前端错误上报。DSN 由构建期注入（VITE_SENTRY_DSN），公开仓库里不存任何 key。
 // 只在有 DSN 时初始化：本地开发或没配 DSN 的构建保持原来的行为，不额外加载 SDK。
 import * as Sentry from '@sentry/browser'
+import {EXPECTED_ABORT_MESSAGE_RE, isExpectedAbort} from './lib/error-normalize'
 
 const dsn = import.meta.env.VITE_SENTRY_DSN as string | undefined
 const release = typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : undefined
@@ -37,6 +38,7 @@ export function initSentry() {
       /^ResizeObserver loop (completed with undelivered notifications|limit exceeded)/i,
       // 落地/传送被取消是预期流程，不是故障（上层已在 land() 里处理）
       /^AbortError: signal is aborted without reason$/i,
+      EXPECTED_ABORT_MESSAGE_RE,
       // 浏览器扩展注入的脚本
       /Cannot redefine property: ethereum/i,
     ],
@@ -47,7 +49,8 @@ export function initSentry() {
       /^safari-web-extension:\/\//i,
       /ucbrowser_script\.js/i,
     ],
-    beforeSend(event) {
+    beforeSend(event, hint) {
+      if (isExpectedAbort(hint?.originalException)) return null
       const snapshot = state?.()
       if (snapshot) {
         event.tags = { ...event.tags, play_mode: snapshot.mode, grid: `${Math.floor(snapshot.x / 250)},${Math.floor(snapshot.z / 250)}` }
