@@ -14,7 +14,7 @@ import {chunkWater, farWater} from './look/water'
 import type {TileBatchInput} from './batch'
 import type {Peaks} from './peaks'
 import {cutStairwellStreets,getRegisteredShizijieUnderground,groundStairwellsReady,joinPortalRoads,tunnelGeometry,type GroundCutout,type ShizijieUnderpass,type Tunnel} from './tunnels'
-import {gradeRenminShoulder,isRenminTile,repairBridgeDeck,setBridgeRepairKeepouts} from './ground-repair'
+import {gradeRenminShoulder,gradeWangchengShoulder,isRenminTile,isWangchengTerrainTile,repairBridgeDeck,setBridgeRepairKeepouts} from './ground-repair'
 import {freezeStatic} from './static-freeze'
 
 interface Asset {file:string; bytes:number}
@@ -378,11 +378,12 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const deck = Float32Array.from(new Int16Array(buffer.slice(end,tail)),value=>value/100)
   const underlay = extra ? new Int16Array(buffer.slice(tail)) : terrain
   if(isRenminTile(tile.x,tile.z))shoulderGrades.set(tile,gradeRenminShoulder(tile.x,tile.z,terrain,underlay,water,paths[5],solids))
+  if(isWangchengTerrainTile(tile.x,tile.z))shoulderGrades.set(tile,gradeWangchengShoulder(tile.x,tile.z,terrain,underlay,water))
   return {vertices,terrain,underlay,water,paths,rings,thin,deck,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
 }
 
 export async function treeGroundGrade(tile:Tile,signal:AbortSignal){
-  if(!isRenminTile(tile.x,tile.z))return
+  if(!isRenminTile(tile.x,tile.z)&&!isWangchengTerrainTile(tile.x,tile.z))return
   if(!shoulderGrades.has(tile))unpackDetail(tile,await readDetailBuffer(tile,signal))
   return shoulderGrades.get(tile)
 }

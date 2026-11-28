@@ -379,7 +379,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
         minX=bounds.min.x;maxX=bounds.max.x;minZ=bounds.min.z;maxZ=bounds.max.z
         colliders.push(add(R.ColliderDesc.cuboid(half.x,half.y,half.z).setTranslation(center.x,center.y,center.z),'landmark'))
       }else root.traverse(node=>{
-        if(!(node instanceof THREE.Mesh))return
+        if(!(node instanceof THREE.Mesh)||node.userData.skipCollision||node.parent?.userData.skipCollision)return
         let parent:THREE.Object3D|null=node;while(parent&&parent!==root&&!/^collision/i.test(parent.name))parent=parent.parent
         if(!parent||parent===root){
           // IDOK-620：地标自带的道路/人行道接缝铺装（lod0_road_* / lod0_sidewalk_*）原先只有渲染没有碰撞，
@@ -401,6 +401,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
           if(apronDesc)colliders.push(add(apronDesc,apron[1].toLowerCase()==='road'?'road':'sidewalk'))
           return
         }
+        if(parent.userData.skipCollision)return
         const pos=node.geometry.getAttribute('position'),rawIdx=node.geometry.index?node.geometry.index.array:null
         const vertices=new Float32Array(pos.count*3),point=new THREE.Vector3()
         for(let index=0;index<pos.count;index++)point.fromBufferAttribute(pos,index).applyMatrix4(node.matrixWorld).toArray(vertices,3*index)

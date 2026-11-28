@@ -12,6 +12,7 @@ import {atlasTriangles} from '../../lib/atlas-ground.mjs'
 import {deriveRangeMetrics, RENDER_RADIUS_DEFAULT, type RenderRangeMetrics} from './render-range'
 import {getLodNodes, landmarkCulling} from './landmark-culling'
 import {freezeStatic} from './static-freeze'
+import {shouldMountDrinksShop} from './drinks/site'
 
 export {landmarkCulling}
 
@@ -329,6 +330,12 @@ export function landmarkStream(
     })).then(group=>{
       parsing=false
       group.position.fromArray(entry.position);group.rotation.y=THREE.MathUtils.degToRad(entry.rotation)
+      if(entry.id==='wangcheng_mall'&&shouldMountDrinksShop({isDev:import.meta.env.DEV,search:location.search})){
+        group.traverse(node=>{
+          if(!/nw_infill/i.test(node.name))return
+          node.traverse(child=>{child.visible=false;child.userData.skipCollision=true})
+        })
+      }
       if(entry.collision!=='none'){
         group.updateMatrixWorld(true)
         options?.collisionLandmarks?.set(entry,group)

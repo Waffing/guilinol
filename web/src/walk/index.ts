@@ -1580,8 +1580,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       target.traverse(node=>{
         if(!(node instanceof THREE.Mesh))return
         let p:THREE.Object3D|null=node
-        while(p&&p!==root){if(/^collision/i.test(p.name))return;p=p.parent}
-        if(/^collision/i.test(node.name))return
+        while(p&&p!==root){if(/^collision/i.test(p.name)||p.userData.skipCollision)return;p=p.parent}
+        if(/^collision/i.test(node.name)||node.userData.skipCollision)return
         const pos=node.geometry.getAttribute('position'); if(!pos)return
         const idx=(node.geometry.userData.fullIndex as THREE.TypedArray|undefined)??node.geometry.index?.array
         if(node instanceof THREE.InstancedMesh){
