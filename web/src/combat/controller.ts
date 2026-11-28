@@ -1,4 +1,5 @@
 import { Vector3, type Camera, type Group } from 'three'
+import { safeSetPointerCapture } from '../lib/dom-guards'
 import type { AvatarRig } from '../walk/avatar-rig'
 import type { Player } from '../net-players'
 import { hits, isDutyScopeActive } from '../input/keymap'
@@ -112,7 +113,7 @@ export function combatController(h: Host) {
   window.addEventListener('keydown', unlockAudio, { once: true })
   ui.punch.onclick = punch
   ui.revive.onpointerdown = (e) => {
-    ui.revive.setPointerCapture(e.pointerId)
+    safeSetPointerCapture(ui.revive, e.pointerId)
     start()
   }
   ui.revive.onlostpointercapture = stop

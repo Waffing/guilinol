@@ -1,3 +1,4 @@
+import {safeSetPointerCapture, safeShowModal} from '../lib/dom-guards'
 import {
   defaultAvatar,
   hairColors,
@@ -61,7 +62,7 @@ export async function createCharacter(
       </div>
     </section><div class="creator-curtain" aria-hidden="true"></div>`
   document.body.append(dialog)
-  dialog.showModal()
+  safeShowModal(dialog)
   window.dispatchEvent(new CustomEvent('glol:creator', {detail: {open: true}}))
   const el = <E extends HTMLElement>(s: string) => dialog.querySelector<E>(s)!
   const host = el('.creator-stage'),
@@ -409,7 +410,7 @@ export async function createCharacter(
     }
   }
   const handle = el('button.creator-handle')
-  handle.onpointerdown = (e) => handle.setPointerCapture(e.pointerId)
+  handle.onpointerdown = (e) => safeSetPointerCapture(handle, e.pointerId)
   handle.onpointermove = (e) => {
     if (handle.hasPointerCapture(e.pointerId))
       dialog.style.setProperty('--stage-height', Math.max(28, Math.min(68, (e.clientY / innerHeight) * 100)) + '%')

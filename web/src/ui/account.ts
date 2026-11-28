@@ -1,4 +1,5 @@
 import {record} from '../telemetry'
+import {safeShowModal} from '../lib/dom-guards'
 import {socialIcon} from './social-icon'
 import './account.css'
 
@@ -150,13 +151,13 @@ export async function openAccount(){
   const openingLogin=!user
   await refresh()
   if(openingLogin && user && !sessionUnknown)return
-  build();await socialConfigSoon();render!(user && !sessionUnknown?'profile':'login');dialog!.showModal();if(!user)record('funnel',{step:'loginOpen'})
+  build();await socialConfigSoon();render!(user && !sessionUnknown?'profile':'login');safeShowModal(dialog);if(!user)record('funnel',{step:'loginOpen'})
 }
 /** Resolve with the signed-in user, opening the login dialog first if needed; null if the player closes it without signing in. */
 async function signIn():Promise<User|null>{
   await refresh();if(user && !sessionUnknown)return user
   build();gate?.(null);await socialConfigSoon()
-  return new Promise(resolve=>{gate=resolve;render!('login');dialog!.showModal();if(!user)record('funnel',{step:'loginOpen'})})
+  return new Promise(resolve=>{gate=resolve;render!('login');safeShowModal(dialog);if(!user)record('funnel',{step:'loginOpen'})})
 }
 
 let firstSpawn=false
@@ -201,7 +202,7 @@ if(bootSocial){
     const returningLogin=bootSocial==='login'||bootSocial==='registered'
     if(returningLogin && resumeSocialLogin())return
     build()
-    dialog!.showModal()
+    safeShowModal(dialog)
     if(bootSocial==='confirm'){
       try{await loadPendingSocial();render!('social')}
       catch(error){render!('login',error instanceof Error?error.message:'授权已过期，请重新发起')}

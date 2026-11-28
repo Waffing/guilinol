@@ -1,6 +1,7 @@
 import type {DroneSpec} from './specs'
 import type {Sticks} from './flight'
 import type {Telemetry} from './flight'
+import {safeSetPointerCapture} from '../lib/dom-guards'
 
 // IDOK-215/IDOK-256: two remote controllers. Mini 5 Pro gets the 傻瓜式 layout (big pads, four buttons);
 // everything else gets the professional DJI RC screen: a translucent top status bar (mode, RC/HD signal,
@@ -278,7 +279,7 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
     }
     pad.addEventListener('pointerdown',event => {
       active = true
-      pad.setPointerCapture(event.pointerId)
+      safeSetPointerCapture(pad,event.pointerId)
       apply(event)
       event.preventDefault()
     })
@@ -305,7 +306,7 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
       looking = true
       lastX = event.clientX
       lastY = event.clientY
-      lookPad.setPointerCapture(event.pointerId)
+      safeSetPointerCapture(lookPad,event.pointerId)
       root.dataset.look = '1'
     })
     lookPad.addEventListener('pointermove',event => {

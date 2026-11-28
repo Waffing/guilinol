@@ -2,6 +2,7 @@
 // 收起 = 左侧一枚青玉小气泡，显示最新一条；展开 = 可拖动、可调高的墨青玻璃面板。
 // 回车打开并聚焦输入框；输入框里回车发送、Shift+回车换行、Esc 收起。
 import './chat.css'
+import {safeSetPointerCapture} from '../lib/dom-guards'
 import {chatStore, type Channel, type ChatAck, type ChatMessage} from '../chat-store'
 import {isGlobalHotkeyBlocked} from '../walk/input-guard'
 import type {MpStatus} from './mp-pref'
@@ -221,7 +222,7 @@ function drag(handle: HTMLElement, mode: 'move' | 'height') {
   handle.addEventListener('pointerdown', event => {
     if (event.button !== 0 || (event.target as Element).closest('button')) return
     event.preventDefault()
-    handle.setPointerCapture(event.pointerId)
+    safeSetPointerCapture(handle, event.pointerId)
     const rect = panel.getBoundingClientRect()
     const start = {x: event.clientX, y: event.clientY, left: rect.left, bottom: innerHeight - rect.bottom, height: rect.height}
     root.dataset.dragging = mode
