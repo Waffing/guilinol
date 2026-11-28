@@ -33,6 +33,7 @@ function sentrySourcemaps(): Plugin[] {
 
 function rapierExternalWasm(): Plugin {
   const inlineBase64 = /oC\.toByteArray\("AGFzbQE[A-Za-z0-9+/=]+"\)(?:\.buffer)?/
+  const loaderPath = join(root, 'web/src/lib/rapier-wasm.ts').replace(/\\/g, '/')
   return {
     name: 'rapier-external-wasm',
     enforce: 'pre',
@@ -40,7 +41,10 @@ function rapierExternalWasm(): Plugin {
       if (!id.includes('rapier3d-compat') || !id.endsWith('rapier.mjs')) return null
       if (!inlineBase64.test(code)) return null
       return {
-        code: `import __rapierWasmUrl from './rapier_wasm3d_bg.wasm?url';\n` + code.replace(inlineBase64, '__rapierWasmUrl'),
+        code:
+          `import __rapierWasmUrl from './rapier_wasm3d_bg.wasm?url';\n` +
+          `import { loadRapierWasm as __loadRapierWasm } from ${JSON.stringify(loaderPath)};\n` +
+          code.replace(inlineBase64, '(yield __loadRapierWasm(__rapierWasmUrl))'),
         map: null,
       }
     },

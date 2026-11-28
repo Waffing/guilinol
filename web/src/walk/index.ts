@@ -143,8 +143,8 @@ let rapierReady:Promise<void>|undefined
 let avatarReady:Promise<GLTF>|undefined
 
 export function preloadWalk() {
-  rapierReady ??= R.init()
-  avatarReady ??= new GLTFLoader().loadAsync(avatar.path)
+  rapierReady ??= R.init().catch(error=>{rapierReady=undefined;throw error})
+  avatarReady ??= new GLTFLoader().loadAsync(avatar.path).catch(error=>{avatarReady=undefined;throw error})
   return Promise.all([rapierReady,avatarReady])
 }
 
@@ -357,8 +357,8 @@ function applyPickupBikeAnimation(
 }
 
 export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canvas:HTMLCanvasElement,manifest:Manifest,stream:Stream,peaks:PeaksGroup,verify:boolean){
-  rapierReady ??= R.init()
-  avatarReady ??= new GLTFLoader().loadAsync(avatar.path)
+  rapierReady ??= R.init().catch(error=>{rapierReady=undefined;throw error})
+  avatarReady ??= new GLTFLoader().loadAsync(avatar.path).catch(error=>{avatarReady=undefined;throw error})
   const profile=currentAvatar()??defaultAvatar()
   let net:ReturnType<typeof import('../net').attachNet>|undefined
   const [sim,source,model,preloadedNet]=await Promise.all([createPhysics(manifest,stream,peaks,rapierReady),avatarReady,characterModel(profile),mpEnabled()?import('../net'):undefined])

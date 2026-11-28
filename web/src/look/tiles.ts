@@ -3,6 +3,7 @@ import railwayStyle from '../../../pipeline/railway-style.json'
 import {shareAtmosphere} from './atmosphere'
 import {cityUpgradeUniforms} from '../city-upgrade/state'
 import {groundUpgradeUniforms,sharedGroundDetailTexture} from './urban-ground'
+import {verifyKtx2Transcoder} from '../lib/rapier-wasm'
 
 export const tileConfig={enabled:true,radius:400,bump:.35,metres:{wall:4,roof:4,road:3,sidewalk:2,bank:3}}
 type Channel=keyof typeof tileConfig.metres
@@ -10,7 +11,11 @@ const textures=Object.fromEntries(Object.keys(tileConfig.metres).map(key=>[key,{
 const ready={value:false}
 let ktx2Promise:Promise<import('three/addons/loaders/KTX2Loader.js').KTX2Loader>|null=null
 export function sharedKtx2Loader(renderer:THREE.WebGLRenderer){
-  return ktx2Promise??=import('three/addons/loaders/KTX2Loader.js').then(({KTX2Loader})=>new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(2).detectSupport(renderer))
+  return ktx2Promise??=(async()=>{
+    await verifyKtx2Transcoder('./basis/')
+    const {KTX2Loader}=await import('three/addons/loaders/KTX2Loader.js')
+    return new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(2).detectSupport(renderer)
+  })().catch(error=>{ktx2Promise=null;throw error})
 }
 export async function loadTiles(renderer:THREE.WebGLRenderer){
   if(!tileConfig.enabled)return

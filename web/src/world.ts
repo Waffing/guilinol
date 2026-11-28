@@ -1,4 +1,6 @@
-import {cacheResponse} from './telemetry'
+import {cacheResponse,fault} from './telemetry'
+import {captureError} from './sentry'
+import {fetchValidatedAsset,setAssetFailureReporter} from './lib/rapier-wasm'
 import * as THREE from 'three'
 import {buildingGeometry,isLegacyKuiguangSliver,type Building} from './buildings'
 import {ensureShardForTile,hasShardForTile} from './city-upgrade/state'
@@ -45,19 +47,25 @@ export interface Manifest {
 }
 export let bytes = 0
 type ByteProgress=(done:number,total:number)=>void
+setAssetFailureReporter((info, error) => {
+  const summary =
+    `${info.reason} url=${info.url}` +
+    (info.status !== undefined ? ` status=${info.status}` : '') +
+    (info.bytes !== undefined ? ` bytes=${info.bytes}` : '') +
+    (info.expectedBytes !== undefined ? ` expected=${info.expectedBytes}` : '') +
+    (info.contentType ? ` type=${info.contentType}` : '')
+  fault('error', info.url, info.status ?? 0, error)
+  captureError(error instanceof Error ? error : new Error(summary), { ...info })
+})
+
 export async function fetchAsset(file:string, signal?:AbortSignal,progress?:ByteProgress) {
-  const response = await fetch(`./world/${file}`, {signal})
-  cacheResponse(response)
-  if (!response.ok) throw Error(`${file}: HTTP ${response.status}`)
-  let data:ArrayBuffer
-  const total=Number(response.headers.get('content-length'))
-  if(progress&&total>0&&response.body){
-    const reader=response.body.getReader(),parts:Uint8Array<ArrayBuffer>[]=[];let done=0
-    while(true){const part=await reader.read();if(part.done)break
-      parts.push(part.value as Uint8Array<ArrayBuffer>);done+=part.value.length;progress(done,Math.max(done,total))}
-    data=await new Blob(parts).arrayBuffer()
-  }else data=await response.arrayBuffer()
-  progress?.(data.byteLength,data.byteLength)
+  const data = await fetchValidatedAsset(`./world/${file}`, {
+    retries: 1,
+    retryDelayMs: 350,
+    signal,
+    progress,
+    onResponse: cacheResponse,
+  })
   bytes += data.byteLength
   return data
 }
