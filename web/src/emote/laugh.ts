@@ -336,12 +336,17 @@ function sample(t: number, set: Target, bind: Bind, out: Extras) {
       pole = L_POLE(t)
       hand = palm(1, L_FINGERS(t), L_NORMAL(t))
       const blade = smooth(t, 2.44, 2.64) * (1 - smooth(t, 3.72, 3.94))
-      shape = shapeHand(side, hand, {
-        curls: RELAXED.map((c, i) => mix(c + 0.22 * onBelly + tremble(i) * 0.6, BLADE[i], blade)),
-        spread: mix(-0.04, -0.08, Math.max(onBelly, blade)),
-        thumbBend: 0.14,
-        blade: Math.max(blade, 0.55 * onBelly), // keeps fingers & thumb neatly closed on belly AND razor-tight on the knife-hand
-      })
+      shape = shapeHand(
+        side,
+        hand,
+        {
+          curls: RELAXED.map((c, i) => mix(c + 0.22 * onBelly + tremble(i) * 0.6, BLADE[i], blade)),
+          spread: mix(-0.04, -0.08, Math.max(onBelly, blade)),
+          thumbBend: 0.14,
+          blade: Math.max(blade, 0.55 * onBelly), // keeps fingers & thumb neatly closed on belly AND razor-tight on the knife-hand
+        },
+        bind,
+      )
     } else {
       const pointing = smooth(t, 0.22, 0.32) * (1 - smooth(t, 0.86, 0.96))
       const waving = smooth(t, 0.96, 1.06) * (1 - smooth(t, 1.56, 1.7))
@@ -356,18 +361,23 @@ function sample(t: number, set: Target, bind: Bind, out: Extras) {
       const fingers = R_FINGERS(t)
       fingers.y += 0.28 * Math.sin(2 * Math.PI * 3.2 * (t - 1.0)) * smooth(t, 0.98, 1.06) * (1 - smooth(t, 1.44, 1.54))
       hand = palm(-1, fingers, R_NORMAL(t))
-      shape = shapeHand(side, hand, {
-        curls: RELAXED.map((c, i) => {
-          let v = mix(c + tremble(i + 5) * 0.5, POINT[i], pointing)
-          v = mix(v, c + 0.38, waving) // composed half-curled laugh wave (never a splayed ghost claw)
-          v = mix(v, OPEN[i] + 0.1, slapping)
-          return mix(v, FIST[i], fist)
-        }),
-        spread: mix(-0.04, -0.08, Math.max(slapping, fist)),
-        thumbBend: 0.15,
-        tuck: Math.min(1, 0.95 * pointing + fist),
-        blade: 0.75 * slapping, // closes the five fingers cleanly together for a solid thigh slap
-      })
+      shape = shapeHand(
+        side,
+        hand,
+        {
+          curls: RELAXED.map((c, i) => {
+            let v = mix(c + tremble(i + 5) * 0.5, POINT[i], pointing)
+            v = mix(v, c + 0.38, waving) // composed half-curled laugh wave (never a splayed ghost claw)
+            v = mix(v, OPEN[i] + 0.1, slapping)
+            return mix(v, FIST[i], fist)
+          }),
+          spread: mix(-0.04, -0.08, Math.max(slapping, fist)),
+          thumbBend: 0.15,
+          tuck: Math.min(1, 0.95 * pointing + fist),
+          blade: 0.75 * slapping, // closes the five fingers cleanly together for a solid thigh slap
+        },
+        bind,
+      )
     }
     const stanceShrug = s === 1 ? 0 : -0.03 * stance,
       stanceReach = s === 1 ? 0.08 * stance : -0.05 * stance

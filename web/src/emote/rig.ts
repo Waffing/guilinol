@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {smooth} from './curves.ts'
 
 // Bind-space (+Z forward, +Y up, +X character left) posing helpers. A "delta" is the
 // bone's absolute bind-space rotation: world = delta · bindWorld. Bake-time only.
@@ -161,14 +162,26 @@ export const curlMix = (a: Curls, b: Curls, w: number) => a.map((v, i) => v + (b
 export const curlAdd = (a: Curls, k: number, per?: Curls) => a.map((v, i) => v + k * (per ? per[i] : 1))
 
 const FAN = {index: 1, middle: 0.3, ring: -0.4, pinky: -1} as const
-// Per-finger convergence offsets that cancel the mesh's native bind splay (~3.8 cm) into a seamless knife-hand blade.
-const BLADE_CLOSE = {index: 0.3, middle: 0.08, ring: -0.17, pinky: -0.38} as const
-const THUMB_BIND = (s: number) => V(s * 0.76, -0.46, 0.44).normalize()
+// Knife-hand: the knuckles already touch (1.7–1.8 cm apart), so only the bind splay
+// (index ≈ +10°, middle +3°, ring −2°, pinky −4.5°) is closed until the fingers run parallel.
+const BLADE_CLOSE = {index: 0.155, middle: 0.044, ring: -0.03, pinky: -0.061} as const
+const BLADE_MID = {index: 0.017, pinky: -0.032} as const
 
 /** Hand-relative joint rotations: delta(joint) = hand · shape[joint]. */
 export type Shape = Map<string, T.Quaternion>
 
-export function shapeHand(side: string, hand: T.Quaternion, d: Digits): Shape {
+/** Bind-space hand frame: along (wrist → knuckles), palmar (out of the palm), radial (thumb side). */
+export function handAxes(bind: Bind, side: string) {
+  const knuckles = V(0, 0, 0)
+  for (const finger of FINGERS) knuckles.addScaledVector(bind(finger + '_01_' + side), 0.25)
+  const along = knuckles.sub(bind('hand_' + side)).normalize()
+  const radial = bind('index_01_' + side).sub(bind('pinky_01_' + side))
+  radial.addScaledVector(along, -radial.dot(along)).normalize()
+  const palmar = along.clone().cross(radial).multiplyScalar(sideSign(side))
+  return {along, palmar, radial}
+}
+
+export function shapeHand(side: string, hand: T.Quaternion, d: Digits, bind: Bind): Shape {
   const s = sideSign(side),
     shape: Shape = new Map()
   const bladeAmt = d.blade ?? 0
@@ -177,54 +190,73 @@ export function shapeHand(side: string, hand: T.Quaternion, d: Digits): Shape {
     let rel = axis(0, 1, 0, yaw0)
     for (let i = 1; i <= 3; i++) {
       if (i === 2 && bladeAmt > 0 && (finger === 'index' || finger === 'pinky')) {
-        rel = rel.clone().multiply(axis(0, 1, 0, s * bladeAmt * (finger === 'index' ? 0.08 : -0.09)))
+        rel = rel.clone().multiply(axis(0, 1, 0, s * bladeAmt * BLADE_MID[finger]))
       }
       rel = rel.clone().multiply(axis(0, 0, 1, -s * d.curls[f * 3 + i - 1]))
       shape.set(finger + '_0' + i, rel)
     }
   })
-  let rel = new T.Quaternion()
-  const handInv = hand.clone().invert()
-  // In the T-pose bind frame, the thumb leans heavily toward the palm (-Y, ~31°),
-  // which pokes straight into the thighs/belly when the palm faces inward. Align the
-  // resting thumb closer to the index side so idle/transition frames stay clean.
-  const restThumb01 = new T.Quaternion().setFromUnitVectors(THUMB_BIND(s), V(s * 0.87, -0.14, 0.47).normalize())
-  const baseThumb: T.Quaternion[] = []
-  rel = restThumb01.clone()
-  for (let i = 1; i <= 3; i++) {
-    if (i > 1) rel = rel.clone().multiply(axis(0, 0, 1, -s * d.thumbBend * 0.72))
-    else rel = rel.clone().multiply(axis(0, 0, 1, -s * d.thumbBend * 0.35))
-    baseThumb.push(rel.clone())
-  }
-  const upThumb: T.Quaternion[] = []
-  if (d.up && d.up.weight > 0) {
-    let u = new T.Quaternion().setFromUnitVectors(
-      V(s * 0.78, -0.46, 0.43).normalize(),
-      d.up.dir.clone().applyQuaternion(handInv).normalize(),
-    )
-    for (let i = 1; i <= 3; i++) {
-      if (i > 1) u = u.clone().multiply(axis(0, 0, 1, -s * d.up.bend))
-      upThumb.push(u.clone())
+
+  // Thumb targets are directions in the hand frame (along, palmar, radial). Each segment
+  // starts from its real bind direction and hinges off its parent with no added twist,
+  // so the metacarpal (thumb_01) stays a thenar base and only the free part moves.
+  const {along, palmar, radial} = handAxes(bind, side)
+  const dir = (a: number, p: number, r: number) =>
+    along.clone().multiplyScalar(a).addScaledVector(palmar, p).addScaledVector(radial, r).normalize()
+  const hinge = along.clone().cross(palmar) // +angle folds along → palmar
+  const flex = (v: T.Vector3, angle: number) => v.clone().applyAxisAngle(hinge, angle)
+  const joints = ['thumb_01', 'thumb_02', 'thumb_03', 'thumb_04_leaf'].map((n) => bind(n + '_' + side))
+  const segments = [0, 1, 2].map((i) => joints[i + 1].clone().sub(joints[i]).normalize())
+  const chain = (dirs: readonly T.Vector3[]) => {
+    const out: T.Quaternion[] = []
+    let q = new T.Quaternion()
+    for (let i = 0; i < 3; i++) {
+      q = new T.Quaternion().setFromUnitVectors(segments[i].clone().applyQuaternion(q), dirs[i]).multiply(q)
+      out.push(q.clone())
     }
+    return out
   }
-  const tuckThumb: T.Quaternion[] = []
-  if (d.tuck) {
-    // Wrap the thumb flush across the curled index & middle phalanges so it sits tightly on the fist.
-    const targets = [V(s * 0.96, -0.22, 0.08), V(s * 0.45, -0.35, -0.82), V(-s * 0.15, -0.1, -0.98)]
-    for (let i = 0; i < 3; i++) tuckThumb.push(new T.Quaternion().setFromUnitVectors(THUMB_BIND(s), targets[i].normalize()))
+  // Rest (authored at thumbBend 0.14): the metacarpal tucks onto the radial palm edge so the
+  // thenar flows straight into it, then MCP (≈10°) and IP (≈19°) curve the free thumb back
+  // toward the index — tip ~6 mm off its middle phalanx, no V gap, barely palmar so it never
+  // pokes at thighs or shirt. A higher thumbBend flexes the free part progressively.
+  const b = d.thumbBend - 0.14
+  const thumb = chain([
+    flex(dir(0.916, 0.173, 0.367), 0.35 * b),
+    flex(dir(0.972, 0.12, 0.2), 1.07 * b),
+    flex(dir(0.99, 0.08, -0.12), 1.79 * b),
+  ])
+  // The signed-off laugh point/belly/knife/fist hands keep the original open base under their
+  // tuck/blade blends (bit-identical once either reaches 0.5); everything else uses the rest above.
+  const held = smooth(Math.max(d.tuck ?? 0, bladeAmt), 0.05, 0.5)
+  if (held > 0) {
+    const open = dir(0.87, 0.14, 0.47),
+      bend = d.thumbBend
+    const legacy = chain([flex(open, 0.35 * bend), flex(open, 1.07 * bend), flex(open, 1.79 * bend)])
+    for (let i = 0; i < 3; i++) thumb[i].slerp(legacy[i], held)
   }
-  const bladeThumb: T.Quaternion[] = []
-  if (bladeAmt > 0) {
-    // Align all three thumb segments snugly along the side of the index finger (zero outward splay).
-    const targets = [V(s * 0.97, 0.1, 0.16), V(s * 0.98, 0.04, 0.04), V(s * 0.99, -0.02, -0.05)]
-    for (let i = 0; i < 3; i++) bladeThumb.push(new T.Quaternion().setFromUnitVectors(THUMB_BIND(s), targets[i].normalize()))
+  const poses: [T.Quaternion[], number][] = []
+  if (d.up && d.up.weight > 0) {
+    // Thumbs-up: the metacarpal stays on the radial edge of the fist; MCP + IP stand the
+    // free thumb up, the tip arcing back slightly as a real thumb does.
+    const up = d.up.dir.clone().applyQuaternion(hand.clone().invert()).normalize()
+    poses.push([
+      chain([
+        dir(0.89, -0.14, 0.43),
+        up.clone().addScaledVector(along, -0.1).normalize(),
+        up.clone().addScaledVector(along, -(0.24 + d.up.bend)).normalize(),
+      ]),
+      d.up.weight,
+    ])
   }
-  for (let i = 1; i <= 3; i++) {
-    const q = baseThumb[i - 1].clone()
-    if (d.up && d.up.weight > 0) q.slerp(upThumb[i - 1], d.up.weight)
-    if (d.tuck) q.slerp(tuckThumb[i - 1], d.tuck)
-    if (bladeAmt > 0) q.slerp(bladeThumb[i - 1], bladeAmt)
-    shape.set('thumb_0' + i, q)
+  // Fist: the thumb folds across the middle phalanges of index & middle.
+  if (d.tuck) poses.push([chain([dir(0.826, 0.413, 0.385), dir(0.712, 0.557, -0.425), dir(0.18, 0.125, -0.976)]), d.tuck])
+  // Knife-hand: the thumb lies along the radial side of the index, tip on its pad side.
+  if (bladeAmt > 0) poses.push([chain([dir(0.931, -0.15, 0.33), dir(0.992, 0.115, 0.057), dir(0.803, 0.221, -0.562)]), bladeAmt])
+  for (let i = 0; i < 3; i++) {
+    const q = thumb[i].clone()
+    for (const [pose, w] of poses) q.slerp(pose[i], w)
+    shape.set('thumb_0' + (i + 1), q)
   }
   return shape
 }

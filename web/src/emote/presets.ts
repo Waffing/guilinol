@@ -22,9 +22,10 @@ export interface Choreo {
 // Index, middle, ring, pinky — three joints each.
 export const RELAXED: Curls = [0.22, 0.28, 0.18, 0.28, 0.34, 0.22, 0.34, 0.38, 0.26, 0.4, 0.42, 0.3]
 export const OPEN: Curls = [0.08, 0.1, 0.06, 0.1, 0.12, 0.07, 0.12, 0.13, 0.08, 0.15, 0.15, 0.1]
-// Deep curl (~275° total) so fingertips press solidly into the palm with zero hollow gap even palm-up.
-export const FIST: Curls = [1.62, 1.72, 1.38, 1.66, 1.76, 1.4, 1.7, 1.78, 1.42, 1.72, 1.8, 1.44]
-export const POINT: Curls = [0.03, 0.04, 0.02, 1.66, 1.76, 1.4, 1.7, 1.78, 1.42, 1.72, 1.8, 1.44]
+// ~225° per finger: proximal phalanges square to the palm, middle phalanges form the flat
+// front of the fist (where the thumb wraps) and the pads land on the palm, not inside it.
+export const FIST: Curls = [1.52, 1.62, 0.82, 1.5, 1.65, 0.8, 1.52, 1.64, 0.78, 1.5, 1.62, 0.76]
+export const POINT: Curls = [0.03, 0.04, 0.02, 1.5, 1.65, 0.8, 1.52, 1.64, 0.78, 1.5, 1.62, 0.76]
 export const BLADE: Curls = [0.02, 0.03, 0.02, 0.02, 0.03, 0.02, 0.03, 0.04, 0.03, 0.04, 0.05, 0.04]
 /** Pinky curls a touch more than the index when the fist squeezes. */
 export const SQUEEZE: Curls = [0.6, 0.5, 0.4, 0.8, 0.7, 0.5, 0.9, 0.8, 0.6, 1, 0.9, 0.7]

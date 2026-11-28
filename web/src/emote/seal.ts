@@ -31,45 +31,50 @@ interface Seal {
   relative: Shape
 }
 
-/** The approved seal, computed exactly as before so the locked frames stay bit-identical. */
+/** Ring & pinky fold fully into the palm, pads on the heel of the hand (same curl as the fist). */
+const TUCKED = {ring: [1.52, 1.64, 0.78], pinky: [1.5, 1.62, 0.76]} as const
+/** Hooked thumb, right hand (left is its point reflection). The metacarpal keeps the thenar full
+ * (27° off bind) and rises ~30° across the gap; MCP (≈20°, forward) and IP (≈38°) arc it up in
+ * front of the left metacarpal into the left thumb web, so the pair cross as an S-interlock:
+ * right thumb in front, left behind, ≥ 1.2 cm between thumbs, ≥ 3 mm off the other hand. */
+const HOOK = [V(0.795, 0.457, 0.398), V(0.551, 0.682, 0.481), V(0.321, 0.944, -0.08)]
+/** Absolute per-segment yaw closing index onto middle: both nearly straight along the hand, the
+ * pair converging just enough (≈2–3.5°) to stay in contact as the fingers taper. */
+const SWORD = {index: [0.129, 0.159, 0.164], middle: [-0.024, -0.041, 0.014]} as const
+
 function sealPose(side: string, s: number, bind: Bind): Seal {
   const up = s === -1
   const hand = palm(s, V(0, up ? 1 : -1, 0), V(0, 0, up ? 1 : -1))
   // Place the thumb roots first, then solve the elbow around the shoulder–wrist line.
-  // This keeps both thumbs together even though the two palms face opposite ways.
+  // This keeps both thumbs together even though the two palms face opposite ways. Thumb roots
+  // 6 cm apart (palm edges ~3.6 cm, no hollow "frame"); the left root sits 4.8 cm higher so the
+  // rising right hook lands in the left thumb web, below the cuff and clear of the palm edge.
   const thumbOffset = bind('thumb_01_' + side)
     .sub(bind('hand_' + side))
     .applyQuaternion(hand)
-  const wrist = V(s * 0.06723232, 1.34 + s * 0.00623384, 0.3).sub(thumbOffset)
+  const wrist = V(s * 0.03, 1.34 + s * 0.024, 0.3).sub(thumbOffset)
   const absolute: Shape = new Map()
   for (const finger of ['index', 'middle', 'ring', 'pinky', 'thumb']) {
     let parent = hand
     for (let i = 1; i <= 3; i++) {
-      const bend =
-        finger === 'thumb'
-          ? 0.17
-          : finger === 'ring' || finger === 'pinky'
-            ? [1.55, 1.55, 1.1][i - 1]
-            : 0.025
+      const bend = finger === 'thumb' ? 0.17 : finger === 'ring' || finger === 'pinky' ? TUCKED[finger][i - 1] : 0.025
       let delta = parent.clone().multiply(axis(0, 0, 1, -s * bend))
       if ((finger === 'ring' || finger === 'pinky') && i === 1) {
-        // Tilt the flexion plane around bind +X so the curled ring & pinky fold strictly INSIDE the palm width (never poking out past the ulnar edge).
-        const inwardRoll = finger === 'pinky' ? 0.34 : 0.16
+        // Tilt the flexion plane around bind +X so the curled ring & pinky fold inside the palm
+        // width; the knuckles now touch, so a light roll is enough and the two never cross.
+        const inwardRoll = finger === 'pinky' ? 0.16 : 0.08
         delta = parent.clone().multiply(axis(1, 0, 0, -inwardRoll)).multiply(axis(0, 0, 1, -s * bend))
       }
       if (finger === 'thumb') {
         const segment = bind(thumbJoint(i + 1, side)).sub(bind(thumbJoint(i, side)))
-        // Smooth progressive hook arc across all 3 phalanges (avoids a harsh 90° snap at the tip)
-        // while keeping right thumb strictly in front of left with >3mm surface clearance.
         const rightBind = V(-Math.abs(segment.x), segment.y, segment.z)
         const from = palm(1, rightBind, V(0, -1, 0))
-        const dir = i === 1 ? V(1, -0.06, 0.45) : i === 2 ? V(0.94, 0.32, -0.14) : V(0.2, 0.98, 0.03)
-        const to = palm(1, dir, V(0, 0, 1))
+        const to = palm(1, HOOK[i - 1], V(0, 0, 1))
         delta.copy(to).multiply(from.invert())
         if (s === 1) delta.multiply(axis(1, 0, 0, Math.PI))
       }
       if (finger === 'index' || finger === 'middle') {
-        const convergence = finger === 'index' ? [0.145, 0.115, 0.165] : [-0.105, -0.095, -0.125]
+        const convergence = SWORD[finger]
         delta
           .copy(hand)
           .multiply(axis(0, 1, 0, s * convergence[i - 1]))
@@ -281,7 +286,7 @@ function sample(t: number, set: Target, bind: Bind, out: Extras) {
       wrist = REST.wrist(s).lerp(cockWrist, k)
       pole = REST.pole(s).lerp(cockPole, k)
       hand = REST.hand(s).slerp(cockHand, k)
-      shape = shapeHand(side, hand, {curls: curlMix(RELAXED, OPEN, 0.35 * k), spread: 0.02, thumbBend: 0.16})
+      shape = shapeHand(side, hand, {curls: curlMix(RELAXED, OPEN, 0.35 * k), spread: 0.02, thumbBend: 0.16}, bind)
     } else if (t < 0.44) {
       // Carve a crisp short arc in (right hand over, left from below), hooks formed while separated in depth.
       const u = easeOut(t, 0.18, 0.4, 3)
@@ -291,7 +296,11 @@ function sample(t: number, set: Target, bind: Bind, out: Extras) {
       wrist = bezier(cockWrist, mid, sealed.wrist, u).add(V(0, 0, front * sep))
       pole = cockPole.clone().lerp(sealed.pole, u)
       hand = cockHand.clone().slerp(sealed.hand, smooth(t, 0.18, 0.38))
-      shape = blendShape(shapeHand(side, hand, {curls: RELAXED, spread: 0.03, thumbBend: 0.16}), sealed.relative, smooth(t, 0.24, 0.38))
+      shape = blendShape(
+        shapeHand(side, hand, {curls: RELAXED, spread: 0.03, thumbBend: 0.16}, bind),
+        sealed.relative,
+        smooth(t, 0.24, 0.38),
+      )
     } else if (t <= 2.38) {
       // Locked: the seal rides the chest rigidly; shoulders and the push re-solve the elbows only.
       wrist = sealed.wrist.clone().add(drive)
@@ -307,7 +316,7 @@ function sample(t: number, set: Target, bind: Bind, out: Extras) {
       pole = sealed.pole.clone().lerp(REST.pole(s), smooth(t, 2.46, 2.9))
       const open = palm(s, V(s * 0.25, -0.75, 0.6), V(-s * 0.8, -0.25, 0.45))
       hand = sealed.hand.clone().slerp(open, smooth(t, 2.42, 2.66)).slerp(REST.hand(s), smooth(t, 2.66, 2.96))
-      const relaxed = shapeHand(side, hand, {curls: RELAXED, spread: 0.03, thumbBend: 0.15})
+      const relaxed = shapeHand(side, hand, {curls: RELAXED, spread: 0.03, thumbBend: 0.15}, bind)
       // Unfold the hooked thumb quickly right as the hands separate so it never stretches like a chopstick.
       shape = new Map()
       for (const [key, q] of sealed.relative) {

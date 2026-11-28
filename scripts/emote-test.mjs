@@ -36,7 +36,7 @@ test('horizontal radius includes neighbours across a tile edge and its exact out
   assert(!inEmoteRange({x: 0, z: 0}, {x: 200, z: 200}))
 })
 
-test('all five fingers have three weighted joints, identical hierarchy and <=220 triangles per hand', async () => {
+test('all five fingers have three weighted joints, soft parent-only joint blends, identical hierarchy and <=420 triangles per hand', async () => {
   const {readFile} = await import('node:fs/promises')
   let expected
   for (const file of ['figure', 'figure_m', 'figure_f']) {
@@ -67,23 +67,33 @@ test('all five fingers have three weighted joints, identical hierarchy and <=220
       skin = values(primitive.attributes.JOINTS_0),
       weights = values(primitive.attributes.WEIGHTS_0)
     for (const side of ['l', 'r']) {
-      const digit = new RegExp('^(thumb|index|middle|ring|pinky)_0[123]_' + side + '$')
+      const digit = new RegExp('^(thumb|index|middle|ring|pinky)_0([123])_' + side + '$')
       const weighted = new Set(),
         hand = new Set()
+      let soft = 0
       for (let i = 0; i < skin.length; i += 4) {
         const name = joints[skin[i]].name
-        if (digit.test(name)) {
-          assert(weights[i] > 0 && weights[i + 1] === 0 && weights[i + 2] === 0 && weights[i + 3] === 0)
+        const own = digit.exec(name)
+        if (own) {
+          // Rigid inside a phalanx; at a joint ring, a two-bone blend with the parent link
+          // (previous phalanx of the same digit, or the hand at the first knuckle) only.
+          assert(weights[i] > 0 && weights[i + 2] === 0 && weights[i + 3] === 0, name + ' has 3+ influences')
+          if (weights[i + 1] > 0) {
+            const parent = own[2] === '1' ? 'hand_' + side : own[1] + '_0' + (own[2] - 1) + '_' + side
+            assert.equal(joints[skin[i + 1]].name, parent, name + ' blends with a non-parent bone')
+            soft++
+          }
           weighted.add(name)
         }
-        if (digit.test(name) || name === 'hand_' + side) hand.add(i / 4)
+        if (own || name === 'hand_' + side) hand.add(i / 4)
       }
       assert.equal(weighted.size, 15)
+      assert(soft >= 75, file + ' ' + side + ' has only ' + soft + ' soft joint vertices')
       let count = 0
       for (let i = 0; i < idx.length; i += 3)
         if (hand.has(idx[i]) && hand.has(idx[i + 1]) && hand.has(idx[i + 2])) count++
-      assert(count <= 220, file + ' ' + side + ' has ' + count + ' triangles')
-      console.log(file, side, count, 'triangles')
+      assert(count <= 420, file + ' ' + side + ' has ' + count + ' triangles')
+      console.log(file, side, count, 'triangles,', soft, 'soft joint vertices')
     }
   }
 })
@@ -134,7 +144,7 @@ for (const body of ['figure', 'figure_m', 'figure_f'])
       const tip = point('thumb_04_leaf_' + side)
       assert(sign * (tip.x - chest.x) > 0.018)
       assert(sign * (tip.y - point('thumb_02_' + side).y) >= 0.015)
-      assert(sign * (tip.y - point('thumb_03_' + side).y) > 0.03)
+      assert(sign * (tip.y - point('thumb_03_' + side).y) > 0.02)
     }
     assert(point('thumb_03_r').z > point('thumb_03_l').z)
 

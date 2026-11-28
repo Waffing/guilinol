@@ -129,13 +129,14 @@ export function emotePlayback(root: T.Object3D, onChange?: (id: number) => void,
   )
   // Track translations separately from mixer-owned rotations, restoring the
   // locomotion pose before each frame just like the rotation layer below.
+  // The knuckles already touch (1.8 cm apart), so the seal only presses the pair by ~1 mm.
   const pairedFingers = ['l', 'r'].flatMap((side) => {
     const hand = joints.get('hand_' + side)!.bone
     const local = new T.Matrix3().setFromMatrix4(mesh.skeleton.boneInverses[mesh.skeleton.bones.indexOf(hand)])
     return ['index', 'middle'].map((finger) => ({
       bone: joints.get(finger + '_01_' + side)!.bone,
       base: new T.Vector3(),
-      offset: new T.Vector3(0, 0, finger === 'index' ? -0.0037 : 0.0037).applyMatrix3(local),
+      offset: new T.Vector3(0, 0, finger === 'index' ? -0.0006 : 0.0006).applyMatrix3(local),
     }))
   })
   const pelvis = joints.get('pelvis')!.bone,

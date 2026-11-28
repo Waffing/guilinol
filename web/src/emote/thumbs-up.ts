@@ -215,12 +215,20 @@ function sample(t: number, set: Target, bind: Bind, out: Extras) {
       return mix(open, FIST[i], held) + 0.08 * p * SQUEEZE[i] * held
     })
     const up = smooth(tau, 0.46, 0.56) * (1 - smooth(t, 3.22, 3.44))
-    const shape = shapeHand(side, hand, {
-      curls,
-      spread: mix(0.03, -0.07, closed),
-      thumbBend: mix(0.14, 0.24, closed),
-      up: {weight: up, dir: V(s * (0.06 + 0.18 * showcase), 1, 0.14 - 0.08 * p), bend: 0.09 - 0.06 * p},
-    })
+    // Spread & thumb flex ease back to relaxed with the unfurl, so the hand lands in idle
+    // with the thumb along the index instead of keeping the fist's squeeze (V gap / poke).
+    const firm = closed * (1 - smooth(t, 3.26, 3.65))
+    const shape = shapeHand(
+      side,
+      hand,
+      {
+        curls,
+        spread: mix(0.03, -0.07, firm),
+        thumbBend: mix(0.14, 0.24, firm),
+        up: {weight: up, dir: V(s * (0.06 + 0.18 * showcase), 1, 0.14 - 0.08 * p), bend: 0.09 - 0.06 * p},
+      },
+      bind,
+    )
     setArm(set, bind, side, body.D3, {
       wrist,
       pole: POLE(tau, s),
