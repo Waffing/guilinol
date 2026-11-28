@@ -3,11 +3,33 @@ import {existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'n
 import {execFileSync} from 'node:child_process'
 import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {sentryVitePlugin} from '@sentry/vite-plugin'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 let pwaBuildFailed = false
 const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version as string
 const buildSha=()=>execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()
+
+// Source map 上传只在 CI 里做：有 SENTRY_AUTH_TOKEN 才开，避免把 .map 公开发到 dist/。
+// release 必须和前端 SDK 里的 release（__BUILD_SHA__）一致，否则栈对不上。
+// 不直接引用 process：这个配置文件在 web 的 tsconfig 下没有 node 类型。
+const env = ((globalThis as {process?: {env?: Record<string, string | undefined>}}).process?.env) ?? {}
+const sentryAuthToken = env.SENTRY_AUTH_TOKEN
+const sentryUpload = Boolean(sentryAuthToken)
+
+function sentrySourcemaps(): Plugin[] {
+  if (!sentryUpload) return []
+  return [sentryVitePlugin({
+    org: env.SENTRY_ORG || 'hellofhz',
+    project: env.SENTRY_PROJECT || 'guilinol-frontend',
+    authToken: sentryAuthToken,
+    release: {name: buildSha()},
+    // 只上传 dist 里的产物；传完删掉 .map，CDN 上不留源码
+    // assets 必须是 glob：传目录字符串会匹配不到任何文件，上传静默变成 no-op
+    sourcemaps: {assets: [join(root, 'dist/**')], filesToDeleteAfterUpload: [join(root, 'dist/**/*.map')]},
+    telemetry: false,
+  }) as unknown as Plugin]
+}
 
 function rapierExternalWasm(): Plugin {
   const inlineBase64 = /oC\.toByteArray\("AGFzbQE[A-Za-z0-9+/=]+"\)(?:\.buffer)?/
@@ -101,9 +123,9 @@ export default defineConfig({
     const dir=join(root,'web/errors')
     for(const file of readdirSync(dir).filter(name=>name.endsWith('.html')))
       this.emitFile({type:'asset',fileName:'errors/'+file,source:readFileSync(join(dir,file),'utf8')})
-  }}],
+  }}, ...sentrySourcemaps()],
   optimizeDeps: {exclude: ['@dimforge/rapier3d-compat']},
-  build: {outDir: '../dist', emptyOutDir: true, rollupOptions: {input: {
+  build: {outDir: '../dist', emptyOutDir: true, sourcemap: sentryUpload ? 'hidden' as const : false, rollupOptions: {input: {
     index: join(root,'web/index.html'), admin: join(root,'web/admin/index.html'),
     citizen: join(root,'web/id.html'), backpack: join(root,'web/backpack.html'),
   }}},

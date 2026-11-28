@@ -1,3 +1,4 @@
+import './sentry-boot'
 import {getPlayMode, lastPlayMode, linkedPlayMode, setPlayMode, type PlayMode} from './game/play-mode'
 import './telemetry'
 import './ui/theme.css'

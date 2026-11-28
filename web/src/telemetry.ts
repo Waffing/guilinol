@@ -1,6 +1,7 @@
 import {getPlayMode} from './game/play-mode'
 import {sessionMetrics, visitor, vitals} from './session-metrics'
 import type {WebGLRenderer} from 'three'
+import {breadcrumb, captureSignal, setSentryState} from './sentry'
 
 const enabled = typeof crypto.randomUUID==='function' && Math.random() < Number(import.meta.env.VITE_TELEMETRY_SAMPLE_RATE ?? 1)
 const sid = enabled ? crypto.randomUUID() : ''
@@ -28,6 +29,8 @@ export function record(kind: string, fields: Fields) {
   const s=currentState?.()
   const grid=s?Math.floor(s.x/250)+','+Math.floor(s.z/250):''
   queue.push({kind,mode:s?.mode??'menu',grid,...fields})
+  // 同一条遥测也留一份给 Sentry 当 breadcrumb：出错时能看到当时的动作序列
+  breadcrumb(kind, s ? {...fields, mode:s.mode, grid} : fields)
 }
 export function operation(kind: string, start: number, completed=true) {
   if(kind==='teleport'&&completed)session?.teleport()
@@ -120,7 +123,17 @@ export function identifyWorld(bytes:ArrayBuffer) {
   })
 }
 export function instrument(renderer: WebGLRenderer, state:()=>State) {
-  if (!enabled) return ()=>{}
+  // Sentry 不跟着遥测采样开关走：玩法/位置标签和 WebGL 上下文丢失都要记，
+  // 否则 VITE_TELEMETRY_SAMPLE_RATE<1 或老浏览器没有 randomUUID 时这些线索会一并丢失。
+  setSentryState(state)
+  const onContextLost = () => captureSignal('WebGL context lost', {
+    webgl2: Number(renderer.capabilities.isWebGL2),
+    dpr: window.devicePixelRatio,
+    drawingBufferWidth: renderer.domElement.width,
+    drawingBufferHeight: renderer.domElement.height,
+  })
+  renderer.domElement.addEventListener('webglcontextlost', onContextLost)
+  if (!enabled) return () => renderer.domElement.removeEventListener('webglcontextlost', onContextLost)
   currentState=state
   const gl=renderer.getContext(), ext=gl.getExtension('WEBGL_debug_renderer_info')
   context.maxTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE)
