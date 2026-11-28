@@ -8,7 +8,7 @@ export const looks = [
   'basic', 'sport', 'outdoor', 'chinese', 'office', 'campus',
   'hoodie', 'shell', 'denim', 'plaid', 'knit', 'track',
 ] as const
-export const faceNames = ['圆脸', '鹅蛋脸', '方下颌', '瓜子脸', '长脸', '宽颧脸']
+export const faceNames = ['鹅蛋脸', '圆脸', '方下颌', '瓜子脸', '长脸', '宽颧脸']
 export const browNames = ['平直眉', '舒展眉', '微挑眉', '剑眉']
 export const eyeNames = ['细长眼', '杏仁眼', '内双眼', '圆眼']
 export const skinTones = ['#f3d7bf', '#e9c3a1', '#dcb08a', '#c99772', '#a97b58']
