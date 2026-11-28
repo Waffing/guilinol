@@ -152,8 +152,8 @@ body[data-drinks-ui-open="1"] > footer {
   top: 50%;
   transform: translate(-50%, -50%);
   z-index: 16;
-  width: min(460px, calc(100vw - 32px));
-  max-height: min(560px, calc(100dvh - 140px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  width: min(448px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -238,23 +238,20 @@ body[data-drinks-ui-open="1"] > footer {
 }
 
 .drinks-menu-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
+  flex: none;
+  overflow: visible;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-  padding-right: 2px;
 }
 
 .drinks-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  min-height: 40px;
-  padding: 6px 10px;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 9px;
   border-radius: 9px;
   background: var(--dr-fill);
   text-align: left;
@@ -268,20 +265,6 @@ body[data-drinks-ui-open="1"] > footer {
 .drinks-item.is-selected {
   background: var(--dr-fill-2);
   box-shadow: inset 0 0 0 1px var(--dr-text);
-}
-
-.drinks-item-main {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.drinks-swatch {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex: none;
 }
 
 .drinks-item-name {
@@ -544,7 +527,8 @@ body[data-drinks-ui-open="1"] > footer {
 }
 
 .drinks-ticket-row.is-ready {
-  box-shadow: inset 0 0 0 1px var(--dr-accent);
+  background: var(--dr-fill-2);
+  box-shadow: inset 0 0 0 1px var(--dr-line);
 }
 
 .drinks-ticket-info {
@@ -638,24 +622,22 @@ body[data-drinks-ui-open="1"] > footer {
 
 @media (max-width: 640px) {
   .drinks-order-panel {
-    left: calc(10px + env(safe-area-inset-left));
-    right: calc(10px + env(safe-area-inset-right));
-    top: calc(10px + env(safe-area-inset-top));
-    bottom: calc(10px + env(safe-area-inset-bottom));
-    transform: none;
+    left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
+    top: 50%;
+    transform: translateY(-50%);
     width: auto;
-    max-height: none;
+    max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+
+  .drinks-menu-col {
+    padding: 8px 10px 6px;
   }
 
   .drinks-tabs {
     flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
+    overflow: visible;
     gap: 4px;
-  }
-
-  .drinks-tabs::-webkit-scrollbar {
-    display: none;
   }
 
   .drinks-tab {
@@ -665,7 +647,18 @@ body[data-drinks-ui-open="1"] > footer {
   }
 
   .drinks-menu-list {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .drinks-item {
+    padding: 5px 7px;
+    gap: 4px;
+  }
+
+  .drinks-item-name,
+  .drinks-item-price {
+    font-size: 12px;
   }
 
   .drinks-pickup-hud {
@@ -677,7 +670,7 @@ body[data-drinks-ui-open="1"] > footer {
   }
 }
 
-/* ---------- 手机横屏 max-height: 480px (844x390 零内溢、零按钮裁切、全宿主 HUD 零重叠) ---------- */
+/* ---------- 手机横屏 max-height: 480px (844x390 零内溢、零内滚、零按钮裁切、全宿主 HUD 零重叠) ---------- */
 
 @media (max-height: 480px) {
   .drinks-order-panel {
@@ -691,7 +684,7 @@ body[data-drinks-ui-open="1"] > footer {
   }
 
   .drinks-panel-head {
-    padding: 8px 12px;
+    padding: 7px 12px;
   }
 
   .drinks-btn {
@@ -710,16 +703,32 @@ body[data-drinks-ui-open="1"] > footer {
     min-height: 0;
   }
 
+  .drinks-tabs {
+    gap: 4px;
+  }
+
+  .drinks-tab {
+    min-height: 26px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
   .drinks-menu-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .drinks-item {
+    min-height: 34px;
+    padding: 4px 8px;
   }
 
   .drinks-detail-col {
     border-top: 0;
     padding: 8px 12px;
     justify-content: flex-start;
-    gap: 10px;
-    overflow-y: auto;
+    gap: 8px;
+    overflow: visible;
     min-height: 0;
   }
 
@@ -729,10 +738,10 @@ body[data-drinks-ui-open="1"] > footer {
   }
 
   .drinks-pickup-hud {
-    left: calc(124px + env(safe-area-inset-left));
+    left: calc(146px + env(safe-area-inset-left));
     right: auto;
     top: calc(96px + env(safe-area-inset-top));
-    width: min(300px, calc(100vw - 380px));
+    width: min(280px, calc(100vw - 404px));
     max-height: calc(100dvh - 224px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     padding: 7px 10px;
     gap: 5px;
