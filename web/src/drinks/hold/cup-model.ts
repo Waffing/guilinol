@@ -48,6 +48,11 @@ export interface DrinkCupVisual {
   setFillRatio(ratio: number): void
   setSipTilt(progress: number): void
   setGripOffset(x: number, y: number, z: number): void
+  /**
+   * IDOK-316 打工分步制作开关：
+   * - 传部分字段（如 `{ showLid: false }`）时增量合并，未传字段保持当前状态；
+   * - 传 `undefined`（空参）时恢复完整出杯态（全部字段置为 `true`）。
+   */
   setStageVisual(stage?: DrinkCupStageOptions): void
   getDimensions(): DrinkCupDimensions
   dispose(): void
@@ -665,13 +670,13 @@ export function createDrinkCupModel(
     cp.renderOrder = 5
     sundaeDrizzleGroup.add(cp)
   }
-  // 4 条沿奶油塔肩部自然垂落的焦糖黑糖淋酱挂丝
+  // 4 条沿奶油塔肩部贴面垂落的焦糖黑糖淋酱挂丝（顶端贴中层 r≈0.49、底端顺坡延至底层 r≈0.63）
   const dripGeo = ownGeo(new THREE.CapsuleGeometry(0.042, 0.34, 4, 8))
   for (let i = 0; i < 4; i++) {
     const ang = i * 1.57 + 0.35
     const drip = new THREE.Mesh(dripGeo, syrupMat)
     drip.position.set(Math.cos(ang) * 0.56, 0.44, Math.sin(ang) * 0.56)
-    drip.rotation.set(Math.sin(ang) * 0.36, 0, -Math.cos(ang) * 0.36)
+    drip.rotation.set(-Math.sin(ang) * 0.38, 0, Math.cos(ang) * 0.38)
     drip.renderOrder = 5
     sundaeDrizzleGroup.add(drip)
   }
@@ -1178,11 +1183,19 @@ export function createDrinkCupModel(
 
     setStageVisual(stage) {
       if (disposed) return
-      stageFlags.showLid = stage?.showLid ?? true
-      stageFlags.showStraw = stage?.showStraw ?? true
-      stageFlags.showToppings = stage?.showToppings ?? true
-      stageFlags.showIce = stage?.showIce ?? true
-      stageFlags.showSleeve = stage?.showSleeve ?? true
+      if (!stage) {
+        stageFlags.showLid = true
+        stageFlags.showStraw = true
+        stageFlags.showToppings = true
+        stageFlags.showIce = true
+        stageFlags.showSleeve = true
+      } else {
+        if (stage.showLid !== undefined) stageFlags.showLid = stage.showLid
+        if (stage.showStraw !== undefined) stageFlags.showStraw = stage.showStraw
+        if (stage.showToppings !== undefined) stageFlags.showToppings = stage.showToppings
+        if (stage.showIce !== undefined) stageFlags.showIce = stage.showIce
+        if (stage.showSleeve !== undefined) stageFlags.showSleeve = stage.showSleeve
+      }
       applyStageVisibility()
       updateLayout()
     },

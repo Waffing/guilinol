@@ -1018,8 +1018,8 @@ function extractHandBindCache(figure: THREE.Object3D): HandBindCache {
 
 /**
  * 烘焙期工具：基于 IDOK-601 绑定空间生成右手 15 根指骨的绝对本地握杯目标四元数。
- * - 遵守 IDOK-601 红线 #1：`thumb_01_r` 相对绑定段偏角约 11°（严格 <= 35°），绝不拧塌大鱼际
- * - 遵守 IDOK-601 红线 #2：四指总卷曲约 67°（严格 <= 240°），按锥形杯壁各高度半径自适应 C 形环抱
+ * - 遵守 IDOK-601 红线 #1：`thumb_01_r` 相对绑定段偏角约 12.9°（严格 <= 35°），绝不拧塌大鱼际
+ * - 遵守 IDOK-601 红线 #2：四指总卷曲约 73°–116.9°（严格 <= 240°），按锥形杯壁各高度半径自适应 C 形环抱
  * - 彻底替换旧的局部叠乘逻辑，避免与 `cameraHoldLayer` 叠加造成手指穿杯
  */
 export function bakeDrinkHandFingerPose(
@@ -1128,8 +1128,13 @@ export function createDrinkHoldVisual(
   const wristSipAxis = new THREE.Vector3(0, 0, 1)
   const wristSipQuat = new THREE.Quaternion()
   const wristSavedQuat = new THREE.Quaternion()
+  const wristLastAppliedQuat = new THREE.Quaternion()
   let hasWristSaved = false
   let wristTiltApplied = false
+
+  function quatNearlyEqual(a: THREE.Quaternion, b: THREE.Quaternion): boolean {
+    return Math.abs(a.dot(b)) > 0.999999
+  }
 
   function restoreFingers(): void {
     for (const entry of bakedFingers) {
@@ -1164,7 +1169,8 @@ export function createDrinkHoldVisual(
   function applyBakedGripAndSipTilt(sipProgress: number): void {
     if (bakedFingers.length > 0) {
       for (const entry of bakedFingers) {
-        if (!entry.hasSaved) {
+        // 每帧若外部（动画/cameraHoldLayer）已写入最新指骨姿态，即刷新 saved，消除松手时跳回首帧旧姿态的 1 帧抖动
+        if (!entry.hasSaved || !quatNearlyEqual(entry.bone.quaternion, entry.target)) {
           entry.saved.copy(entry.bone.quaternion)
           entry.hasSaved = true
         }
@@ -1172,13 +1178,23 @@ export function createDrinkHoldVisual(
       }
     }
     const handBone = bindCache?.handBone ?? null
-    if (handBone && sipProgress > 1e-3) {
-      wristSavedQuat.copy(handBone.quaternion)
-      hasWristSaved = true
-      // 手腕携五指与杯子刚性一体轻倾 <= 12.6°（远低于 45° 腕弯红线），保证吸饮过程 0 穿模
-      wristSipQuat.setFromAxisAngle(wristSipAxis, sipProgress * 0.22)
-      handBone.quaternion.multiply(wristSipQuat)
-      wristTiltApplied = true
+    if (handBone) {
+      // 若上一帧施加的倾斜未被外部骨骼更新覆盖（例如动画暂停或缺少 spine_02），先还原再重算，杜绝倾斜逐帧叠加
+      if (wristTiltApplied && hasWristSaved && quatNearlyEqual(handBone.quaternion, wristLastAppliedQuat)) {
+        handBone.quaternion.copy(wristSavedQuat)
+      }
+      if (sipProgress > 1e-3) {
+        wristSavedQuat.copy(handBone.quaternion)
+        hasWristSaved = true
+        // 手腕携五指与杯子刚性一体轻倾 <= 12.6°（远低于 45° 腕弯红线），保证吸饮过程 0 穿模
+        wristSipQuat.setFromAxisAngle(wristSipAxis, sipProgress * 0.22)
+        handBone.quaternion.multiply(wristSipQuat)
+        wristLastAppliedQuat.copy(handBone.quaternion)
+        wristTiltApplied = true
+      } else {
+        hasWristSaved = false
+        wristTiltApplied = false
+      }
     } else {
       hasWristSaved = false
       wristTiltApplied = false

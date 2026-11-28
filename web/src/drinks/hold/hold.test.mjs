@@ -901,8 +901,8 @@ test('IDOK-316 共用杯体 API：tabletop 模式杯底居中、getDimensions �
     assert.equal(cup.group.getObjectByName('drinks-straw-group')?.visible, false)
     assert.equal(cup.group.getObjectByName('drinks-liquid-body')?.visible, false)
 
-    // 倒茶加料（尚未封口插管）
-    cup.setStageVisual({ showLid: false, showStraw: false, showToppings: true, showIce: false, showSleeve: true })
+    // 倒茶加料（增量合并：只传 showToppings/showSleeve，应保留 showLid=false & showStraw=false）
+    cup.setStageVisual({ showToppings: true, showSleeve: true })
     cup.setFillRatio(0.75)
     assert.equal(cup.group.getObjectByName('drinks-bottom-toppings')?.visible, true)
     assert.equal(cup.group.getObjectByName('drinks-cup-sleeve')?.visible, true)
@@ -1040,6 +1040,26 @@ test('IDOK-601 手模对齐：bakeDrinkHandFingerPose 严守红线，全 10 款�
     if (isNewSmoothHand) {
       assert.ok(worstMm >= 0, `IDOK-601 16.53cm 新手模全 10 款杯体须零穿模 (worst=${worstMm.toFixed(2)}mm)`)
     }
+
+    // 回归校验（Opus diff 终审 #1/#3）：松手还原至最新外部姿态（不跳回首帧旧姿态），静态骨架手腕微倾不逐帧叠加
+    session.pickup(getDrinkById('pearl_milk_tea'))
+    visual.step(0) // 先切到休息态，取干净基准手腕四元数
+    const idxBone = figure.getObjectByName('index_02_r')
+    const baseWristQ = handR.quaternion.clone()
+    session.startDrinking()
+    // 模拟动画暂停（外部不再每帧重写 hand_r），连续多帧喝水时手腕倾斜应稳定在上限 ~12.6°，不逐帧叠加
+    for (let i = 0; i < 12; i++) {
+      visual.step(0.05)
+    }
+    const maxAngleDeg = THREE.MathUtils.radToDeg(handR.quaternion.angleTo(baseWristQ))
+    assert.ok(maxAngleDeg > 11 && maxAngleDeg < 14, `静态骨架多帧喝水手腕倾角应收敛在 ~12.6°，实际=${maxAngleDeg.toFixed(2)}°`)
+    // 模拟外部写入新的平滑过渡指骨态，再释放饮品时应还原到最新外部姿态而非第一帧旧态
+    const latestExternalQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.33)
+    idxBone.quaternion.copy(latestExternalQ)
+    visual.step(0.016)
+    session.discard()
+    visual.step(0)
+    assert.ok(idxBone.quaternion.angleTo(latestExternalQ) < 1e-4, '松手释放应还原到最新一帧外部指骨姿态，无跳帧')
   } finally {
     probeCup.dispose()
     visual.dispose()
