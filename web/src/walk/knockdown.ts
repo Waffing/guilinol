@@ -75,12 +75,12 @@ export interface KnockdownTriggerOptions {
 }
 
 export const HIGH_FALL_THRESHOLDS = {
-  /** 离地最高点到落地面的最小落差（m）；普通跳跃约 1.2m 不会触发。 */
-  minPeakDropM: 2.6,
-  /** 起跳点到落地面的净高差（m）；屏蔽平跳、上坡跳和普通台阶。 */
-  minNetDropM: 1.8,
-  /** 触地前最小垂直速度（m/s）。 */
-  minLandingSpeedMs: 10.8,
+  /** 离地最高点到落地面的最小落差（m）；普通跳跃约 1.2m、跳下 2m 平台都不会触发（IDOK-622 由 2.6 提高）。 */
+  minPeakDropM: 3.6,
+  /** 起跳点到落地面的净高差（m）；屏蔽平跳、台阶、花坛与 2~3m 矮墙（IDOK-622 由 1.8 提高）。 */
+  minNetDropM: 3.0,
+  /** 触地前最小垂直速度（m/s）；fallGravity 28 下约等于自由落体 2.8m（IDOK-622 由 10.8 提高）。 */
+  minLandingSpeedMs: 12.5,
   mediumDropM: 4.0,
   heavyDropM: 6.2,
 } as const
@@ -1811,13 +1811,13 @@ export function evaluateVehicleHit(input: VehicleHitInput): {severity: number; i
 }
 
 export const OBSTACLE_TRIP_THRESHOLDS = {
-  /** 仅疾跑冲刺触发，明显高于正常步行 walk=1.65 m/s。 */
-  minSpeedMs: 5.2,
-  /** 沿障碍法线方向的正向冲击分速度下限。 */
-  minApproachMs: 4.2,
-  /** 过滤斜擦长墙/护栏；cos(angle) >= 0.55（静态柱子 >= 0.65）。 */
-  minApproachRatio: 0.55,
-  minStaticRatio: 0.65,
+  /** 仅接近满速冲刺（run=9 m/s）才触发；IDOK-622 前 5.2 m/s 让跑步随手碰墙就摔。 */
+  minSpeedMs: 7.6,
+  /** 沿障碍法线方向的正向冲击分速度下限（IDOK-622 由 4.2 提高）。 */
+  minApproachMs: 6.8,
+  /** 只认近乎正面撞上：cos(angle) >= 0.8（静态柱子/停放车辆 >= 0.85），斜擦墙角、护栏一律滑开。 */
+  minApproachRatio: 0.8,
+  minStaticRatio: 0.85,
   minStaticPushM: 0.018,
 } as const
 
@@ -1859,7 +1859,7 @@ export function evaluateObstacleTripImpact(input: ObstacleTripInput): ObstacleTr
   const nz = useNormal ? rawNz / rawNLen : pushMag > 1e-4 ? pushZ / pushMag : -vz / speed
 
   const hasNormalOrPush = useNormal || pushMag > 1e-4
-  if (!hasNormalOrPush && (!input.blocked || speed < 5.8)) return null
+  if (!hasNormalOrPush && (!input.blocked || speed < OBSTACLE_TRIP_THRESHOLDS.minSpeedMs + 0.6)) return null
 
   const approachSpd = -(vx * nx + vz * nz)
   const ratio = approachSpd / speed
@@ -1871,7 +1871,8 @@ export function evaluateObstacleTripImpact(input: ObstacleTripInput): ObstacleTr
   }
 
   const impactSpeed = hasNormalOrPush ? approachSpd : speed
-  const severity = clamp01(0.32 + ((impactSpeed - OBSTACLE_TRIP_THRESHOLDS.minApproachMs) / 5.4) * 0.62)
+  // Severity keeps its pre-IDOK-622 scale (4.2 m/s reference) so a full-speed head-on sprint still lands hard.
+  const severity = clamp01(0.32 + ((impactSpeed - 4.2) / 5.4) * 0.62)
   return {
     severity,
     impactSpeed,

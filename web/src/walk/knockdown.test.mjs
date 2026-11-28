@@ -804,7 +804,9 @@ test('high_fall thresholds reject flat jumps/stairs, scale light->heavy, and com
   const stairDrop = kdMod.evaluateHighFallImpact({peakDropM: 2.1, netDropM: 1.4, landingSpeedMs: 10.2, yaw: 0})
   assert.equal(stairDrop, null, 'normal stairs/1.4m curb must not trigger high_fall')
 
-  const light = kdMod.evaluateHighFallImpact({peakDropM: 2.8, netDropM: 2.2, landingSpeedMs: 11.2, horizontalVx: 0, horizontalVz: 0, yaw: 0.4})
+  // IDOK-622: hopping off a 2~2.5m wall / planter must stay upright.
+  assert.equal(kdMod.evaluateHighFallImpact({peakDropM: 2.8, netDropM: 2.2, landingSpeedMs: 11.2, yaw: 0}), null, '2.2m drop must not trigger high_fall')
+  const light = kdMod.evaluateHighFallImpact({peakDropM: 3.8, netDropM: 3.2, landingSpeedMs: 13.0, horizontalVx: 0, horizontalVz: 0, yaw: 0.4})
   const medium = kdMod.evaluateHighFallImpact({peakDropM: 4.5, netDropM: 4.2, landingSpeedMs: 14.5, horizontalVx: 3.0, horizontalVz: 0, yaw: 0})
   const heavy = kdMod.evaluateHighFallImpact({peakDropM: 7.2, netDropM: 6.8, landingSpeedMs: 18.0, horizontalVx: 0, horizontalVz: 0, yaw: 0})
   assert.ok(light && medium && heavy)
@@ -970,6 +972,11 @@ test('obstacle_trip thresholds reject walking & wall grazing while triggering on
     null,
     'glancing wall contact during sprint must stay upright',
   )
+
+  // IDOK-622: jogging pace and ~40 deg corner bumps while running must not trip.
+  assert.equal(kdMod.evaluateObstacleTripImpact({vx: 0, vz: -6.5, normalX: 0, normalZ: 1, blocked: true}), null, '6.5 m/s head-on must stay upright')
+  assert.equal(kdMod.evaluateObstacleTripImpact({vx: 5.8, vz: -6.9, normalX: 0, normalZ: 1, blocked: true}), null, '9 m/s at ~40 deg must slide')
+  assert.equal(kdMod.evaluateObstacleTripImpact({vx: 0, vz: -8.0, pushX: 0.05, pushZ: 0.05, blockedByStatic: true}), null, 'static obstacle at 45 deg must slide')
 
   // Head-on sprint at 9.0 m/s into an obstacle volume triggers heavy obstacle_trip
   const headOn = kdMod.evaluateObstacleTripImpact({vx: 0, vz: -9.0, normalX: 0, normalZ: 1, blocked: true, yaw: 0})

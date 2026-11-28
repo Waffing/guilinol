@@ -7,7 +7,7 @@ import {emotePlayback} from '../emote/playback'
 import {createTicketHandover, bindTicketHandover} from '../emote/ticket-handover'
 import {interrupted,emotesEnabled,dutyEmoteByKey} from '../emote/emotes'
 import {createDutyProps} from '../gear/duty-props'
-import {createTrafficMotionTracker,evaluateHighFallImpact,evaluateObstacleTripImpact,evaluateVehicleHit,knockdown,triggerBikeSlipKnockdown,triggerKnockdown,isDown as isKnockdownDown,type BikeSlipKnockdownOptions,type KnockdownKind,type TrafficSlotSample} from './knockdown'
+import {HIGH_FALL_THRESHOLDS,createTrafficMotionTracker,evaluateHighFallImpact,evaluateObstacleTripImpact,evaluateVehicleHit,knockdown,triggerBikeSlipKnockdown,triggerKnockdown,isDown as isKnockdownDown,type BikeSlipKnockdownOptions,type KnockdownKind,type TrafficSlotSample} from './knockdown'
 import {takeCigaretteIntent, smokeEnabled} from '../citizen/use-item'
 import {selectSlot,hotbarSlot,showSmokeDiscard,showFishingSlot} from '../ui/hotbar'
 import {nearestFishingShore} from '../fishing/zones'
@@ -3364,7 +3364,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
             airPeakFootY=Math.max(airPeakFootY,curFootY)
             airMinVy=Math.min(airMinVy,preLandVy)
           }
-        }else if(airTracked||(!wasGroundedStep&&airMinVy<=-10.8)){
+        }else if(airTracked||(!wasGroundedStep&&airMinVy<=-HIGH_FALL_THRESHOLDS.minLandingSpeedMs)){
           const peak=airTracked?airPeakFootY:Math.max(preStepFootY,curFootY)
           const launch=airTracked?airLaunchFootY:preStepFootY
           const landSpd=Math.max(-preLandVy,-airMinVy)

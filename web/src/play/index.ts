@@ -175,12 +175,21 @@ export function play(host:Host) {
   const feedbackEntry=button('反馈','反馈','dock-feedback');buttons.append(feedbackEntry)
   let feedbackOpening = false
   const openFeedbackPanel = () => {
-    if (feedbackOpening || document.querySelector('.fb-panel,.fb-aim-bar')) return
+    if (feedbackOpening || document.querySelector('.fb-panel[open],.fb-aim-bar')) return
     feedbackOpening = true
     document.exitPointerLock?.()
+    // IDOK-622: the panel shows itself right away; this flag only debounces double-taps, so release it promptly
+    // instead of waiting for the whole open flow (screenshot + /api/me) to settle.
+    const release = setTimeout(() => { feedbackOpening = false }, 1500)
     void import('../ui/feedback')
       .then(module => module.openFeedback(host, () => { mapRequested = true; return ensureMap() }))
-      .finally(() => { feedbackOpening = false })
+      .catch(error => {
+        // A stale tab whose feedback chunk was replaced by a release lands here — say so instead of doing nothing.
+        console.error('feedback open failed', error)
+        void checkForUpdate(true)
+        window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text: '反馈面板加载失败，可能刚发布了新版本，请刷新页面后再试', ms: 4200}}))
+      })
+      .finally(() => { clearTimeout(release); feedbackOpening = false })
   }
   const syncAdminKeyPHints = (admin: boolean) => {
     const hint = getKeyPHotkeyHint(admin)

@@ -154,7 +154,10 @@ export async function openFeedback(
   banId?: string,
 ) {
   record('funnel', { step: 'feedbackOpen' })
-  if (document.querySelector('.fb-panel,.fb-aim-bar')) return
+  // IDOK-622: only an open panel (or the aim bar) blocks a new one. A panel left behind closed/unopened by an
+  // earlier failed attempt used to swallow every later click silently.
+  if (document.querySelector('.fb-panel[open],.fb-aim-bar')) return
+  document.querySelectorAll('.fb-panel:not([open])').forEach((stale) => stale.remove())
   const dialog = el('dialog', '', 'about-panel fb-panel')
   dialog.setAttribute('aria-label', '反馈')
   const header = el('header'),
@@ -173,18 +176,28 @@ export async function openFeedback(
   let captured: Awaited<ReturnType<Host['captureView']>> | undefined
   let initialCaptureAttempted = false
   let initialCaptureFailed = false
+  // IDOK-622: open the panel first so the click always gets visible feedback; the default screenshot is taken
+  // afterwards (it reads the WebGL canvas, not the screen, so the dialog does not end up in the shot).
+  dialog.showModal()
+  requestAnimationFrame(() => dialog.classList.add('fb-open'))
+  close.onclick = () => dialog.close()
   if (canCapture && !initialId && !banId) {
     initialCaptureAttempted = true
+    note.textContent = '正在截取当前画面…'
     try {
-      captured = await host.captureView()
+      // Let the dialog paint before the (synchronous, raycast-heavy) capture starts.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+      captured = await Promise.race([
+        host.captureView(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(Error('截图超时')), 6000)),
+      ])
     } catch {
       initialCaptureFailed = true
       // 默认取景失败不阻断反馈弹窗打开，用户可稍后重截或按类型无图提交
     }
+    if (note.textContent === '正在截取当前画面…') note.textContent = ''
+    if (!dialog.isConnected) return
   }
-  dialog.showModal()
-  requestAnimationFrame(() => dialog.classList.add('fb-open'))
-  close.onclick = () => dialog.close()
 
   let dispose = () => {},
     busy = false,
