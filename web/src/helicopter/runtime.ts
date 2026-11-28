@@ -17,6 +17,7 @@ import {cabins,closestCabin} from './doors'
 import {rotorSound} from './sound'
 import {services as schedules} from '../../../lib/helicopter-clock'
 import {remoteSeat} from './remote-seat'
+import {safeShowModal} from '../lib/dom-guards'
 
 type Phase='idle'|'board'|'start'|'ascend'|'cruise'|'descend'|'stop'|'landed'|'exit'
 type Walker=Awaited<ReturnType<typeof import('../walk').walk>>
@@ -71,7 +72,7 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
   const durations={board:4,exit:4}
   const setPhase=(next:Phase)=>{phase=next;clock=0;if(next==='idle')delete document.body.dataset.helicopter;else document.body.dataset.helicopter=next}
   const newRoute=routeFor
-  function show(){if(phase!=='idle'||!near&&!queue?.mine||!soloServices())return;const commerce=soloServices()!.commerce;fare=commerce.quotePurchasePrice('helicopter_tour','ticket')!;panel.querySelector('.heli-price')!.textContent=fare?`本次 ¥${fare}`:'首次免费';panel.querySelector('[role=status]')!.textContent='';panel.showModal();void command('ping')}
+  function show(){if(phase!=='idle'||!near&&!queue?.mine||!soloServices())return;const commerce=soloServices()!.commerce;fare=commerce.quotePurchasePrice('helicopter_tour','ticket')!;panel.querySelector('.heli-price')!.textContent=fare?`本次 ¥${fare}`:'首次免费';panel.querySelector('[role=status]')!.textContent='';safeShowModal(panel);void command('ping')}
   const selectedMode=()=>(panel.querySelector<HTMLInputElement>('input[name=heli-mode]:checked')?.value??'low') as TourMode
   function map(){mode=selectedMode();route=newRoute(mode);const points=[];for(let time=0;time<=route.duration;time++) {const pos=route.pose(time);points.push(`${pos.x},${pos.z}`)}const xs=[...points.map(text=>+text.split(',')[0]),...spots.map(spot=>spot.x)],zs=[...points.map(text=>+text.split(',')[1]),...spots.map(spot=>spot.z)],pad=140,minX=Math.min(...xs)-pad,minZ=Math.min(...zs)-pad;panel.querySelector('svg')!.setAttribute('viewBox',`${minX} ${minZ} ${Math.max(...xs)+pad-minX} ${Math.max(...zs)+pad-minZ}`);panel.querySelector('svg')!.innerHTML=`<polyline class="heli-path" points="${points.join(' ')}"/><circle class="heli-pad-dot" cx="${helipad.x}" cy="${helipad.z}" r="60"/>${spots.map((spot,index)=>`<g class="heli-spot"><circle cx="${spot.x}" cy="${spot.z}" r="70"/><text x="${spot.x}" y="${spot.z}">${index+1}</text></g>`).join('')}`}
   panel.querySelector('.heli-modes')!.addEventListener('change',map);panel.addEventListener('close',()=>{hint.blur()})

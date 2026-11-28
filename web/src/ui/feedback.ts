@@ -1,5 +1,6 @@
 import { getPlayMode } from '../game/play-mode'
 import { record } from '../telemetry'
+import { safeShowModal } from '../lib/dom-guards'
 import type { Host } from '../play/host'
 import type { mapView } from '../play/map'
 import { spots, waterDocks } from '../play/spots'
@@ -1392,7 +1393,7 @@ export async function openFeedback(
               return null
             } finally {
               document.body.append(dialog)
-              dialog.showModal()
+              safeShowModal(dialog)
               body.scrollTop = scroll
             }
           }
@@ -1532,7 +1533,7 @@ export async function openFeedback(
         aimBar.remove()
         document.exitPointerLock?.()
         document.body.append(dialog)
-        dialog.showModal()
+        safeShowModal(dialog)
         retakeBtn.focus()
       }
       cancel.onclick = restore
@@ -1868,7 +1869,7 @@ export async function openFeedback(
   // 事件绑定与骨架先行就位，再执行唯一一次 showModal + 纯透明度淡入
   const started = boot()
   try {
-    dialog.showModal()
+    if (!dialog.open) dialog.showModal()
   } catch (error) {
     // showModal 抛错（不支持 / 状态异常）时 onclose 不会触发：就地收尾，不留下未打开的空壳挡住下一次点击
     closed = true

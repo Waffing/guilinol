@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import {safeShowModal} from '../lib/dom-guards'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {inventory} from './inventory'
 import {species} from './config'
@@ -40,7 +41,7 @@ export async function inspect(id:string){
   const observer=new ResizeObserver(fit);observer.observe(stage);fit()
   dialog.querySelector('.fi-close')!.addEventListener('click',()=>dialog.close())
   dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close()})
-  dialog.showModal()
+  safeShowModal(dialog)
   renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera)})
   dialog.addEventListener('close',()=>{renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();renderer.dispose();renderer.forceContextLoss();dialog.remove()},{once:true})
   return info

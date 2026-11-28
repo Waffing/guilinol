@@ -3,6 +3,7 @@ import { APPEAL, TERMINAL_STATUSES, labels, viewToken } from '../../lib/feedback
 import './ui/theme.css'
 import './admin.css'
 import {markSession,markSurface} from './session-mark'
+import {safeShowModal} from './lib/dom-guards'
 import {socialIcon} from './ui/social-icon'
 
 /* ───────────── DOM helpers ───────────── */
@@ -786,7 +787,7 @@ function confirmDialog(opts: { title: string; body: Child | Child[]; confirm: st
       }
       finish(text)
     })
-    dialog.showModal()
+    safeShowModal(dialog)
     ;(textarea ?? ok).focus()
   })
 }
@@ -2127,7 +2128,7 @@ const pages: Record<string, (view: View) => void> = {
       dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close() })
       dialog.addEventListener('close', () => dialog.remove())
       document.body.append(dialog)
-      dialog.showModal()
+      safeShowModal(dialog)
       closeBtn.focus()
     }
     // 复核卡里的抓拍缩略图：原地更新，不重绘复核卡，免得冲掉正在填的原因
@@ -3080,7 +3081,7 @@ async function chatContext(row: any) {
   const done = () => { dialog.close(); dialog.remove() }
   close.addEventListener('click', done)
   dialog.addEventListener('cancel', (event) => { event.preventDefault(); done() })
-  dialog.showModal()
+  safeShowModal(dialog)
   dialog.querySelector('.is-center')?.scrollIntoView({ block: 'center' })
 }
 /** 消息表（消息页和复核页共用）。 */

@@ -838,9 +838,9 @@ export function droneMode(host:Host, deps:{
     rc = createRc(flight.spec,{
       takeoff:() => { if (!flight) return; if (flight.phase === 'landed') liftOff(flight); else landNow(flight) },
       land:() => { if (flight) landNow(flight) },
-      rth:() => { if (flight) { requestHome(flight); rc?.toast('自动返航') } },
+      rth:() => { if (flight) { requestHome(flight); droneToast('自动返航') } },
       // IDOK-530: 取消返航 —— 返航途中想自己飞，按一下就把控制权收回来。
-      cancel:() => { if (flight && cancelReturn(flight)) rc?.toast('已取消返航 · 手动悬停') },
+      cancel:() => { if (flight && cancelReturn(flight)) droneToast('已取消返航 · 手动悬停') },
       photo:() => void snapshot(),
       record:() => void toggleRecord(),
       exit:() => exitRc(),
@@ -850,7 +850,7 @@ export function droneMode(host:Host, deps:{
       avoid:(on:boolean) => {
         avoidance = on
         rc?.setAvoid(avoidance,obstacle > 0)
-        rc?.toast(on ? '避障已打开' : '避障已关闭')
+        droneToast(on ? '避障已打开' : '避障已关闭')
       },
       look:(dx,dy) => {
         // 傻瓜式向：镜头跟手转，左右不限，上下收在 ±1.1 rad 以内免得翻过去。
@@ -865,6 +865,11 @@ export function droneMode(host:Host, deps:{
     liftOff(flight)
     refreshDock()
     notifySlot()
+  }
+
+  function droneToast(text:string,ms = 2600) {
+    if (rc && rc.root.isConnected) { rc.toast(text); return }
+    window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text,ms}}))
   }
 
   function exitRc() {
@@ -901,11 +906,11 @@ export function droneMode(host:Host, deps:{
     if (action === 'takeoff') {
       if (flight.phase === 'landed') {
         const cap = flight.spec.payloadG ?? 0
-        if (cap && flight.load > cap) { rc.toast(`超重 ${(flight.load / 1000).toFixed(0)} kg > ${(cap / 1000).toFixed(0)} kg 载荷`); return }
+        if (cap && flight.load > cap) { droneToast(`超重 ${(flight.load / 1000).toFixed(0)} kg > ${(cap / 1000).toFixed(0)} kg 载荷`); return }
         liftOff(flight)
       } else landNow(flight)
     }
-    if (action === 'rth') { requestHome(flight); rc.toast('自动返航') }
+    if (action === 'rth') { requestHome(flight); droneToast('自动返航') }
     if (action === 'photo') void snapshot()
     if (action === 'record') void toggleRecord()
     if (action === 'land') landNow(flight)
@@ -935,7 +940,7 @@ export function droneMode(host:Host, deps:{
     save(blob,name)
     window.lastDronePhoto = {name,bytes:blob.size,width:grab.width,height:grab.height,drone:flight?.spec.id ?? null}
     window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`已保存航拍 ${name}`,ms:2600}}))
-    rc.toast(`已保存 ${name}`)
+    if (rc && rc.root.isConnected) rc.toast(`已保存 ${name}`)
   }
 
   async function toggleRecord() {
@@ -944,27 +949,27 @@ export function droneMode(host:Host, deps:{
     const spec = flight.spec
     const preset = {label:`${spec.video.res}${spec.video.fps}`,width:1920,height:1080,fps:Math.min(60,spec.video.fps),bitrate:20000000}
     const started = await startRecording(host.renderer.domElement,{} as never,preset)
-    if (!started) { rc.toast('这台机器开不了录像'); return }
+    if (!started) { droneToast('这台机器开不了录像'); return }
     recording = {rec:started,started:performance.now()}
-    rc.setRecording(true)
-    rc.toast('开始录像')
+    rc?.setRecording(true)
+    droneToast('开始录像')
   }
 
   async function stopRecord() {
-    if (!recording || !rc) return
+    if (!recording) return
     const current = recording
     recording = null
-    rc.setRecording(false)
+    rc?.setRecording(false)
     const result = await current.rec.stop()
     const saved = saveRecording(result,'航拍')
     if (!saved) {
       const problem = recordingProblem(result) ?? '录像保存失败'
       window.lastDroneClipProblem = problem
-      rc.toast(problem)
+      droneToast(problem)
       return
     }
     window.lastDroneClip = {name:saved,container:result.container,mime:result.mime,seconds:result.seconds,width:result.width,height:result.height,fps:result.fps}
-    rc.toast(result.container === 'webm' ? `已保存 ${saved}（本机编不出 MP4）` : `已保存 ${saved}`)
+    droneToast(result.container === 'webm' ? `已保存 ${saved}（本机编不出 MP4）` : `已保存 ${saved}`)
   }
 
   function save(blob:Blob,name:string) {
@@ -1023,7 +1028,7 @@ export function droneMode(host:Host, deps:{
     const scale = dist > 2000 ? 2000 / dist : 1
     customTarget = {label:'自选点',x:from.x + (x - from.x) * scale,z:from.z + (z - from.z) * scale,picked:true}
     navIndex = 0
-    rc?.toast('导航目标 · 自选点')
+    droneToast('导航目标 · 自选点')
     if (flight && flight.phase !== 'landed') navAuto = true
   }
 
@@ -1038,15 +1043,15 @@ export function droneMode(host:Host, deps:{
     if (!list.length) return
     navIndex = (navIndex + 1) % list.length
     const target = currentTarget()
-    if (target) rc?.toast(`导航目标 · ${target.label}`)
+    if (target) droneToast(`导航目标 · ${target.label}`)
   }
 
   function toggleAuto() {
-    if (!flight || flight.phase === 'landed') { rc?.toast('先起飞，再自动飞'); return }
+    if (!flight || flight.phase === 'landed') { droneToast('先起飞，再自动飞'); return }
     const target = currentTarget()
-    if (!target) { rc?.toast('没有可选目标'); return }
+    if (!target) { droneToast('没有可选目标'); return }
     navAuto = !navAuto
-    rc?.toast(navAuto ? `自动飞往 ${target.label} · 推摇杆可接管` : '自动导航已关闭')
+    droneToast(navAuto ? `自动飞往 ${target.label} · 推摇杆可接管` : '自动导航已关闭')
   }
 
   /** 场景里的其它飞行物：带 userData.aircraft 的对象（观光直升机、以后可能加的飞机/鸟群）。 */
@@ -1218,10 +1223,10 @@ export function droneMode(host:Host, deps:{
       const target = currentTarget()
       const push = Math.abs(manual.throttle) + Math.abs(manual.yaw) + Math.abs(manual.pitch) + Math.abs(manual.roll)
       if (!target) navAuto = false
-      else if (push > .35) { navAuto = false; rc?.toast('手动接管 · 自动导航已退出') }
+      else if (push > .35) { navAuto = false; droneToast('手动接管 · 自动导航已退出') }
       else if (Math.hypot(target.x - flight.pos.x,target.z - flight.pos.z) < 10) {
         navAuto = false
-        rc?.toast(`已到达 ${target.label}`)
+        droneToast(`已到达 ${target.label}`)
       } else sticks = autoSticks(target)
     }
     scanNear()
@@ -1248,7 +1253,7 @@ export function droneMode(host:Host, deps:{
       flight.pos.addScaledVector(back,-.6)
       flight.vel.set(0,0,0)
       wasBlocked = false
-      rc?.toast(`撞击 · 完整度 ${left.toFixed(0)}%`)
+      droneToast(`撞击 · 完整度 ${left.toFixed(0)}%`)
     }
     wasBlocked = blocked
     const water = deps.waterY?.(flight.pos.x,flight.pos.z) ?? null
@@ -1276,7 +1281,7 @@ export function droneMode(host:Host, deps:{
     // IDOK-613: 只在「从空旷变成有障碍」的那一下提示一次；之前每帧 toast，字还没看清就被重置。
     if (obstacle > 0 && lastObstacle === 0 && rcActive && performance.now() - obstacleToastAt > 2600) {
       obstacleToastAt = performance.now()
-      rc?.toast('避障：前方有障碍')
+      droneToast('避障：前方有障碍')
     }
     lastObstacle = obstacle
 
@@ -1339,7 +1344,7 @@ export function droneMode(host:Host, deps:{
     }
     // IDOK-530: X 取消返航，回到手动悬停。
     if (event.code === 'KeyX') {
-      if (cancelReturn(flight)) rc?.toast('已取消返航 · 手动悬停')
+      if (cancelReturn(flight)) droneToast('已取消返航 · 手动悬停')
       event.preventDefault()
     }
     // IDOK-526: G opens the hangar mid-session (same as the 机库 button).

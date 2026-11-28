@@ -3,6 +3,7 @@ import {FOG_AXIS, FOG_CELL, FOG_ORIGIN} from '../../../lib/fog'
 import {fogAreaKm2, fogCells} from '../walk/fog'
 import {getPlayMode} from '../game/play-mode'
 import {operation} from '../telemetry'
+import {safeSetPointerCapture} from '../lib/dom-guards'
 import * as THREE from 'three'
 import type {Host} from './host'
 import type {Atlas, Place} from '../map/atlas'
@@ -665,7 +666,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   sheet.querySelector<HTMLButtonElement>('.atlas-here')!.onclick = ()=>{const p = here(); focus(p.x,p.z,view.scale); redraw()}
   // Pan / zoom / tap
   const pointers = new Map<number,{x:number,y:number}>(); let moved = 0, pinch = 0
-  canvas.onpointerdown = e=>{canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); moved = 0
+  canvas.onpointerdown = e=>{safeSetPointerCapture(canvas,e.pointerId); pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); moved = 0
     if(pointers.size===2){const [a,b] = [...pointers.values()]; pinch = Math.hypot(a.x-b.x,a.y-b.y)}}
   canvas.onpointermove = e=>{const last = pointers.get(e.pointerId); if(!last) return
     if(pointers.size===1){view.x -= (e.clientX-last.x)/view.scale; view.z -= (e.clientY-last.y)/view.scale; moved += Math.abs(e.clientX-last.x)+Math.abs(e.clientY-last.y)}

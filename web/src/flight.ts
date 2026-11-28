@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import {safeSetPointerCapture} from './lib/dom-guards'
 
 export function flight(camera:THREE.PerspectiveCamera, canvas:HTMLCanvasElement, extent:number[],enabled:()=>boolean) {
   const keys = new Set<string>(), touches = new Map<number,[number,number]>()
@@ -22,7 +23,7 @@ export function flight(camera:THREE.PerspectiveCamera, canvas:HTMLCanvasElement,
   canvas.addEventListener('pointerdown',event=>{
     if(!enabled())return
     if(event.pointerType==='mouse') {canvas.requestPointerLock()?.catch(()=>{});return}
-    canvas.setPointerCapture(event.pointerId);touches.set(event.pointerId,[event.clientX,event.clientY])
+    safeSetPointerCapture(canvas,event.pointerId);touches.set(event.pointerId,[event.clientX,event.clientY])
   })
   canvas.addEventListener('pointermove',event=>{
     if(!enabled())return

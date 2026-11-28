@@ -1,4 +1,5 @@
 import {isModalOrOverlayOpen,isTextInputTarget} from '../walk/input-guard'
+import {safeShowModal} from '../lib/dom-guards'
 import './update-cards.css'
 import { readJson } from '../lib/json'
 
@@ -96,7 +97,7 @@ export async function startCards(verify:boolean){
         if(Math.abs(dx)>48&&Math.abs(dx)>Math.abs(dy)*1.4)void run(dx<0?goNext:goPrev)
       })
       article.addEventListener('pointercancel',()=>{touch=undefined})
-      dialog.oncancel=event=>event.preventDefault();document.exitPointerLock?.();dialog.tabIndex=-1;dialog.showModal();dialog.focus()
+      dialog.oncancel=event=>event.preventDefault();document.exitPointerLock?.();dialog.tabIndex=-1;safeShowModal(dialog);dialog.focus()
       window.dispatchEvent(new Event('updates:open'))
       const closed=new Promise<void>(resolve=>dialog.addEventListener('close',()=>resolve(),{once:true}))
       await run(draw);await closed;dialog.remove();window.dispatchEvent(new Event('updates:close'))
