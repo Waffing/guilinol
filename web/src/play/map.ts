@@ -27,10 +27,9 @@ const C = {paper:'#efe8d8', green:'#d3dcc0', water:'#a6c9c1', waterEdge:'#86ada5
   lmHub:'#2c4257', lmScenic:'#2f5d4b', lmCivic:'#8c5a2b', lmCampus:'#5c4569', lmFill:'rgba(244,239,226,.94)',
   shop:'#d9822b', shopText:'#9c4e0e', route:'#20d6c1', peer:'#2f7d70',
   halo:'rgba(239,232,216,.92)', roadHalo:'rgba(252,250,243,.95)',
-  // IDOK-605：未探索区域改成「雾」而不是墨块 —— 冷灰的水汽，压住细节但仍隐约看得出山形水势。
-  fog:'rgba(104,116,122,.93)', fogVeil:'rgba(84,98,105,.22)',
-  // 小地图只有 150 px，浅雾会把整盘糊成一块灰：换更厚的一档，走过的街道才像被点亮。
-  fogMini:'rgba(120,128,132,.9)'}
+  // IDOK-620：未探索区域只蒙一层半透明薄雾（Rock：不要全部遮住），街道、水系、地标都看得见，走过的地方更清亮。
+  fog:'rgba(104,116,122,.42)', fogVeil:'rgba(84,98,105,.12)',
+  fogMini:'rgba(120,128,132,.38)'}
 // Phase 2 街头 palette (docs/style.md 第二期 · 小地图): night-asphalt ground, grey roads, white arterials, jade water.
 const STREET:typeof C = {paper:'#1b1f25', green:'#1f3329', water:'#17414c', waterEdge:'#245866', building:'#2a2f37', buildingEdge:'#353b45',
   road:'#7d838c', casing:'#14171b', major:'#e9e6de', majorCasing:'#0d0f12', path:'#4c525b', ink:'#f6f4ef', inkSoft:'#c9ccd2',
@@ -38,7 +37,7 @@ const STREET:typeof C = {paper:'#1b1f25', green:'#1f3329', water:'#17414c', wate
   lmHub:'#66b2ff', lmScenic:'#4bd4a0', lmCivic:'#e8b058', lmCampus:'#b896e8', lmFill:'rgba(27,31,37,.92)',
   shop:'#f5b841', shopText:'#ffd166', route:'#20d6c1', peer:'#8fe3ff',
   halo:'rgba(16,18,22,.9)', roadHalo:'rgba(16,18,22,.9)',
-  fog:'rgba(64,76,84,.84)', fogVeil:'rgba(102,116,124,.26)', fogMini:'rgba(56,62,68,.9)'}
+  fog:'rgba(64,76,84,.45)', fogVeil:'rgba(102,116,124,.14)', fogMini:'rgba(56,62,68,.42)'}
 function landmarkColor(kind:LandmarkKind){
   return kind==='hub'?C.lmHub:kind==='scenic'?C.lmScenic:kind==='civic'?C.lmCivic:C.lmCampus
 }
