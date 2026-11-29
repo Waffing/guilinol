@@ -528,6 +528,22 @@ export class ChunkBatcher {
     return nearest
   }
 
+  /** IDOK-653: every parked bike within `reach` of x/z, from source data (the rendered set stops 30 m from the camera). */
+  bikesWithin(x:number,z:number,reach:number):{id:string;x:number;y:number;z:number}[] {
+    const out:{id:string;x:number;y:number;z:number}[]=[]
+    for(const {tile,parked} of this.items.values()){
+      if(x<tile.x-reach||x>tile.x+256+reach||z<tile.z-reach||z>tile.z+256+reach)continue
+      for(let offset=0;offset<parked.length;offset+=16){
+        const east=parked[offset+12],south=parked[offset+14]
+        if((east-x)**2+(south-z)**2>reach*reach)continue
+        const id=`${tile.x}:${tile.z}:${offset/16}`
+        if(this.takenBikes.has(id)||vehicleForbiddenAt(east,south)||isTianyuanExcludedParkedBike(east,south)||isWangchengDrinksExcludedParkedBike(east,south)||busShelterClearsParked(parked,offset/16))continue
+        out.push({id,x:east,y:parked[offset+13],z:south})
+      }
+    }
+    return out
+  }
+
   takeBike(id:string){
     if(this.takenBikes.has(id))return false
     const [east,south,index]=id.split(':').map(Number)
