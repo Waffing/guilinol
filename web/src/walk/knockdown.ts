@@ -1432,7 +1432,7 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
 
 const HUD_STYLE_ID = 'knockdown-hud-style'
 const HUD_CSS = `
-.knockdown-hud{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:25;display:flex;flex-direction:row;align-items:center;gap:12px;padding:6px 16px 6px 6px;border-radius:999px;background:rgba(14,20,24,.5);border:1px solid rgba(255,212,120,.22);box-shadow:0 6px 18px rgba(0,0,0,.28);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);max-width:calc(100vw - 24px);box-sizing:border-box;pointer-events:none;user-select:none;-webkit-user-select:none;font:600 14px/1.35 system-ui,-apple-system,"PingFang SC",sans-serif;color:#f6f1e4;text-shadow:0 1px 3px rgba(0,0,0,.55)}
+.knockdown-hud{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:25;display:flex;flex-direction:row;align-items:center;gap:12px;padding:6px 16px 6px 6px;border-radius:999px;background:var(--ui-surface-float,rgba(20,32,29,.90));border:1px solid var(--ui-line-strong,rgba(244,239,226,.3));box-shadow:0 6px 18px rgba(0,0,0,.28);max-width:calc(100vw - 24px);box-sizing:border-box;pointer-events:none;user-select:none;-webkit-user-select:none;font:600 14px/1.35 var(--ui-serif,system-ui,-apple-system,"PingFang SC",sans-serif);color:#f6f1e4;text-shadow:0 1px 3px rgba(0,0,0,.55)}
 .knockdown-hud[hidden]{display:none}
 body:not([data-hotbar=on]) .knockdown-hud{bottom:calc(28px + env(safe-area-inset-bottom))}
 body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .knockdown-hud{bottom:calc(184px + env(safe-area-inset-bottom))}
@@ -1469,42 +1469,33 @@ body[data-kd-down] .td-duty-keys-dock,body[data-kd-down] .beta-note,body[data-kd
   .knockdown-hud .kd-ring{width:104px;height:104px}
   .knockdown-hud .kd-key{min-width:62px;padding:10px 9px;font-size:16px}
 }
-@media (pointer:coarse) and (not (any-pointer:fine)) and (min-height:501px){
+@media (pointer:coarse) and (not (any-pointer:fine)){
+  /* IDOK-636 手机端摔倒：操作主按钮已移至右手大拇指黄金 C 位 .btn-getup，顶部仅保留简洁状态条，绝不重复显示第二枚按钮 */
   .knockdown-hud,
   body:not([data-hotbar=on]) .knockdown-hud,
   body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .knockdown-hud{
-    top:calc(232px + env(safe-area-inset-top));bottom:auto;padding:5px 14px 5px 5px;gap:10px
+    left:50%;top:calc(54px + env(safe-area-inset-top));bottom:auto;
+    padding:6px 14px;gap:8px;border-radius:var(--ui-plaque-r,4px);
+    background:var(--ui-plaque,rgba(20,32,29,.90));border-color:color-mix(in srgb,var(--ui-seal-light,#d0694c) 52%,var(--ui-line-strong,rgba(244,239,226,.3)));
+    pointer-events:none
   }
-  .knockdown-hud .kd-ring{width:90px;height:90px}
-  .knockdown-hud .kd-key{min-width:54px;padding:9px 7px;font-size:15px}
-}
-@media (pointer:coarse) and (not (any-pointer:fine)) and (min-height:501px) and (max-height:700px){
-  .knockdown-hud,
-  body:not([data-hotbar=on]) .knockdown-hud,
-  body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .knockdown-hud{
-    top:calc(182px + env(safe-area-inset-top));bottom:auto
-  }
+  .knockdown-hud .kd-ring{display:none!important}
+  .knockdown-hud .kd-info{align-items:center;gap:4px}
+  .knockdown-hud .kd-title{font-size:13px;line-height:1.15}
+  .knockdown-hud .kd-segs{gap:4px;justify-content:center}
+  .knockdown-hud .kd-seg{padding:1.5px 7px;font-size:10.5px;line-height:1.2}
+  .knockdown-hud .kd-sub{font-size:10.5px;line-height:1.15;min-height:0}
+  body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .ride-hud{display:none!important}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
   .knockdown-hud,
-  body:not([data-hotbar=on]) .knockdown-hud{
-    left:calc(50% - 24px);bottom:calc(76px + env(safe-area-inset-bottom));top:auto;
-    gap:8px;padding:3px 12px 3px 4px
-  }
+  body:not([data-hotbar=on]) .knockdown-hud,
   body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .knockdown-hud{
-    left:calc(50% - 24px);bottom:calc(18px + env(safe-area-inset-bottom));top:auto;
-    gap:8px;padding:3px 12px 3px 4px
+    top:calc(48px + env(safe-area-inset-top));padding:4px 12px
   }
-  body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .ride-hud{display:none!important}
-  .knockdown-hud .kd-ring{width:46px;height:46px}
-  .knockdown-hud .kd-track,.knockdown-hud .kd-fill{stroke-width:8}
-  .knockdown-hud .kd-key{min-width:34px;padding:4px 4px 5px;border-radius:8px;font-size:11px;box-shadow:0 2px 0 #a8885a,0 4px 8px rgba(0,0,0,.35)}
-  .knockdown-hud .kd-key small{display:none}
-  .knockdown-hud .kd-info{gap:2px}
-  .knockdown-hud .kd-title{font-size:12px;line-height:1.15}
-  .knockdown-hud .kd-segs{gap:3px}
-  .knockdown-hud .kd-seg{padding:1px 6px;font-size:10px;line-height:1.2}
-  .knockdown-hud .kd-sub{font-size:9.5px;line-height:1.15;min-height:0}
+  .knockdown-hud .kd-title{font-size:12px}
+  .knockdown-hud .kd-seg{padding:1px 6px;font-size:10px}
+  .knockdown-hud .kd-sub{font-size:9.5px}
 }
 @media (max-width:440px){.knockdown-hud{gap:8px;padding:6px 10px 6px 6px}.knockdown-hud .kd-seg{padding:2px 6px;font-size:11px;white-space:nowrap}.knockdown-hud .kd-title{font-size:13px}.knockdown-hud .kd-sub{font-size:11px}}
 @media (prefers-reduced-motion:reduce){.knockdown-hud .kd-ring.kd-pulse,.knockdown-hud.kd-shake{animation:none}}
@@ -1638,9 +1629,21 @@ function createKnockdownHud(container: HTMLElement | null | undefined, onMash: (
     const downActive = snap.isDown && snap.phase !== 'idle'
     const visible = downActive && !uiBlocked
     wrap.hidden = !visible
-    // 倒地期间执勤三键（Q/E/F）本就互斥禁用；把底部居中的三键条让位给起身环，免得手机上误触。
-    if (visible) document.body.dataset.kdDown = '1'
-    else delete document.body.dataset.kdDown
+    // 倒地期间执勤三键（Q/E/F）本就互斥禁用；手机端右侧常规动作键立即隐藏，黄金位替换为大号「爬起来」按钮（IDOK-636）。
+    if (visible) {
+      document.body.dataset.kdDown = '1'
+      document.body.dataset.kdPhase = snap.phase
+      document.body.dataset.kdMash = String(snap.mashCount)
+      document.body.dataset.kdReq = String(snap.mashRequired)
+    } else {
+      delete document.body.dataset.kdDown
+      delete document.body.dataset.kdPhase
+      delete document.body.dataset.kdMash
+      delete document.body.dataset.kdReq
+    }
+    if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('walk:knockdown-state', {detail: snap}))
+    }
     if (!downActive) {
       lastCount = -1
       lastFallback = -1
@@ -1681,7 +1684,7 @@ function createKnockdownHud(container: HTMLElement | null | undefined, onMash: (
       title.textContent = '先缓一缓…'
       sub.textContent = snap.breathState ? BREATH_CAPTION[snap.breathState] : ''
     } else if (snap.phase === 'mashing') {
-      title.textContent = `${coarse ? '连点按钮' : '连按空格'}起身 ${snap.mashCount}/${snap.mashRequired}`
+      title.textContent = `${coarse ? '连点「爬起来」' : '连按空格'}起身 ${snap.mashCount}/${snap.mashRequired}`
       sub.textContent = snap.mashCount === 0
         ? (snap.breathState ? BREATH_CAPTION[snap.breathState] : '')
         : `停太久会退回上一段 ${snap.mashWindowRemainingSec.toFixed(1)}s`
@@ -1711,6 +1714,9 @@ function createKnockdownHud(container: HTMLElement | null | undefined, onMash: (
       clearTimeout(pressTimer)
       clearTimeout(burstTimer)
       delete document.body.dataset.kdDown
+      delete document.body.dataset.kdPhase
+      delete document.body.dataset.kdMash
+      delete document.body.dataset.kdReq
       wrap.remove()
     },
   }

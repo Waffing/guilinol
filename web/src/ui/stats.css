@@ -84,32 +84,49 @@ body[data-hud="street"] .hud-stats {
   transform: translateX(-50%);
 }
 
-/* 触屏（竖屏手机/平板）：左下角是摇杆，读数放在摇杆上方 */
+/* IDOK-636 手机左上角整齐收拢：同城按钮与聊天统一收拢到左上 .hud-me 下方，彻底清空左摇杆上方区域；蜜雪打工值班态让位给挂票条 */
 @media (pointer:coarse) and (not (any-pointer:fine)) {
   .hud-stats,
   body[data-hud="street"] .hud-stats {
-    left: calc(10px + env(safe-area-inset-left));
-    top: auto;
-    bottom: calc(150px + env(safe-area-inset-bottom));
+    left: calc(12px + env(safe-area-inset-left));
+    right: auto;
+    top: calc(56px + env(safe-area-inset-top));
+    bottom: auto;
     transform: none;
+    height: 30px;
     font-size: 11px;
-    padding: 4px 9px;
+    padding: 0 10px;
     gap: 8px;
-    max-width: min(58vw, 250px);
+    max-width: min(56vw, 240px);
+  }
+  body:has(.sky-ui:not([hidden])) .hud-stats,
+  body[data-hud="street"]:has(.sky-ui:not([hidden])) .hud-stats {
+    top: calc(98px + env(safe-area-inset-top));
+  }
+  body[data-drinks-staff="1"] .hud-stats {
+    display: none !important;
   }
 }
 
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height: 500px) {
   .hud-stats,
   body[data-hud="street"] .hud-stats {
-    /* 横屏手机：dock 在右上、时辰条在左上，顶部中段留给它们；读数挪到底部中间（拇指区之外）。 */
-    left: 50%;
-    top: auto;
-    bottom: calc(22px + env(safe-area-inset-bottom));
-    transform: translateX(-50%);
-    padding: 3px 8px;
+    left: calc(12px + env(safe-area-inset-left));
+    right: auto;
+    top: calc(50px + env(safe-area-inset-top));
+    bottom: auto;
+    transform: none;
+    height: 26px;
+    padding: 0 9px;
     font-size: 10.5px;
-    max-width: min(46vw, 300px);
+    max-width: min(36vw, 210px);
+  }
+  body:has(.sky-ui:not([hidden])) .hud-stats,
+  body[data-hud="street"]:has(.sky-ui:not([hidden])) .hud-stats {
+    top: calc(86px + env(safe-area-inset-top));
+  }
+  body:has(.drinks-pickup-hud:not([hidden])) .hud-stats {
+    max-width: 126px;
   }
 }
 

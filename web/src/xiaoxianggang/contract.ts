@@ -175,8 +175,6 @@ export interface XxgHostContext {
   resumeWorldAt(point: { x: number; z: number; yaw: number; footY?: number; pitch?: number }): Promise<boolean>
   /** 井内第一人称渐变：0 = 原视角，1 = 第一人称，null = 交还宿主视角设置。 */
   setWorldViewBlend?(blend: number | null): void
-  /** 触屏/虚拟摇杆移动输入（手机端在室内同样可自由进出，避免门口锁死）。 */
-  getMoveInput?(): { forward: number; right: number; run: boolean } | null
   /** 室内期间宿主键盘、触屏处理要让路：runtime 设 document.body.dataset.xxgActive = '1'。 */
   readonly bodyFlag: 'xxgActive'
 }

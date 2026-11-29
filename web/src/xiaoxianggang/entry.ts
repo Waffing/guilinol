@@ -14,6 +14,7 @@ export interface LazyXiaoxianggangHandle {
   enter(portalId: XxgPortalId): Promise<boolean>
   exit(): Promise<boolean>
   abortToSurface(): { x: number; z: number; yaw: number } | null
+  abandon(): void
   getProbe(): {
     getState(): {
       state: XxgState
@@ -106,6 +107,7 @@ export function mountLazyXiaoxianggang(
     enter: async (portalId: XxgPortalId) => (disposed ? false : (await ensureMounted()).enter(portalId)),
     exit: async () => (disposed || !instance ? false : instance.exit()),
     abortToSurface: () => (disposed || !instance ? null : instance.abortToSurface()),
+    abandon: () => instance?.abandon(),
     getProbe: () => probe,
     dispose(): void {
       if (disposed) return

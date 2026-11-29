@@ -143,6 +143,14 @@ export function setBatchErrorReporter(reporter: BatchErrorReporter | null): void
   batchErrorReporter = reporter
 }
 
+const CPU_READ_ATTRS = new Set(['position','normal','aSurface'])
+
+// three reads `array` only for a new upload (the version never changes here) and to pick the GL type, which it caches.
+function releaseArray(this:THREE.BufferAttribute) {
+  const empty = this.array.constructor as new (length:number) => THREE.TypedArray
+  this.array = new empty(0)
+}
+
 class StaticLayerBatch {
   mesh:THREE.Mesh
   private geom = new THREE.BufferGeometry()
@@ -238,7 +246,11 @@ class StaticLayerBatch {
           merged.set(src.length === len ? src : src.subarray(0, len), offset)
           offset += len
         }
-        this.geom.setAttribute(def.name,new THREE.BufferAttribute(merged,def.size))
+        const attribute = new THREE.BufferAttribute(merged,def.size)
+        // Merged copy of data the tiles still hold. Once on the GPU nothing reads it, except the attributes
+        // raycasts and drawn-ground.ts look at; restore() rebuilds it after a lost context (IDOK-481).
+        if(!CPU_READ_ATTRS.has(def.name)) attribute.onUpload(releaseArray)
+        this.geom.setAttribute(def.name,attribute)
       }
 
       let vertexStart=0
@@ -518,6 +530,13 @@ export class ChunkBatcher {
     if(bucket) bucket.dirty = true
     this.furnitureStale = true
     this.lastFocus.set(Infinity, Infinity, Infinity)
+  }
+
+  /** After a restored WebGL context: merged arrays were released, so merge them again from the tiles. */
+  restore() {
+    for(const bucket of this.buckets.values()) bucket.dirty = true
+    this.tunnelDirty = true
+    this.invalidateFurniture()
   }
 
   invalidateFurniture() {

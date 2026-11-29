@@ -102,6 +102,14 @@ export function glHookScript() {
         return origTexStorage2D.apply(this, arguments)
       }
     }
+    const origTexStorage3D = Proto.texStorage3D
+    if (origTexStorage3D) {
+      Proto.texStorage3D = function (target, levels, internalformat, width, height, depth) {
+        const t = boundTex.get(unit*65536+target)
+        if (t) { t.mips = levels > 1; t.bytes = Math.round(width * height * depth * bytesPerPixel(internalformat, 0) * (levels > 1 ? 4 / 3 : 1)) }
+        return origTexStorage3D.apply(this, arguments)
+      }
+    }
     const origCompressedTexImage2D = Proto.compressedTexImage2D
     Proto.compressedTexImage2D = function (target, level, internalformat, width, height, border, data) {
       const t = boundTex.get(unit*65536+target)

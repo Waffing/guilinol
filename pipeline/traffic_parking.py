@@ -21,11 +21,7 @@ def allowed(tags, side, cls):
         bool({'parallel', 'diagonal'}.intersection(values)))
 
 
-def bake_parking(output, segments, elements, nodes, forbidden, height):
-    arms = defaultdict(set)
-    for start, end, *_ in segments:
-        arms[start].add(end)
-        arms[end].add(start)
+def bake_parking(output, segments, arms, elements, nodes, forbidden, height):
     keepouts = [Point(nodes[ref]['x'], nodes[ref]['z']) for ref in arms if len(arms[ref]) >= 3]
     for element in elements:
         tags = element.get('tags', {})

@@ -42,6 +42,7 @@ import {
 import {
   clampHeadlightForVehicle,
   createSharedTurnSlipDetector,
+  hasEbikeParkGear,
   isSharedEbike,
   isSharedEbikeGearLocked,
   isSharedHeadlightSwitchLocked,
@@ -231,6 +232,14 @@ export interface DismountContext {
   insideHouse: (x:number, z:number)=>boolean
 }
 
+export interface BikeHullHit {
+  blocked: boolean
+  reason: '' | 'building' | 'collision'
+  normalX: number
+  normalZ: number
+  wasOverlapping?: boolean
+}
+
 export interface BikeMoveContext {
   pos: {x:number; y:number; z:number}
   next: {x:number; z:number}
@@ -244,6 +253,15 @@ export interface BikeMoveContext {
   collisionKind: (dirX:number, dirZ:number)=>'building'|'collision'|''
   collisionBlocked?: boolean
   wetSurface?: boolean
+  probeHull?: (
+    prevX: number,
+    prevZ: number,
+    nextX: number,
+    nextZ: number,
+    heading: number,
+    dirSign: -1 | 0 | 1,
+    kind: RideKind,
+  ) => BikeHullHit
   stopBike: ()=>void
   dampBike: (step:number)=>number
   capOffRoad: (step:number, limit:number)=>number
@@ -704,6 +722,7 @@ export function createBikeControl() {
   }
 
   function unlockParkIfNeeded(silent = false, preserveExplicitGear = false) {
+    const supportsPark = hasEbikeParkGear(kind, vehicleType)
     if (!parkLocked && !kickstandDown) return
     parkLocked = false
     kickstandDown = false
@@ -711,17 +730,21 @@ export function createBikeControl() {
     brakeUnlockHold = 0
     // IDOK-124 deterministic gear recovery: unlocking P-gear from standstill clamps high gear (D3/S) -> D2
     // so pressing E / P / brake never lurches forward in S-gear, while explicit Digit1-4 respects chosen gear.
-    if (kind === 'bike' && !preserveExplicitGear && Math.abs(speed) <= 0.25 && gear > EBIKE_DEFAULT_GEAR) {
+    if (supportsPark && !preserveExplicitGear && Math.abs(speed) <= 0.25 && gear > EBIKE_DEFAULT_GEAR) {
       gear = EBIKE_DEFAULT_GEAR
     }
     if (!silent && !isVerifySilentMode()) {
-      emitToast(kind === 'bike' ? `已解除 P 档 · 进入 ${currentGearSpec().label} 档` : '边撑已收起', 1800)
+      emitToast(supportsPark ? `已解除 P 档 · 进入 ${currentGearSpec().label} 档` : '边撑已收起', 1800)
     }
   }
 
   function setPark(next: boolean, silent = false) {
-    if (kind !== 'bike' || crashPhase !== 'none') {
-      if (kind !== 'bike') parkLocked = false
+    const supportsPark = hasEbikeParkGear(kind, vehicleType)
+    if (!supportsPark || crashPhase !== 'none') {
+      if (!supportsPark) {
+        parkLocked = false
+        throttleBlockedByPark = false
+      }
       return false
     }
     if (!next) {
@@ -745,14 +768,20 @@ export function createBikeControl() {
   }
 
   function togglePark(silent = false) {
+    if (!hasEbikeParkGear(kind, vehicleType)) {
+      parkLocked = false
+      throttleBlockedByPark = false
+      return false
+    }
     return setPark(!parkLocked, silent)
   }
 
   function setKickstand(next: boolean, silent = false) {
     if (crashPhase !== 'none') return false
-    if (kind === 'bike') {
+    if (hasEbikeParkGear(kind, vehicleType)) {
       return setPark(next, silent)
     }
+    parkLocked = false
     if (!next) {
       if (kickstandDown) {
         kickstandDown = false
@@ -769,6 +798,8 @@ export function createBikeControl() {
     speed = 0
     wheelie = 0
     wheelieVel = 0
+    cruiseControl = false
+    cruiseTargetSpeed = 0
     if (!silent && !isVerifySilentMode()) emitToast('边撑已放下', 1600)
     return true
   }
@@ -782,7 +813,7 @@ export function createBikeControl() {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
     if (now - lastGearLockToastAt < 1800) return
     lastGearLockToastAt = now
-    emitToast(parkLocked ? 'P 档驻车中，按 S / P / K 解除驻车' : '共享电动车单档运行，无法调档', 1800)
+    emitToast('共享电动车单档运行，无法调档', 1800)
   }
 
   function notifyHeadlightPolicyRejected(msg: string) {
@@ -921,8 +952,8 @@ export function createBikeControl() {
   function setGear(nextGear: number) {
     if (isSharedEbikeGearLocked(kind, vehicleType)) {
       gear = 1
-      if (Math.round(nextGear) !== 1 || parkLocked) notifySharedGearLocked()
-      return parkLocked ? 0 : gear
+      if (Math.round(nextGear) !== 1) notifySharedGearLocked()
+      return gear
     }
     const list = activeGears()
     gear = T.MathUtils.clamp(Math.round(nextGear), 1, list.length)
@@ -939,9 +970,9 @@ export function createBikeControl() {
     if (isSharedEbikeGearLocked(kind, vehicleType)) {
       gear = 1
       if (delta !== 0) notifySharedGearLocked()
-      return parkLocked ? 0 : gear
+      return gear
     }
-    if (kind === 'bike' && parkLocked) {
+    if (hasEbikeParkGear(kind, vehicleType) && parkLocked) {
       // Pressing gear-up (E) from P unlocks safely (clamping D3/S -> D2, keeping D1 -> D1);
       // pressing gear-down (Q) in P keeps P locked (returns 0).
       if (delta > 0) {
@@ -960,6 +991,9 @@ export function createBikeControl() {
       modelId = null
       headlightManual = false
       headlight = clampHeadlightForVehicle(kind, vehicleType, headlight)
+      parkLocked = false
+      kickstandDown = false
+      throttleBlockedByPark = false
     }
     profile = computeActiveProfile()
     gear = T.MathUtils.clamp(vehicleType === 'shared' ? 1 : gear, 1, activeGears().length)
@@ -1312,6 +1346,7 @@ export function createBikeControl() {
     const wheelieDanger = wheelieRisk()
     const leftLit = blinkOn && (hazard || turnSignal === 'left')
     const rightLit = blinkOn && (hazard || turnSignal === 'right')
+    const parkActive = hasEbikeParkGear(kind, vehicleType) && parkLocked
     return {
       kind,
       vehicleType,
@@ -1319,14 +1354,14 @@ export function createBikeControl() {
       tier: vehicleType,
       tierLabel: kind === 'bicycle' ? '人力单车' : profile.tierLabel,
       badge: kind === 'bicycle' ? '单车' : profile.badge,
-      gear: kind === 'bike' && parkLocked ? 0 : gear,
+      gear: parkActive ? 0 : gear,
       gearCount: list.length,
-      gearLabel: kind === 'bike' && parkLocked ? 'P' : g.label,
-      gearHint: kind === 'bike' && parkLocked ? '驻车锁' : g.hint,
+      gearLabel: parkActive ? 'P' : g.label,
+      gearHint: parkActive ? '驻车锁' : g.hint,
       speed,
       kmh: Math.round(Math.abs(speed) * 3.6),
-      maxKmh: kind === 'bike' && parkLocked ? 0 : lim.targetKmh,
-      targetKmh: kind === 'bike' && parkLocked ? 0 : lim.targetKmh,
+      maxKmh: parkActive ? 0 : lim.targetKmh,
+      targetKmh: parkActive ? 0 : lim.targetKmh,
       tierMaxKmh: kind === 'bicycle' ? bicycleGearConfigs[bicycleGearConfigs.length - 1].maxKmh : profile.tierMaxKmh,
       compliantCapKmh: profile.compliantCapKmh,
       battery: batRounded,
@@ -1354,13 +1389,13 @@ export function createBikeControl() {
       longPitch: +longPitch.toFixed(4),
       tucking,
       braking,
-      parkLocked,
+      parkLocked: parkActive,
       kickstandDown,
-      throttleBlockedByPark,
+      throttleBlockedByPark: parkActive ? throttleBlockedByPark : false,
       parkWarnSeq,
       headlight,
       taillight: headlight !== 'off',
-      brakeLight: braking || parkLocked,
+      brakeLight: braking || parkActive,
       turnSignal,
       leftSignalLit: leftLit,
       rightSignalLit: rightLit,
@@ -1449,7 +1484,8 @@ export function createBikeControl() {
       } else {
         sharedSlipDetector.reset(false)
       }
-      parkLocked = kind === 'bike' ? (options?.parkStart ?? !isVerifyMode()) : false
+      // Shared e-bikes have no P-gear lock (unlock & mount -> twist throttle and ride immediately); personal e-bikes keep P-gear.
+      parkLocked = hasEbikeParkGear(kind, vehicleType) ? (options?.parkStart ?? !isVerifyMode()) : false
       kickstandDown = parkLocked
       if (options?.envHour !== undefined || options?.envNight !== undefined) setEnvironmentHour(options.envHour ?? 12, options.envNight)
       headlight = clampHeadlightForVehicle(kind, vehicleType, headlight)
@@ -1582,8 +1618,10 @@ export function createBikeControl() {
       const uFwd = deadzone(T.MathUtils.clamp(forward, -1, 1), s.stickDeadFwd)
       const uTurn = deadzone(T.MathUtils.clamp(right, -1, 1), s.stickDeadTurn)
 
-      // P-gear / kickstand safety interlock: touching throttle while parked won't surge forward; squeeze brake S or shift unlocks cleanly.
-      if ((kind === 'bike' && parkLocked) || kickstandDown) {
+      // P-gear / kickstand safety interlock: personal e-bikes lock throttle in P-gear; shared e-bikes have no P-gear.
+      const parkActive = hasEbikeParkGear(kind, vehicleType) && parkLocked
+      if (!hasEbikeParkGear(kind, vehicleType) && parkLocked) parkLocked = false
+      if (parkActive || kickstandDown) {
         braking = uFwd < -.08
         if (braking) {
           brakeUnlockHold += cdt
@@ -1591,7 +1629,8 @@ export function createBikeControl() {
         } else {
           brakeUnlockHold = 0
         }
-        if ((kind === 'bike' && parkLocked) || kickstandDown) {
+        const stillParked = (hasEbikeParkGear(kind, vehicleType) && parkLocked) || kickstandDown
+        if (stillParked) {
           speed = 0
           drainPerSec = 0
           wheelie = 0
@@ -1605,15 +1644,13 @@ export function createBikeControl() {
           leanRateNow = 0
           crashRisk = 0
           const tryingThrottle = uFwd > .05
-          throttleBlockedByPark = tryingThrottle
+          throttleBlockedByPark = parkActive && tryingThrottle
           if (tryingThrottle && !prevThrottlePressed) {
-            parkWarnSeq++
+            if (parkActive) parkWarnSeq++
             if (!isVerifySilentMode()) {
               emitToast(
-                kind === 'bike'
-                  ? isSharedEbike(kind, vehicleType)
-                    ? 'P 档防误拧保护中 · 轻捏刹车(S) / 按 P / 按 K 解锁出发'
-                    : 'P 档防误拧保护中 · 轻捏刹车(S) / 按 P / 按 1-4 解锁出发'
+                parkActive
+                  ? 'P 档防误拧保护中 · 轻捏刹车(S) / 按 P / 按 1-4 解锁出发'
                   : '边撑已放下 · 按 K 或轻捏刹车(S) 收起边撑',
                 2200,
               )
@@ -1905,21 +1942,79 @@ export function createBikeControl() {
       const preSpeed = Math.abs(ctx.speed)
       const preLean = Math.abs(lean)
       const preWheelie = wheelie
-      const fwdX = -Math.sin(ctx.heading), fwdZ = -Math.cos(ctx.heading), sign = ctx.speed >= 0 ? 1 : -1
-      const probeX = ctx.next.x + fwdX * sign * .72, probeZ = ctx.next.z + fwdZ * sign * .72
+      const fwdX = -Math.sin(ctx.heading), fwdZ = -Math.cos(ctx.heading), sign: -1 | 1 = ctx.speed >= 0 ? 1 : -1
+      const rightX = Math.cos(ctx.heading), rightZ = -Math.sin(ctx.heading)
+      const leadReach = kind === 'bicycle' ? (sign > 0 ? .78 : .74) : (sign > 0 ? .86 : .80)
+      const halfW = kind === 'bicycle' ? .30 : .34
 
-      const maybeCrashOnImpact = (reason: '' | 'building' | 'collision') => {
-        if (!reason || crashPhase !== 'none' || !shouldImpactCrash(preSpeed, preLean, preWheelie)) return false
+      const houseBlockedAt = (cx: number, cz: number) =>
+        ctx.insideHouse(cx + fwdX * sign * leadReach, cz + fwdZ * sign * leadReach)
+        || ctx.insideHouse(cx + fwdX * sign * (leadReach - .04) - rightX * halfW, cz + fwdZ * sign * (leadReach - .04) - rightZ * halfW)
+        || ctx.insideHouse(cx + fwdX * sign * (leadReach - .04) + rightX * halfW, cz + fwdZ * sign * (leadReach - .04) + rightZ * halfW)
+
+      const maybeCrashOnImpact = (reason: '' | 'building' | 'collision', impactSpeed = preSpeed) => {
+        if (!reason || crashPhase !== 'none' || !shouldImpactCrash(impactSpeed, preLean, preWheelie)) return false
         triggerCrash('impact', steerInput >= 0 ? 1 : -1)
         return true
       }
 
-      if (Math.abs(ctx.speed) > 1e-4 && ctx.insideHouse(probeX, probeZ)) {
+      const resolveHullImpact = (reason: 'building' | 'collision', normalX: number, normalZ: number) => {
+        const mx = ctx.next.x - ctx.pos.x, mz = ctx.next.z - ctx.pos.z, mLen = Math.hypot(mx, mz)
+        const nLen = Math.hypot(normalX, normalZ)
+        if (nLen > .1 && mLen > 1e-5) {
+          const nx = normalX / nLen, nz = normalZ / nLen
+          const approachDot = -(mx * nx + mz * nz) / mLen
+          if (approachDot >= .72) {
+            maybeCrashOnImpact(reason, preSpeed * Math.max(.75, approachDot))
+            ctx.next.x = ctx.pos.x; ctx.next.z = ctx.pos.z; ctx.stopBike()
+            return {blocked: true, reason, speed: 0}
+          }
+          // High-speed steep-lean oblique wall slam still crashes realistically.
+          if (approachDot >= .42 && preSpeed >= s.crash.angledImpactCrashMs && preLean >= s.crash.angledImpactLeanRad && canAutoCrash()) {
+            triggerCrash('impact', steerInput >= 0 ? 1 : -1)
+            ctx.next.x = ctx.pos.x; ctx.next.z = ctx.pos.z; ctx.stopBike()
+            return {blocked: true, reason, speed: 0}
+          }
+          // Glancing scrape along wall / guardrail: project tangentially with progressive outward clearance so bike never snags into wall.
+          const dotN = mx * nx + mz * nz
+          const tangX = dotN < 0 ? mx - dotN * nx : mx
+          const tangZ = dotN < 0 ? mz - dotN * nz : mz
+          for (const push of [.015, .05, .10, .16]) {
+            const sx = ctx.pos.x + tangX + nx * push
+            const sz = ctx.pos.z + tangZ + nz * push
+            const slideFree =
+              !houseBlockedAt(sx, sz)
+              && !ctx.blockedAt(sx, ctx.pos.y, sz)
+              && (!ctx.probeHull || !ctx.probeHull(ctx.pos.x, ctx.pos.z, sx, sz, ctx.heading, sign, kind).blocked)
+            if (slideFree) {
+              ctx.next.x = sx; ctx.next.z = sz
+              const nextSpd = ctx.dampBike(ctx.step * (1.1 + Math.max(0, approachDot) * 2.4))
+              if (ctx.pavement(sx, sz)) {
+                onPavement = true
+                offRoadSurface = false
+              }
+              return {blocked: false, reason: '', speed: nextSpd}
+            }
+          }
+        }
+        maybeCrashOnImpact(reason, preSpeed)
+        ctx.next.x = ctx.pos.x; ctx.next.z = ctx.pos.z; ctx.stopBike()
+        return {blocked: true, reason, speed: 0}
+      }
+
+      if (preSpeed > 1e-4 && ctx.probeHull) {
+        const hullHit = ctx.probeHull(ctx.pos.x, ctx.pos.z, ctx.next.x, ctx.next.z, ctx.heading, sign, kind)
+        if (hullHit.blocked) {
+          return resolveHullImpact(hullHit.reason || 'collision', hullHit.normalX, hullHit.normalZ)
+        }
+      }
+
+      if (preSpeed > 1e-4 && houseBlockedAt(ctx.next.x, ctx.next.z)) {
         maybeCrashOnImpact('building')
         ctx.next.x = ctx.pos.x; ctx.next.z = ctx.pos.z; ctx.stopBike()
         return {blocked: true, reason: 'building', speed: 0}
       }
-      if (ctx.collisionBlocked || Math.hypot(ctx.move.x, ctx.move.z) < Math.abs(ctx.speed) * ctx.step * .35) {
+      if (ctx.collisionBlocked || Math.hypot(ctx.move.x, ctx.move.z) < preSpeed * ctx.step * .35) {
         const hit = ctx.collisionKind(fwdX * sign, fwdZ * sign)
         if (hit) {
           maybeCrashOnImpact(hit)
@@ -1939,8 +2034,9 @@ export function createBikeControl() {
         const mx = ctx.next.x - ctx.pos.x, mz = ctx.next.z - ctx.pos.z, mLen = Math.hypot(mx, mz)
         const safeAt = (sx: number, sz: number) =>
           ctx.pavement(sx, sz)
-          && !ctx.insideHouse(sx + fwdX * sign * .72, sz + fwdZ * sign * .72)
+          && !houseBlockedAt(sx, sz)
           && !ctx.blockedAt(sx, ctx.pos.y, sz)
+          && (!ctx.probeHull || !ctx.probeHull(ctx.pos.x, ctx.pos.z, sx, sz, ctx.heading, sign, kind).blocked)
 
         const canX = mLen > 1e-6 && Math.abs(mx) >= mLen * .45 && safeAt(ctx.next.x, ctx.pos.z)
         const canZ = mLen > 1e-6 && Math.abs(mz) >= mLen * .45 && safeAt(ctx.pos.x, ctx.next.z)

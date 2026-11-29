@@ -7,6 +7,9 @@ import {identifyWorld,instrument,operation,record} from './telemetry'
 import {createExpectedAbort,isAbortError} from './lib/error-normalize'
 import * as THREE from 'three'
 import {createViewportSync} from './viewport'
+import {compactTextures} from './compact-textures'
+import {armCrashGuard,takeCrash} from './crash-guard'
+import {captureSignal} from './sentry'
 import {createWebGLContextGuard,isRendererContextLost,landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
 import {vehicleModel} from './walk/vehicle-model'
 import {bytes, fetchAsset, measureFirstWorldBytes, openingTerrain, startOverview, type Manifest} from './world'
@@ -110,7 +113,16 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   armOrientationGate()
   loadLocalSave(undefined, Date.now(), getPlayMode() === 'solo')
   const params = new URLSearchParams(location.search)
-  const rangeStore = new RenderRangeStore(loadRenderConfig(params))
+  const crash = compactTextures && !params.has('verify') ? takeCrash(sessionStorage) : null
+  const renderConfig = loadRenderConfig(params)
+  // The page was killed for memory: come back with the short range, unless the player chose one.
+  const reducedRange = !!crash?.reduced && renderConfig.source === 'default'
+  const rangeStore = new RenderRangeStore(reducedRange ? {preset:'fast',radius:256,source:'default'} : renderConfig)
+  if (crash) armCrashGuard(sessionStorage, {
+    get hidden() { return document.hidden },
+    on(type, run) { if (type === 'hide') addEventListener('pagehide', run); else document.addEventListener('visibilitychange', run) },
+  })
+  if (crash?.crashed) captureSignal('Page reloaded after a foreground crash', {radius:rangeStore.getMetrics().radius,dpr:devicePixelRatio})
   const initialMetrics = rangeStore.getMetrics()
   setFogMetrics(initialMetrics)
 
@@ -173,6 +185,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       walkProgramsReady = false
       hideContextLostBanner()
       onResizeReady?.()
+      openingStream?.batches.restore()
       previous = 0
       notifyToast?.('画面已恢复', 2400)
       console.info('[webgl] context restored; rendering resumed')
@@ -548,17 +561,20 @@ async function start(loader:FullLoader,creatorSpawn=false) {
             showToast('检测到上次停留位置异常，已自动移回附近安全地面',3200)
             return
           }
-        }
-        if(relocated){
-          if(walker?.active){
-            saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
-            pushSpot('solo',true)
+          clearMpSpot(safeStore,SOLO_SPOT_KEY)
+        }else{
+          if(relocated){
+            if(walker?.active){
+              saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
+              pushSpot('solo',true)
+            }
+            showToast('检测到上次停在地下入口附近，已自动移回地面安全位置',3200)
           }
-          showToast('检测到上次停在地下入口附近，已自动移回地面安全位置',3200)
+          return
         }
-        return
+      }else{
+        clearMpSpot(safeStore,SOLO_SPOT_KEY)
       }
-      clearMpSpot(safeStore,SOLO_SPOT_KEY)
     }
     titleTransition?.signal.throwIfAborted()
     const point = !initial||fresh||mpEnabled() ? plazaSpawn : gate
@@ -635,6 +651,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(text)showToast(text,typeof detail==='object'&&detail?.ms?detail.ms:2600)})
   modeButton.onclick=()=>void toggle().then(showMode);document.body.append(modeButton);void touch
   notifyToast=showToast
+  if(crash?.crashed&&reducedRange)showToast('上次页面意外中断，已切到「极速」视野 · 点「视野」可调',4200)
   showMode()
   // IDOK-221: 按键卡 + 玩法指南 + 首次进城的新手引导（测试和分享/反馈链接不自动弹引导，?tour 强制）。
   mountGuide({autoTour:params.has('tour')||!(params.has('verify')||params.has('view')||params.has('debug'))})
@@ -675,7 +692,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         landed=await walkTo(plazaSpawn.x,plazaSpawn.z,plazaSpawn.yaw,'unstuck','中心广场')
       }
       if(!landed){showToast('附近没找到能站稳的平地，打开地图（M）换个地方');return}
-      if(!mpEnabled()&&walker?.active){
+      if(getPlayMode()==='solo'&&!mpEnabled()&&walker?.active){
         saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
         pushSpot('solo',true)
       }
@@ -947,6 +964,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   })
   walker?.setTrafficDuty?.(trafficDuty)
   // 小香港、十字街共用一份宿主桥：楼梯井里按深度渐入第一人称，换场同帧 resumeAt 原姿态，不跳。
+  let indoorPose: { x: number; z: number } | null = null
   const indoorHost = (tag: 'xxg' | 'szj', onWalk?: () => void) => {
     let prev: { x: number; z: number } | null = null
     return {
@@ -966,6 +984,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         return { async done() { el.remove() } }
       },
       suspendWorld: () => {
+        indoorPose = walker ? { x: walker.position.x, z: walker.position.z } : null
         walker?.hold(true)
         walker?.showFigure(false)
       },
@@ -978,7 +997,6 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         return walker.enter(pt.x, pt.z, pt.yaw, `${tag}-exit`, false)
       },
       setWorldViewBlend: (blend: number | null) => walker?.setViewBlend(blend),
-      getMoveInput: () => walker?.getIndoorMove?.() ?? { forward: 0, right: 0, run: false },
     }
   }
   const xxg = mountLazyXiaoxianggang({ ...indoorHost('xxg'), bodyFlag: 'xxgActive' }, { eager: params.has('xxg'), veilFadeInMs: 80 })
@@ -1010,6 +1028,16 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       return pt
     }
     return null
+  }
+  // 人在地下街时被地图传送、上车或起飞带走：室内画面必须让位并放开行人，否则困在室内画面里动不了（IDOK-610）。
+  const leaveIndoorIfMoved = () => {
+    if (switching || surfaceTransitCount > 0 || !(xxg.isIndoor() || szj.isIndoor())) return
+    if (walker?.active && walker.vehicle === 'foot' && indoorPose && Math.hypot(walker.position.x - indoorPose.x, walker.position.z - indoorPose.z) < 3) return
+    xxg.abandon()
+    szj.abandon()
+    if (xxg.isIndoor() || szj.isIndoor()) return
+    walker?.hold(false)
+    walker?.showFigure(true)
   }
   prepareLandingContent=async()=>{
     mifen.step(0)
@@ -1178,6 +1206,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if((paused||tour?.map?.active)&&frame>2){previous=0;if(!resized)return}
     const elapsed = previous?now-previous:0;previous=now
     gfx.frame(elapsed)
+    leaveIndoorIfMoved()
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()
     if(!switching&&!anyIndoor){if(walker?.active&&!heli.active)walker.tick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000)}
     cabinCruise=heli.first&&heli.phase==='cruise'

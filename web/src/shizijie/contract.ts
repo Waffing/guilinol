@@ -372,8 +372,6 @@ export interface SzjHostContext {
   resumeWorldAt(point: { x: number; z: number; yaw: number; footY?: number; pitch?: number }): Promise<boolean>
   /** 楼梯井里按深度把街上镜头渐入第一人称：0 = 平时视角，1 = 第一人称，null = 交还视角设置。 */
   setWorldViewBlend?(blend: number | null): void
-  /** 触屏/虚拟摇杆移动输入（手机端在室内同样可自由进出，避免门口锁死）。 */
-  getMoveInput?(): { forward: number; right: number; run: boolean } | null
   /** 室内期间 runtime 设 document.body.dataset.szjActive = '1'。 */
   readonly bodyFlag: 'szjActive'
 }

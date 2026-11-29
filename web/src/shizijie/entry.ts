@@ -21,6 +21,7 @@ export interface LazyShizijieHandle {
   enter(stairId: SzjStairId): Promise<boolean>
   exit(): Promise<boolean>
   abortToSurface(): { x: number; z: number; yaw: number } | null
+  abandon(): void
   getProbe(): {
     getState(): {
       state: SzjState
@@ -127,6 +128,7 @@ export function mountLazyShizijie(
     enter: async (stairId: SzjStairId) => (disposed ? false : (await ensureMounted()).enter(stairId)),
     exit: async () => (disposed || !instance ? false : instance.exit()),
     abortToSurface: () => (disposed || !instance ? null : instance.abortToSurface()),
+    abandon: () => instance?.abandon(),
     getProbe: () => probe,
     dispose(): void {
       if (disposed) return
