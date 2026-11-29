@@ -5,18 +5,26 @@ import {type gfxState,sample,type Tier} from './gfx-state'
 import {env} from './time'
 import {sunShadows} from './sun-shadows'
 import {renderWithLabels} from './nameplates'
+import {isRendererContextLost} from '../shader-warmup'
 
-class DisplayScenePass extends RenderPass {
+export class DisplayScenePass extends RenderPass {
   mapping:THREE.ToneMapping=THREE.NeutralToneMapping
   override render(...args:Parameters<RenderPass['render']>){
     const [renderer,input]=args
+    if(isRendererContextLost(renderer))return
     if(!input)throw Error('Display scene requires an offscreen target')
     const target=input as THREE.WebGLRenderTarget & {isXRRenderTarget?:boolean}
+    const previousTarget=renderer.getRenderTarget()
     const colorSpace=target.texture.colorSpace, mapping=renderer.toneMapping, presentation=target.isXRRenderTarget
     try{
       target.isXRRenderTarget=true;target.texture.colorSpace=renderer.outputColorSpace;renderer.toneMapping=this.mapping
       super.render(...args)
-    }finally{target.isXRRenderTarget=presentation;target.texture.colorSpace=colorSpace;renderer.toneMapping=mapping}
+    }finally{
+      target.isXRRenderTarget=presentation
+      target.texture.colorSpace=colorSpace
+      renderer.toneMapping=mapping
+      try{renderer.setRenderTarget(previousTarget)}catch{/**/}
+    }
   }
 }
 

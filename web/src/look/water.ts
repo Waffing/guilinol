@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import {atmo, env} from './time'
 import {look} from './config'
 import {GroundMirrorGate} from './mirror-gate'
+import {isRendererContextLost} from '../shader-warmup'
 
 // M3 水是镜子 (docs/style.md 原则 3): a planar mirror of the whole scene, sampled through gentle
 // ripples and mixed with a jade body colour by Fresnel. Water meshes live on layer 1 so the mirror
@@ -298,7 +299,21 @@ export function prepareMirror(camera:THREE.PerspectiveCamera,skip:boolean,blocke
   return groundGate.active?plane:-Infinity
 }
 
+/** Invalidate cached reflection reuse state after WebGL context restoration (Three recreates the RT internally). */
+export function resetWaterMirror() {
+  lastReflection = -Infinity
+  lastLevel = NaN
+  lastWaterFrame = 0
+  groundGate.reset(0)
+  waterMaterial.uniforms.uMirrorReady.value = 0
+}
+
 export function renderMirror(renderer:THREE.WebGLRenderer, scene:THREE.Scene, camera:THREE.PerspectiveCamera, level:number, allowReuse:boolean, ground:boolean) {
+  if(isRendererContextLost(renderer)){
+    lastReflection=-Infinity
+    waterMaterial.uniforms.uMirrorReady.value=0
+    return
+  }
   body.value.copy(env.water).convertLinearToSRGB()
   sunLight.value.copy(atmo.uSunColor.value).convertLinearToSRGB()
   if(env.night>.5) sunLight.value.setRGB(.5,.55,.65).multiplyScalar(env.night*.6)
@@ -344,6 +359,16 @@ export function renderMirror(renderer:THREE.WebGLRenderer, scene:THREE.Scene, ca
   mirrorCamera.projectionMatrixInverse.copy(mirrorCamera.projectionMatrix).invert()
   mirrorCamera.layers.set(0)
   const previous = renderer.getRenderTarget()
-  renderer.setRenderTarget(mirrorTarget); renderer.clear(); renderer.render(scene,mirrorCamera)
-  renderer.setRenderTarget(previous)
+  let rendered = false
+  try{
+    if(isRendererContextLost(renderer))return
+    renderer.setRenderTarget(mirrorTarget); renderer.clear(); renderer.render(scene,mirrorCamera)
+    rendered = true
+  }finally{
+    if(!rendered){
+      lastReflection=-Infinity
+      waterMaterial.uniforms.uMirrorReady.value=0
+    }
+    try{renderer.setRenderTarget(previous)}catch{/**/}
+  }
 }
