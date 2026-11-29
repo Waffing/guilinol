@@ -21,16 +21,16 @@ img{-webkit-user-drag:none;user-drag:none}body{margin:0;background:var(--ui-ink-
   color:var(--ui-paper);background:var(--ui-jade-500);box-shadow:inset 0 0 0 1px rgba(244,239,226,.35);border-radius:3px}
 .account-entry[data-guest]::before{content:"" / "";background:rgba(244,239,226,.16) center/16px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23f4efe2'%3E%3Ccircle cx='8' cy='5.2' r='3'/%3E%3Cpath d='M2.2 14.5c.5-3.2 2.9-5 5.8-5s5.3 1.8 5.8 5z'/%3E%3C/svg%3E")}
 
-/* 左上一块匾（IDOK-468）：菜单 / 账号 / 指南 / 复位不再是四个各带边框的玻璃块，合成一块墨青纸面、内衬一道印框（同对话框的印框）；
+/* 左上一块匾（IDOK-468）：菜单 / 账号 / 指南 / 复位 / 反馈不再是几个各带边框的玻璃块，合成一块墨青纸面、内衬一道印框（同对话框的印框）；
    键与键之间只靠留白分开。每个键仍是整高（--ui-h）可点，悬停 / 按下的底色只铺在印框以内。小像都是同一支笔画的 hud-*.svg 遮罩 + currentColor。
    街头皮肤 body[data-hud=street] 按 docs/style.md 第二期，不套这一块。 */
 body:not([data-hud=street]) .hud-me{gap:0;padding:0 4px;border-radius:var(--ui-r-sm);background:var(--ui-surface-float)}
 body:not([data-hud=street]) .hud-me::after{content:"";position:absolute;inset:3px;border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-xs);pointer-events:none}
-body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck){--hud-wash:transparent;border:0;border-radius:0;box-shadow:none;
+body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback){--hud-wash:transparent;border:0;border-radius:0;box-shadow:none;
   background:linear-gradient(var(--hud-wash),var(--hud-wash)) center/100% calc(100% - 8px) no-repeat}
-body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck):hover{--hud-wash:var(--ui-fill-2)}
-body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck):active{--hud-wash:color-mix(in srgb,var(--ui-seal) 72%,transparent);transform:scale(var(--ui-press))}
-body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck):focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:var(--ui-focus-in)}
+body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback):hover{--hud-wash:var(--ui-fill-2)}
+body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback):active{--hud-wash:color-mix(in srgb,var(--ui-seal) 72%,transparent);transform:scale(var(--ui-press))}
+body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback):focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:var(--ui-focus-in)}
 body:not([data-hud=street]) .btn-menu::before{width:18px;height:18px;background:currentColor;-webkit-mask:url("./hud-menu.svg") center/contain no-repeat;mask:url("./hud-menu.svg") center/contain no-repeat}
 /* 账号：游客是一枚斗笠翁小像；登录后头像字刻成一方残边朱文名章 */
 body:not([data-hud=street]) .account-entry::before{background:var(--ui-seal);box-shadow:none;border-radius:0;transform:rotate(-3deg);width:24px;height:24px;font-size:13px;
@@ -46,6 +46,8 @@ body:not([data-hud=street]) .hud-me>.btn-guide::before{content:"";position:absol
 body:not([data-hud=street]) .hud-me>.btn-unstuck svg{display:none}
 body:not([data-hud=street]) .hud-me>.btn-unstuck::before{content:"";flex:none;width:18px;height:18px;background:currentColor;
   -webkit-mask:url("./hud-unstuck.svg") center/contain no-repeat;mask:url("./hud-unstuck.svg") center/contain no-repeat}
+/* 反馈（IDOK-656）：竹简毛笔，接在复位右边 */
+body:not([data-hud=street]) .hud-me>.btn-feedback::before{width:18px;height:18px}
 body:not([data-hud=street]) .hud-me>.btn-unstuck.armed{--hud-wash:var(--ui-seal);animation:none;color:var(--ui-paper)}
 
 /* 右上 dock 里的模式切换 */
@@ -183,7 +185,7 @@ body[data-aboard] .btn-jump{display:none}
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
   /* IDOK-636 横屏左上紧凑节奏：hud-me(10..46) → [sky-ui(50..82)] → 同城(50/86) → [聊天(80/116)] → render-entry+output 并排(≤175, 严守左手按键 188 上方) */
   .hud-me{top:calc(10px + env(safe-area-inset-top))}
-  .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck){height:36px}
+  .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback){height:36px}
   :root body:not([data-hud="street"]) .render-entry{left:calc(12px + env(safe-area-inset-left));top:calc(80px + env(safe-area-inset-top));padding:4px 10px}
   :root body:not([data-hud="street"]):has(.chat-dock:not([hidden])) .render-entry{top:calc(112px + env(safe-area-inset-top))}
   :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])) .render-entry{top:calc(116px + env(safe-area-inset-top))}
@@ -200,5 +202,22 @@ body[data-aboard] .btn-jump{display:none}
   .sky-ui .sky-time{min-width:6.4em}.sky-ui.folded{padding:3px 5px 3px 10px}
 }
 @media (max-width:520px){.about-cols{grid-template-columns:1fr}.account-entry{max-width:7.5em}}
+/* IDOK-656 左上匾多了「反馈」：竖屏手机上账号只留小像（昵称仍给读屏），免得匾压到右上小地图；游客的「登录」二字只在 380 px 以下收起。 */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:430px){
+  body:not([data-hud=street]) .hud-me>.account-entry:not([data-guest]){width:var(--ui-h);max-width:none;padding:0;gap:0;justify-content:center;font-size:0}
+}
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:379px){
+  body:not([data-hud=street]) .hud-me>.account-entry{width:var(--ui-h);max-width:none;padding:0;gap:0;justify-content:center;font-size:0}
+}
+/* 横屏手机顶边正中是钱袋（.gl-mission-entry）：昵称收短；再窄的屏复位、反馈只留小像 */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px) and (max-width:932px){
+  body:not([data-hud=street]) .hud-me>.account-entry{max-width:6.5em}
+}
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px) and (max-width:780px){
+  body:not([data-hud=street]) .hud-me>:is(.btn-unstuck:not(.armed),.btn-feedback){width:var(--ui-h);padding:0;justify-content:center}
+  body:not([data-hud=street]) .hud-me>:is(.btn-unstuck:not(.armed),.btn-feedback) span{display:none}
+}
+/* 复位的二次确认要占一长条，手机上先把反馈让开（3 秒） */
+@media (pointer:coarse) and (not (any-pointer:fine)){.hud-me>.btn-unstuck.armed~.btn-feedback{display:none}}
 /* Keyboard hint is meaningless on narrow screens and its nowrap line widened the mobile layout viewport (IDOK-109). */
 @media (max-width:560px){.hint{display:none}}

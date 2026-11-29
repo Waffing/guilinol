@@ -71,7 +71,7 @@ export function play(host:Host) {
     return down.intersectObject(host.peaks,true)[0]?.point.y ?? NaN
   }
 
-  // --- HUD dock (top right): minimap, then one 工具 menu for 景册 / 拍照 / 反馈 / 视角 / 设置 / 相机 / 无人机
+  // --- HUD dock (top right): minimap, then one 工具 menu for 景册 / 拍照 / 视角 / 设置 / 相机 / 无人机
   // (IDOK-468: eight always-on pills became one entry). The mode button (起飞, tour only) stays on the bar.
   const dock = document.createElement('nav'); dock.className = 'dock'; dock.setAttribute('aria-label','地图与工具')
   const book = button('景册','打开景册（J）','dock-book','J'), shutter = button('拍照','拍照模式（P）','dock-photo','P')
@@ -177,7 +177,9 @@ export function play(host:Host) {
   let mapFailures = 0, mapRetryAt = 2.5
   const loadMap = ()=>void ensureMap(true)
   let mapRequested = !(host.manifest as {atlas?:unknown}).atlas
-  const feedbackEntry=button('反馈','反馈','dock-feedback');buttons.append(feedbackEntry)
+  // IDOK-656: 反馈常驻左上匾，接在「复位」右边（main.ts 先挂好复位），不再收在工具册页里。
+  const feedbackEntry=button('','反馈','btn-feedback');feedbackEntry.type='button';feedbackEntry.innerHTML='<span>反馈</span>'
+  ;(document.querySelector('.hud-me')??document.body).append(feedbackEntry);registerPageUI(feedbackEntry,true)
   let feedbackOpening = false
   const openFeedbackPanel = () => {
     if (feedbackOpening || document.querySelector('.fb-panel[open],.fb-aim-bar')) return

@@ -2,7 +2,7 @@
    rice paper for things you read, vermilion seal for the one thing that matters. Glass button material lives in hud.css.
    IDOK-542 批 2：只换材质，不动 fixed 元素的位置和尺寸盒子；新小像是 ../ui/ico-*.svg 遮罩 + currentColor。 */
 
-/* 右上 dock（IDOK-468）：小地图 + 一行「工具」。景册、拍照、反馈、视角、设置、相机、无人机都收在工具册页里，点开才出现；
+/* 右上 dock（IDOK-468）：小地图 + 一行「工具」。景册、拍照、视角、设置、相机、无人机都收在工具册页里，点开才出现；
    起飞（游览模式）留在工具旁。 */
 .dock{position:fixed;right:calc(12px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));z-index:5;
   display:grid;grid-template-areas:"mini" "bar";justify-items:end;align-items:start;gap:8px}
@@ -42,11 +42,11 @@ body[data-mifen-indoor="1"] .dock .btn-mode{display:none!important}
   font-family:var(--ui-serif);font-size:var(--ui-fs-sm);letter-spacing:.14em;color:var(--ui-text);display:flex;align-items:center;justify-content:flex-start;gap:8px;
   cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
   transition:background var(--ui-fast),color var(--ui-fast),transform var(--ui-fast)}
-.dock-buttons>:is(.dock-book,.dock-photo,.dock-feedback,.dock-view,.dock-settings,.dock-gear,.dock-drone,.dock-rotate)::before{content:"";flex:none;width:var(--ui-ico);height:var(--ui-ico);
+.dock-buttons>:is(.dock-book,.dock-photo,.dock-view,.dock-settings,.dock-gear,.dock-drone,.dock-rotate)::before{content:"";flex:none;width:var(--ui-ico);height:var(--ui-ico);
   background:currentColor;-webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat}
-/* 景册 = 经折册页带小印、拍照 = 取景框框住象鼻山、反馈 = 竹简毛笔、视角 = 蓑笠翁背影看一峰、设置 = 算盘三档、
+/* 景册 = 经折册页带小印、拍照 = 取景框框住象鼻山、视角 = 蓑笠翁背影看一峰、设置 = 算盘三档、
    相机 = 相机、无人机 = 桨盘画成方孔钱、横屏 = 手卷横展 */
-.dock-book{--ico:url("../ui/ico-book.svg")}.dock-photo{--ico:url("../ui/ico-photo.svg")}.dock-feedback{--ico:url("../ui/ico-feedback.svg")}
+.dock-book{--ico:url("../ui/ico-book.svg")}.dock-photo{--ico:url("../ui/ico-photo.svg")}
 .dock-view{--ico:url("../ui/ico-view.svg")}.dock-settings{--ico:url("../ui/ico-settings.svg")}.dock-gear{--ico:url("../ui/ico-camera.svg")}
 .dock-drone{--ico:url("../ui/ico-drone.svg")}.dock-rotate{--ico:url("../ui/ico-rotate.svg")}
 .dock-buttons>button:hover{background:var(--ui-wash-hover)}

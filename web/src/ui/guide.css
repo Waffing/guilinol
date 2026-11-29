@@ -192,17 +192,19 @@ body[data-home] .btn-guide{visibility:hidden}
 @media (pointer:coarse) and (not (any-pointer:fine)){.coach-actions .ui-btn{min-height:var(--ui-h)}}
 
 /* --- 左上「复位」（IDOK-234）：卡墙 / 落水时回到最近的平地。只在步行模式出现；车 / 船上要点两次，第二次前是朱砂描边 --- */
-.btn-unstuck{display:none;align-items:center;gap:6px;box-sizing:border-box;height:var(--ui-h);padding:0 14px 0 11px;border-radius:var(--ui-r-paper);cursor:pointer;
+.btn-unstuck,.btn-feedback{display:none;align-items:center;gap:6px;box-sizing:border-box;height:var(--ui-h);padding:0 14px 0 11px;border-radius:var(--ui-r-paper);cursor:pointer;
   font:14px/1 var(--ui-serif);letter-spacing:var(--ui-track);color:var(--ui-paper);background:var(--ui-glass);border:1px solid var(--ui-glass-line);
   -webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none;-webkit-user-select:none;
   transition:background var(--ui-fast),transform var(--ui-fast),border-color var(--ui-fast)}
-body[data-mode=walk] .btn-unstuck{display:inline-flex}
-body:is([data-home],[data-photo=on]) .btn-unstuck{display:none}
+body[data-mode=walk] .btn-unstuck,.btn-feedback{display:inline-flex}
+body:is([data-home],[data-photo=on]) :is(.btn-unstuck,.btn-feedback){display:none}
+.btn-feedback::before{content:"";flex:none;width:16px;height:16px;background:currentColor;
+  -webkit-mask:url("./ico-feedback.svg") center/contain no-repeat;mask:url("./ico-feedback.svg") center/contain no-repeat}
 .btn-unstuck svg{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .btn-unstuck circle{fill:currentColor;stroke:none}
-.btn-unstuck:hover{background:var(--ui-glass-strong)}
-.btn-unstuck:active{transform:scale(.95);background:rgba(169,80,60,.7)}
+:is(.btn-unstuck,.btn-feedback):hover{background:var(--ui-glass-strong)}
+:is(.btn-unstuck,.btn-feedback):active{transform:scale(.95);background:rgba(169,80,60,.7)}
 .btn-unstuck.armed{background:rgba(169,80,60,.78);border-color:rgba(244,239,226,.75);animation:unstuck-armed 1s var(--ui-ease) infinite}
 @keyframes unstuck-armed{50%{box-shadow:0 0 0 3px rgba(208,105,76,.45)}}
 /* 窄屏：只留图标，跟「?」一样的圆钮；确认态仍显示文字 */
-@media (max-width:560px){.btn-unstuck:not(.armed){width:var(--ui-h);padding:0;justify-content:center}.btn-unstuck:not(.armed) span{display:none}}
+@media (max-width:560px){:is(.btn-unstuck,.btn-feedback):not(.armed){width:var(--ui-h);padding:0;justify-content:center}:is(.btn-unstuck,.btn-feedback):not(.armed) span{display:none}}
