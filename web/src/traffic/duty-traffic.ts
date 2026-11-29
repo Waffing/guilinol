@@ -40,6 +40,7 @@ import {
   loadCarMeshes,
   resolveTwoWheelSpec,
   trafficMaterial,
+  releaseSourceGeometry,
   trafficModels,
   type CarMesh,
   type TwoWheelSubtype,
@@ -1132,6 +1133,7 @@ function mountDutyVisuals(
   scene.add(batch)
 
   const geometryIds = models.geometries.map(g => batch.addGeometry(g))
+  releaseSourceGeometry(models.geometries)
   const slotGeometry = new Int16Array(slots).fill(-1)
   const slotPaint: (THREE.Color | undefined)[] = []
   const slotShown = new Uint8Array(slots)

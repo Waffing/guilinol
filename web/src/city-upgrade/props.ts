@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { compactTextures } from '../compact-textures'
 import { shareAtmosphere } from '../look/atmosphere'
 import { MAIN_DETAIL_LAYER } from '../look/mirror-layer'
 import { atmo } from '../look/time'
@@ -100,6 +101,10 @@ function makeUvGeom(pos: number[], nor: number[], uv: number[], idx: number[]): 
   return g
 }
 
+// The two 3840×2560 fascia atlases take 100 MB of GPU memory plus their decoded images, enough on its own for
+// iOS Safari to kill the page. Phones get the 1920×1280 copies (IDOK-481; scripts/city-upgrade/half_atlases.py).
+const FASCIA_SUFFIX = compactTextures ? '-half' : ''
+
 function readTexPixelSize(tex: THREE.Texture): [number, number] | null {
   const img = tex.image as { naturalWidth?: number; naturalHeight?: number; width?: number; height?: number } | undefined
   const w = img?.naturalWidth || img?.width || 0
@@ -195,14 +200,14 @@ function createSharedResources(
     },
   }
 
-  res.fasciaMap = loadSrgbTex(`${BASE_URL}/shop-fascias.webp`, tex => {
+  res.fasciaMap = loadSrgbTex(`${BASE_URL}/shop-fascias${FASCIA_SUFFIX}.webp`, tex => {
     const sz = readTexPixelSize(tex)
     if (sz) {
       res.fasciaTexSize = sz
       onFasciaTexLoad?.(sz)
     }
   })
-  res.fasciaEmitMap = loadSrgbTex(`${BASE_URL}/shop-fascias-emit.webp`)
+  res.fasciaEmitMap = loadSrgbTex(`${BASE_URL}/shop-fascias-emit${FASCIA_SUFFIX}.webp`)
   res.fasciaMat = new THREE.MeshStandardMaterial({
     map: res.fasciaMap,
     emissive: new THREE.Color(0xffffff),

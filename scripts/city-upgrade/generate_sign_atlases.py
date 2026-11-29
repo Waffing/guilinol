@@ -28,6 +28,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from half_atlases import write as write_half_atlases
 from sign_catalog import BLADE_SPECS, FASCIA_SPECS, check_trademark_compliance
 from sign_icons import (
     RGB,
@@ -724,6 +725,7 @@ def render_fascias(
     emit_path = out_dir / "shop-fascias-emit.webp"
     alb.save(alb_path, quality=93, method=4)
     emit.save(emit_path, quality=88, method=4)
+    write_half_atlases(out_dir)
     if preview_path:
         preview_path.parent.mkdir(parents=True, exist_ok=True)
         alb.resize((1920, int(1920 * alb.height / alb.width)), Image.Resampling.LANCZOS).save(preview_path, quality=92)

@@ -7,6 +7,9 @@ import {identifyWorld,instrument,operation,record} from './telemetry'
 import {createExpectedAbort,isAbortError} from './lib/error-normalize'
 import * as THREE from 'three'
 import {createViewportSync} from './viewport'
+import {compactTextures} from './compact-textures'
+import {armCrashGuard,takeCrash} from './crash-guard'
+import {captureSignal} from './sentry'
 import {createWebGLContextGuard,isRendererContextLost,landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
 import {vehicleModel} from './walk/vehicle-model'
 import {bytes, fetchAsset, measureFirstWorldBytes, openingTerrain, startOverview, type Manifest} from './world'
@@ -109,7 +112,16 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   armOrientationGate()
   loadLocalSave(undefined, Date.now(), getPlayMode() === 'solo')
   const params = new URLSearchParams(location.search)
-  const rangeStore = new RenderRangeStore(loadRenderConfig(params))
+  const crash = compactTextures && !params.has('verify') ? takeCrash(sessionStorage) : null
+  const renderConfig = loadRenderConfig(params)
+  // The page was killed for memory: come back with the short range, unless the player chose one.
+  const reducedRange = !!crash?.reduced && renderConfig.source === 'default'
+  const rangeStore = new RenderRangeStore(reducedRange ? {preset:'fast',radius:256,source:'default'} : renderConfig)
+  if (crash) armCrashGuard(sessionStorage, {
+    get hidden() { return document.hidden },
+    on(type, run) { if (type === 'hide') addEventListener('pagehide', run); else document.addEventListener('visibilitychange', run) },
+  })
+  if (crash?.crashed) captureSignal('Page reloaded after a foreground crash', {radius:rangeStore.getMetrics().radius,dpr:devicePixelRatio})
   const initialMetrics = rangeStore.getMetrics()
   setFogMetrics(initialMetrics)
 
@@ -172,6 +184,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       walkProgramsReady = false
       hideContextLostBanner()
       onResizeReady?.()
+      openingStream?.batches.restore()
       previous = 0
       notifyToast?.('画面已恢复', 2400)
       console.info('[webgl] context restored; rendering resumed')
@@ -592,6 +605,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(text)showToast(text,typeof detail==='object'&&detail?.ms?detail.ms:2600)})
   modeButton.onclick=()=>void toggle().then(showMode);document.body.append(modeButton);void touch
   notifyToast=showToast
+  if(crash?.crashed&&reducedRange)showToast('上次页面意外中断，已切到「极速」视野 · 点「视野」可调',4200)
   showMode()
   // IDOK-221: 按键卡 + 玩法指南 + 首次进城的新手引导（测试和分享/反馈链接不自动弹引导，?tour 强制）。
   mountGuide({autoTour:params.has('tour')||!(params.has('verify')||params.has('view')||params.has('debug'))})

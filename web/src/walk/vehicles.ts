@@ -1,3 +1,4 @@
+import {pagedBits} from './bitmask'
 import * as T from 'three'
 import {pickups, resolveContact, type Solid} from '../traffic/contact'
 import type {Stream} from '../stream'
@@ -228,12 +229,14 @@ export async function vehicles(
   }
   loadPersistedBatteries()
 
-  const mask = await roadBits(data.mask, data.maskEncoding)
+  const mask = pagedBits(await roadBits(data.mask, data.maskEncoding))
   const [left, top, width, height, step] = data.grid
   const group = new T.Group()
   scene.add(group)
-  const mMask = data.motorMask ? await roadBits(data.motorMask, data.maskEncoding) : mask
+  const mMask = data.motorMask ? pagedBits(await roadBits(data.motorMask, data.maskEncoding)) : mask
   const [mLeft, mTop, mWidth, mHeight, mStep] = data.motorGrid ?? data.grid
+  data.mask = ''
+  data.motorMask = undefined
   type Spawn = {kind: 'bike' | 'bicycle' | 'car'; row: Data['bikes'][number]; shared: boolean; spawnKey?: string; pickup?: () => void; solid?: Solid}
   type ParkingCell = {pending: Spawn[]; group?: T.Group}
   const cells = new Map<string, ParkingCell>()
@@ -1304,7 +1307,7 @@ export async function vehicles(
     const col = Math.round((x - left) / step)
     const row = Math.round((z - top) / step)
     const index = row * width + col
-    return col >= 0 && row >= 0 && col < width && row < height && !!(mask[index >> 3] & (128 >> (index & 7)))
+    return col >= 0 && row >= 0 && col < width && row < height && mask.has(index)
   }
 
   function pavement(x: number, z: number, refFootY?: number) {
@@ -1316,7 +1319,7 @@ export async function vehicles(
     const col = Math.round((x - mLeft) / mStep)
     const row = Math.round((z - mTop) / mStep)
     const index = row * mWidth + col
-    return col >= 0 && row >= 0 && col < mWidth && row < mHeight && !!(mMask[index >> 3] & (128 >> (index & 7)))
+    return col >= 0 && row >= 0 && col < mWidth && row < mHeight && mMask.has(index)
   }
 
   function summonPersonalBike(playerPos: {x: number; y: number; z: number}, playerYaw: number, vehicleId?: string): SummonPersonalBikeResult {

@@ -641,6 +641,15 @@ const shirtPaints=[0xe9e7e1,0xeeeae0,0x728795,0xa5bfce,0xacb8a7,0x9b9d99,0x3f5a4
 const ebikePaints=[[0xf3f1e9,28],[0x99c9de,18],[0xe4afbb,12],[0x383c40,20],[0x5e7680,14],[0x209c8e,8]].map(([hex,w])=>({hex,w}))
 const bicyclePaints=[0x5b8a72,0xc96f53,0xd8cfc0,0x5c6e7e].map(hex=>({hex,w:1}))
 
+/** The BatchedMesh holds its own copy; afterwards callers only read bounds and userData (IDOK-481). */
+export function releaseSourceGeometry(geometries:T.BufferGeometry[]){
+  for(const g of geometries){
+    if(!g.boundingBox)g.computeBoundingBox()
+    for(const name of Object.keys(g.attributes))g.deleteAttribute(name)
+    g.setIndex(null)
+  }
+}
+
 export function trafficModels(cars:CarMesh[]=[]){
   const geometries:T.BufferGeometry[]=[]
   const add=(g:T.BufferGeometry)=>geometries.push(g)-1
