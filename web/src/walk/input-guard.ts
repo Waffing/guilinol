@@ -51,7 +51,7 @@ export function isIndoorSceneActive(doc: Document = document): boolean {
   return doc.body.dataset.xxgActive === '1' || doc.body.dataset.szjActive === '1'
 }
 
-function hasBodyModalFlag(doc: Document, options?: {ignoreIndoor?: boolean}): boolean {
+function hasBodyModalFlag(doc: Document, options?: {ignoreIndoor?: boolean; ignoreFineTerminal?: boolean}): boolean {
   if (doc.body.hasAttribute('data-home')) return true
   if (doc.body.dataset.shopOpen === '1') return true
   if (doc.body.dataset.fishMenu === '1') return true
@@ -62,13 +62,14 @@ function hasBodyModalFlag(doc: Document, options?: {ignoreIndoor?: boolean}): bo
   if (doc.body.dataset.drinksCraft === '1' || doc.body.dataset.drinksSettling === '1') return true
   if (doc.body.dataset.layoutEditor === '1') return true
   const delivering = isFineTerminalDelivering(doc)
-  if (doc.body.dataset.tdTerminalOpen === '1' && !delivering) return true
+  if (doc.body.dataset.tdTerminalOpen === '1' && !delivering && !options?.ignoreFineTerminal) return true
   return false
 }
 
-export function isModalOrOverlayOpen(doc: Document = document, options?: {ignoreIndoor?: boolean}): boolean {
+/** `ignoreFineTerminal`: the duty whistle stays usable while the officer's own ticket terminal is up. */
+export function isModalOrOverlayOpen(doc: Document = document, options?: {ignoreIndoor?: boolean; ignoreFineTerminal?: boolean}): boolean {
   if (hasBodyModalFlag(doc, options)) return true
-  return overlayElementPresent(doc, isFineTerminalDelivering(doc))
+  return overlayElementPresent(doc, Boolean(options?.ignoreFineTerminal) || isFineTerminalDelivering(doc))
 }
 
 function hasOtherModalOrOverlayOpen(doc: Document, exclude: Element): boolean {

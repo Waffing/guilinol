@@ -1,6 +1,7 @@
 import {creditReward} from '../game/commerce.ts'
 import type {DutyPropsHandle} from '../gear/duty-props.ts'
 import {getLatestTraffic, stopActor as stopTrafficActor, type Actor, type Position, type Traffic, type TrafficViolation} from '../traffic/sim.ts'
+import {isModalOrOverlayOpen} from '../walk/input-guard.ts'
 import {isCitableViolator, resolveTrafficDutyCandidate, type WalkLockState} from './arbiter.ts'
 import {
   bindDutyKeyboard,
@@ -794,21 +795,21 @@ export function createTrafficDutyController(
   })
 
   if (shouldMountDom && host.enableDutyKeys !== false && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    dutyKeyboardHandle = bindDutyKeyboard(
-      window,
-      dutyKeys,
-      () =>
-        phase === 'active' &&
-        host.isWalking() &&
-        !isKnockdownActive() &&
-        !isStoryOrOffDutyActive() &&
-        !host.isUiBlocked?.() &&
-        !isEditableFocused() &&
-        typeof document !== 'undefined' &&
-        !document.body.hasAttribute('data-home') &&
-        document.body.dataset.photo !== 'on' &&
-        document.body.dataset.shopOpen !== '1',
-    )
+    const onFootOnDuty = () =>
+      phase === 'active' &&
+      host.isWalking() &&
+      !isKnockdownActive() &&
+      !isStoryOrOffDutyActive() &&
+      !isEditableFocused() &&
+      typeof document !== 'undefined' &&
+      !document.body.hasAttribute('data-home') &&
+      document.body.dataset.photo !== 'on' &&
+      document.body.dataset.shopOpen !== '1'
+    dutyKeyboardHandle = bindDutyKeyboard(window, dutyKeys, () => onFootOnDuty() && !host.isUiBlocked?.(), {
+      isWhistleActive: () =>
+        onFootOnDuty() && isTerminalFlowActive() && !isModalOrOverlayOpen(document, {ignoreFineTerminal: true}),
+      onTicketKey: () => void interact(),
+    })
   }
 
   function isActorAlreadyCited(actor: Actor): boolean {
@@ -1598,7 +1599,16 @@ export function createTrafficDutyController(
         host.onToast?.('请先为已拦停的违规车开完罚单，再拦下一辆', 2200)
         return {ok: false, reason: 'pending_citation', actor: activePending}
       }
-      return diagnoseNoViolator(pos)
+      const miss = diagnoseNoViolator(pos)
+      host.onToast?.(
+        miss.reason === 'already_cited'
+          ? DUPLICATE_CITATION_MESSAGE
+          : miss.reason === 'out_of_range'
+            ? '违规车离得太远，走近些再拦截开单'
+            : '附近没有违规车，等违规车靠近再拦截开单',
+        2200,
+      )
+      return miss
     }
 
     const opener = resolveTerminalOpener()

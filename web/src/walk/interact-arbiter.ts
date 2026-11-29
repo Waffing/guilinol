@@ -407,6 +407,10 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
     const decision = trigger()
     if (decision.action !== 'none') {
       event.preventDefault()
+    } else if (decision.priority === 7 && isDutyScopeActive()) {
+      // 执勤中按 F 但身边没有可拦的车：交给执勤模块提示原因，不能毫无反应。
+      event.preventDefault()
+      callbacks.onWhistleCite?.()
     }
   }
 
