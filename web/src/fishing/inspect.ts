@@ -1,8 +1,10 @@
 import * as THREE from 'three'
+import {safeShowModal} from '../lib/dom-guards'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {inventory} from './inventory'
 import {species} from './config'
 import {buildFish,looks} from './fish-model'
+import {isRendererContextLost} from '../shader-warmup'
 import './fishing.css'
 
 const intro:Record<string,string>={
@@ -37,10 +39,25 @@ export async function inspect(id:string){
   controls.addEventListener('start',()=>{controls.autoRotate=false})
   const fit=()=>{const w=stage.clientWidth||300,h=stage.clientHeight||300;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
   const observer=new ResizeObserver(fit);observer.observe(stage);fit()
+  let closed=false,contextLost=isRendererContextLost(renderer)
+  const renderLoop=()=>{
+    if(closed||contextLost||isRendererContextLost(renderer))return
+    controls.update()
+    try{renderer.render(scene,camera)}catch(error){if(!isRendererContextLost(renderer))throw error}
+  }
+  const onContextLost=(event:Event)=>{event.preventDefault();contextLost=true;renderer.setAnimationLoop(null)}
+  const onContextRestored=()=>{contextLost=false;if(!closed&&!isRendererContextLost(renderer))renderer.setAnimationLoop(renderLoop)}
+  renderer.domElement.addEventListener('webglcontextlost',onContextLost)
+  renderer.domElement.addEventListener('webglcontextrestored',onContextRestored)
   dialog.querySelector('.fi-close')!.addEventListener('click',()=>dialog.close())
   dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close()})
-  dialog.showModal()
-  renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera)})
-  dialog.addEventListener('close',()=>{renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();renderer.dispose();renderer.forceContextLoss();dialog.remove()},{once:true})
+  safeShowModal(dialog)
+  if(!contextLost)renderer.setAnimationLoop(renderLoop)
+  dialog.addEventListener('close',()=>{
+    closed=true
+    renderer.domElement.removeEventListener('webglcontextlost',onContextLost)
+    renderer.domElement.removeEventListener('webglcontextrestored',onContextRestored)
+    renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();renderer.dispose();renderer.forceContextLoss();dialog.remove()
+  },{once:true})
   return info
 }

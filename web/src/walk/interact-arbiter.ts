@@ -26,11 +26,13 @@ export type InteractionActionKind =
   | 'open_shop'
   | 'open_service'
   | 'mount_vehicle'
+  | 'damaged_vehicle'
   | 'board_boat'
 
 export interface VehicleCandidateSnapshot {
   kind: 'car' | 'bike' | 'bicycle'
   downed: boolean
+  damaged?: boolean
   distance: number
   ownership?: 'shared' | 'personal' | 'test_ride'
   ebikeTier?: 'shared' | 'normal'
@@ -84,6 +86,7 @@ export interface InteractionContext {
   nearTrafficViolator?: {label: string; violation: string; fineYuan: number; action?: 'handover_ticket' | 'talk_officer' | 'whistle_cite'} | null
   nearDutyOfficer?: TrafficDutyOfficerSnapshot | null
   nearVehicle: VehicleCandidateSnapshot | null
+  nearDamagedVehicle?: VehicleCandidateSnapshot | null
   nearBoat: BoatCandidateSnapshot | null
 }
 
@@ -142,7 +145,7 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
   }
 
   // Priority 3: On foot near downed two-wheeler -> pickup first so shop entrance never soft-locks
-  if (ctx.nearDownedVehicle) {
+  if (ctx.nearDownedVehicle && !ctx.nearDownedVehicle.damaged) {
     return {
       priority: 3,
       action: 'pickup_downed',
@@ -194,9 +197,16 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
   }
 
   if ((ctx.soloEnabled || ctx.nearShop?.shopId === 'wangcheng_drinks_shop') && !ctx.inQuietZone && ctx.nearShop) {
-    const label = ctx.nearShop.displayName.startsWith('取杯')
-      ? ctx.nearShop.displayName
-      : `进店 · ${ctx.nearShop.brandName}`
+    const dn = ctx.nearShop.displayName
+    const label =
+      dn.startsWith('取杯') ||
+      dn.startsWith('点单') ||
+      dn.startsWith('应聘') ||
+      dn.startsWith('休班') ||
+      dn.startsWith('做茶') ||
+      dn.startsWith('继续做茶')
+        ? dn
+        : `进店 · ${ctx.nearShop.brandName}`
     return {
       priority: 4,
       action: 'open_shop',
@@ -215,8 +225,8 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
     }
   }
 
-  // Priority 5: On foot near mountable vehicle
-  if (ctx.nearVehicle) {
+  // Priority 5: On foot near mountable vehicle (healthy vehicle always takes precedence over damaged)
+  if (ctx.nearVehicle && !ctx.nearVehicle.damaged) {
     const v = ctx.nearVehicle
     // In Solo economy mode, rentable shared e-bikes clearly display the ¥2 unlock fee;
     // Tour mode (no wallet) and personal/bicycle/car keep their original concise prompts.
@@ -252,6 +262,19 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
     }
   }
 
+  // Fallback notice when standing beside a damaged shared e-bike with no usable vehicle/boat in reach
+  const damagedTarget = ctx.nearDamagedVehicle ?? (ctx.nearVehicle?.damaged ? ctx.nearVehicle : ctx.nearDownedVehicle?.damaged ? ctx.nearDownedVehicle : null)
+  if (damagedTarget) {
+    return {
+      priority: 6,
+      action: 'damaged_vehicle',
+      label: '已损坏 · 无法骑行',
+      disabled: false,
+      ebikeTier: 'shared',
+      ownership: 'shared',
+    }
+  }
+
   return {priority: 7, action: 'none', label: '', disabled: true}
 }
 
@@ -265,6 +288,7 @@ export interface InteractArbiterCallbacks {
   onTalkOfficer?: () => void
   onWhistleCite?: () => void
   onVehicleOrBoatInteract: () => void
+  onDamagedVehicleInteract?: () => void
   onSoftHint?: (text: string) => void
   onDecisionChange?: (decision: InteractionDecision) => void
 }
@@ -347,6 +371,10 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
     }
     if (decision.action === 'whistle_cite') {
       callbacks.onWhistleCite?.()
+      return decision
+    }
+    if (decision.action === 'damaged_vehicle') {
+      callbacks.onDamagedVehicleInteract?.()
       return decision
     }
     callbacks.onVehicleOrBoatInteract()

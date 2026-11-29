@@ -20,7 +20,7 @@ from shapely import STRtree, get_x, get_y, intersects_xy
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
-from landmarks.jiefang_layout import NATIVE_APPROACH, LOWER_ROADS, SPAN_WAYS, deck_level, world_road_sections
+from landmarks.jiefang_layout import NATIVE_APPROACH, LOWER_ROADS, SPAN_WAYS, STAIRS, deck_level, world_road_sections
 from common import CHUNK, GRID, load_osm
 from features import points, rongyin_sidewalk
 from road_profile import RULES
@@ -388,7 +388,7 @@ def solve_road_and_bridge_elevations(original_dm: np.ndarray, terrain_dm: np.nda
 
     bridge_way_ids = [
         wid for wid, (pts, tags) in osm_ways.items()
-        if tags.get('bridge', 'no') != 'no' and f'way/{wid}' not in replaced_ways
+        if tags.get('bridge', 'no') != 'no' and f'way/{wid}' not in replaced_ways and wid not in STAIRS
         and bounds_poly.intersects(LineString(pts)) and LineString(pts).length >= 1.0
     ]
 

@@ -8,6 +8,8 @@ import {feedbackContributors} from '../../lib/contributors'
 import {bindEmail,isSocialType,socialCallback,socialConfig,socialConfirm,socialPending,socialRegister,socialStates,startSocial,userSocialIdentities} from '../../lib/social'
 import {unsubscribe} from '../../lib/feedback-mail'
 import {cloudSave} from '../../lib/cloud-save'
+import {walkFog} from '../../lib/walk-fog'
+import {walkSpot} from '../../lib/walk-spot'
 import {weakPassword} from '../../lib/weak-password'
 type User = SessionAccount & {salt:string;digest:string;locked_until:number}
 const profile=(user:SessionAccount)=>({id:user.id,uid:user.uid,email:user.email,nickname:user.nickname,verified:!!user.verified,role:user.role,notify_email:!!user.notify_email,email_placeholder:!!user.email_placeholder})
@@ -47,6 +49,8 @@ async function handle(request:Request,env:Env) {
   if(env.updateCards && /^(?:admin\/)?updates(?:\/|$)/.test(path)) return env.updateCards(request,path)
   if(/^(feedback|bridge|admin)(\/|$)/.test(path)) return feedback(request,env,path)
   if(path==='me/save')return cloudSave(request,env)
+  if(path==='walk/fog')return walkFog(request,env)
+  if(path==='walk/spot')return walkSpot(request,env)
   if(path==='helicopter'&&env.helicopter){
     if(method!=='POST')throw new Problem(405,'method','需要 POST')
     if(request.headers.get('Origin')!==url.origin)throw new Problem(403,'origin','请求来源不符')
@@ -70,7 +74,9 @@ async function handle(request:Request,env:Env) {
   if(path.startsWith('citizen/'))return citizen(request,env,path)
   if(!Object.hasOwn(methods,path)) throw new Problem(404,'not_found','接口不存在')
   if(!methods[path].includes(method)) throw new Problem(405,'method','不支持的请求方式')
-  if(path==='health')return json({ok:true})
+  // IDOK-502: `now` is the全服 clock authority. Clients calibrate against it (RTT/2 compensated) so
+  // every player sees the same hour and weather; it is public and read-only, like `ok`.
+  if(path==='health')return json({ok:true,now:Date.now()})
   if(method!=='GET'&&request.headers.get('Origin')!==url.origin) throw new Problem(403,'origin','请求来源不符')
   let body:Record<string,unknown>={}
   if(method!=='GET'&&path!=='auth/logout'&&path!=='rt/ticket') {

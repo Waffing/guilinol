@@ -1,3 +1,4 @@
+import { creditReward } from '../../game/commerce.ts'
 import {
   cloneSave,
   getActiveSaveSnapshot,
@@ -28,6 +29,10 @@ export const mainGameDrinkWallet: DrinkWalletBackend<LocalSaveV1> = {
     emit({ type: 'money:change', delta, balance, reason, txId }),
   emitShopBuy: (shopId, itemId, price, txId) =>
     emit({ type: 'shop:buy', shopId, itemType: 'drink_item', itemId, price, txId }),
+}
+
+export const mainGameStaffCreditor = {
+  creditReward,
 }
 
 export function purchaseDrink<TSave extends DrinkSaveLike = LocalSaveV1>(

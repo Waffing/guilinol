@@ -118,6 +118,65 @@ body[data-szj-indoor="1"] .gl-mission-hud {
   display: none !important;
 }
 
+/* IDOK-545 共享电车理赔到账：方孔钱与金额跳一下（680ms），牌侧飘出一枚金色 +¥ 浮标（900ms 轻抬淡出后自毁）。
+   只动牌里的子元素，不碰牌本身的 translateX 定位；浮标在牌侧而非牌下，不与其下方的理赔回执相叠。 */
+.gl-mission-entry.is-comp-bounce b {
+  animation: gl-wallet-bounce 680ms var(--ui-ease) both;
+}
+.gl-mission-entry.is-comp-bounce::before {
+  animation: gl-wallet-coin 680ms var(--ui-ease) both;
+}
+.gl-wallet-delta {
+  position: absolute;
+  z-index: 2;
+  left: calc(100% + 16px);
+  top: 50%;
+  translate: 0 -50%;
+  pointer-events: none;
+  white-space: nowrap;
+  font: 700 15px/1 var(--ui-num);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: #f2c76a;
+  text-shadow: 0 1px 0 rgba(8, 14, 13, 0.85), 0 0 8px rgba(8, 14, 13, 0.6);
+  animation: gl-wallet-delta 900ms var(--ui-ease) both;
+}
+@keyframes gl-wallet-bounce {
+  0% { transform: none; }
+  22% { transform: translateY(-4px) scale(1.12); }
+  46% { transform: translateY(0) scale(0.97); }
+  68% { transform: translateY(-1.5px) scale(1.03); }
+  100% { transform: none; }
+}
+@keyframes gl-wallet-coin {
+  0% { transform: none; }
+  24% { transform: translateY(-4px) rotate(-18deg) scale(1.15); }
+  50% { transform: rotate(10deg); }
+  74% { transform: rotate(-4deg); }
+  100% { transform: none; }
+}
+@keyframes gl-wallet-delta {
+  0% { opacity: 0; transform: translateY(6px) scale(0.9); }
+  18% { opacity: 1; transform: none; }
+  68% { opacity: 1; transform: translateY(-4px); }
+  100% { opacity: 0; transform: translateY(-10px); }
+}
+@keyframes gl-wallet-delta-fade {
+  0% { opacity: 0; }
+  18%, 68% { opacity: 1; }
+  100% { opacity: 0; }
+}
+/* 减动效：不跳；浮标只淡入淡出（theme.css 把动画压成 .01ms，这里显式要回只动 opacity 的那一段） */
+@media (prefers-reduced-motion: reduce) {
+  .gl-mission-entry.is-comp-bounce b,
+  .gl-mission-entry.is-comp-bounce::before {
+    animation: none !important;
+  }
+  .gl-wallet-delta {
+    animation: gl-wallet-delta-fade 900ms ease-out both !important;
+  }
+}
+
 /* 任务条：一块墨青小牌、内衬印框（同钱包）。线路名是一枚宣纸小签，计时用 --ui-num，「放弃」是印框里一枚淡字键 */
 .gl-mission-hud .st-mission {
   position: static;
@@ -209,6 +268,55 @@ body[data-szj-indoor="1"] .gl-mission-hud {
   outline: 2px solid var(--ui-focus);
   outline-offset: 1px;
 }
+/* IDOK-619 任务导航开关：与「放弃」同一套字键；开着时漓江青（= 路线色），关着时灰 */
+.mission-nav-btn {
+  position: relative;
+  z-index: 1;
+  border: 0;
+  background: none;
+  color: var(--ui-text-2);
+  font: 600 12px/1 var(--ui-serif);
+  letter-spacing: 0.1em;
+  padding: 5px 7px 5px 17px;
+  border-radius: var(--ui-r-xs);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background var(--ui-fast), color var(--ui-fast);
+}
+.mission-nav-btn::before {
+  content: "";
+  position: absolute;
+  inset: -10px -4px;
+}
+.mission-nav-btn::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .45;
+}
+.mission-nav-btn[aria-pressed="true"] {
+  color: #20d6c1;
+}
+.mission-nav-btn[aria-pressed="true"]::after {
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #20d6c1 26%, transparent);
+}
+.mission-nav-btn:hover {
+  background: var(--ui-fill-2);
+}
+.mission-nav-btn:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 1px;
+}
+.mission-nav-btn[hidden] {
+  display: none;
+}
 .gl-mission-hud .st-meter {
   display: flex;
   align-items: center;
@@ -252,7 +360,7 @@ dialog.mission-board {
   width: min(560px, calc(100vw - 24px));
   max-height: min(82vh, 660px);
   padding: 0;
-  border: 0;
+  border: var(--ui-frame-pad) solid transparent;
   border-radius: var(--ui-r-lg);
   background: var(--ui-surface);
   color: var(--ui-text);
@@ -261,6 +369,11 @@ dialog.mission-board {
   outline-offset: calc(-1px - var(--ui-frame));
   box-shadow: var(--ui-shadow-1, none);
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+dialog.mission-board:not([open]) {
+  display: none;
 }
 dialog.mission-board:focus,
 dialog.mission-board:focus-visible {
@@ -272,17 +385,19 @@ dialog.mission-board::backdrop {
   backdrop-filter: var(--ui-blur-mask);
 }
 .mb-head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 16px 16px 10px 22px;
+  padding: 4px 2px 10px 8px;
 }
 .mb-head h2 {
   margin: 0;
   font-size: var(--ui-fs-lg);
   font-weight: 600;
   letter-spacing: var(--ui-track-title);
+  white-space: nowrap;
 }
 .mb-wallet {
   display: inline-flex;
@@ -321,6 +436,7 @@ dialog.mission-board::backdrop {
   color: var(--ui-text);
   font: 500 13px/1 var(--ui-serif);
   letter-spacing: var(--ui-track);
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--ui-fast), border-color var(--ui-fast);
 }
@@ -333,9 +449,10 @@ dialog.mission-board::backdrop {
   outline-offset: 2px;
 }
 .mb-body {
-  padding: 0 calc(var(--ui-frame-pad) + 6px) var(--ui-frame-pad);
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 8px 6px;
   overflow-y: auto;
-  max-height: calc(min(82vh, 660px) - 62px);
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -481,6 +598,11 @@ dialog.mission-board::backdrop {
   outline-offset: -6px;
 }
 
+@media (max-width: 420px) {
+  .mb-head { gap: 6px; }
+  .mb-head h2 { font-size: 17px; letter-spacing: .04em; }
+}
+
 /* Portrait phone (390x844) & narrow viewports: park on middle-left below .render-entry and above .joystick */
 @media (max-width: 560px) {
   .gl-mission-entry {
@@ -547,6 +669,11 @@ dialog.mission-board::backdrop {
   .gl-mission-hud .st-sub {
     display: none;
   }
+  /* 横屏牌右边紧挨工具栏，浮标改从左侧（顶栏空档）飘出 */
+  .gl-wallet-delta {
+    left: auto;
+    right: calc(100% + 10px);
+  }
 }
 
 /* Short landscape phones (IDOK-146): the dock is a top row (play.css), the minimap is 72px wide, and the thumb cluster
@@ -561,4 +688,20 @@ dialog.mission-board::backdrop {
   .gl-mission-hud .st-mission header{justify-content:flex-end;padding:6px 7px;gap:6px}
   .gl-mission-hud .st-step{font-size:12px}
   .gl-mission-hud .st-sub{display:none}
+}
+
+/* IDOK-619 任务导航时导航卡（play/nav.css .nav-card）占了顶部正中 / 手机左侧那一格：任务条让到卡片下方 */
+body[data-nav-card] .gl-mission-hud {
+  top: calc(96px + env(safe-area-inset-top));
+}
+@media (max-width: 560px) {
+  body[data-nav-card] .gl-mission-hud {
+    top: calc(316px + env(safe-area-inset-top));
+  }
+}
+/* 横屏手机：任务条在右上、导航卡在左侧，本来就不相交，保持原位 */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height: 500px) {
+  body[data-nav-card] .gl-mission-hud {
+    top: calc(46px + env(safe-area-inset-top));
+  }
 }

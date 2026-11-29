@@ -35,6 +35,11 @@ test('bounded stream rejects oversized body before SQL',async()=>{
   const request=new Request('http://localhost/api/t',{method:'POST',body:'a'.repeat(4097)})
   assert.equal((await receive(request,null,'http://localhost')).status,413)
 })
+test('collision timeout accepts bounded landmark IDs, including tile-only waits',()=>{
+  const valid=value=>validate({...batch(),rows:[{kind:'collisionTimeout',ms:60005,missingLandmarks:value}]})
+  for(const ids of ['','jingjiang','jingjiang,wangcheng_teaching'])assert.equal(valid(ids),true)
+  for(const ids of [['jingjiang'],'https://example.org',Array(13).fill('a').join(',')])assert.equal(valid(ids),false)
+})
 test('receiver inserts one batch with trusted client_ip and node_ip outside event payload',async()=>{
   const message=batch(),calls=[]
   const db={async query(sql,args){calls.push({sql,args})}}
@@ -177,6 +182,7 @@ test('admin aggregate rejects invalid dimensions and ranges before querying',asy
 test('anonymous session context and event schemas',()=>{
   const context={vid:randomUUID(),firstDay:'2026-11-22',language:'zh',referrer:'search',maxTextureSize:8192,webgl2:1}
   const rows=[{kind:'vitals',cls:0},{kind:'session',total:42,walkMeters:10,walkSeconds:4},{kind:'error',count:1,errorKind:'error',signature:'deadbeef'},
+    {kind:'error',count:1,errorKind:'script',signature:'feedface'},
     {kind:'retry',category:'landmark'},{kind:'failure',category:'chunk'},{kind:'funnel',step:'feedbackSuccess'}]
   assert.ok(validate({...batch(),context,rows}))
   for(const playMode of ['tour','solo']) assert.ok(validate({...batch(),context,rows:[{kind:'session',total:42,playMode}]}))

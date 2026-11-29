@@ -65,6 +65,17 @@
 .ld-veil .ld-btn[hidden]{display:none}
 .ld-place{display:none}
 
+/* 联机进场：没连上之前停住操作（IDOK-652） */
+.ld-veil.mp-gate{z-index:109}
+.ld-veil.mp-gate[hidden]{display:none}
+.ld-veil.mp-gate section{box-sizing:border-box;width:min(300px,86vw)}
+.mp-gate svg{animation:ld-spin 1.4s linear infinite}
+.mp-gate.halted svg{display:none}
+.mp-gate.halted p{margin-top:0}
+.mp-gate-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:16px}
+.mp-gate-actions[hidden]{display:none}
+.ld-veil .mp-gate-actions .ld-btn{margin:0;padding:0 16px;white-space:nowrap}
+
 /* 去某处：宣纸雾立刻起，地名居中；300 ms 后还没到才出现进度环 */
 .ld-veil.travel{background:color-mix(in srgb,var(--ui-paper) 97%,transparent);color:var(--ui-ink);
   -webkit-backdrop-filter:none;backdrop-filter:none;transition-duration:.45s}
@@ -81,9 +92,10 @@
 .ld-veil.travel svg{width:24px;height:24px;margin-top:20px}
 .ld-veil.travel p{font-size:var(--ui-fs-xs);letter-spacing:.16em;color:var(--ui-ink-soft)}
 
-/* ── 三级 · 角落 ─────────────────────────────────────────── */
-.ld-corner{position:fixed;right:16px;bottom:110px;z-index:55;display:flex;align-items:center;gap:8px;padding:6px 12px 6px 10px;
-  border:1px solid var(--ui-line);border-radius:var(--ui-r-ctl);background:var(--ui-surface-float);
+/* ── 三级 · 角落（z-index:4 永不反盖展开的工具册页，统入墨青匾印框） ─── */
+.ld-corner{position:fixed;right:16px;bottom:110px;z-index:4;display:flex;align-items:center;gap:8px;padding:6px 12px 6px 10px;
+  border:0;border-radius:var(--ui-plaque-r);background:var(--ui-plaque);
+  outline:1px solid var(--ui-plaque-frame);outline-offset:calc(-1px - var(--ui-plaque-inset));
   color:var(--ui-text-2);font-size:11px;letter-spacing:.06em;
   font-variant-numeric:tabular-nums;pointer-events:none;animation:ld-in .2s var(--ui-ease)}
 .ld-corner[hidden]{display:none}
@@ -108,6 +120,10 @@
 @media (pointer:coarse) and (not (any-pointer:fine)){
   .ld-corner{right:auto;bottom:auto;left:calc(12px + env(safe-area-inset-left));top:calc(192px + env(safe-area-inset-top))}
 }
+/* 竖屏：钱包「接活」牌占着左侧 188–218，角标站到它右边（IDOK-616） */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:560px) and (min-height:501px){
+  .ld-corner{left:auto;right:calc(100px + env(safe-area-inset-right));padding:6px 10px 6px 8px;letter-spacing:.02em}
+}
 @media (max-width:600px){
   .ld-veil.travel .ld-place{font-size:26px}
 }
@@ -123,5 +139,6 @@
   .ld-veil{transition:none}
   .ld-full .boot-bar i,.ld-full .boot-bar b,.ld-veil .arc,.ld-veil.travel .ld-place{transition:none}
   .ld-skeleton i,.ld-corner{animation:none!important}
+  .mp-gate svg{animation-duration:3s}
   .ld-corner i,.ld-inline[aria-busy=true]:after{animation-duration:2.4s!important;animation-iteration-count:infinite!important}
 }

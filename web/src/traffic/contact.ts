@@ -1,4 +1,5 @@
-export type Solid={x:number,y:number,z:number,yaw:number,halfWidth:number,halfLength:number,height:number,holdUntil?:number}
+import {KNOCK_SPEED,startKnock,type Knock} from './knock.ts'
+export type Solid={x:number,y:number,z:number,yaw:number,halfWidth:number,halfLength:number,height:number,holdUntil?:number,knock?:Knock}
 type Point={x:number,y:number,z:number}
 export const cellKey=(col:number,row:number)=>col*65536+row
 type Visit=(x:number,z:number,callback:(solid:Solid)=>void)=>void
@@ -14,6 +15,7 @@ export class SolidGrid {
     }
     return ()=>{this.revision++;for(const key of keys){const bin=this.bins.get(key);if(bin?.delete(solid)&&!bin.size)this.bins.delete(key)}}
   }
+  touch(){this.revision++}
   clear(){this.revision++;this.bins.clear()}
   near:Visit=(x,z,callback)=>{
     const bin=this.bins.get(cellKey(Math.floor(x/16),Math.floor(z/16)));if(bin)for(const solid of bin)callback(solid)
@@ -25,6 +27,7 @@ export const nearStatic=(x:number,z:number)=>pickups.hasNearby(x,z)||curbside.ha
 export const staticSolids:Visit=(x,z,callback)=>{pickups.near(x,z,callback);curbside.near(x,z,callback)}
 let visit:Visit|undefined
 export function useTrafficSolids(source?:Visit){visit=source}
+export const visitTrafficSolids:Visit=(x,z,callback)=>{visit?.(x,z,callback)}
 export const contactSamples:number[]=[]
 let sampling=false,sampleIndex=0
 export function sampleContacts(enabled:boolean){sampling=enabled}
@@ -33,6 +36,7 @@ export function resolveContact(point:Point,footY:number,yaw:number,width:number,
   const start=sampling?performance.now():0
   let hit=false
   source?.(point.x,point.z,solid=>{
+    if(solid.knock)return
     if(footY>=solid.y+solid.height||footY+1.5<=solid.y)return
     const dx=point.x-solid.x,dz=point.z-solid.z
     const reach=width+length+solid.halfWidth+solid.halfLength
@@ -63,4 +67,31 @@ export function resolveContact(point:Point,footY:number,yaw:number,width:number,
   })
   if(sampling)contactSamples[sampleIndex++%1024]=performance.now()-start
   return hit
+}
+
+type Rider=Solid&{kind?:string,speed?:number,scale?:number,leaving?:boolean}
+let riders:Visit|undefined
+/** The two-wheelers a car may throw: the street traffic's own, never those of a duty scene. */
+export function useKnockableRiders(source?:Visit){riders=source}
+/**
+ * IDOK-649: throws every two-wheeler the player's car has driven into fast enough. `reach(x,z,ux,uz,y)` gives the
+ * free distance in front of a wall. Returns the hardest closing speed, 0 when nobody was thrown.
+ */
+export function knockRiders(point:Point,footY:number,yaw:number,width:number,length:number,vx:number,vz:number,reach:(x:number,z:number,ux:number,uz:number,y:number)=>number){
+  let hardest=0
+  riders?.(point.x,point.z,(solid:Rider)=>{
+    if(solid.kind!=='scooter'||solid.knock||solid.leaving||(solid.scale??1)<.6)return
+    const dx=solid.x-point.x,dz=solid.z-point.z,far=Math.hypot(dx,dz)||1
+    const speed=solid.speed??0
+    const rx=vx-Math.sin(solid.yaw)*speed,rz=vz-Math.cos(solid.yaw)*speed
+    const closing=Math.hypot(rx,rz)
+    // The car itself must be moving into the rider: being run into while standing throws nobody.
+    if(closing<KNOCK_SPEED||Math.hypot(vx,vz)<KNOCK_SPEED||vx*dx+vz*dz<=0||rx*dx+rz*dz<=0)return
+    if(!resolveContact({...point},footY,yaw,width,length,(_x,_z,visitOne)=>visitOne(solid)))return
+    const ux=.8*rx/closing+.2*dx/far,uz=.8*rz/closing+.2*dz/far,norm=Math.hypot(ux,uz)||1
+    const free=Math.max(0,reach(solid.x,solid.z,ux/norm,uz/norm,solid.y)-1)
+    solid.knock=startKnock(solid,{vx:ux/norm*closing,vz:uz/norm*closing,side:dz*vx-dx*vz>=0?1:-1,reach:free})
+    hardest=Math.max(hardest,closing)
+  })
+  return hardest
 }

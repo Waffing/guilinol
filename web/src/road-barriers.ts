@@ -1,13 +1,25 @@
+import {
+  DECOR_KIND_MEDIAN_GREEN_TREES,
+  DECOR_KIND_VERGE_METAL_RAIL,
+  DECOR_KIND_VERGE_SOFT_DELINEATOR,
+  DECOR_KIND_VERGE_TREE_PLANTER,
+  jiefangBridgeheadBaseLevel,
+  repairContinuousRoadDecor,
+  resolveMedianDividerKind,
+  resolveVergeDividerKind,
+  type RoadDividerKind,
+} from './road-divider-profiles.ts'
 import {isShizijieDecorSuppressed, SHIZIJIE_CURB_BARRIER_POLYLINES, SHIZIJIE_ORIGIN, touchesShizijieTile} from './shizijie-zone.ts'
 
 export const ROAD_BARRIER_STRIDE = 7
 
-interface BarrierSpec {
+export interface BarrierSpec {
   group: number
   offZ: number
   hz: number
   padX: number
   topOffset: number
+  profile?: RoadDividerKind | 'stone_fence'
 }
 
 interface RawBarrier {
@@ -26,19 +38,67 @@ interface RawBarrier {
   topOffset: number
 }
 
-// Blocking street decor kinds from pipeline/streets.py & street-worker.ts:
-// - kind 1/2: arterial road median white guardrail / banner guardrail (merged together as group 1)
-// - kind 5/6: motor/non-motor verge hedge + offset iron fence (kept separate per side)
-// - kind 7: planted arterial median hedge
-// - kind 8: frontage stone-pillar + iron fence
+// Blocking street decor kinds from pipeline/streets.py & road-divider-profiles.ts:
+// - kind 1/2: arterial road median -> resolved per Guilin corridor to median_metal_rail (group 1) or median_green_trees (group 7)
+// - kind 5/6: motor/non-motor verge -> resolved per Guilin corridor to hedge_curb / metal_guardrail / tree_planter / soft_delineator
+//   (soft_delineator & marking_only intentionally omit rigid barrier cuboids so narrow streets never trap vehicles/pedestrians)
+// - kind 7 / 12: planted arterial median hedge / crape-myrtle tree strip (group 7)
+// - kind 8: frontage stone-pillar + iron fence (group 8)
+// - kind 13/14/15: forward-compatible explicit verge profile codes
 // Explicitly excluded: kind 3 (parked bikes), 4 (sign pole), 9 (low curb strip), 10 (yellow paint), 11 (single bollard).
 // Heights clear walkConfig.step (0.62 m above baseLevel+0.195) while remaining below 3rd-person camera focus (~foot+1.4 m).
-function barrierSpec(kind: number): BarrierSpec | null {
-  if (kind === 1 || kind === 2) return {group: 1, offZ: 0, hz: .08, padX: 0, topOffset: 1.22}
-  if (kind === 5) return {group: 5, offZ: .065, hz: .54, padX: .02, topOffset: 1.10}
-  if (kind === 6) return {group: 6, offZ: -.065, hz: .54, padX: .02, topOffset: 1.10}
-  if (kind === 7) return {group: 7, offZ: 0, hz: .37, padX: .02, topOffset: 1.10}
-  if (kind === 8) return {group: 8, offZ: 0, hz: .14, padX: 0, topOffset: 1.44}
+export function resolveRoadBarrierSpec(
+  kind: number,
+  worldX?: number,
+  worldZ?: number,
+  headingRad?: number,
+): BarrierSpec | null {
+  const hasWorld = worldX !== undefined && worldZ !== undefined
+
+  if (kind === 1 || kind === 2 || kind === 7 || kind === DECOR_KIND_MEDIAN_GREEN_TREES) {
+    const profile = hasWorld
+      ? resolveMedianDividerKind(worldX, worldZ, kind, headingRad)
+      : (kind === 7 || kind === DECOR_KIND_MEDIAN_GREEN_TREES ? 'median_green_trees' : 'median_metal_rail')
+    if (profile === 'median_green_trees') {
+      return {group: 7, offZ: 0, hz: .37, padX: .02, topOffset: 1.12, profile}
+    }
+    return {group: 1, offZ: 0, hz: .08, padX: 0, topOffset: 1.22, profile}
+  }
+
+  if (
+    kind === 5 || kind === 6 ||
+    kind === DECOR_KIND_VERGE_METAL_RAIL ||
+    kind === DECOR_KIND_VERGE_TREE_PLANTER ||
+    kind === DECOR_KIND_VERGE_SOFT_DELINEATOR
+  ) {
+    // Legacy synthetic unit tests without world origin keep exact historical side offset (+/- 0.065, hz 0.54)
+    if (!hasWorld) {
+      if (kind === DECOR_KIND_VERGE_SOFT_DELINEATOR) return null
+      if (kind === DECOR_KIND_VERGE_METAL_RAIL) return {group: 5, offZ: -.86, hz: .10, padX: .02, topOffset: 1.12, profile: 'metal_guardrail'}
+      if (kind === DECOR_KIND_VERGE_TREE_PLANTER) return {group: 5, offZ: 0, hz: .42, padX: .02, topOffset: 1.15, profile: 'tree_planter'}
+      return kind === 5
+        ? {group: 5, offZ: .065, hz: .54, padX: .02, topOffset: 1.10, profile: 'hedge_curb'}
+        : {group: 6, offZ: -.065, hz: .54, padX: .02, topOffset: 1.10, profile: 'hedge_curb'}
+    }
+    const profile = resolveVergeDividerKind(worldX, worldZ, kind, headingRad)
+    if (profile === 'soft_delineator' || profile === 'marking_only') return null
+    const sideSign = kind === 6 ? -1 : 1
+    const groupBase = kind === 6 ? 6 : 5
+    if (profile === 'metal_guardrail') {
+      // Visual guardrail sits strictly on the motor-lane edge (-sideSign * 0.86 m, 0.20 m plinth, +1.11 m top rail).
+      // Keep the remaining open grass verge walkable so pedestrians/cyclists never hit an invisible air wall (IDOK-607).
+      return {group: groupBase + 10, offZ: -sideSign * .86, hz: .10, padX: .02, topOffset: 1.12, profile}
+    }
+    if (profile === 'tree_planter') {
+      // Visual redwood flower planter trim spans [-0.40, +0.40] m centered on the verge.
+      return {group: groupBase + 20, offZ: 0, hz: .42, padX: .02, topOffset: 1.15, profile}
+    }
+    // hedge_curb: centered shrub hedge ([-0.45, +0.45] m) + motor-side garden fence (-sideSign * 0.74 m).
+    // Asymmetric offset covers [-0.77, +0.49] m (kind=5) / [-0.49, +0.77] m (kind=6) without air overhang on open grass.
+    return {group: groupBase, offZ: -sideSign * .14, hz: .63, padX: .02, topOffset: 1.12, profile}
+  }
+
+  if (kind === 8) return {group: 8, offZ: 0, hz: .14, padX: 0, topOffset: 1.44, profile: 'stone_fence'}
   return null
 }
 
@@ -83,27 +143,39 @@ export function buildRoadBarriers(
   baseLevel: (x: number, z: number) => number,
   origin?: readonly [number, number],
 ): Float32Array {
+  const activeDecor = repairContinuousRoadDecor(decor, origin)
   const addShizijieCurbs = !!origin && touchesShizijieTile(origin[0], origin[1])
-  if (!decor.length && !addShizijieCurbs) return new Float32Array(0)
+  if (!activeDecor.length && !addShizijieCurbs) return new Float32Array(0)
   const raw: RawBarrier[] = []
-  for (const item of decor) {
+  for (const item of activeDecor) {
     const kind = item[0], east = item[1], south = item[2], heading = item[3], span = item[4] ?? 0
-    if (addShizijieCurbs && origin && isShizijieDecorSuppressed(origin[0] + east / 10, origin[1] + south / 10, kind)) continue
-    const spec = barrierSpec(kind)
+    const exact = item[8] !== undefined
+    const exactAx = exact ? item[5] / 100 : 0
+    const exactAz = exact ? item[6] / 100 : 0
+    const exactBx = exact ? item[7] / 100 : 0
+    const exactBz = exact ? item[8] / 100 : 0
+    const midLx = exact ? (exactAx + exactBx) * 0.5 : east / 10
+    const midLz = exact ? (exactAz + exactBz) * 0.5 : south / 10
+    const wx = origin ? origin[0] + midLx : undefined
+    const wz = origin ? origin[1] + midLz : undefined
+    if (addShizijieCurbs && wx !== undefined && wz !== undefined && isShizijieDecorSuppressed(wx, wz, kind)) continue
+    const headingRad = exact ? Math.atan2(exactBz - exactAz, exactBx - exactAx) : heading / 100
+    const spec = resolveRoadBarrierSpec(kind, wx, wz, headingRad)
     if (!spec) continue
-    const length = span / 10 + spec.padX * 2
+    const length = (exact ? Math.hypot(exactBx - exactAx, exactBz - exactAz) : span / 10) + spec.padX * 2
     if (length < .1) continue
-    const angle = -heading / 100
+    const angle = -headingRad
     // Bake asymmetric verge fence offset into the cuboid center before half-circle angle normalization.
-    const cx = east / 10 + spec.offZ * Math.sin(angle)
-    const cz = south / 10 + spec.offZ * Math.cos(angle)
+    const cx = midLx + spec.offZ * Math.sin(angle)
+    const cz = midLz + spec.offZ * Math.cos(angle)
     const a = normalizeHalfCircle(angle)
     const tx = Math.cos(a), tz = -Math.sin(a)
     const nx = Math.sin(a), nz = Math.cos(a)
     const halfL = length * .5
-    const yMid = baseLevel(cx, cz)
-    const yA = baseLevel(cx - tx * halfL, cz - tz * halfL)
-    const yB = baseLevel(cx + tx * halfL, cz + tz * halfL)
+    const sampleY = (x: number, z: number) => jiefangBridgeheadBaseLevel(x, z, baseLevel, origin)
+    const yMid = sampleY(cx, cz)
+    const yA = sampleY(cx - tx * halfL, cz - tz * halfL)
+    const yB = sampleY(cx + tx * halfL, cz + tz * halfL)
     raw.push({
       group: spec.group,
       a,

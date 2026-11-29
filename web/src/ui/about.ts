@@ -48,7 +48,7 @@ export function openAbout() {
             ${FILTERS.map(([kind,label],i) => `<button type="button" class="ab-chip" data-kind="${kind}" aria-pressed="${i === 0}">${kind === 'all' ? '' : `<i>${KIND_LABEL[kind].seal}</i>`}${label}</button>`).join('')}
           </div>
           <ul class="ab-grid">${people.map(card).join('')}</ul>
-          <p class="ab-join">在游戏里点右上角「反馈」告诉我们哪里不像桂林——被采纳的反馈，会在这里署上你的昵称。</p>
+          <p class="ab-join">在游戏里点左上角「反馈」告诉我们哪里不像桂林——被采纳的反馈，会在这里署上你的昵称。</p>
         </section>
 
         <section class="ab-thanks">

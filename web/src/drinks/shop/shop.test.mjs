@@ -1,15 +1,52 @@
+import { deepEqual as looseDeepEqual } from 'node:assert'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import * as THREE from 'three'
 import { createDefaultDrinksLayout } from '../sim/menu.ts'
+import * as anchorsModule from './anchors.ts'
+import * as meshModule from './mesh.ts'
 import {
+  DRINKS_BAR_STATION_CONTRACT,
+  DRINKS_BAR_STATION_IDS,
   DRINKS_CANDIDATE_IDS,
+  DRINKS_CUP_SLOT_SIZE,
+  DRINKS_EMISSIVE_TIERS,
+  DRINKS_FASCIA_ATLAS_SIZE,
+  DRINKS_SHOP_ANCHORS,
+  DRINKS_SHOP_BRAND,
   DRINKS_SHOP_CANDIDATES,
+  DRINKS_SHOP_INTERIOR,
+  DRINKS_SHOP_WORK_ZONES,
+  DRINKS_SHOP_WORK_ZONE_INPUT_KEYS,
   buildDrinksShopMesh,
+  packDrinksAtlas,
   validateAllDrinksBlueprints,
 } from './index.ts'
+
+const EPS = 1e-6
+const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol
+const overlap1 = (a0, a1, b0, b1) => Math.min(a1, b1) - Math.max(a0, b0) > EPS
+const overlap2 = (a, b) => overlap1(a.minX, a.maxX, b.minX, b.maxX) && overlap1(a.minZ, a.maxZ, b.minZ, b.maxZ)
+const overlap3 = (a, b) => overlap2(a, b) && overlap1(a.minY, a.maxY, b.minY, b.maxY)
+const inside2 = (x, z, b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ
+
+/** 统计落入给定体积内的网格顶点数（合批网格矩阵为单位阵，仍按 matrixWorld 严格变换）。 */
+function countVerticesInside(root, vol) {
+  root.updateMatrixWorld(true)
+  const v = new THREE.Vector3()
+  let count = 0
+  root.traverse(o => {
+    if (!o.isMesh) return
+    const pos = o.geometry.getAttribute('position')
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld)
+      if (v.x > vol.minX && v.x < vol.maxX && v.y > vol.minY && v.y < vol.maxY && v.z > vol.minZ && v.z < vol.maxZ) count++
+    }
+  })
+  return count
+}
 
 test('双候选蓝图每条尺寸均含有效「实拍可见」「推算」「无资料」标签与来源且数值对齐 layout', () => {
   const reports = validateAllDrinksBlueprints()
@@ -29,25 +66,50 @@ test('双候选蓝图每条尺寸均含有效「实拍可见」「推算」「�
   }
 
   assert.equal(DRINKS_SHOP_CANDIDATES.poi_zhengyang208.map.facade_podium_storeys.valueM, 1)
-  assert.equal(DRINKS_SHOP_CANDIDATES.wangcheng_mall.map.facade_podium_storeys.valueM, 3)
+  assert.equal(DRINKS_SHOP_CANDIDATES.wangcheng_mall.map.facade_podium_storeys.valueM, 1)
+  // IDOK-314 实测偏差修正条目
+  const wang = DRINKS_SHOP_CANDIDATES.wangcheng_mall.map
+  assert.equal(wang.east_stone_seam_width.valueM, 0.18)
+  assert.equal(wang.counter_soffit_bottom.valueM, 2.88)
+  assert.equal(wang.menu_screen_bottom.valueM, 2.4)
+  assert.equal(wang.mascot_statue_crown_height.valueM, DRINKS_SHOP_BRAND.mascot.statueCrownTopM)
+  assert.equal(wang.station_cup_slot_width.valueM, DRINKS_CUP_SLOT_SIZE.widthM)
+  assert.equal(wang.front_counter_height.valueM, DRINKS_BAR_STATION_CONTRACT.frontCounterHeightM)
+  assert.equal(wang.prep_bar_height.valueM, DRINKS_BAR_STATION_CONTRACT.prepBarHeightM)
 })
 
-test('双候选点位几何结构对齐营业工位/座位/门洞/候餐点，零灯光且合并后轻量', () => {
+test('双候选点位几何结构对齐营业工位/座位/门洞/候餐点，零灯光、嵌入式 1F 零外扩且合批 ≤30 draw calls', t => {
   for (const candidate of DRINKS_CANDIDATE_IDS) {
     const built = buildDrinksShopMesh({ candidate })
     const metrics = built.getMetrics()
+    t.diagnostic(`${candidate}: meshes(drawCalls)=${metrics.meshes} triangles=${metrics.triangles} colliders=${metrics.colliderCount}`)
 
     assert.equal(metrics.candidate, candidate)
     assert.equal(metrics.lights, 0, `${candidate} must contain zero THREE.Light nodes`)
-    assert.ok(metrics.triangles > 300 && metrics.triangles <= 12000, `${candidate} polycount ${metrics.triangles}`)
-    assert.ok(metrics.meshes <= 60, `${candidate} expected batched draw meshes <= 60, got ${metrics.meshes}`)
+    let lightNodes = 0
+    built.group.traverse(o => {
+      if (o.isLight) lightNodes++
+    })
+    assert.equal(lightNodes, 0)
+    // IDOK-314 旗舰精修预算：≤ 13500 三角面
+    assert.ok(metrics.triangles > 300 && metrics.triangles <= 13500, `${candidate} polycount ${metrics.triangles}`)
+    assert.ok(metrics.meshes <= 30, `${candidate} expected batched draw meshes <= 30, got ${metrics.meshes}`)
+    assert.equal(metrics.drawCalls, metrics.meshes)
     assert.equal(metrics.blueprintValid, true)
+    assert.ok(built.doorway.widthM >= 2.4, `${candidate} doorway width must be >= 2.4m, got ${built.doorway.widthM}`)
+    assert.equal(built.doorway.widthM, 2.8)
+    assert.equal(built.workZones, DRINKS_SHOP_WORK_ZONES)
+    assert.equal(built.barStationContract, DRINKS_BAR_STATION_CONTRACT)
 
     const layout = built.layout
     const box = new THREE.Box3().setFromObject(built.group)
     assert.ok(box.max.x - box.min.x >= layout.width, `${candidate} width must contain layout`)
     if (candidate === 'wangcheng_mall') {
-      assert.ok(box.max.y >= 14.5, `${candidate} expected full host podium >= 14.5m, got ${box.max.y}`)
+      assert.ok(box.max.y >= 3.4 && box.max.y <= 3.95, `${candidate} expected embedded 1F height 3.4..3.95m, got ${box.max.y}`)
+      // 严禁复现旧 2F-6F 假商厦、东侧抢占邻居与西侧 8 格弧翼外扩
+      assert.ok(box.min.x >= -6.0, `${candidate} east seam exceeded recess: minX=${box.min.x}`)
+      assert.ok(box.max.x <= 6.0, `${candidate} west wing protruded past curb: maxX=${box.max.x}`)
+      assert.ok(box.max.z <= 4.0, `${candidate} front footprint exceeded landing steps: maxZ=${box.max.z}`)
     } else {
       assert.ok(box.max.y >= 4.4 && box.max.y <= 5.5, `${candidate} expected 1F pavilion 4.4..5.5m, got ${box.max.y}`)
     }
@@ -57,9 +119,10 @@ test('双候选点位几何结构对齐营业工位/座位/门洞/候餐点，�
 
     assert.equal(insideCollider(layout.entrance.x, layout.entrance.z), undefined, `${candidate} entrance blocked`)
     // 验证从西入口到正门走廊不撞到门前立像
-    for (let t = 0; t <= 1; t += 0.1) {
-      const px = layout.approachLeft.x + (layout.entrance.x - layout.approachLeft.x) * t
-      const pz = layout.approachLeft.z + (layout.entrance.z - layout.approachLeft.z) * t
+    for (let k = 0; k <= 10; k++) {
+      const s = k / 10
+      const px = layout.approachLeft.x + (layout.entrance.x - layout.approachLeft.x) * s
+      const pz = layout.approachLeft.z + (layout.entrance.z - layout.approachLeft.z) * s
       assert.equal(insideCollider(px, pz), undefined, `${candidate} approach path(${px.toFixed(2)},${pz.toFixed(2)}) blocked`)
     }
     for (const c of layout.cashiers) {
@@ -75,20 +138,476 @@ test('双候选点位几何结构对齐营业工位/座位/门洞/候餐点，�
     for (const s of layout.seats) {
       assert.equal(insideCollider(s.x, s.z), undefined, `${candidate} ${s.id} seat blocked`)
     }
+    assert.equal(insideCollider(layout.pickupClerkPos.x, layout.pickupClerkPos.z), undefined, `${candidate} pickup clerk blocked`)
+    assert.equal(insideCollider(layout.storagePos.x, layout.storagePos.z), undefined, `${candidate} storage blocked`)
+    for (const station of built.barStationContract.stations) {
+      const sp = station.staffPos
+      assert.equal(insideCollider(sp.x, sp.z), undefined, `${candidate} ${station.id} staff spot blocked`)
+    }
+    assert.equal(
+      built.colliders.some(c => /guard|sneeze|glass-shield/i.test(c.label)),
+      false,
+      `${candidate} 取餐口不得再有玻璃挡板`,
+    )
 
-    built.setNight(1)
+    // cutaway：上层（天花/门头/吊楣）整体收起，再展开
+    const upper = built.group.children.find(o => o.name.endsWith('upper-cutaway'))
+    assert.ok(upper, `${candidate} missing upper cutaway group`)
     built.setCutaway(true)
+    assert.equal(upper.visible, false)
     built.setCutaway(false)
+    assert.equal(upper.visible, true)
+    built.setNight(1)
+    built.step(0.016, 1, 0.5)
     built.dispose()
   }
 })
 
-test('drinks/shop 源码零 mifen 依赖且零真实商业商标字样', () => {
+test('wangcheng_mall 外立面严格遵守 maxFacadeHeightM 雨棚封顶约束（含 3D 浮雕冠顶）', () => {
+  const capped = buildDrinksShopMesh({ candidate: 'wangcheng_mall', maxFacadeHeightM: 3.55 })
+  const box = new THREE.Box3().setFromObject(capped.group)
+  assert.ok(capped.facadeTopY <= 3.55 + 1e-6)
+  assert.ok(box.max.y <= 3.58, `facade top ${box.max.y} exceeded canopy cap 3.55`)
+  assert.ok(box.min.x >= -6.0 && box.max.x <= 6.0 && box.max.z <= 4.0, 'capped facade must not expand outward')
+  const relief = capped.facadeSpec.reliefHead
+  assert.ok(relief, 'north fascia must carry 3D relief head')
+  assert.ok(relief.crownTopY <= capped.facadeTopY + EPS, `relief crown ${relief.crownTopY} > facadeTopY ${capped.facadeTopY}`)
+  assert.ok(relief.maxZ < 4.0, `relief nose ${relief.maxZ} protrudes past landing`)
+  assert.ok(relief.bottomY >= capped.doorway.heightM - 0.2, 'relief must not hang into the door/glass zone')
+  // 浮雕严格收进门头面板白框：上下各 ≥5cm、总高 ≤ 80% 门头高、出挑 ≤ 0.16m、居中、距 NW 尖角 ≥ 0.75m
+  const assertReliefInFascia = (fs, label) => {
+    const r = fs.reliefHead
+    const fasciaH = fs.fasciaTopY - fs.fasciaBottomY
+    const midY = (fs.fasciaTopY + fs.fasciaBottomY) / 2
+    assert.ok(r.bottomY >= fs.fasciaBottomY + 0.05 - EPS, `${label} relief bottom ${r.bottomY} too close to fascia bottom ${fs.fasciaBottomY}`)
+    assert.ok(r.crownTopY <= fs.fasciaTopY - 0.05 + EPS, `${label} relief crown ${r.crownTopY} too close to fascia top ${fs.fasciaTopY}`)
+    assert.ok(r.crownTopY - r.bottomY <= fasciaH * 0.8 + EPS, `${label} relief height ${r.crownTopY - r.bottomY} > 80% of ${fasciaH}`)
+    assert.ok(near((r.crownTopY + r.bottomY) / 2, midY, 0.01), `${label} relief not vertically centred on fascia`)
+    assert.ok(r.depthM > 0.05 && r.depthM <= 0.16 + EPS, `${label} relief depth ${r.depthM}`)
+    assert.ok(near(r.maxZ - fs.fasciaFrontZ, r.depthM, 1e-6))
+    assert.ok(r.bounds.maxX <= 5.96 - 0.75 && r.bounds.minX >= 3.0, `${label} relief x-range ${r.bounds.minX}..${r.bounds.maxX}`)
+  }
+  assertReliefInFascia(capped.facadeSpec, 'capped')
+  capped.dispose()
+
+  const full = buildDrinksShopMesh({ candidate: 'wangcheng_mall' })
+  const spec = full.facadeSpec
+  assertReliefInFascia(spec, 'full')
+  assert.ok(spec.reliefHead.crownTopY <= full.facadeTopY + EPS)
+  assert.ok(spec.fasciaBottomY >= full.doorway.heightM, 'fascia must sit above the 2.75m door head')
+  assert.equal(spec.eastSeamWidthM, 0.18)
+  // 檐底改为 ≈0.85m 间距嵌入式筒灯（北 + 西两排）
+  assert.ok(spec.downlightCount >= 20, `canopy soffit downlights too sparse: ${spec.downlightCount}`)
+  assert.ok(spec.downlightPitchM >= 0.75 && spec.downlightPitchM <= 0.95, `downlight pitch ${spec.downlightPitchM}`)
+  assert.equal(spec.soffitBottomY, 2.88)
+  assert.equal(spec.menuScreenBottomY, 2.4)
+  // 室内东窗站姿立像：冠顶 2.12m、完全在室内且鼻尖距北玻璃 ≥ 4cm
+  const statue = spec.mascotStatue
+  assert.ok(near(statue.crownTopY, DRINKS_SHOP_BRAND.mascot.statueCrownTopM, 0.005), `statue crown ${statue.crownTopY}`)
+  assert.ok(near(statue.bounds.minY, 0, 1e-3), 'statue pedestal must stand on finished floor (no floating)')
+  assert.ok(statue.bounds.minX >= DRINKS_SHOP_INTERIOR.minX + 0.11, `statue clips east wall: ${statue.bounds.minX}`)
+  assert.ok(statue.bounds.maxZ <= DRINKS_SHOP_INTERIOR.maxZ - 0.04, `statue clips north glass: ${statue.bounds.maxZ}`)
+  for (const s of full.layout.seats) {
+    assert.equal(inside2(s.x, s.z, statue.bounds), false, `statue overlaps ${s.id}`)
+  }
+  full.dispose()
+})
+
+test('二轮 QA P1：浅银背板 / 檐底凸面筒灯平视可见 / 西南端红柱露出 + 海报呼吸缝', () => {
+  const built = buildDrinksShopMesh({ candidate: 'wangcheng_mall' })
+  const spec = built.facadeSpec
+  const I = DRINKS_SHOP_INTERIOR
+  const westFasciaFrontX = I.maxX + 0.26
+
+  // ① 菜单屏 / 叫号屏后场背板：浅冷银铝板（无 envMap 背光面不发黑）
+  const panel = built.materials.swatches.metalPanel
+  const rgb = Number.parseInt(panel.hex.replace('#', ''), 16)
+  for (const ch of [(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255]) assert.ok(ch >= 0xb0, `metalPanel too dark: ${panel.hex}`)
+  assert.ok(panel.metalness <= 0.2, `metalPanel metalness ${panel.metalness} renders black without envMap`)
+  assert.ok(panel.glow >= 1, 'metalPanel must not dim at night')
+
+  // ② 23 盏凸面筒灯：灯珠底面高于 2.75m 门头；北排距门头前沿 12cm、西排距西前沿 8cm
+  assert.ok(DRINKS_EMISSIVE_TIERS.lamp.night >= 2.3, 'soffit lamps must read clearly at night')
+  assert.equal(spec.downlightCount, 23)
+  assert.equal(spec.downlightCenters.length, 23)
+  assert.ok(near(spec.downlightBottomY, spec.fasciaBottomY - 0.025 - 0.018, 1e-6), `lamp bead bottom ${spec.downlightBottomY}`)
+  assert.ok(spec.downlightBottomY > built.doorway.heightM, 'lamp beads must stay above the door head')
+  const north = spec.downlightCenters.filter(c => c.z > I.maxZ)
+  const west = spec.downlightCenters.filter(c => c.z <= I.maxZ)
+  assert.equal(north.length, 14)
+  assert.equal(west.length, 9)
+  for (const c of north) assert.ok(near(spec.fasciaFrontZ - c.z, 0.12, 1e-6), `north lamp z ${c.z}`)
+  for (const c of west) assert.ok(near(westFasciaFrontX - c.x, 0.08, 1e-6), `west lamp x ${c.x}`)
+  // 灯圈（r = 0.072）完整落在檐底板内
+  for (const c of spec.downlightCenters) {
+    assert.ok(c.x + 0.072 <= westFasciaFrontX + EPS && c.z + 0.072 <= spec.fasciaFrontZ + EPS, `lamp ring overhangs soffit at ${c.x},${c.z}`)
+  }
+  const westZs = west.map(c => c.z).sort((a, b) => b - a)
+  for (let i = 1; i < westZs.length; i++) {
+    const pitch = westZs[i - 1] - westZs[i]
+    assert.ok(pitch >= 0.75 && pitch <= 0.95, `west downlight pitch ${pitch}`)
+  }
+
+  // ③ 西南端正红收口立柱：南贴商厦、北侧（商厦灰柱 zBack + 0.20 以北）净露出 ≥ 0.28m，外沿齐西门头盒
+  const p = spec.westEndPillar
+  assert.ok(p, 'west end pillar spec missing')
+  assert.ok(near(p.minZ, I.minZ - 0.02, 1e-6))
+  assert.ok(p.maxZ - (I.minZ + 0.2) >= 0.28 - EPS, `west end pillar exposed only ${p.maxZ - (I.minZ + 0.2)}m`)
+  assert.ok(near(p.minX, I.maxX, 1e-6) && p.maxX >= westFasciaFrontX - EPS && p.maxX <= 6.0, `west end pillar x ${p.minX}..${p.maxX}`)
+  assert.ok(near(p.maxY, spec.fasciaBottomY - 0.025, 1e-6), 'west end pillar must meet the soffit seamlessly')
+  for (const c of west) assert.ok(c.z - 0.072 >= p.maxZ + 0.05, `west lamp at z=${c.z} clips the end pillar`)
+  assert.ok(
+    built.colliders.some(c => c.label === 'facade:west-end-pillar' && c.maxZ >= p.maxZ - EPS && c.maxX >= p.maxX - EPS),
+    'west end pillar collider must cover the widened pillar',
+  )
+
+  // 海报灯箱：南框距红柱 ≥ 0.12m 呼吸缝，两框不重叠，北框止于西玻璃（z = -0.30）之前
+  const frames = spec.westPosterFrames
+  assert.equal(frames.length, 2)
+  assert.ok(frames[0].minZ - p.maxZ >= 0.12 - EPS, `south poster gap ${frames[0].minZ - p.maxZ}`)
+  assert.ok(frames[1].minZ - frames[0].maxZ >= 0.12 - EPS, 'poster frames too tight')
+  assert.ok(frames[1].maxZ <= -0.3 - 0.12, `north poster frame reaches west glass: ${frames[1].maxZ}`)
+  built.dispose()
+})
+
+test('IDOK-314 1:1 品牌要素集中于 brand.ts 单点源（可覆盖切换，正阳点位按皮肤派生）', () => {
+  const built = buildDrinksShopMesh({ candidate: 'wangcheng_mall' })
+  assert.equal(built.brand, DRINKS_SHOP_BRAND)
+  assert.equal(built.materials.brand, DRINKS_SHOP_BRAND)
+  assert.equal(built.brand.nameZh, '蜜雪冰城')
+  assert.equal(built.brand.nameEn, 'MIXUE')
+  assert.equal(built.brand.mascot.nameZh, '雪王')
+  assert.equal(built.brand.mascot.crownPoints, 3)
+  assert.equal(built.brand.mascot.statueCrownTopM, 2.12)
+  assert.ok(Object.isFrozen(DRINKS_SHOP_BRAND) && Object.isFrozen(DRINKS_SHOP_BRAND.colors) && Object.isFrozen(DRINKS_SHOP_BRAND.mascot.colors))
+  // 色板取色全部来自 brand.ts
+  const sw = built.materials.swatches
+  assert.equal(sw.brandRed.hex, DRINKS_SHOP_BRAND.colors.red)
+  assert.equal(sw.deepRed.hex, DRINKS_SHOP_BRAND.colors.deepRed)
+  assert.equal(sw.alumRed.hex, DRINKS_SHOP_BRAND.colors.frameRed)
+  for (const [swatch, key] of [
+    ['mascotIris', 'iris'],
+    ['mascotNose', 'nose'],
+    ['mascotMouth', 'mouth'],
+    ['mascotTongue', 'tongue'],
+    ['mascotCape', 'cape'],
+    ['mascotCrown', 'crown'],
+    ['waffle', 'waffle'],
+  ]) {
+    assert.equal(sw[swatch].hex, DRINKS_SHOP_BRAND.mascot.colors[key], `${swatch} must come from brand.ts`)
+  }
+  built.dispose()
+
+  const alt = buildDrinksShopMesh({ candidate: 'wangcheng_mall', brand: { nameZh: '测试店', colors: { red: '#123456' } } })
+  assert.equal(alt.brand.nameZh, '测试店')
+  assert.equal(alt.materials.swatches.brandRed.hex, '#123456')
+  assert.equal(alt.brand.mascot.nameZh, DRINKS_SHOP_BRAND.mascot.nameZh)
+  alt.dispose()
+
+  const poi = buildDrinksShopMesh({ candidate: 'poi_zhengyang208' })
+  assert.notEqual(poi.brand.nameZh, DRINKS_SHOP_BRAND.nameZh)
+  assert.notEqual(poi.brand.mascot.nameZh, DRINKS_SHOP_BRAND.mascot.nameZh)
+  poi.dispose()
+})
+
+test('2.80m 门洞完全净空：门扇 180° 外折平贴、零碰撞体与零几何侵入', () => {
+  for (const candidate of DRINKS_CANDIDATE_IDS) {
+    const built = buildDrinksShopMesh({ candidate })
+    const d = built.doorway
+    assert.equal(d.widthM, 2.8)
+    assert.ok(near(d.maxX - d.minX, 2.8, 1e-9))
+    const spec = built.facadeSpec
+    assert.equal(spec.doorLeafFoldDeg, 180)
+    assert.equal(spec.doorLeaves.length, 2)
+    for (const leaf of spec.doorLeaves) {
+      assert.equal(overlap1(leaf.minX, leaf.maxX, d.minX, d.maxX), false, `${candidate} door leaf intrudes doorway`)
+      assert.ok(leaf.minZ >= d.z - EPS, `${candidate} door leaf must fold outward`)
+    }
+    const corridor = { minX: d.minX, maxX: d.maxX, minZ: d.z - 0.5, maxZ: d.z + 1.08 }
+    for (const c of built.colliders) {
+      assert.equal(overlap2(c, corridor), false, `${candidate} collider ${c.label} blocks doorway`)
+    }
+    const opening = { minX: d.minX + 0.01, maxX: d.maxX - 0.01, minY: 0.03, maxY: d.heightM - 0.03, minZ: d.z - 0.3, maxZ: d.z + 0.3 }
+    assert.equal(countVerticesInside(built.group, opening), 0, `${candidate} geometry intrudes the 2.80m doorway`)
+    built.dispose()
+  }
+})
+
+test('IDOK-316 工位契约：9 键全兼容、6 工位零碰撞、杯位净空、台面高度精准且 JSON 可序列化', () => {
+  const wz = DRINKS_SHOP_WORK_ZONES
+  const c = DRINKS_BAR_STATION_CONTRACT
+  assert.equal(meshModule.DRINKS_SHOP_WORK_ZONES, wz)
+  assert.equal(meshModule.DRINKS_BAR_STATION_CONTRACT, c)
+  assert.equal(anchorsModule.DRINKS_SHOP_WORK_ZONES, wz)
+  assert.equal(anchorsModule.DRINKS_BAR_STATION_CONTRACT, c)
+
+  assert.deepEqual(
+    [...DRINKS_SHOP_WORK_ZONE_INPUT_KEYS].sort(),
+    ['iceCreamStation', 'orderDesk', 'pickupCounter', 'pickupCupSlot', 'prepStations', 'sealStation', 'shakeStation', 'teaMilkStation', 'toppingStation'],
+  )
+  for (const key of DRINKS_SHOP_WORK_ZONE_INPUT_KEYS) assert.ok(wz[key] !== undefined, `workZones.${key} missing`)
+  assert.deepEqual(
+    [...DRINKS_BAR_STATION_IDS],
+    ['order_desk', 'topping_station', 'tea_milk_station', 'shaker_sealer_station', 'ice_cream_station', 'pickup_counter'],
+  )
+  assert.deepEqual(c.stations.map(s => s.id), [...DRINKS_BAR_STATION_IDS])
+  assert.equal(c.frontCounterHeightM, 0.96)
+  assert.equal(c.prepBarHeightM, 0.88)
+  assert.equal(wz.frontCounterHeightM, 0.96)
+  assert.equal(wz.prepBarHeightM, 0.88)
+  assert.deepEqual(wz.cupSlotSizeM, { widthM: 0.45, depthM: 0.4, clearHeightM: 0.32 })
+  assert.ok(wz.recruitStandee && wz.backstageBounds && wz.shopInteriorBounds)
+  assert.deepEqual({ ...wz.shopInteriorBounds }, { ...DRINKS_SHOP_INTERIOR })
+
+  // JSON 可序列化（无函数 / 循环 / undefined 键 / 非有限数）
+  const assertPlainData = (value, path) => {
+    if (Array.isArray(value)) return value.forEach((v, i) => assertPlainData(v, `${path}[${i}]`))
+    if (value && typeof value === 'object') {
+      for (const [k, v] of Object.entries(value)) assertPlainData(v, `${path}.${k}`)
+      return
+    }
+    assert.ok(['string', 'boolean'].includes(typeof value) || Number.isFinite(value), `${path} not JSON-safe: ${String(value)}`)
+  }
+  assertPlainData(c, 'contract')
+  assertPlainData(wz, 'workZones')
+  looseDeepEqual(JSON.parse(JSON.stringify(c)), c)
+  looseDeepEqual(JSON.parse(JSON.stringify(wz)), wz)
+  assert.ok(Object.isFrozen(c) && Object.isFrozen(c.stations) && Object.isFrozen(wz.orderDesk))
+
+  const surfaceY = { front_counter: 0.96, prep_bar: 0.88 }
+  const surfaceBox = { front_counter: c.frontCounter, prep_bar: c.prepBar }
+  const equipById = new Map(c.equipment.map(e => [e.id, e]))
+  assert.equal(equipById.size, c.equipment.length, 'equipment ids must be unique')
+
+  for (const s of c.stations) {
+    assert.equal(s.surfaceY, surfaceY[s.surface], `${s.id} surfaceY`)
+    const slot = s.cupSlot
+    assert.ok(near(slot.maxX - slot.minX, 0.45) && near(slot.maxZ - slot.minZ, 0.4) && near(slot.maxY - slot.minY, 0.32), `${s.id} slot size`)
+    assert.ok(near(slot.minY, s.surfaceY) && near(slot.y, s.surfaceY), `${s.id} slot must sit on its surface`)
+    const counter = surfaceBox[s.surface]
+    assert.ok(slot.minX >= counter.minX - EPS && slot.maxX <= counter.maxX + EPS, `${s.id} slot x off counter`)
+    assert.ok(slot.minZ >= counter.minZ - EPS && slot.maxZ <= counter.maxZ + EPS, `${s.id} slot z off counter`)
+    assert.ok(slot.minX >= s.bounds.minX - EPS && slot.maxX <= s.bounds.maxX + EPS, `${s.id} slot outside its station`)
+    for (const e of c.equipment) assert.equal(overlap3(slot, e), false, `${s.id} cup slot collides with ${e.id}`)
+    // 员工站位：后场区内、不在任何台面 / 设备内
+    assert.ok(inside2(s.staffPos.x, s.staffPos.z, c.backstageBounds), `${s.id} staff outside backstage`)
+    assert.equal(inside2(s.staffPos.x, s.staffPos.z, c.frontCounter), false)
+    assert.equal(inside2(s.staffPos.x, s.staffPos.z, c.prepBar), false)
+    for (const e of c.equipment) assert.equal(inside2(s.staffPos.x, s.staffPos.z, e), false, `${s.id} staff inside ${e.id}`)
+    for (const id of s.equipmentIds) {
+      const e = equipById.get(id)
+      assert.ok(e, `${s.id} references unknown equipment ${id}`)
+      assert.equal(e.stationId, s.id)
+    }
+  }
+  // 同台面工位占用段零重叠
+  for (let i = 0; i < c.stations.length; i++) {
+    for (let j = i + 1; j < c.stations.length; j++) {
+      const a = c.stations[i]
+      const b = c.stations[j]
+      if (a.surface !== b.surface) continue
+      assert.equal(overlap2(a.bounds, b.bounds), false, `${a.id} overlaps ${b.id}`)
+    }
+  }
+  // 设备：两两零碰撞、落在所属工位台面上
+  for (let i = 0; i < c.equipment.length; i++) {
+    const e = c.equipment[i]
+    for (let j = i + 1; j < c.equipment.length; j++) {
+      assert.equal(overlap3(e, c.equipment[j]), false, `${e.id} collides with ${c.equipment[j].id}`)
+    }
+    if (e.stationId === 'backstage') {
+      assert.ok(near(e.minY, 0), `${e.id} must stand on floor`)
+      assert.ok(inside2(e.minX, e.minZ, c.backstageBounds) && inside2(e.maxX, e.maxZ, c.backstageBounds), `${e.id} outside backstage`)
+      continue
+    }
+    const st = c.stations.find(s => s.id === e.stationId)
+    assert.ok(st, `${e.id} unknown station ${e.stationId}`)
+    assert.ok(near(e.minY, st.surfaceY), `${e.id} must sit on ${st.surface}`)
+    assert.ok(e.minX >= st.bounds.minX - EPS && e.maxX <= st.bounds.maxX + EPS, `${e.id} outside ${st.id}`)
+    const counter = surfaceBox[st.surface]
+    assert.ok(e.minZ >= counter.minZ - EPS && e.maxZ <= counter.maxZ + EPS, `${e.id} off counter depth`)
+  }
+  const kinds = new Set(c.equipment.map(e => e.kind))
+  for (const kind of [
+    'ice_maker',
+    'pearl_warmer',
+    'gn_topping_well',
+    'cup_dispenser',
+    'tea_barrel_bank',
+    'fructose_dispenser',
+    'shaker_rack',
+    'cup_sealer',
+    'label_printer',
+    'soft_serve_machine',
+    'cone_rack',
+    'double_door_freezer',
+  ]) {
+    assert.ok(kinds.has(kind), `bar equipment matrix missing ${kind}`)
+  }
+
+  // ShopWorkZonesInput 条目即员工站位 {x,z,yaw}，与 sim 后场 prepStations 一一对齐
+  const layout = createDefaultDrinksLayout()
+  for (const key of ['orderDesk', 'toppingStation', 'teaMilkStation', 'shakeStation', 'sealStation', 'iceCreamStation', 'pickupCounter']) {
+    const zone = wz[key]
+    assert.ok(Number.isFinite(zone.x) && Number.isFinite(zone.z) && Number.isFinite(zone.yaw), `${key} spot`)
+    assert.equal(zone.surfaceY, surfaceY[zone.surface], `${key} surfaceY`)
+    assert.ok(near(zone.cupSlot.maxX - zone.cupSlot.minX, 0.45), `${key} cup slot width`)
+  }
+  assert.deepEqual(wz.pickupCupSlot, wz.pickupCounter.cupSlot)
+  assert.equal(wz.prepStations.length, layout.prepStations.length)
+  for (const p of layout.prepStations) {
+    const zone = wz.prepStations.find(z => z.prepStationId === p.id)
+    assert.ok(zone, `prep station ${p.id} has no work zone`)
+    assert.ok(near(zone.x, p.x) && near(zone.z, p.z) && near(zone.yaw, p.yaw), `${p.id} position drift`)
+    assert.equal(zone.kind, p.kind)
+  }
+
+  // 招聘立牌：不挡门洞走廊、不压任何碰撞体
+  const built = buildDrinksShopMesh({ candidate: 'wangcheng_mall' })
+  const standee = wz.recruitStandee
+  assert.equal(overlap2(standee.bounds, DRINKS_SHOP_ANCHORS.doorClearCorridor), false, 'recruit standee blocks door corridor')
+  for (const col of built.colliders) assert.equal(overlap2(standee.bounds, col), false, `recruit standee hits ${col.label}`)
+  built.dispose()
+})
+
+test('日 / 夜三级 emissiveIntensity 显著提升：一级白字 > 二级暖光 > 三级深红（不过曝）', () => {
+  const T = DRINKS_EMISSIVE_TIERS
+  assert.ok(T.tier1.night >= T.tier1.day * 2, 'tier1 must rise strongly at night')
+  assert.ok(T.tier2.night >= T.tier2.day * 2, 'tier2 must rise strongly at night')
+  assert.ok(T.tier3.night > T.tier3.day && T.tier3.night <= 0.8, 'tier3 deep red must stay subdued')
+  assert.ok(T.tier1.night > T.tier2.night && T.tier2.night > T.tier3.night && T.tier3.night > T.ambient.night)
+  assert.ok(T.tier1.day >= 0.6, 'daytime north fascia must stay vivid, not grey')
+
+  const built = buildDrinksShopMesh({ candidate: 'wangcheng_mall' })
+  const m = built.materials
+  const read = () => ({
+    tier1: m.fasciaSignMat.emissiveIntensity,
+    menu: m.menuScreenMat.emissiveIntensity,
+    tier2: m.warmGlowMat.emissiveIntensity,
+    tier3: m.fasciaBackMat.emissiveIntensity,
+    ambient: m.solidMat.emissiveIntensity,
+  })
+  built.setNight(0)
+  const day = read()
+  built.setNight(1)
+  const night = read()
+  built.setNight(0.5)
+  const dusk = read()
+  assert.ok(night.tier1 >= day.tier1 * 2 && night.menu >= day.menu * 2, 'tier1 fascia/menu night boost')
+  assert.ok(night.tier2 >= day.tier2 * 2, 'tier2 warm downlight/kick night boost')
+  assert.ok(night.tier3 > day.tier3 && night.tier3 <= 0.8, 'tier3 deep red subdued')
+  assert.ok(night.tier1 > night.tier2 && night.tier2 > night.tier3 && night.tier3 > night.ambient)
+  assert.ok(dusk.tier1 > day.tier1 && dusk.tier1 < night.tier1, 'setNight must interpolate')
+  assert.equal(m.getNight(), 0.5)
+  built.setNight(Number.NaN)
+  assert.equal(m.getNight(), 0)
+  built.dispose()
+})
+
+test('门头 4096×240 超宽合图按统一 px/m 等比缩放（零拉伸）', () => {
+  const built = buildDrinksShopMesh({ candidate: 'wangcheng_mall' })
+  const atlas = built.materials.atlases.fascia
+  assert.equal(atlas.widthPx, DRINKS_FASCIA_ATLAS_SIZE.widthPx)
+  assert.equal(atlas.heightPx, DRINKS_FASCIA_ATLAS_SIZE.heightPx)
+  assert.equal(atlas.widthPx, 4096)
+  assert.equal(atlas.heightPx, 240)
+  const rects = Object.values(atlas.rects)
+  assert.deepEqual(Object.keys(atlas.rects).sort(), ['north', 'west'])
+  for (const r of rects) {
+    const sx = r.px.w / r.widthM
+    const sy = r.px.h / r.heightM
+    assert.ok(Math.abs(sx - sy) / sy < 0.02, `${r.id} aspect distorted: ${sx} vs ${sy} px/m`)
+    assert.ok(Math.abs(sx - atlas.pxPerM) / atlas.pxPerM < 0.02, `${r.id} px/m differs from atlas density`)
+    assert.ok(r.px.x >= 0 && r.px.y >= 0 && r.px.x + r.px.w <= atlas.widthPx && r.px.y + r.px.h <= atlas.heightPx)
+    assert.ok(r.u0 >= 0 && r.u1 <= 1 && r.v0 >= 0 && r.v1 <= 1 && r.u1 > r.u0 && r.v1 > r.v0)
+  }
+  assert.ok(atlas.pxPerM >= 150, `fascia texel density too low: ${atlas.pxPerM} px/m`)
+  // 打包器自身：任意超宽组合仍保持等比
+  const packed = packDrinksAtlas(
+    [
+      { id: 'a', widthM: 12, heightM: 0.8 },
+      { id: 'b', widthM: 3, heightM: 0.8 },
+    ],
+    4096,
+    240,
+  )
+  for (const r of Object.values(packed.rects)) {
+    assert.ok(Math.abs(r.px.w / r.widthM - r.px.h / r.heightM) / packed.pxPerM < 0.02)
+  }
+  built.dispose()
+})
+
+test('dispose() 完整释放全部几何 / 材质 / 纹理且幂等（零泄漏）', () => {
+  for (const candidate of DRINKS_CANDIDATE_IDS) {
+    const parent = new THREE.Group()
+    const built = buildDrinksShopMesh({ candidate })
+    parent.add(built.group)
+    const geometries = new Set()
+    const materials = new Set()
+    const textures = new Set()
+    built.group.traverse(o => {
+      if (!o.isMesh) return
+      geometries.add(o.geometry)
+      materials.add(o.material)
+    })
+    const pack = built.materials
+    for (const mat of [
+      pack.solidMat,
+      pack.statueMat,
+      pack.floorMat,
+      pack.glassMat,
+      pack.fasciaSignMat,
+      pack.fasciaBackMat,
+      pack.menuScreenMat,
+      pack.decalMat,
+      pack.warmGlowMat,
+    ]) {
+      materials.add(mat)
+    }
+    for (const mat of materials) {
+      for (const key of ['map', 'emissiveMap', 'roughnessMap', 'metalnessMap']) if (mat[key]) textures.add(mat[key])
+    }
+    assert.ok(textures.size >= 4, `${candidate} expected palette + terrazzo textures`)
+    const disposed = new Set()
+    const watch = obj => obj.addEventListener('dispose', () => disposed.add(obj))
+    for (const g of geometries) watch(g)
+    for (const mat of materials) watch(mat)
+    for (const tex of textures) watch(tex)
+
+    built.dispose()
+    built.dispose()
+    assert.equal(built.group.parent, null, `${candidate} group must detach from parent`)
+    for (const g of geometries) assert.ok(disposed.has(g), `${candidate} geometry leaked`)
+    for (const mat of materials) assert.ok(disposed.has(mat), `${candidate} material ${mat.name} leaked`)
+    for (const tex of textures) assert.ok(disposed.has(tex), `${candidate} texture leaked`)
+  }
+})
+
+test('drinks/shop 源码零 mifen 依赖、零 Three Light，商标字样仅允许出现在 brand.ts', () => {
   const dir = new URL('.', import.meta.url).pathname
-  for (const file of ['blueprint.ts', 'materials.ts', 'mesh.ts', 'index.ts']) {
+  const brandRe = /蜜雪冰城|mixue|雪王/i
+  const sources = readdirSync(dir).filter(f => f.endsWith('.ts'))
+  assert.ok(sources.includes('brand.ts'))
+  for (const file of sources) {
     const text = readFileSync(join(dir, file), 'utf8')
     assert.equal(/\.\.\/mifen|\/mifen\//.test(text), false, `${file} 不应引用 mifen`)
-    assert.equal(/蜜雪冰城|Mixue|雪王/.test(text), false, `${file} 不应含真实商业商标`)
-    assert.equal(/new THREE\.[A-Za-z]*Light/.test(text), false, `${file} 禁止新建 Three Light`)
+    assert.equal(/new THREE\.[A-Za-z]*Light\b/.test(text), false, `${file} 禁止新建 Three Light`)
+    if (file === 'brand.ts') {
+      assert.equal(brandRe.test(text), true, 'brand.ts 必须承载 1:1 品牌要素')
+    } else {
+      assert.equal(brandRe.test(text), false, `${file} 品牌字样必须集中在 brand.ts`)
+    }
   }
+  for (const file of ['materials.ts', 'mesh.ts']) {
+    const text = readFileSync(join(dir, file), 'utf8')
+    assert.ok(text.includes("from './brand.ts'"), `${file} 必须经 brand.ts 取品牌要素`)
+  }
+})
+
+test('drinks/index.ts 纯增量只读直通 IDOK-316 契约', async () => {
+  const drinks = await import('../index.ts')
+  assert.equal(drinks.DRINKS_SHOP_WORK_ZONES, DRINKS_SHOP_WORK_ZONES)
+  assert.equal(drinks.DRINKS_BAR_STATION_CONTRACT, DRINKS_BAR_STATION_CONTRACT)
+  assert.deepEqual([...drinks.DRINKS_SHOP_WORK_ZONE_INPUT_KEYS], [...DRINKS_SHOP_WORK_ZONE_INPUT_KEYS])
+  assert.equal(typeof drinks.mountDrinksShop, 'function')
 })

@@ -50,6 +50,7 @@ function installMinimalDom() {
         }
       },
       getAttribute(k) { return this.attributes.get(k) ?? null },
+      focus() { globalThis.document.activeElement = this },
       append(...nodes) {
         for (const n of nodes) {
           n.parent = this
@@ -129,6 +130,7 @@ function installMinimalDom() {
   const body = makeEl('body')
   const doc = {
     body,
+    activeElement: body,
     createElement: tag => makeEl(tag),
   }
   const win = {
@@ -193,8 +195,11 @@ test('drinks/ui 点单扣款 → 模拟出杯 → 叫号取杯 → 手捧喝全�
     assert.equal(panel.getViewMode(), 'order')
     assert.equal(document.body.dataset.drinksUiOpen, '1')
 
-    // 砍掉次要步骤/耗时卡片后，点单列表无多余耗时标签
+    // 砍掉次要步骤/耗时/容量标签后，界面无多余次要文案
     assert.equal(panel.root.innerHTML.includes('drinks-steps'), false)
+    assert.equal(panel.root.innerHTML.includes('drinks-detail-meta'), false)
+    assert.equal(panel.root.innerHTML.includes(['drinks', 'swatch'].join('-')), false)
+    assert.equal(panel.root.innerHTML.includes(['linear', 'gradient'].join('-')), false)
 
     // 下单 ¥6 珍珠奶茶，并发双击只扣 1 次，并自动切入取餐号等待态（一屏无「下单」按钮竞争）
     const [r1, r2] = await Promise.all([panel.submitOrder(), panel.submitOrder()])
@@ -224,6 +229,8 @@ test('drinks/ui 点单扣款 → 模拟出杯 → 叫号取杯 → 手捧喝全�
     assert.equal(panel.isOpen(), false)
     pickup.sync()
     assert.ok(pickup.root.innerHTML.includes(`data-drinks-collect="${orderId}"`))
+    // 玩家自身取餐单号仅在我的取餐单区出现一次，不与下方叫号队列重复
+    assert.equal(pickup.root.innerHTML.split(r1.order.ticketNo).length - 1, 1)
 
     // 取杯进入右手捧杯状态
     const col = pickup.collectOrder(orderId)
@@ -284,6 +291,139 @@ test('drinks/ui 已付款未取杯订单支持页面刷新恢复且不重复扣�
 
     pickup2.dispose()
     pickup3.dispose()
+  } finally {
+    dom.cleanup()
+  }
+})
+
+/** 可控叫号快照：只实现取餐 HUD 用到的 sim 接口，便于逐帧断言 */
+function createFakePickupSim(orders, isOpen = true) {
+  const state = {
+    isOpen,
+    orders: orders.map(o => ({
+      quantity: 1,
+      progress: 0,
+      createdAtSec: 0,
+      readyAtSec: null,
+      orderKey: o.id,
+      itemId: 'pearl_milk_tea',
+      ...o,
+    })),
+  }
+  const find = id => state.orders.find(o => o.id === id || o.orderKey === id) ?? null
+  return {
+    state,
+    find,
+    getSnapshot: () => ({ isOpen: state.isOpen, orders: state.orders.map(o => ({ ...o })) }),
+    getOrder: id => {
+      const o = find(id)
+      return o ? { ...o } : null
+    },
+    collectPlayerOrder: id => {
+      const o = find(id)
+      if (!o || o.status !== 'ready_for_pickup') return { ok: false, code: 'NOT_READY' }
+      o.status = 'collected'
+      return { ok: true, order: { ...o } }
+    },
+  }
+}
+
+test('drinks/ui 叫号匾：无冗余计数/占位、叫号区只报号、aria-live 只播一次、重绘保焦点', () => {
+  const dom = installMinimalDom()
+  try {
+    // 打烊：只留「打烊」状态字，没有「N 制 · M 取」，也没有空列/「—」占位
+    const closedSim = createFakePickupSim([], false)
+    const closedHud = mountDrinksPickupHud({ sim: closedSim })
+    closedHud.sync()
+    const closedHtml = closedHud.root.innerHTML
+    assert.ok(closedHtml.includes('打烊'))
+    assert.equal(closedHtml.includes('—'), false)
+    assert.equal(closedHtml.includes('is-empty'), false)
+    assert.equal(/制\s*·/.test(closedHtml), false)
+    assert.equal(closedHtml.includes('drinks-call-grid'), false)
+    assert.equal(closedHtml.includes('drinks-my-orders'), false)
+    assert.ok(closedHud.root.querySelector('[data-drinks-action="open-order"]'))
+    closedHud.dispose()
+
+    const sim = createFakePickupSim([
+      { id: 'p1', source: 'player', status: 'preparing', ticketNo: 'P001', itemName: '珍珠奶茶', progress: 0.3, createdAtSec: 1 },
+      { id: 'p2', source: 'player', status: 'queued', ticketNo: 'P002', itemName: '冰鲜柠檬水', createdAtSec: 2 },
+      { id: 'n1', source: 'npc', status: 'preparing', ticketNo: 'A011', itemName: '满杯百香果', progress: 0.5 },
+      { id: 'n2', source: 'npc', status: 'ready_for_pickup', ticketNo: 'A010', itemName: '芋圆葡萄', readyAtSec: 3 },
+    ])
+    const pickup = mountDrinksPickupHud({ sim })
+    assert.equal(pickup.live.getAttribute('aria-live'), 'polite')
+    assert.equal(pickup.root.innerHTML.includes(pickup.live.className), false, 'live 节点不随匾 innerHTML 重建')
+
+    const spoken = []
+    Object.defineProperty(pickup.live, 'textContent', {
+      configurable: true,
+      get: () => spoken.at(-1) ?? '',
+      set: v => { spoken.push(String(v)) },
+    })
+
+    pickup.sync()
+    let html = pickup.root.innerHTML
+    assert.equal(/制\s*·/.test(html), false, '营业中不显示「N 制 · M 取」计数')
+    assert.equal(html.includes('—'), false)
+    assert.equal(html.includes('is-empty'), false)
+    assert.equal(html.includes('drinks-collect-btn'), false)
+    // 叫号区只报号码，不显示其他顾客的品名
+    const callHtml = html.slice(html.indexOf('drinks-call-grid'))
+    assert.ok(callHtml.includes('A011') && callHtml.includes('A010'))
+    assert.equal(callHtml.includes('满杯百香果'), false)
+    assert.equal(callHtml.includes('芋圆葡萄'), false)
+    assert.equal(spoken.length, 0, '没有可取单时不播报')
+
+    // 重绘保焦点：焦点在「点单」上，进度变化触发 innerHTML 重建后焦点仍在新的「点单」
+    const openBefore = pickup.root.querySelector('[data-drinks-action="open-order"]')
+    openBefore.focus()
+    sim.find('p1').progress = 0.8
+    pickup.sync()
+    const openAfter = pickup.root.querySelector('[data-drinks-action="open-order"]')
+    assert.notEqual(openAfter, openBefore, '进度变化应触发重绘')
+    assert.equal(document.activeElement, openAfter)
+
+    // 第一张单变为可取：只播报一次；多次 sync / 隐藏再显示 都不重复
+    Object.assign(sim.find('p1'), { status: 'ready_for_pickup', progress: 1, readyAtSec: 10 })
+    pickup.sync()
+    assert.equal(spoken.length, 1)
+    assert.ok(spoken[0].includes('P001'))
+    assert.ok(spoken[0].includes('好了'))
+    assert.equal(spoken[0].includes('!') || spoken[0].includes('！'), false)
+    sim.find('n1').progress = 0.9
+    pickup.sync()
+    pickup.setVisible(false)
+    pickup.setVisible(true)
+    pickup.sync()
+    assert.equal(spoken.length, 1, '同一张单不重复播报')
+    assert.equal(document.activeElement, pickup.root.querySelector('[data-drinks-action="open-order"]'))
+
+    // 第二张单也可取：只给新单播一次；朱砂线只落在首张可取单
+    Object.assign(sim.find('p2'), { status: 'ready_for_pickup', progress: 1, readyAtSec: 12 })
+    pickup.sync()
+    assert.equal(spoken.length, 2)
+    assert.ok(spoken[1].includes('P002'))
+    assert.equal(spoken[1].includes('P001'), false)
+    html = pickup.root.innerHTML
+    assert.equal(html.split('drinks-collect-btn--first').length - 1, 1)
+    assert.ok(/drinks-collect-btn--first" data-drinks-collect="p1"/.test(html))
+    assert.equal(html.split('P001').length - 1, 1)
+
+    // 焦点在 p1 取杯键上取杯：键消失后焦点落到下一张可取单，而不是掉回 body
+    pickup.root.querySelector('[data-drinks-collect="p1"]').focus()
+    assert.equal(pickup.collectOrder('p1').ok, true)
+    assert.equal(document.activeElement, pickup.root.querySelector('[data-drinks-collect="p2"]'))
+    assert.ok(/drinks-collect-btn--first" data-drinks-collect="p2"/.test(pickup.root.innerHTML))
+
+    // 最后一张也取走：焦点回到「点单」
+    assert.equal(pickup.collectOrder('p2').ok, true)
+    assert.equal(pickup.root.innerHTML.includes('drinks-my-orders'), false)
+    assert.equal(document.activeElement, pickup.root.querySelector('[data-drinks-action="open-order"]'))
+    assert.equal(spoken.length, 2)
+
+    pickup.dispose()
+    assert.equal(document.body.children.includes(pickup.live), false)
   } finally {
     dom.cleanup()
   }

@@ -1,4 +1,8 @@
 import * as THREE from 'three'
+import {compactTextures} from '../compact-textures'
+import {allocateWithDowngradeSync, isAllocationError, readMemoryDiagnostics} from '../lib/memory-alloc'
+import {fetchValidatedAsset} from '../lib/rapier-wasm'
+import {captureError, captureSignal} from '../sentry'
 
 export interface BuildingOverride {
   h: number
@@ -49,7 +53,9 @@ export interface CityUpgradeShard {
   walls?: [number, number, number, number, number, number, number][]
 }
 
-const LAYER_SIZE = 512
+// Phones sample the facade library at half size: three 512² × 12 RGBA arrays are 36 MB of JS memory plus
+// 48 MB on the GPU, a large share of what iOS Safari grants a page (IDOK-481).
+const LAYER_SIZE = compactTextures ? 256 : 512
 const LAYER_COUNT = 12
 const BASE_URL = './city-upgrade'
 
@@ -359,57 +365,119 @@ export function releaseUnusedShards(keepKeys: Set<string>): string[] {
   return released
 }
 
+// One draw per layer: scaling the strip as a whole would blend neighbouring layers at their seams.
+function drawLayers(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  bitmap: ImageBitmap,
+  layerSize: number,
+) {
+  const side = bitmap.height / LAYER_COUNT
+  ctx.imageSmoothingQuality = 'high'
+  for (let layer = 0; layer < LAYER_COUNT; layer++) {
+    ctx.drawImage(bitmap, 0, layer * side, bitmap.width, side, 0, layer * layerSize, layerSize, layerSize)
+  }
+}
+
 async function loadStripAsArrayTexture(
   url: string,
   anisotropy: number,
 ): Promise<THREE.DataArrayTexture | null> {
-  const res = await fetch(url)
-  if (!res.ok) throw Error(`${url}: HTTP ${res.status}`)
-  const blob = await res.blob()
+  const buffer = await fetchValidatedAsset(url, { retries: 2 })
   if (!enabled) return null
+  const blob = new Blob([buffer])
   const bitmap = await createImageBitmap(blob)
-  if (!enabled) {
+  try {
+    if (!enabled) return null
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
+    if (!enabled) return null
+    const levels = LAYER_SIZE > 256 ? [512, 256, 128] : [256, 128]
+    const allocated = allocateWithDowngradeSync(
+      levels,
+      (layerSize) => {
+        const w = layerSize
+        const h = layerSize * LAYER_COUNT
+        let rgba: Uint8Array<ArrayBuffer>
+        if (typeof OffscreenCanvas !== 'undefined') {
+          const canvas = new OffscreenCanvas(w, h)
+          try {
+            const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+            drawLayers(ctx, bitmap, layerSize)
+            const img = ctx.getImageData(0, 0, w, h)
+            // Reuse ImageData's backing buffer directly instead of allocating a second ArrayBuffer copy.
+            rgba = new Uint8Array(img.data.buffer as ArrayBuffer, img.data.byteOffset, img.data.byteLength)
+          } finally {
+            canvas.width = 0
+            canvas.height = 0
+          }
+        } else {
+          const canvas = document.createElement('canvas')
+          canvas.width = w
+          canvas.height = h
+          try {
+            const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+            drawLayers(ctx, bitmap, layerSize)
+            const img = ctx.getImageData(0, 0, w, h)
+            rgba = new Uint8Array(img.data.buffer as ArrayBuffer, img.data.byteOffset, img.data.byteLength)
+          } finally {
+            canvas.width = 0
+            canvas.height = 0
+          }
+        }
+        return { rgba, layerSize }
+      },
+      {
+        estimateBytes: (layerSize) => layerSize * layerSize * LAYER_COUNT * 4,
+        onDowngrade({ failedLevel, nextLevel, diagnostics, error }) {
+          console.warn('[city-upgrade] facade texture allocation failed, downgrading', {
+            url,
+            failedLevel,
+            nextLevel,
+            ...diagnostics,
+          })
+          captureSignal('City upgrade texture downgraded after allocation failure', {
+            subsystem: 'city-upgrade-texture',
+            url,
+            failedLevel,
+            nextLevel: nextLevel ?? null,
+            ...diagnostics,
+          })
+          if (nextLevel === undefined) {
+            captureError(error, {
+              subsystem: 'city-upgrade-texture',
+              url,
+              failedLevel,
+              ...diagnostics,
+            })
+          }
+        },
+      },
+    )
+    const { rgba, layerSize } = allocated.value
+    const tex = new THREE.DataArrayTexture(rgba, layerSize, layerSize, LAYER_COUNT)
+    tex.format = THREE.RGBAFormat
+    tex.type = THREE.UnsignedByteType
+    tex.colorSpace = THREE.NoColorSpace
+    tex.wrapS = THREE.RepeatWrapping
+    tex.wrapT = THREE.RepeatWrapping
+    tex.generateMipmaps = true
+    tex.minFilter = THREE.LinearMipmapLinearFilter
+    tex.magFilter = THREE.LinearFilter
+    tex.anisotropy = anisotropy
+    tex.needsUpdate = true
+    return tex
+  } catch (error) {
+    if (isAllocationError(error)) {
+      const diagnostics = readMemoryDiagnostics(128 * 128 * LAYER_COUNT * 4)
+      console.warn('[city-upgrade] facade texture skipped after all memory downgrades failed', {
+        url,
+        ...diagnostics,
+      })
+      return null
+    }
+    throw error
+  } finally {
     bitmap.close()
-    return null
   }
-  await new Promise<void>(resolve => setTimeout(resolve, 0))
-  if (!enabled) {
-    bitmap.close()
-    return null
-  }
-  const w = LAYER_SIZE
-  const h = LAYER_SIZE * LAYER_COUNT
-  let rgba: Uint8Array<ArrayBuffer>
-  if (typeof OffscreenCanvas !== 'undefined') {
-    const canvas = new OffscreenCanvas(w, h)
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-    ctx.drawImage(bitmap, 0, 0, w, h)
-    const img = ctx.getImageData(0, 0, w, h)
-    rgba = new Uint8Array(new ArrayBuffer(img.data.byteLength))
-    rgba.set(img.data)
-  } else {
-    const canvas = document.createElement('canvas')
-    canvas.width = w
-    canvas.height = h
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-    ctx.drawImage(bitmap, 0, 0, w, h)
-    const img = ctx.getImageData(0, 0, w, h)
-    rgba = new Uint8Array(new ArrayBuffer(img.data.byteLength))
-    rgba.set(img.data)
-  }
-  bitmap.close()
-  const tex = new THREE.DataArrayTexture(rgba, LAYER_SIZE, LAYER_SIZE, LAYER_COUNT)
-  tex.format = THREE.RGBAFormat
-  tex.type = THREE.UnsignedByteType
-  tex.colorSpace = THREE.NoColorSpace
-  tex.wrapS = THREE.RepeatWrapping
-  tex.wrapT = THREE.RepeatWrapping
-  tex.generateMipmaps = true
-  tex.minFilter = THREE.LinearMipmapLinearFilter
-  tex.magFilter = THREE.LinearFilter
-  tex.anisotropy = anisotropy
-  tex.needsUpdate = true
-  return tex
 }
 
 export function loadCityUpgradeTextures(renderer: THREE.WebGLRenderer): Promise<boolean> {

@@ -1,12 +1,13 @@
 import {getPlayMode, lastPlayMode, type PlayMode} from '../game/play-mode'
 import {openGuide} from './guide'
-import {mpEnabled, mpExplicitlyDisabled, setMpEnabled} from './mp-pref'
+import {mpEnabled, mpExplicitlyDisabled} from './mp-pref'
 import {onMpOnline, startLive} from './live'
 import './home.css'
 import {spots} from '../play/spots'
 import {SOURCE_URL} from './source'
 import {initial, onUser, openAccount} from './account'
 import {lastViewSavedAt, requestRestore} from '../lastview'
+import {safeStore} from '../lib/compat'
 import type {Cover, CoverTier} from './cover'
 
 // 主界面（title screen）. Shown on every plain visit before the 3D city loads; the menu button in game brings it back.
@@ -23,7 +24,7 @@ export interface Home {open(resume:boolean):void; close():void; idle():void; rea
   /** Resolves once the entry dive (started by a mode card) has played far enough for the loader to cover it. */
   launch():Promise<void>}
 
-export function home(play:(mode:PlayMode)=>void):Home {
+export function home(play:(mode:PlayMode,online?:boolean)=>void):Home {
   const root = document.createElement('section')
   root.className = 'home'; root.setAttribute('aria-label','网上桂林 · 主界面')
   const stamps = (()=>{try{return (JSON.parse(localStorage.getItem('glol.stamps')??'[]') as unknown[]).length}catch{return 0}})()
@@ -111,8 +112,8 @@ export function home(play:(mode:PlayMode)=>void):Home {
     const timer = setTimeout(()=>button.setAttribute('aria-busy','true'),120)
     void task().finally(()=>{clearTimeout(timer); button.removeAttribute('aria-busy')})
   }
-  solo.onclick = ()=>press(solo,'正在进入',()=>{setMpEnabled(false,true); play('solo')})
-  tour.onclick = ()=>press(tour,'正在进入',()=>{setMpEnabled(false); play('tour')})
+  solo.onclick = ()=>press(solo,'正在进入',()=>play('solo',false))
+  tour.onclick = ()=>press(tour,'正在进入',()=>play('tour',false))
   // IDOK-105: a slim strip under the tour card, shown only when a usable last view is stored.
   // 开始游览 still opens on a random frame; this is the opt-in way back.
   const resumeRow = root.querySelector<HTMLElement>('.home-resume-row')!, resumeAgo = root.querySelector('.home-resume-ago')!
@@ -131,7 +132,7 @@ export function home(play:(mode:PlayMode)=>void):Home {
   const mp = root.querySelector<HTMLButtonElement>('.home-mode--mp')!, mpGo = root.querySelector('.home-go--mp')!
   const mpLive = root.querySelector<HTMLElement>('.home-mp-live')!
   startLive()
-  mp.onclick = ()=>press(mp,'正在连接',()=>{setMpEnabled(true); play('solo')})
+  mp.onclick = ()=>press(mp,'正在连接',()=>play('solo',true))
   onMpOnline(value=>{mpLive.hidden = !value; if(value) mpLive.textContent = String(value)})
   const account = root.querySelector<HTMLButtonElement>('.home-account')!
   account.onclick = ()=>pending(account,openAccount)
@@ -235,7 +236,7 @@ export function home(play:(mode:PlayMode)=>void):Home {
       wallet.textContent = hasProgress && money!==null ? `钱包 ¥${money.toLocaleString('zh-CN')}` : ''
       go.textContent = inTour ? '继续游览' : '开始游览'
       // IDOK-105: only on a fresh entry (not the mid-game 继续游览 menu) and only with a usable record.
-      const saved = resume ? null : lastViewSavedAt()
+      const saved = resume ? null : lastViewSavedAt(safeStore)
       resumeRow.hidden = saved===null; if(saved!==null) resumeAgo.textContent = ago(saved)
       requestAnimationFrame(()=>{root.classList.add('show'); focusTarget(resume).focus({preventScroll:true})})
       coverWanted = !resume

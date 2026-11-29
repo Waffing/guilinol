@@ -13,6 +13,7 @@ const {values: args} = parseArgs({
     duty: {type: 'boolean', default: false},
     menu: {type: 'boolean', default: false},
     drinks: {type: 'boolean', default: false},
+    ride: {type: 'string'},
     strict: {type: 'boolean', default: false},
   },
   strict: false,
@@ -26,10 +27,19 @@ const duty = Boolean(args.duty)
 const menu = Boolean(args.menu)
 // --drinks：开饮品店（?drinks），站到店门口、手里捧一杯，量叫号面板、饮品条和 [F] 进店是否互相压住。
 const drinks = Boolean(args.drinks)
-const suffix = `${duty ? '-duty' : ''}${menu ? '-menu' : ''}${drinks ? '-drinks' : ''}`
+// --ride bike|car：上车后再量，检查载具匾、气血匣、「下车」互不相压，匾里的按钮不伸出匾外（IDOK-616）。
+const ride = typeof args.ride === 'string' && args.ride ? args.ride : undefined
+const suffix = `${ride ? `-${ride}` : ''}${duty ? '-duty' : ''}${menu ? '-menu' : ''}${drinks ? '-drinks' : ''}`
 const strict = Boolean(args.strict)
 
+const portrait = (width, height) => ({
+  name: `phone-${width}x${height}`,
+  contextOptions: {viewport: {width, height}, deviceScaleFactor: 2, isMobile: true, hasTouch: true},
+})
+
 const VIEWPORTS = [
+  // 竖屏（玩家选了「竖屏继续」，IDOK-616）
+  ...(duty || drinks ? [] : [portrait(360, 740), portrait(446, 869)]),
   {
     name: 'phone-1920x886',
     contextOptions: {
@@ -302,7 +312,7 @@ try {
 
   const results = []
 
-  for (const vp of VIEWPORTS) {
+  for (const vp of ride ? VIEWPORTS.filter((v) => v.contextOptions.hasTouch) : VIEWPORTS) {
     const context = await browser.newContext(vp.contextOptions)
     try {
       const page = await context.newPage()
@@ -319,6 +329,7 @@ try {
         if (res.status() >= 400) failedRequests.push(`${res.status()} ${new URL(res.url()).pathname}`)
       })
 
+      await page.addInitScript(() => sessionStorage.setItem('glol.portraitOk', '1'))
       await page.route('**/api/t', (route) => route.fulfill({status: 204}))
       await page.route('**/favicon.ico', (route) => route.fulfill({status: 204}))
       await page.route('**/stats.rcpd.cc/**', (route) => route.fulfill({status: 204, body: ''}))
@@ -332,7 +343,7 @@ try {
       )
 
       // `verify` publishes window.viewer; it also turns on the dev overlay, which we switch back off before measuring.
-      await page.goto(`${base}/?play&verify&mode=walk&flow=0${drinks ? '&drinks' : ''}`, {waitUntil: 'domcontentloaded', timeout: 120000})
+      await page.goto(`${base}/?play&verify&mode=walk&flow=0${drinks ? '&drinks' : ''}${duty ? '&duty-entry=1' : ''}`, {waitUntil: 'domcontentloaded', timeout: 120000})
       await page
         .waitForFunction(() => Boolean(window.viewer?.walk?.active), null, {timeout: 180000})
         .catch(async (err) => {
@@ -396,15 +407,58 @@ try {
       }
 
       let drinksError = null
+      let drinksReadyMetrics = null
       if (drinks) {
         try {
           await page.waitForFunction(() => Boolean(window.viewer?.drinks), null, {timeout: 30000})
           await page.evaluate(() => window.viewer.drinks.teleportToShop())
           await page.waitForFunction(() => !document.querySelector('.ld-veil'), null, {timeout: 20000}).catch(() => {})
+          await page
+            .waitForFunction(
+              () => {
+                const el = document.querySelector('.ld-corner')
+                return !el || el.hidden || getComputedStyle(el).display === 'none'
+              },
+              null,
+              {timeout: 12000},
+            )
+            .catch(() => {})
+          // 先测「单已做好、还没取杯」态：放 2 张我的单（1 可取 + 1 制作中），核验叫号台零重叠且内部零裁切
+          const readyCheck = await page.evaluate(() => {
+            const probe = window.viewer.drinks
+            probe.sim.placePlayerOrder({menuItemId: 'ice_lemon_water', orderKey: `hud-layout-ready-${Date.now()}`})
+            probe.fastForward(90)
+            probe.sim.placePlayerOrder({menuItemId: 'pearl_milk_tea', orderKey: `hud-layout-prep-${Date.now()}`})
+            probe.fastForward(4)
+            return probe.getState().playerOrders.map(o => o.status)
+          })
+          await page.waitForSelector('.drinks-pickup-hud:not([hidden]) [data-drinks-collect]', {timeout: 5000})
+          await page.waitForTimeout(300)
+          const clipInfo = await page.evaluate(() => {
+            const hud = document.querySelector('.drinks-pickup-hud')
+            if (!hud) return {missing: true, overflowY: 0, overflowX: 0}
+            return {
+              missing: false,
+              overflowY: Math.max(0, hud.scrollHeight - hud.clientHeight),
+              overflowX: Math.max(0, hud.scrollWidth - hud.clientWidth),
+              right: Math.round(hud.getBoundingClientRect().right),
+              height: Math.round(hud.getBoundingClientRect().height),
+            }
+          })
+          const readyLayout = await page.evaluate(measureHudLayout)
+          drinksReadyMetrics = {readyCheck, clipInfo, overlaps: readyLayout.overlaps, offscreen: readyLayout.offscreen}
+          const readyShot = path.join(outDir, `${label}-${vp.name}${suffix}-ready.png`)
+          await page.screenshot({path: readyShot, fullPage: false})
+          if (clipInfo.missing || clipInfo.overflowY > 2 || clipInfo.overflowX > 2) {
+            throw new Error(`pickup hud clipped in ready state: ${JSON.stringify(clipInfo)}`)
+          }
+          if (readyLayout.overlaps.length > 0 || readyLayout.offscreen.length > 0) {
+            throw new Error(`pickup hud ready state overlaps=${readyLayout.overlaps.length} offscreen=${readyLayout.offscreen.length}`)
+          }
+
+          // 再取杯进入手捧饮品态，验证饮品条 + 叫号台 + [F] 零重叠
           const held = await page.evaluate(() => {
             const probe = window.viewer.drinks
-            probe.sim.placePlayerOrder({menuItemId: 'ice_lemon_water', orderKey: `hud-layout-${Date.now()}`})
-            probe.fastForward(90)
             probe.collectReady()
             return probe.getState().hold?.state
           })
@@ -417,6 +471,40 @@ try {
         }
       }
 
+      let rideError = null
+      let rideClipped = []
+      if (ride) {
+        try {
+          await page.evaluate(async (kind) => {
+            const {walk, walkTo} = window.viewer
+            window.viewer.setRenderRange?.(1) // the HUD is what we measure
+            const {x, z} = walk.position
+            const near = walk.parked(kind).sort((a, b) => Math.hypot(a[0] - x, a[2] - z) - Math.hypot(b[0] - x, b[2] - z))[0]
+            if (!near || !(await walkTo(near[0], near[2], 0, 'verify'))) throw new Error(`no parked ${kind}`)
+          }, ride)
+          for (let i = 0; i < 20; i++) {
+            await page.waitForTimeout(2000)
+            if (await page.evaluate(() => window.viewer.walk.vehicle !== 'foot')) break
+            await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', {code: 'KeyF', key: 'f'})))
+          }
+          await page.waitForSelector('.ride-hud .ride-horn:visible', {timeout: 60000})
+          // 「第一次骑电驴」气泡会自己消失；开发读数只有 ?verify 才有。
+          await page.waitForSelector('.toast.show', {state: 'hidden', timeout: 30000}).catch(() => {})
+          await page.evaluate(() => document.querySelector('.hud-dev')?.remove())
+          rideClipped = await page.evaluate(() => {
+            const hud = document.querySelector('.ride-hud')
+            const box = hud.getBoundingClientRect()
+            return [...hud.querySelectorAll('button')].filter((el) => el.checkVisibility()).flatMap((el) => {
+              const r = el.getBoundingClientRect()
+              const out = Math.max(r.right - box.right, box.left - r.left, r.bottom - box.bottom, box.top - r.top)
+              return out > 1 ? [`${el.className} +${Math.round(out)}px`] : []
+            })
+          })
+        } catch (err) {
+          rideError = err?.message || String(err)
+        }
+      }
+
       if (menu) {
         await page.locator('.dock-more').click({timeout: 10000})
         await page.waitForSelector('#dock-menu:not([hidden])', {timeout: 5000})
@@ -424,7 +512,7 @@ try {
       }
 
       const screenshotPath = path.join(outDir, `${label}-${vp.name}${suffix}.png`)
-      await page.screenshot({path: screenshotPath, fullPage: false})
+      await page.screenshot({path: screenshotPath, fullPage: false, timeout: 120000})
 
       const metrics = await page.evaluate(measureHudLayout)
       results.push({
@@ -434,6 +522,10 @@ try {
         drinks,
         dutyError,
         drinksError,
+        drinksReadyMetrics,
+        ride,
+        rideError,
+        rideClipped,
         ...metrics,
         consoleErrors,
         failedRequests,
@@ -453,6 +545,8 @@ try {
     if (r.dutyError) {
       console.log(`  dutyError: ${r.dutyError}`)
     }
+    if (r.rideError) console.log(`  rideError: ${r.rideError}`)
+    for (const item of r.rideClipped) console.log(`  outside ride HUD: ${item}`)
     if (r.drinksError) {
       console.log(`  drinksError: ${r.drinksError}`)
     }
@@ -483,7 +577,7 @@ try {
   if (
     strict &&
     results.some(
-      (r) => r.overlaps.length > 0 || r.offscreen.length > 0 || r.consoleErrors.length > 0,
+      (r) => r.rideError || r.rideClipped.length > 0 || r.overlaps.length > 0 || r.offscreen.length > 0 || r.consoleErrors.length > 0,
     )
   ) {
     process.exitCode = 1

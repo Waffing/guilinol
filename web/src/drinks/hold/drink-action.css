@@ -1,118 +1,484 @@
-/* 手捧饮品操作条：严格沿用 --ui-* 山水印令牌，无渐变/emoji/多余文案。 */
+/* 手捧饮品能量条（IDOK-317 · 山水印 docs/ui.md S2）：一块墨青匾（::after 内衬印框，同 .hotbar / .hud-stats），
+   左侧饮品名 + 等宽余量 + 刻度尺能量条，右侧主键「按住喝」+ 匾内次键「收起」。
+   主键平时是宣纸签（屏上唯一朱砂留给 [F] .vehicle-action）；按住时先蓄压（印泥线 0.14s 扫满、微沉），
+   吸上来后整枚盖成朱砂白字（--ui-seal × --ui-paper ≈ 4.7:1）。零渐变、零背景模糊、零循环动画。
+
+   定位（px，不含安全区）：
+   桌面     bottom 80 · 高 46 → 顶沿 126；物品栏顶沿 76，[F] 在 134（walk.css），提示条抬到 136 / 有 [F] 时 186。
+   手机横屏 bottom 76 · 高 44 → 顶沿 120；物品栏顶沿 72，[F] 在 134；宽度让开摇杆与拇指键（100vw − 388）。
+   手机竖屏 摇杆列 stick-top + 106（无读数 +78 / 有气血 +136）· 高 46；[F] 抬到饮品条顶沿 + 8。 */
 
 .drinks-hold-hud {
+  --drinks-warn: color-mix(in srgb, var(--ui-seal-light) 70%, var(--ui-paper));
   position: fixed;
   left: 50%;
   bottom: calc(80px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
+  translate: -50% 0;
   z-index: 8;
-  display: inline-flex;
+  box-sizing: border-box;
+  display: flex;
   align-items: center;
-  gap: 8px;
-  max-width: calc(100vw - 24px);
-  padding: 5px 6px 5px 14px;
-  border-radius: 999px;
-  background: var(--ui-glass-solid, rgba(22, 36, 33, 0.94));
-  color: var(--ui-paper, #f4efe2);
-  box-shadow: inset 0 0 0 1px rgba(244, 239, 226, 0.16);
-  font: 500 13px/1.2 var(--ui-serif, "Noto Serif SC", "Source Han Serif SC", "Songti SC", serif);
-  font-variant-numeric: tabular-nums;
+  gap: 4px;
+  width: max-content;
+  max-width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  height: 46px;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-plaque-r);
+  background: var(--ui-plaque);
+  color: var(--ui-text);
+  font: 500 var(--ui-fs-xs)/var(--ui-lh-tight) var(--ui-serif);
   user-select: none;
   -webkit-user-select: none;
+  touch-action: none;
   pointer-events: auto;
+  animation: ui-rise var(--ui-slow) var(--ui-ease) both;
+}
+.drinks-hold-hud::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--ui-plaque-inset) - 1px);
+  border: 1px solid var(--ui-plaque-frame);
+  border-radius: var(--ui-r-xs);
+  pointer-events: none;
 }
 
 .drinks-hold-hud[hidden] {
   display: none !important;
 }
 
-:is(body[data-photo="on"], body[data-home], body[data-shop-open="1"], body[data-drinks-ui-open="1"], body[data-aboard], body[data-mifen-cooking="1"], body[data-mifen-drawer="1"], body[data-mifen-story-active="1"]) .drinks-hold-hud {
+:is(
+  body[data-photo="on"],
+  body[data-home],
+  body[data-shop-open="1"],
+  body[data-drinks-ui-open="1"],
+  body[data-aboard],
+  body[data-mifen-cooking="1"],
+  body[data-mifen-drawer="1"],
+  body[data-mifen-story-active="1"],
+  body[data-drone="rc"],
+  body[data-szj-active="1"],
+  body[data-szj-indoor="1"],
+  body[data-td-knockdown="1"]
+) .drinks-hold-hud {
   display: none !important;
 }
 
+/* --- 读的部分：名 + 余量 + 刻度尺 ------------------------------------------------------------- */
+/* 宽度定在 112px（六字饮品名 + 100%），十款饮品同一块匾、余量跳数不抖；窄屏才收名字 */
+.drinks-hold-meta {
+  flex: 0 1 112px;
+  min-width: 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-right: 6px;
+}
+
+.drinks-hold-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
 .drinks-hold-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
+  letter-spacing: var(--ui-track-body);
 }
 
 .drinks-hold-sips {
+  flex: none;
   white-space: nowrap;
-  font-size: 12px;
-  color: rgba(244, 239, 226, 0.78);
+  font: 600 var(--ui-fs-xs)/var(--ui-lh-tight) var(--ui-num);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+  color: var(--ui-text-2);
+  transition: color var(--ui-fast) var(--ui-ease);
 }
 
+/* 刻度尺：1px 方角槽，25 / 50 / 75% 三道墨刻切过填充，像书页边上的尺 */
+.drinks-hold-meter {
+  position: relative;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--ui-line);
+  overflow: hidden;
+}
+.drinks-hold-meter::before,
+.drinks-hold-meter::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.drinks-hold-meter::before {
+  left: 25%;
+  width: 50%;
+  box-sizing: border-box;
+  border-inline: 1px solid var(--ui-ink-900);
+}
+.drinks-hold-meter::after {
+  left: calc(50% - .5px);
+  width: 1px;
+  background: var(--ui-ink-900);
+}
+
+/* transform: scaleX() 由 hold-controller 每帧写，不给 transform 加过渡（否则液面和 3D 杯不同步） */
+.drinks-hold-meter-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  background: var(--ui-paper-dim);
+  transition: background-color var(--ui-fast) var(--ui-ease);
+}
+
+/* 吸上来：能量条点亮成宣纸白 */
+.drinks-hold-hud:is([data-phase="drawing"], [data-phase="low"]) .drinks-hold-meter-fill {
+  background: var(--ui-paper);
+}
+
+/* 快空（≤ 18%）：余量数字与能量条转朱砂预警（数字用浅朱，墨青底上 ≥ 5:1） */
+.drinks-hold-hud[data-low="1"] .drinks-hold-sips {
+  color: var(--drinks-warn);
+}
+.drinks-hold-hud[data-low="1"] .drinks-hold-meter-fill {
+  background: var(--ui-seal-light);
+}
+
+/* 喝完：读数退到三级灰，等自动收杯 */
+.drinks-hold-hud[data-phase="empty"] :is(.drinks-hold-name, .drinks-hold-sips) {
+  color: var(--ui-text-3);
+}
+
+/* --- 键 -------------------------------------------------------------------------------------- */
 .drinks-hold-btn {
+  position: relative;
+  z-index: 1;
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 36px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 999px;
-  background: rgba(244, 239, 226, 0.12);
-  color: var(--ui-paper, #f4efe2);
-  font: inherit;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 32px;
+  margin: 0;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-xs);
+  background: transparent;
+  color: var(--ui-text-2);
+  font: 500 var(--ui-fs-xs)/1 var(--ui-serif);
+  letter-spacing: var(--ui-track);
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.08s ease;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--ui-fast) var(--ui-ease),
+    color var(--ui-fast) var(--ui-ease),
+    transform var(--ui-fast) var(--ui-ease);
+}
+/* 可点区：透明 ::before 竖向撑到 --ui-hit（42px），画面和匾高不变（同 .ui-hit） */
+.drinks-hold-btn::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: max(100%, var(--ui-hit));
+  transform: translateY(-50%);
 }
 
-.drinks-hold-btn:hover {
-  background: rgba(244, 239, 226, 0.2);
+/* 次键「收起」：匾内键——无框，悬停只在印框内铺底，按下印压 */
+@media (hover: hover) {
+  .drinks-hold-btn:not(.drinks-hold-btn--primary):hover {
+    background: var(--ui-wash-hover);
+    color: var(--ui-text);
+  }
+}
+.drinks-hold-btn:not(.drinks-hold-btn--primary):active {
+  background: var(--ui-wash-press);
+  color: var(--ui-paper);
+  transform: scale(var(--ui-press));
+  transition-duration: var(--ui-press-t);
+  transition-timing-function: var(--ui-ease-press);
+}
+.drinks-hold-btn:focus-visible {
+  outline: var(--ui-focus-w) solid var(--ui-focus);
+  outline-offset: calc(var(--ui-focus-w) * -1);
 }
 
+/* 主键「按住喝」：平时宣纸签（墨字 ≈ 11:1）；min-width 按三字文案留足，按住喝 / 起吸 / 饮用中 / 喝完 切换时整块匾不跳 */
 .drinks-hold-btn--primary {
-  background: var(--ui-seal, #a9503c);
-  color: #fbf7ee;
+  min-width: calc(3.3em + 26px);
+  padding: 0 12px;
+  background: var(--ui-paper);
+  color: var(--ui-ink);
+  font-size: var(--ui-fs-sm);
   font-weight: 600;
 }
-
-.drinks-hold-btn--primary:hover {
-  background: var(--ui-seal-hi, #bd5e48);
+/* 印泥线：主键底边一道朱砂细线，起吸那 0.14s 从左扫满（= DRINK_SIP_LATENCY_SEC），松手 --ui-fast 收回 */
+.drinks-hold-btn--primary::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 0 0 var(--ui-r-xs) var(--ui-r-xs);
+  background: var(--ui-seal);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform var(--ui-fast) var(--ui-ease);
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .drinks-hold-btn--primary:hover {
+    background: var(--ui-paper-hi);
+  }
+}
+/* 手指刚落下（状态机还没进 priming）就先压下去 */
+.drinks-hold-btn--primary:active:not(:disabled) {
+  background: var(--ui-paper-2);
+  transform: scale(var(--ui-press-seal));
+  transition-duration: var(--ui-press-t);
+  transition-timing-function: var(--ui-ease-press);
+}
+.drinks-hold-btn--primary:focus-visible {
+  outline-color: var(--ui-jade-700);
+  outline-offset: -3px;
 }
 
+/* priming 起吸：宣纸压暗一级、深压微沉 1px，印泥线扫满——按键在“蓄压” */
+.drinks-hold-hud[data-phase="priming"] .drinks-hold-btn--primary {
+  background: var(--ui-paper-2);
+  color: var(--ui-ink);
+  transform: translateY(1px) scale(var(--ui-press-seal));
+  transition-duration: var(--ui-press-t);
+  transition-timing-function: var(--ui-ease-press);
+}
+.drinks-hold-hud[data-phase="priming"] .drinks-hold-btn--primary::after {
+  transform: scaleX(1);
+  transition: transform .14s linear;
+}
+
+/* drawing / low 饮用中：整枚盖成朱砂印、字翻宣纸白（4.7:1；不用 --ui-seal-hi，它压白字只有 3.8:1），
+   从蓄压的 .94 回弹到 .97 稳稳按住。键盘长按 I 没有 :active，也靠这条显示按压态 */
+.drinks-hold-hud.is-drinking:is([data-phase="drawing"], [data-phase="low"]) .drinks-hold-btn--primary,
+.drinks-hold-hud.is-drinking:is([data-phase="drawing"], [data-phase="low"]) .drinks-hold-btn--primary:hover {
+  background: var(--ui-seal);
+  color: var(--ui-paper);
+  transform: scale(var(--ui-press));
+  transition-duration: var(--ui-press-t);
+  transition-timing-function: var(--ui-ease-press);
+}
+.drinks-hold-hud.is-drinking:is([data-phase="drawing"], [data-phase="low"]) .drinks-hold-btn--primary::after {
+  transform: scaleX(1);
+}
+.drinks-hold-hud.is-drinking:is([data-phase="drawing"], [data-phase="low"]) .drinks-hold-btn--primary:focus-visible {
+  outline-color: var(--ui-paper);
+}
+
+/* empty 喝完：收束成匾内淡键，不可再按 */
+.drinks-hold-btn:disabled,
+.drinks-hold-hud .drinks-hold-btn--primary:disabled {
+  background: var(--ui-fill);
+  color: var(--ui-text-2);
+  transform: none;
+  cursor: default;
+}
+.drinks-hold-hud .drinks-hold-btn--primary:disabled::after {
+  transform: scaleX(0);
+}
+
+/* 桌面键帽 [I]：宣纸签上是一枚墨线小键帽；盖成朱砂后换回标准宣纸键帽（.ui-key） */
 .drinks-hold-key {
   display: none;
-  font: 600 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-  padding: 2px 5px;
-  border-radius: 5px;
-  background: rgba(251, 247, 238, 0.22);
-  color: #fbf7ee;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: var(--ui-key);
+  height: var(--ui-key);
+  padding: 0 4px;
+  border-radius: var(--ui-r-xs);
+  background: transparent;
+  color: var(--ui-ink-soft);
+  box-shadow: inset 0 0 0 1px var(--ui-paper-line-strong);
+  font: 600 var(--ui-fs-key)/1 var(--ui-num);
+  letter-spacing: 0;
+}
+.drinks-hold-hud.is-drinking:is([data-phase="drawing"], [data-phase="low"]) .drinks-hold-key {
+  background: var(--ui-paper);
+  color: var(--ui-ink);
+  box-shadow: inset 0 -1.5px 0 var(--ui-paper-line-strong);
+}
+.drinks-hold-btn:disabled .drinks-hold-key {
+  color: var(--ui-text-3);
+  box-shadow: inset 0 0 0 1px var(--ui-line);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .drinks-hold-key {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    display: inline-grid;
+  }
+  .drinks-hold-btn--primary {
+    min-width: calc(3.3em + 50px);
   }
 }
 
-.drinks-hold-btn:disabled,
-.drinks-hold-btn--primary:disabled {
-  background: rgba(38, 54, 50, 0.92);
-  color: rgba(244, 239, 226, 0.88);
-  box-shadow: inset 0 0 0 1px rgba(244, 239, 226, 0.24);
-  transition: none;
-  cursor: default;
+/* --- 提示条避让（桌面）：饮品条顶沿 126，提示条站到 136；[F] 出现（134 起、高约 44）时再抬到它上方 ------- */
+:root body[data-drinks-hold="1"] .hint {
+  bottom: calc(136px + env(safe-area-inset-bottom));
+}
+:root body[data-drinks-hold="1"]:has(.vehicle-action:not([hidden])) .hint {
+  bottom: calc(186px + env(safe-area-inset-bottom));
 }
 
-@media (pointer: coarse) and (not (any-pointer: fine)) {
+/* --- 手机横屏：物品栏 60px 高（顶沿 72），饮品条贴 76、收到 44 高（顶沿 120），[F] 仍在 134。
+   宽度同 [F] 一样让开左摇杆与右侧拇指键簇（左手模式镜像，左右等让） ------------------------------------ */
+@media (pointer: coarse) and (not (any-pointer: fine)) and (max-height: 500px) {
+  .drinks-hold-hud {
+    bottom: calc(76px + env(safe-area-inset-bottom));
+    height: 44px;
+    max-width: calc(100vw - 388px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  }
   .drinks-hold-btn {
-    min-height: 40px;
+    height: 30px;
   }
 }
 
-@media (max-width: 640px) and (min-height: 501px) {
+/* --- 手机竖屏：接在摇杆一侧竖列上（摇杆 → 物品栏 → 读数 → 气血 → 饮品条），[F] 站到饮品条上方 8px ---- */
+@media (pointer: coarse) and (not (any-pointer: fine)) and (min-height: 501px) {
   .drinks-hold-hud {
-    bottom: calc(226px + env(safe-area-inset-bottom));
+    bottom: calc(var(--stick-top) + 106px);
+  }
+  body:has(.hud-stats[hidden]) .drinks-hold-hud {
+    bottom: calc(var(--stick-top) + 78px);
+  }
+  body[data-hotbar=on]:has(.cb-ui:not([hidden]) .cb-hp:not([hidden])) .drinks-hold-hud {
+    bottom: calc(var(--stick-top) + 136px);
+  }
+  /* 选择器比 walk.css:250/253 多一个 [data-drinks-hold] 属性，稳压它们的 max(…, 284px) 旧兜底 */
+  :root body[data-drinks-hold="1"]:has(.drinks-hold-hud:not([hidden])) .vehicle-action {
+    bottom: calc(var(--stick-top) + 160px);
+  }
+  :root body[data-drinks-hold="1"]:has(.drinks-hold-hud:not([hidden])):has(.hud-stats[hidden]) .vehicle-action {
+    bottom: calc(var(--stick-top) + 132px);
+  }
+  :root body[data-drinks-hold="1"][data-hotbar=on]:has(.drinks-hold-hud:not([hidden])):has(.cb-ui:not([hidden]) .cb-hp:not([hidden])) .vehicle-action {
+    bottom: calc(var(--stick-top) + 190px);
+  }
+}
+/* 竖屏手机（≤ 640）：和物品栏同一根竖线左对齐，右缘让开远近 / 表情键（列式布局 E 槽 26 + 44，再留 6） */
+@media (pointer: coarse) and (not (any-pointer: fine)) and (max-width: 640px) and (min-height: 501px) {
+  .drinks-hold-hud {
+    left: calc(env(safe-area-inset-left) + var(--j-x) * var(--k) - 6px);
+    right: auto;
+    translate: none;
+    max-width: calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - (var(--j-x) + 76px) * var(--k) + 6px);
+  }
+  body[data-thumb-hand=left] .drinks-hold-hud {
+    left: auto;
+    right: calc(env(safe-area-inset-right) + var(--j-x) * var(--k) - 6px);
   }
 }
 
-@media (max-height: 480px) {
+/* --- 街头皮肤（docs/style.md 第二期）：沥青板、无衬线粗体，不用宣纸和印；漓江青 = 正在进行 -------------- */
+body[data-hud="street"] .drinks-hold-hud {
+  border-color: var(--st-line);
+  border-radius: 6px;
+  background: var(--st-asphalt);
+  color: var(--st-white);
+  font-family: var(--st-sans);
+}
+body[data-hud="street"] .drinks-hold-hud::after {
+  content: none;
+}
+body[data-hud="street"] .drinks-hold-name {
+  font-weight: 700;
+  letter-spacing: .02em;
+}
+body[data-hud="street"] .drinks-hold-sips {
+  font-family: var(--st-num);
+  font-weight: 700;
+  color: var(--st-dim);
+}
+body[data-hud="street"] .drinks-hold-meter {
+  background: var(--st-line);
+}
+body[data-hud="street"] .drinks-hold-meter::before {
+  border-color: var(--st-asphalt-solid);
+}
+body[data-hud="street"] .drinks-hold-meter::after {
+  background: var(--st-asphalt-solid);
+}
+body[data-hud="street"] .drinks-hold-meter-fill {
+  background: var(--st-dim);
+}
+body[data-hud="street"] .drinks-hold-hud:is([data-phase="drawing"], [data-phase="low"]) .drinks-hold-meter-fill {
+  background: var(--st-jade);
+}
+body[data-hud="street"] .drinks-hold-hud[data-low="1"] .drinks-hold-meter-fill {
+  background: var(--ui-seal-light);
+}
+body[data-hud="street"] .drinks-hold-btn {
+  border-radius: 4px;
+  color: var(--st-dim);
+  font-family: var(--st-sans);
+  font-weight: 700;
+  letter-spacing: .04em;
+}
+body[data-hud="street"] .drinks-hold-btn--primary {
+  background: var(--st-white);
+  color: var(--st-asphalt-solid);
+}
+body[data-hud="street"] .drinks-hold-btn--primary::after {
+  background: var(--st-jade);
+}
+body[data-hud="street"] .drinks-hold-btn--primary:active:not(:disabled),
+body[data-hud="street"] .drinks-hold-hud[data-phase="priming"] .drinks-hold-btn--primary {
+  background: var(--st-dim);
+  color: var(--st-asphalt-solid);
+}
+body[data-hud="street"] .drinks-hold-hud.is-drinking:is([data-phase="drawing"], [data-phase="low"]) .drinks-hold-btn--primary {
+  background: var(--st-jade);
+  color: var(--st-asphalt-solid);
+}
+body[data-hud="street"] .drinks-hold-key {
+  color: var(--st-asphalt-solid);
+  box-shadow: inset 0 0 0 1px rgba(18, 21, 25, .32);
+  font-family: var(--st-num);
+}
+body[data-hud="street"] .drinks-hold-hud.is-drinking:is([data-phase="drawing"], [data-phase="low"]) .drinks-hold-key {
+  background: var(--st-asphalt-solid);
+  color: var(--st-white);
+  box-shadow: none;
+}
+body[data-hud="street"] .drinks-hold-btn:focus-visible {
+  outline-color: var(--st-jade);
+}
+body[data-hud="street"] .drinks-hold-hud.is-drinking .drinks-hold-btn--primary:focus-visible {
+  outline-color: var(--st-asphalt-solid);
+}
+body[data-hud="street"] .drinks-hold-hud .drinks-hold-btn:disabled {
+  background: rgba(255, 255, 255, .06);
+  color: var(--st-dim);
+}
+
+/* --- 减弱动效：不入场、不缩放，只留颜色与印泥线的状态（全局已把时长压到 .01ms） ------------------------ */
+@media (prefers-reduced-motion: reduce) {
   .drinks-hold-hud {
-    bottom: calc(74px + env(safe-area-inset-bottom));
-    padding: 4px 5px 4px 12px;
-    gap: 6px;
+    animation: none;
+  }
+  .drinks-hold-hud .drinks-hold-btn {
+    transform: none !important;
   }
 }

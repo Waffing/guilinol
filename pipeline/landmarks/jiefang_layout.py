@@ -13,6 +13,13 @@ UPPER_ROADS=(258909993,259020569)
 LOWER_ROADS=(1531308427,1531308428)
 SIDE_ROAD=(675174045,)
 FOOTWAYS=(1382486207,1382486209,1382486210,1382486211,1382486212,1382487357)
+# Stairs between the deck and the river banks, all built by the landmark.
+WEST_STAIRS=(1382486206,1382486208)
+EAST_STAIRS=(1382522758,1382522760)
+# The modelled cycle lane is wider than the surveyed one. The south flight meets the
+# pavement behind it instead of ending 6.5 m further on, within the lane.
+STAIR_FOOT_TRIM={1382522758:6.5}
+STAIRS=WEST_STAIRS+EAST_STAIRS
 UPPER=6.26
 LOWER=.96
 NATIVE_APPROACH=120

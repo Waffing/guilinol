@@ -26,7 +26,7 @@ async function open(viewport,query='',mobile=false) {
   await page.route('**/api/t',route=>route.fulfill({status:204}))
   await page.route('**/stats.rcpd.cc/**',route=>route.fulfill({status:204,body:''}))
   await page.goto(`${base}/?verify&mode=walk&flow=0&time=10${query}`,{waitUntil:'domcontentloaded',timeout:120000})
-  await page.waitForFunction(()=>window.viewer?.walk?.active&&![1,2].includes(window.__loading?.level),null,{timeout:180000})
+  await page.waitForFunction(()=>window.viewer?.walk?.active&&![1,2].includes(window.__loading?.level),null,{timeout:480000})
   // the atlas (and with it the map + nav hooks) loads ~2.5 s after the scene starts
   await page.waitForFunction(()=>window.viewer?.tour?.map,null,{timeout:120000})
   // Under heavy CPU load the first-ring stream can exceed the boot loader's patience on SwiftShader: the loader
@@ -78,7 +78,7 @@ try {
   await until(page,()=>window.viewer.tour.nav.state().card?.left?.includes('剩'),null,30000)
   results.scene = s.scene
   // minimap draws the road polyline, not the straight line
-  const path = await page.evaluate(()=>window.viewer.tour.nav.path()?.length/2)
+  const path = await page.evaluate(()=>window.viewer.tour.nav.path()?.[0]?.length/2)
   assert(path>=s.route.points-1,`minimap path has ${path} points`)
 
   // turn toast: stand 35 m before the first real turn that is ≥80 m into the route, facing along it
@@ -86,7 +86,7 @@ try {
   assert(turn,'no turn on the route')
   const before = await page.evaluate(d=>{const r = window.viewer.tour.nav.state().route
     // reconstruct the point 35 m before the turn from the snapshot polyline via nav.path() at progress 0
-    const pts = window.viewer.tour.nav.path(); let acc = 0
+    const pts = window.viewer.tour.nav.path()[0]; let acc = 0
     for(let i=0;i+3<pts.length;i+=2){const l = Math.hypot(pts[i+2]-pts[i],pts[i+3]-pts[i+1]); if(acc+l>=d){const t = (d-acc)/l
       return {x:pts[i]+(pts[i+2]-pts[i])*t,z:pts[i+1]+(pts[i+3]-pts[i+1])*t,ax:pts[i+2],az:pts[i+3],len:r.length}} acc += l}
   },turn.at-35)
@@ -151,7 +151,7 @@ try {
     const p = await page.evaluate(()=>{const s = window.viewer.tour.nav.state()
       if(!s.route) throw Error('route vanished: '+JSON.stringify({...s,route:null}))
       const m = s.route.maneuvers.find(m=>m.kind!=='arrive'&&m.at>60)
-      const pts = window.viewer.tour.nav.path(); let acc = 0, d = m.at-28
+      const pts = window.viewer.tour.nav.path()[0]; let acc = 0, d = m.at-28
       for(let i=0;i+3<pts.length;i+=2){const l = Math.hypot(pts[i+2]-pts[i],pts[i+3]-pts[i+1]); if(acc+l>=d){const t = (d-acc)/l
         return {x:pts[i]+(pts[i+2]-pts[i])*t,z:pts[i+1]+(pts[i+3]-pts[i+1])*t,ax:pts[i+2],az:pts[i+3]}} acc += l}})
     await enter(page,p.x,p.z,[p.ax,p.az])

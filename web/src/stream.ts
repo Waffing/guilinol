@@ -1,4 +1,5 @@
 import {fault,record} from './telemetry'
+import {createExpectedAbort} from './lib/error-normalize'
 import * as THREE from 'three'
 import {ChunkBatcher} from './batch'
 import {DistantBuildings} from './distant-buildings'
@@ -20,6 +21,8 @@ import {buildingGeometry, type Building} from './buildings'
 import {ensureShardForTile, hasShardForTile, releaseUnusedShards, shardKeyForTile} from './city-upgrade/state'
 import {registerTunnels, loadShizijieUnderground} from './tunnels'
 import {freezeStatic} from './static-freeze'
+import {captureError} from './sentry'
+import {setBatchErrorReporter} from './batch'
 
 import {TileGrid, streamBudget, frameSlots, tileEdgeDistance} from './tile-grid'
 export function tileCenterDistance(tile:Tile, position:THREE.Vector3){
@@ -29,6 +32,9 @@ export function tileCenterDistance(tile:Tile, position:THREE.Vector3){
 type TerrainLayer = {mesh:THREE.Object3D; toggle(tile:Tile, show:boolean):void}
 
 export class Stream {
+  private airportUpdate?:(eye:THREE.Vector3)=>void
+  private airportPending=false
+  private airportRetry=0
   private distant?:DistantBuildings
   get tileRevision(){return this.revision}
   private revision=0
@@ -67,6 +73,11 @@ export class Stream {
     this.grid = new TileGrid(manifest)
     if(manifest.distantBuildings)this.distant=new DistantBuildings(scene,manifest.distantBuildings.file,manifest.chunks)
     this.forest = new Forest(scene,this.grid,camera,initialMetrics)
+    setBatchErrorReporter((diag, error) => {
+      const err = error instanceof Error ? error : new RangeError(`[batch] ${diag.reason} (${diag.estimatedBytes} B)`)
+      fault('chunk', diag.file ?? 'batch.ts', 0, err)
+      captureError(err, { ...diag })
+    })
     this.batches = new ChunkBatcher(scene)
     registerTunnels(manifest.tunnels,manifest.groundCutouts,manifest.shizijieUnderpass)
     void loadShizijieUnderground()
@@ -228,6 +239,17 @@ export class Stream {
   private readonly aerialBudget=deriveRangeMetrics(256)
   /** `ahead`: a second streaming centre in front of a free-flight camera (see flight-focus.ts). */
   tick(position:THREE.Vector3, aerial=false, ahead?:THREE.Vector3) {
+    if(this.manifest.airportProps){
+      const distance=Math.hypot(position.x+25620,position.z-7080)
+      if(this.airportUpdate)this.airportUpdate(position)
+      else if(distance<4200&&!this.airportPending&&performance.now()>this.airportRetry){
+        this.airportPending=true
+        const file=this.manifest.airportProps.file
+        void import('./airport-props').then(module=>module.mountAirport(this.scene,file,this.manifest.airportMarkings?.file)).then(update=>{
+          this.airportUpdate=update;update(this.lastPosition)
+        }).catch(error=>{this.airportRetry=performance.now()+10000;console.warn(file,error)}).finally(()=>{this.airportPending=false})
+      }
+    }
     this.lastPosition.copy(position)
     const configured=this.rangeStore.getMetrics()
     const metrics = aerial&&configured.radius>this.aerialBudget.radius?this.aerialBudget:configured
@@ -262,7 +284,7 @@ export class Stream {
     this.updateBatches(position,metrics)
 
     for(const [tile,controller] of this.pending){
-      if(!keep(tile)) controller.abort()
+      if(!keep(tile)) controller.abort(createExpectedAbort('stream-evict'))
     }
 
     this.queueIsInner=innerBusy
@@ -319,7 +341,7 @@ export class Stream {
       const raw=item.cityUpgradeRaw
       if(!raw)continue
       const nextRings=raw.origRings.map(b=>[...b] as Building)
-      const nextWalls=buildingGeometry(raw.positions,raw.normals,raw.indices,nextRings,tile.x,tile.z)
+      const nextWalls=buildingGeometry(raw.positions,raw.normals,raw.indices,nextRings,tile.x,tile.z,raw.foundations)
       let nextMaxY=item.batch.maxY
       for(const [,topLevel] of nextRings)if(topLevel/10+8>nextMaxY)nextMaxY=topLevel/10+8
       item.rings=physicalBuildingRings(tile,nextRings)

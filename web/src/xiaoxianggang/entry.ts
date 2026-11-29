@@ -13,6 +13,8 @@ export interface LazyXiaoxianggangHandle {
   isIndoor(): boolean
   enter(portalId: XxgPortalId): Promise<boolean>
   exit(): Promise<boolean>
+  abortToSurface(): { x: number; z: number; yaw: number } | null
+  abandon(): void
   getProbe(): {
     getState(): {
       state: XxgState
@@ -69,7 +71,11 @@ export function mountLazyXiaoxianggang(
   if (opts?.eager) void ensureMounted()
 
   const isIndoor = () =>
-    Boolean(!disposed && instance && (instance.state === 'inside' || instance.state === 'exiting'))
+    Boolean(
+      !disposed &&
+        instance &&
+        (instance.state === 'entering' || instance.state === 'inside' || instance.state === 'exiting'),
+    )
   const getMetrics = () => (instance ? instance.getMetrics() : { ...ZERO_METRICS })
 
   const probe = Object.freeze({
@@ -100,6 +106,8 @@ export function mountLazyXiaoxianggang(
     isIndoor,
     enter: async (portalId: XxgPortalId) => (disposed ? false : (await ensureMounted()).enter(portalId)),
     exit: async () => (disposed || !instance ? false : instance.exit()),
+    abortToSurface: () => (disposed || !instance ? null : instance.abortToSurface()),
+    abandon: () => instance?.abandon(),
     getProbe: () => probe,
     dispose(): void {
       if (disposed) return

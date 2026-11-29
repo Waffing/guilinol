@@ -1,0 +1,327 @@
+/* IDOK-636 手机自定义键位编辑器（「山水印」墨青纸 + 内衬印框 + 零 backdrop-filter）
+   编辑态直接操作画布上真实摇杆与拇指键，所见即所得；顶部紧凑悬浮工具条绝不遮挡下半屏按键拖拽区。 */
+.ml-editor {
+  position: fixed;
+  inset: 0;
+  z-index: 68;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: var(--ui-serif);
+  color: var(--ui-text);
+}
+.ml-editor[hidden] { display: none !important; }
+
+/* 轻暗网格幕 + 屏幕中轴参考线 + 左右水平平移安全区标尺（零 backdrop-filter） */
+.ml-editor-grid {
+  position: fixed;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: none;
+  background-color: rgba(10, 18, 16, .42);
+  background-image:
+    linear-gradient(to right, rgba(143, 193, 181, .11) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(143, 193, 181, .11) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+.ml-editor-grid::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: repeating-linear-gradient(180deg, rgba(143, 193, 181, .34) 0 6px, transparent 6px 12px);
+  pointer-events: none;
+}
+
+/* 左右对称水平内缩标尺线：随「左右平移」滑块实时向屏幕中间推进，直观展示曲面屏/挖孔屏避让边距 */
+.ml-edge-guide {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  width: var(--ml-edge-px, 0px);
+  pointer-events: none;
+  background: rgba(143, 193, 181, .13);
+  transition: width 60ms linear;
+}
+.ml-edge-guide--left {
+  left: env(safe-area-inset-left);
+  border-right: 1.5px dashed rgba(143, 193, 181, .75);
+}
+.ml-edge-guide--right {
+  right: env(safe-area-inset-right);
+  border-left: 1.5px dashed rgba(143, 193, 181, .75);
+}
+.ml-edge-guide[data-zero="1"] {
+  border-color: transparent;
+  background: transparent;
+}
+
+/* 顶部居中悬浮操控条：山水印墨青纸 + 3px 内衬印框，总高度控制在 ~86-96px 以内 */
+.ml-editor-bar {
+  position: fixed;
+  left: 50%;
+  top: calc(8px + env(safe-area-inset-top));
+  transform: translateX(-50%);
+  z-index: 74;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(640px, calc(100vw - 20px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border-radius: var(--ui-plaque-r, 4px);
+  background: var(--ui-surface, #16211e);
+  outline: 1px solid var(--ui-frame-line, #353e39);
+  outline-offset: -4px;
+  box-shadow: var(--ui-shadow-2, 0 14px 36px rgba(8, 14, 13, .34));
+  touch-action: manipulation;
+}
+.ml-bar-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.ml-bar-title {
+  flex: none;
+  font: 600 13px/1 var(--ui-serif);
+  letter-spacing: .12em;
+  color: var(--ui-paper);
+  white-space: nowrap;
+}
+.ml-target-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--ui-jade-300) 56%, transparent);
+  border-radius: var(--ui-r-xs, 2px);
+  background: color-mix(in srgb, var(--ui-jade-500) 24%, var(--ui-ink-900));
+  color: var(--ui-jade-300);
+  font: 600 11px/1 var(--ui-serif);
+  letter-spacing: .04em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ml-target-chip[data-selected="1"] {
+  background: var(--ui-paper);
+  border-color: var(--ui-paper);
+  color: var(--ui-ink);
+}
+.ml-bar-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11px/1 var(--ui-serif);
+  color: var(--ui-text-3);
+  letter-spacing: .02em;
+}
+.ml-bar-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.ml-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--ui-r-sm, 4px);
+  border: 1px solid var(--ui-line-strong);
+  background: transparent;
+  color: var(--ui-text);
+  font: 500 12px/1 var(--ui-serif);
+  letter-spacing: .06em;
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+  transition: background var(--ui-fast), border-color var(--ui-fast), transform var(--ui-press-t);
+}
+.ml-btn:hover { background: var(--ui-wash-hover); border-color: var(--ui-line-hover); }
+.ml-btn:active { transform: scale(var(--ui-press, .97)); }
+.ml-btn--save {
+  border: 0;
+  border-radius: 0;
+  padding: 0 14px;
+  font-weight: 600;
+  background: var(--ui-seal);
+  color: var(--ui-paper);
+  -webkit-mask: var(--ui-mask-bar) center/100% 100% no-repeat;
+  mask: var(--ui-mask-bar) center/100% 100% no-repeat;
+}
+.ml-btn--save:hover { background: var(--ui-seal-hi); }
+.ml-btn--save:active { background: var(--ui-seal); transform: scale(var(--ui-press-seal, .94)); }
+
+/* 三滑块行：左右水平平移 + 尺寸 + 透明度 */
+.ml-sliders {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  gap: 10px;
+  align-items: center;
+}
+.ml-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.ml-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font: 500 11px/1.1 var(--ui-serif);
+  color: var(--ui-text-2);
+  white-space: nowrap;
+}
+.ml-slider-head b { font-weight: 600; color: var(--ui-paper); letter-spacing: .04em; }
+.ml-slider-head output {
+  font: 600 10.5px/1 var(--ui-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-jade-300);
+}
+.ml-slider input[type="range"] {
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-x;
+}
+.ml-slider input[type="range"]::-webkit-slider-runnable-track {
+  height: 3.5px;
+  border-radius: 2px;
+  background: var(--ui-line-strong);
+}
+.ml-slider input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5.25px;
+  border-radius: var(--ui-r-xs, 2px);
+  background: var(--ui-paper);
+  border: 1.5px solid var(--ui-seal);
+}
+.ml-slider input[type="range"]::-moz-range-track {
+  height: 3.5px;
+  border-radius: 2px;
+  background: var(--ui-line-strong);
+}
+.ml-slider input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--ui-r-xs, 2px);
+  background: var(--ui-paper);
+  border: 1.5px solid var(--ui-seal);
+}
+
+@media (max-width: 560px) {
+  .ml-bar-hint { display: none; }
+  .ml-sliders { grid-template-columns: 1fr; gap: 6px; }
+  .ml-editor-bar { padding: 8px 10px; }
+}
+/* 窄屏：标题和三个按钮一行放不下，按钮另起一行平分，「保存」不再被挤出屏幕（IDOK-616） */
+@media (max-width: 430px) {
+  .ml-bar-top { flex-wrap: wrap; row-gap: 6px; }
+  .ml-target-chip { margin-left: auto; }
+  .ml-bar-actions { width: 100%; }
+  .ml-btn { flex: 1; height: 32px; }
+}
+@media (max-height: 430px) {
+  .ml-editor-bar { top: calc(6px + env(safe-area-inset-top)); padding: 6px 10px; gap: 4px; }
+  .ml-btn { height: 26px; padding: 0 9px; font-size: 11.5px; }
+  .ml-btn--save { padding: 0 12px; }
+}
+
+/* 编辑态下把真实可调按键抬到网格幕上方并显示可拖选光环与名称微签；骑行态打开编辑器时强制显示全部步行可调键、隐藏骑行专属键 */
+body[data-layout-editor="1"] .walk-ui {
+  display: block !important;
+  z-index: 71 !important;
+}
+body[data-layout-editor="1"] .walk-ui :is(.btn-jump, .btn-crouch, .btn-view, .btn-fpv, .btn-hail) {
+  display: grid !important;
+}
+body[data-layout-editor="1"] .walk-ui :is(.btn-wheelie, .btn-gear-up, .btn-gear-down, .btn-tuck, .btn-smoke, .vc-thumb) {
+  display: none !important;
+}
+body[data-layout-editor="1"] .cb-ui,
+body[data-layout-editor="1"] .cb-controls {
+  display: block !important;
+}
+body[data-layout-editor="1"] .cb-controls .cb-btn-punch {
+  display: grid !important;
+  z-index: 72 !important;
+}
+body[data-layout-editor="1"] .cb-controls .cb-btn-revive {
+  display: none !important;
+}
+body[data-layout-editor="1"] .emote-toggle {
+  display: grid !important;
+  visibility: visible !important;
+  z-index: 72 !important;
+}
+body[data-layout-editor="1"] .walk-ui .btn-getup {
+  display: none !important;
+}
+/* 编辑态下隐藏无关顶边 HUD，让画布和键位一目了然 */
+body[data-layout-editor="1"] :is(.hud-me, .sky-ui, .dock, .chat-dock, .hud-stats, .cb-hp, .hotbar, .vehicle-action, .ride-hud, .gl-mission-entry, .drinks-staff-bar, .drinks-ticket-rail) {
+  opacity: .22 !important;
+  pointer-events: none !important;
+}
+body[data-layout-editor="1"] [data-ml-ctl] {
+  cursor: grab !important;
+  touch-action: none !important;
+  box-shadow: 0 0 0 1.5px rgba(143, 193, 181, .78), 0 0 0 4px rgba(14, 22, 20, .35) !important;
+}
+body[data-layout-editor="1"] [data-ml-ctl][data-ml-selected="1"] {
+  cursor: grabbing !important;
+  box-shadow: 0 0 0 2px var(--ui-paper), 0 0 0 4.5px var(--ui-seal) !important;
+  z-index: 73 !important;
+}
+.ml-ctl-badge {
+  position: fixed;
+  z-index: 76;
+  pointer-events: none;
+  padding: 1px 5px;
+  border-radius: var(--ui-r-xs, 2px);
+  background: var(--ui-surface, #16211e);
+  border: 1px solid var(--ui-line-strong);
+  color: var(--ui-paper);
+  font: 600 9px/1.25 var(--ui-serif);
+  letter-spacing: .04em;
+  white-space: nowrap;
+}
+.ml-ctl-badge[data-selected="1"] {
+  background: var(--ui-seal);
+  border-color: var(--ui-paper);
+  color: var(--ui-paper);
+}
+
+/* 触屏专属：右上「工具」册页里的「调键位」入口（桌面隐藏，不扰乱桌面工具菜单） */
+.dock-buttons > .dock-layout {
+  display: none;
+  --ico: url("./ico-settings.svg");
+}
+.dock-buttons > .dock-layout::before {
+  content: "";
+  flex: none;
+  width: var(--ui-ico);
+  height: var(--ui-ico);
+  background: currentColor;
+  -webkit-mask: var(--ico) center/contain no-repeat;
+  mask: var(--ico) center/contain no-repeat;
+}
+@media (pointer: coarse) and (not (any-pointer: fine)) {
+  .dock-buttons > .dock-layout { display: flex; }
+}

@@ -13,8 +13,25 @@ export interface Walker {
   probe?():{surfaceY?:number; foot?:number; renderY?:number}
   /** Raise/relax the right arm while a camera is equipped (IDOK-188). */
   setCameraHold?(on:boolean,pose?:{aim?:{forward?:number;up?:number;side?:number}}):void
+  /** Solid world at a point (drone avoidance + crash detection, IDOK-529). */
+  blockedAt?(x:number,y:number,z:number):boolean
+  /** Water surface height at x/z, or null on dry land (IDOK-529). */
+  waterAt?(x:number,z:number):number|null
+  /** 联机客户端（IDOK-613：无人机挂真人要先征得对方同意）。 */
+  net?:{send:(packet:object)=>void;status:()=>{state:string}}
 }
-export interface Clock {hour:number; weather:Weather; flowing:boolean; goal:number|null; set(hour:number,weather?:Weather):void}
+export interface Clock {
+  hour:number; weather:Weather; flowing:boolean; rate:number; goal:number|null
+  /** IDOK-502: true while the hour follows the全服 clock; a local preview sets it false. */
+  world:boolean
+  /** ms time constant for easing into a new weather (manual picks use ~1.2 s, a world change ~12 s). */
+  blendMs:number
+  /** True while connected/connecting to the multiplayer server — the panel is read-only then. */
+  readonly linked?:boolean
+  /** True when a capture anchor (`?time=` / `?verify` / `?weather=`) owns the clock. */
+  readonly anchored?:boolean
+  set(hour:number,weather?:Weather):void
+}
 export interface Host {
   captureView():Promise<{view:import('../../../lib/feedback-contract').FeedbackView;shot:Blob}>
   setView(view:unknown):Promise<void>

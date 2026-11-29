@@ -5,7 +5,7 @@ import {buildRouteGraph,findRoute,type RouteGraph,type RouteMode,type RouteRoad}
 export type RouteRequest = {id:number; url:string; fx:number; fz:number; tx:number; tz:number; mode:RouteMode}
 export type RouteReply = {id:number; route:ReturnType<typeof findRoute>; buildMs:number; searchMs:number; error?:string}
 
-let graph:Promise<{g:RouteGraph,ms:number}>|undefined
+let graph:Promise<{g:RouteGraph,ms:number}>|undefined, reported = false
 async function load(url:string) {
   const response = await fetch(url)
   if(!response.ok||!response.body) throw Error(`atlas HTTP ${response.status}`)
@@ -17,11 +17,13 @@ self.onmessage = async (event:MessageEvent<RouteRequest>)=>{
   const q = event.data
   try {
     graph ??= load(q.url)
-    const {g,ms} = await graph
+    const {g,ms:built} = await graph
+    // IDOK-619: the graph is built once per worker; later requests (re-plans, mission step targets) report 0
+    const ms = reported?0:built; reported = true
     const start = performance.now(), route = findRoute(g,q.fx,q.fz,q.tx,q.tz,q.mode)
     ;(self as unknown as Worker).postMessage({id:q.id,route,buildMs:ms,searchMs:performance.now()-start} satisfies RouteReply)
   } catch(error) {
-    graph = undefined
+    graph = undefined; reported = false
     ;(self as unknown as Worker).postMessage({id:q.id,route:null,buildMs:0,searchMs:0,error:String(error)} satisfies RouteReply)
   }
 }

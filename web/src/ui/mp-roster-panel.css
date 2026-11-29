@@ -1,4 +1,6 @@
-/* 同城在线名册（IDOK-222）：和左下读数同一块墨青玻璃，挂在读数正上方；青玉点 = 在走，赭黄 = 骑车，灰 = 驻足 */
+/* 同城在线名册（IDOK-222 · IDOK-542 S2「山水印」）：墨青纸面 + 内衬印框的浮板，挂在左下读数正上方；
+   行与行之间一条发丝线，悬停整行抬一级底；青玉点 = 在走，赭黄 = 骑车，灰 = 驻足。只用 theme.css 里的 token。
+   显隐只认 .show / [hidden]（verify-chat-roster.mjs），这里不改。 */
 .mp-roster {
   position: fixed;
   left: calc(12px + env(safe-area-inset-left));
@@ -9,49 +11,61 @@
   width: min(300px, calc(100vw - 24px));
   max-height: min(420px, calc(100dvh - 120px));
   box-sizing: border-box;
-  padding: 12px 6px 8px 14px;
-  border-radius: 16px;
-  background: rgba(24, 40, 37, .78);
-  border: 1px solid rgba(244, 239, 226, .24);
-  box-shadow: 0 14px 36px rgba(8, 16, 14, .34);
-  color: var(--ui-paper, #f4efe2);
-  font: 13px/1.35 var(--ui-serif, "Noto Serif SC", serif);
+  /* 内容和滚动条收在印框以内：印框 5 + 线 1 + 一档间距 */
+  padding: var(--ui-frame-pad) calc(var(--ui-frame) + 3px) calc(var(--ui-frame) + 5px) var(--ui-frame-pad);
+  border: 0;
+  border-radius: var(--ui-r-lg);
+  background: var(--ui-surface);
+  outline: 1px solid var(--ui-frame-line);
+  outline-offset: calc(-1px - var(--ui-frame));
+  box-shadow: none;
+  color: var(--ui-text);
+  font: 13px/1.35 var(--ui-serif);
   opacity: 0;
-  transform: translateY(8px);
-  transition: opacity .18s ease, transform .18s ease;
+  transform: translateY(var(--ui-rise));
+  transition: opacity .18s var(--ui-ease), transform .18s var(--ui-ease);
 }
 .mp-roster.show { opacity: 1; transform: none; }
 .mp-roster[hidden] { display: none; }
-.mp-roster header { display: flex; align-items: baseline; gap: 8px; padding-right: 6px; }
-.mp-roster h2 { margin: 0; font: 600 15px/1 var(--ui-serif, serif); letter-spacing: .14em; }
-.mp-roster-count { font: 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ui-jade-300, #8fc1b5); }
+.mp-roster header { display: flex; align-items: center; gap: 8px; padding-right: 6px; }
+.mp-roster h2 { margin: 0; font: 600 15px/1 var(--ui-serif); letter-spacing: var(--ui-track-title); }
+.mp-roster-count { font: 12px/1 var(--ui-num); font-variant-numeric: tabular-nums; color: var(--ui-jade-300); }
+/* 关闭：方形 × 键（字留在 DOM，aria-label 不变） */
 .mp-roster-close {
-  margin-left: auto; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%;
-  background: rgba(244, 239, 226, .1); color: inherit; font: 18px/1 system-ui, sans-serif; cursor: pointer;
+  position: relative; margin-left: auto; flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
+  border: 1px solid var(--ui-line-strong); border-radius: var(--ui-r-sm); background: none; color: var(--ui-text-2);
+  font: 300 20px/1 var(--ui-serif); cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+  transition: background var(--ui-fast), color var(--ui-fast), border-color var(--ui-fast), transform var(--ui-fast);
 }
-.mp-roster-close:hover { background: rgba(244, 239, 226, .2); }
+.mp-roster-close:hover { background: var(--ui-fill); color: var(--ui-text); border-color: var(--ui-line-hover); }
+.mp-roster-close:active { transform: scale(var(--ui-press)); transition-duration: var(--ui-press-t); transition-timing-function: var(--ui-ease-press); }
+.mp-roster-close:focus-visible { outline: var(--ui-focus-w) solid var(--ui-focus); outline-offset: 2px; }
 .mp-roster ol {
   margin: 10px 0 0; padding: 0 6px 0 0; list-style: none; overflow-y: auto; overscroll-behavior: contain;
-  scrollbar-width: thin; scrollbar-color: rgba(244, 239, 226, .25) transparent;
+  scrollbar-width: thin; scrollbar-color: var(--ui-line-strong) transparent;
 }
+.mp-roster ol > li + li { border-top: 1px solid var(--ui-line); }
 .mp-roster-row {
   display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 8px; row-gap: 2px;
-  align-items: center; width: 100%; padding: 7px 8px; border: 0; border-radius: 10px; background: none;
-  color: inherit; font: inherit; text-align: left; cursor: pointer;
+  align-items: center; width: 100%; padding: 8px 8px; border: 0; border-radius: var(--ui-r-xs); background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: background var(--ui-fast);
 }
-.mp-roster-row:hover, .mp-roster-row:focus-visible { background: rgba(143, 193, 181, .16); outline: none; }
+.mp-roster-row:hover { background: var(--ui-surface-2); }
+.mp-roster-row:active { background: var(--ui-fill-2); }
+.mp-roster-row:focus-visible { background: var(--ui-surface-2); outline: var(--ui-focus-w) solid var(--ui-focus); outline-offset: -2px; }
 .mp-roster-row::before {
-  content: ""; grid-row: 1 / span 2; width: 8px; height: 8px; border-radius: 50%;
-  background: rgba(244, 239, 226, .42);
+  content: ""; grid-row: 1 / span 2; width: 8px; height: 8px; border-radius: var(--ui-r-pill);
+  background: var(--ui-text-3);
 }
-.mp-roster-row[data-state="move"]::before { background: #8fc1b5; box-shadow: 0 0 0 2px rgba(143, 193, 181, .22); }
-.mp-roster-row[data-state="bike"]::before { background: #e2b878; box-shadow: 0 0 0 2px rgba(226, 184, 120, .22); }
-.mp-roster-row b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; letter-spacing: .04em; }
-.mp-roster-row small { justify-self: end; font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: rgba(244, 239, 226, .5); }
-.mp-roster-where { grid-column: 2; font-size: 12px; color: var(--ui-jade-300, #8fc1b5); }
-.mp-roster-meta { grid-column: 3; justify-self: end; font-size: 11.5px; color: rgba(244, 239, 226, .62); white-space: nowrap; }
-.mp-roster-empty { padding: 10px 8px 6px; color: rgba(244, 239, 226, .7); font-size: 12.5px; }
-.mp-roster-foot { margin: 6px 8px 0 0; padding-top: 7px; border-top: 1px solid rgba(244, 239, 226, .12); font-size: 11px; color: rgba(244, 239, 226, .5); letter-spacing: .04em; }
+.mp-roster-row[data-state="move"]::before { background: var(--ui-jade-300); }
+.mp-roster-row[data-state="bike"]::before { background: var(--ui-warn); }
+.mp-roster-row b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; letter-spacing: var(--ui-track-body); }
+.mp-roster-row small { justify-self: end; font: 11px/1 var(--ui-num); font-variant-numeric: tabular-nums; color: var(--ui-text-3); }
+.mp-roster-where { grid-column: 2; font-size: var(--ui-fs-xs); color: var(--ui-jade-300); }
+.mp-roster-meta { grid-column: 3; justify-self: end; font-size: 11.5px; color: var(--ui-text-2); white-space: nowrap; }
+.mp-roster-empty { padding: 10px 8px 6px; color: var(--ui-text-2); font-size: var(--ui-fs-xs); }
+.mp-roster-foot { margin: 8px 8px 0 0; font-size: 11px; color: var(--ui-text-3); letter-spacing: var(--ui-track-body); }
 
 body[data-home] .mp-roster,
 body[data-photo="on"] .mp-roster,
@@ -60,8 +74,33 @@ body[data-shop-open="1"] .mp-roster { display: none !important; }
 @media (pointer: fine) and (max-width: 1100px) {
   .mp-roster { bottom: calc(84px + env(safe-area-inset-bottom)); max-height: min(420px, calc(100dvh - 190px)); }
 }
-/* 横屏手机：左下是摇杆，名册挪到右上角菜单下面 */
+/* IDOK-636 手机：同城按钮已收拢至左上，名册直接从左上同城下方自然展开，不遮挡右侧动作键；蜜雪打工值班态让位给挂票条 */
 @media (pointer:coarse) and (not (any-pointer:fine)) {
-  .mp-roster { left: auto; right: calc(12px + env(safe-area-inset-right)); top: calc(56px + env(safe-area-inset-top)); bottom: auto; max-height: calc(100dvh - 76px); width: min(270px, 46vw); }
+  .mp-roster {
+    left: calc(12px + env(safe-area-inset-left));
+    right: auto;
+    top: calc(90px + env(safe-area-inset-top));
+    bottom: auto;
+    max-height: calc(100dvh - 106px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    width: min(270px, 52vw);
+    transform: translateY(calc(-1 * var(--ui-rise)));
+  }
+  body:has(.sky-ui:not([hidden])) .mp-roster {
+    top: calc(132px + env(safe-area-inset-top));
+    max-height: calc(100dvh - 148px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  body[data-drinks-staff="1"] .mp-roster { display: none !important; }
+  .mp-roster-close { width: var(--ui-h); height: var(--ui-h); }
+}
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px) {
+  .mp-roster {
+    top: calc(80px + env(safe-area-inset-top));
+    width: min(260px, 44vw);
+    max-height: calc(100dvh - 92px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  body:has(.sky-ui:not([hidden])) .mp-roster {
+    top: calc(116px + env(safe-area-inset-top));
+    max-height: calc(100dvh - 128px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
 }
 @media (prefers-reduced-motion: reduce) { .mp-roster { transition: none; } }

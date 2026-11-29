@@ -79,12 +79,18 @@ def chunks(roads,banks,bounds,water,sample,exclude,ped_areas=(),replace_exclude=
             fixtures[origin][which].append(item(origin))
 
     junctions = defaultdict(list)
+    junction_neighbors = defaultdict(list)
     motor_arms = defaultdict(list)
     speed_limits = {element['id']:element['tags']['maxspeed'] for element in load_osm() if element['type']=='way' and 'maxspeed' in element.get('tags',{})}
     for road in roads:
         coords = list(road.line.coords)
         for coord in set(coords):
             junctions[coord].extend([road.width] * (1 if coord in (coords[0],coords[-1]) else 2))
+        for idx_c, coord in enumerate(coords):
+            if idx_c > 0:
+                junction_neighbors[coord].append((road, coords[idx_c - 1]))
+            if idx_c < len(coords) - 1:
+                junction_neighbors[coord].append((road, coords[idx_c + 1]))
         if road.kind in ('trunk', 'primary', 'secondary', 'tertiary'):
             for idx_c, coord in enumerate(coords):
                 if idx_c > 0:
@@ -379,10 +385,15 @@ def chunks(roads,banks,bounds,water,sample,exclude,ped_areas=(),replace_exclude=
                                 pos_s += 3.1
 
     layers=[STRtree(values) for values in (surfaces,sidewalks,stripes,medians,gaps)]
-    fixed_obstacles = [*footprints, *water, *bridge_paving_masks, *polygons(rep_excl), *clear.geometries]
+    hard_fixed_obstacles = [*footprints, *water, *bridge_paving_masks, *polygons(rep_excl)]
+    fixed_obstacles = [*hard_fixed_obstacles, *clear.geometries]
     obstacles = STRtree([*fixed_obstacles, *polygons(exclude)])
     paving_obstacles = (STRtree([*fixed_obstacles, *polygons(exclude.difference(station_open))])
                         if not station_open.is_empty else obstacles)
+    hard_paving_obstacles = STRtree([
+        *hard_fixed_obstacles,
+        *polygons(exclude.difference(station_open) if not station_open.is_empty else exclude),
+    ])
     decor = defaultdict(list)
     parking_keepout = STRtree([
         *(gap.buffer(3) for gap in gaps),
@@ -414,6 +425,48 @@ def chunks(roads,banks,bounds,water,sample,exclude,ped_areas=(),replace_exclude=
 
     arterial_roads = [road for road in roads if road.oneway and road.kind in ('trunk','primary')]
     arterial_index = STRtree([road.line for road in arterial_roads])
+
+    # IDOK-611: Do not let a one-sided outer T-junction (e.g. a north alley or directional ramp joining only one
+    # carriageway of a dual-carriageway divided arterial) punch a false opening through the central median rail.
+    median_clear_geoms = []
+    for coord, widths in junctions.items():
+        if len(widths) <= 2:
+            continue
+        pt = Point(coord)
+        nbs = junction_neighbors.get(coord, [])
+        main_oneways = [r for r, _ in nbs if r.oneway and r.kind in ('trunk', 'primary') and r.name]
+        one_sided_outer = False
+        if main_oneways:
+            main_r = main_oneways[0]
+            branches = [(r, nb) for r, nb in nbs if r.way != main_r.way]
+            if branches:
+                along_m = main_r.line.project(pt)
+                p0 = main_r.line.interpolate(max(0.0, along_m - 0.2))
+                p1 = main_r.line.interpolate(min(main_r.line.length, along_m + 0.2))
+                m_heading = math.atan2(p1.y - p0.y, p1.x - p0.x)
+                opp_pt = None
+                for idx_a in arterial_index.query(pt, predicate='dwithin', distance=24):
+                    other = arterial_roads[idx_a]
+                    if other.name != main_r.name or other.way == main_r.way:
+                        continue
+                    al = other.line.project(pt)
+                    near = other.line.interpolate(al)
+                    b0 = other.line.interpolate(max(0.0, al - 0.2))
+                    b1 = other.line.interpolate(min(other.line.length, al + 0.2))
+                    delta = math.atan2(b1.y - b0.y, b1.x - b0.x) - m_heading
+                    if math.cos(delta) < -0.85 and abs(pt.distance(near) - (main_r.width + other.width) / 2) < 3.5:
+                        opp_pt = near
+                        break
+                if opp_pt is not None:
+                    vx, vz = opp_pt.x - coord[0], opp_pt.y - coord[1]
+                    vlen = math.hypot(vx, vz) or 1.0
+                    # If no side branch crosses toward the opposite carriageway, keep the central median intact
+                    if all(((nb[0] - coord[0]) * vx + (nb[1] - coord[1]) * vz) <= 0.25 * (math.hypot(nb[0] - coord[0], nb[1] - coord[1]) or 1.0) * vlen
+                           for _, nb in branches):
+                        one_sided_outer = True
+        if not one_sided_outer:
+            median_clear_geoms.append(pt.buffer(max(widths) / 2 + 3.2))
+    median_obstacles = STRtree([*hard_fixed_obstacles, *median_clear_geoms, *polygons(exclude)])
     for road in roads:
         section = road.dimensions
         if not section or not bounds.intersects(road.line):
@@ -476,7 +529,7 @@ def chunks(roads,banks,bounds,water,sample,exclude,ped_areas=(),replace_exclude=
                 along = (stations[seq]+stations[seq+1])/2
                 segment = LineString([start,end])
                 heading = math.atan2(end.y-start.y,end.x-start.x)
-                for masks in (obstacles,median_crossings):
+                for masks in (median_obstacles,median_crossings):
                     for index in masks.query(segment,predicate='intersects'):
                         segment = segment.difference(masks.geometries[index])
                 for piece in getattr(segment,'geoms',[segment]):
@@ -540,6 +593,16 @@ def chunks(roads,banks,bounds,water,sample,exclude,ped_areas=(),replace_exclude=
         if modeled_paving is not None:
             blocked = blocked.union(clip_area(modeled_paving,tile))
         walk, verge_raw, cycle, tactile = [clipped(layer, tile).difference(blocked) for layer in bands]
+        # IDOK-611: Fill bare-earth pits where a junction `clear` circle clipped a verge strip
+        # beyond the actual carriageway asphalt without any building/water/bridge/landmark exclude.
+        verge_clear_pit = clipped(bands[1], tile).intersection(clipped(clear, tile)).difference(
+            unary_union([shapes[0], clipped(hard_paving_obstacles, tile),
+                         *([clip_area(modeled_paving, tile)] if modeled_paving is not None else [])])
+        )
+        if not verge_clear_pit.is_empty:
+            pit_fills = [p for p in polygons(verge_clear_pit) if p.area >= .005 and p.buffer(.05).intersects(shapes[0])]
+            if pit_fills:
+                shapes[0] = unary_union([shapes[0], *pit_fills])
         verge = verge_raw.difference(shapes[4])
         # Replace crosswalk openings in roadside verges with flush paving so zero bare-earth pits remain.
         verge_gap = verge_raw.intersection(shapes[4])

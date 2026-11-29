@@ -66,7 +66,7 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
   }
 
   let active = false
-  let saved = {fov: 55, flowing: true}
+  let saved = {fov: 55, flowing: true, world: true}
   let recording: Recording | null = null
   let shotUrl = ''
 
@@ -222,7 +222,7 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
     const share = navigator.canShare?.({files: [file]}) && touchUi()
     shot.innerHTML = `<img alt="刚拍的照片"><figcaption>
       <span class="shot-meta">${body().short} · ${focalLabel(focalValue())} · ${shutterLabel(settingsNow.shutter)} · ISO ${settingsNow.iso}</span>
-      <a download="${name}">保存</a>${share ? '<button>分享</button>' : ''}<button class="shot-close" aria-label="收起">×</button></figcaption>`
+      <a class="shot-save" download="${name}">保存</a>${share ? '<button type="button" class="shot-share">分享</button>' : ''}<button type="button" class="shot-close" aria-label="收起">×</button></figcaption>`
     shot.querySelector('img')!.src = shotUrl
     shot.querySelector<HTMLAnchorElement>('a')!.href = shotUrl
     shot.querySelector<HTMLButtonElement>('figcaption button:not(.shot-close)')?.addEventListener('click', () => void navigator.share({files: [file], title: '网上桂林'}).catch(() => {}))
@@ -336,9 +336,11 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
   function open() {
     if (active) return
     active = true
-    saved = {fov: host.camera.fov, flowing: host.clock.flowing}
+    saved = {fov: host.camera.fov, flowing: host.clock.flowing, world: host.clock.world}
     resetForBody(prefs().gear.equipped)
+    // IDOK-502: 拍照是本地预览——时辰可以在这一台设备上随便拨，关掉相机就交回全服时间。
     host.clock.flowing = false
+    host.clock.world = false
     host.walker()?.hold(true)
     setCameraShown(false, host.walker())
     document.body.dataset.photo = 'on'
@@ -354,6 +356,11 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
     bar.classList.remove('rec')
     active = false
     host.clock.flowing = saved.flowing
+    // IDOK-502 review: restoring the saved `world` kept the player on a private timeline if the photo was
+    // opened from a local preview, and it went stale when multiplayer connected mid-shot. Online players
+    // must come back to the 全服 clock; offline players get their previous state back unchanged.
+    host.clock.world = host.clock.linked ? true : saved.world
+    if (host.clock.linked) host.clock.flowing = true
     host.walker()?.hold(false)
     host.walker()?.showFigure(true)
     host.camera.fov = saved.fov
