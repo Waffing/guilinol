@@ -369,12 +369,14 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
           const turn=walker.yaw+Math.PI-view.root.rotation.y // figure.glb faces −z (walk/index.ts uses atan2(-dx,-dz))
           view.root.rotation.y+=Math.atan2(Math.sin(turn),Math.cos(turn))*alpha
         }
+        const distSq=(pos.x-cx)**2+(pos.z-cz)**2
         bound.center.set(pos.x,walker.y+.9,pos.z);bound.radius=2.4
         const inFrustum=!useFrustum||frustum.intersectsSphere(bound)
-        // avatar-rig.ts disables Three.js per-mesh frustumCulled on SkinnedMeshes; explicitly hide off-frustum roots
-        // so behind-camera near walkers cost zero draw calls and zero skinning work until the camera turns toward them.
-        view.root.visible=inFrustum
-        if(!inFrustum){
+        // avatar-rig.ts disables Three.js per-mesh frustumCulled on SkinnedMeshes; hide off-frustum roots beyond NEAR_OMNI
+        // while keeping <12m behind-camera walkers visible so long low-sun cast shadows never clip abruptly.
+        const keepVisible=inFrustum||distSq<=NEAR_OMNI*NEAR_OMNI
+        view.root.visible=keepVisible
+        if(!keepVisible){
           view.animAcc=Math.min(.5,view.animAcc+dt)
           continue
         }
@@ -389,7 +391,6 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
         view.root.scale.setScalar(Math.max(.001,walker.scale))
         const prevWeight=view.walkWeight
         passerbyGait(view,walker.speed,dt)
-        const distSq=(pos.x-cx)**2+(pos.z-cz)**2
         const blending=Math.abs(view.walkWeight-prevWeight)>1e-4
         if(distSq>2025&&!blending){
           view.animAcc+=dt

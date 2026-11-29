@@ -211,25 +211,183 @@ test('Step 1-B walkGraph activates synthetic pedestrian mall with branching & de
   assert.ok(sim.transitions > 0, 'walkers should branch and turn smoothly instead of freezing at dead-ends')
 })
 
-test('ebb-tide soft retirement never pops out visible near actors', () => {
-  const graphPath = join(root, 'public/world/roads/graph.json.gz')
-  if (!existsSync(graphPath)) return
-  const graph = JSON.parse(gunzipSync(readFileSync(graphPath)))
-  const sim = new Traffic(graph, makeRng(64055), FLOW_DESKTOP_ACTORS, undefined, undefined, {
+test('B1 negative: walkGraph strictly rejects tertiary/residential carriageways and kind=0 asphalt while snapping alleys to kind=1 sidewalks', () => {
+  const graph = {
+    nodes: [
+      {id: 1, x: 0, y: 155, z: 0},
+      {id: 2, x: 80, y: 155, z: 0},
+      {id: 3, x: 0, y: 155, z: 30},
+      {id: 4, x: 80, y: 155, z: 30},
+    ],
+    lanes: [
+      // Tertiary road with baked kind=1 sidewalks at z=±9m (like 依仁路)
+      {id: 501, from: 1, to: 2, offset: 1.5, width: 3, kind: 'motor', cls: 'tertiary', speedKmh: 30, street: '依仁路'},
+      {id: 502, from: 2, to: 1, offset: 1.5, width: 3, kind: 'motor', cls: 'tertiary', speedKmh: 30, street: '依仁路'},
+      // Living street with kind=0 wall-to-wall asphalt and NO sidewalk anywhere
+      {id: 503, from: 3, to: 4, offset: 0, width: 4, kind: 'motor', cls: 'living_street', speedKmh: 20, street: '无步道窄巷'},
+    ],
+    walks: [
+      // Bad walk directly on tertiary centerline & on living_street carriageway
+      [1, 2, 0, 901],
+      [3, 4, 0, 902],
+    ],
+    signals: [],
+    quiet: [],
+  }
+  const surfaceAt = (_x, z) => {
+    if (Math.abs(z) <= 6.5) return [0]
+    if (Math.abs(z) >= 8.2 && Math.abs(z) <= 10.4) return [1]
+    if (Math.abs(z - 30) <= 14) return [0]
+    return []
+  }
+  const sim = new Traffic(graph, makeRng(64011), FLOW_DESKTOP_ACTORS, undefined, surfaceAt, {
     enabled: true,
     walkGraph: true,
     initialHour: 18,
     initialWeather: 'clear',
   })
-  const cam = {x: -265, y: 168, z: 15}
-  const visible = pt => pt.x > cam.x - 10 // forward half-space
+  const cam = {x: 40, y: 156, z: 10}
+  let pedSamples = 0
+  for (let i = 0; i < 240; i++) {
+    sim.step(0.05, cam)
+    for (const a of sim.actors) {
+      if (a.kind !== 'person') continue
+      pedSamples++
+      assert.equal(sim.hitsMotorLane(a.x, a.z, 0.35), false, `B1 violation: pedestrian hit motor lane at z=${a.z.toFixed(2)}`)
+      const ks = surfaceAt(a.x, a.z)
+      assert.equal(ks.includes(0), false, `B1 violation: pedestrian on kind=0 asphalt at z=${a.z.toFixed(2)}`)
+      assert.ok(ks.includes(1), `expected alley walker on real kind=1 sidewalk, got ${JSON.stringify(ks)} at z=${a.z.toFixed(2)}`)
+    }
+  }
+  assert.ok(pedSamples > 50, `expected walkers on Yiren Rd kind=1 sidewalk, got ${pedSamples}`)
+})
+
+test('B2 negative: graph.walks honors left/right ±offset and never collapses roadside sidewalks onto carriageway centerline', () => {
+  const graph = {
+    nodes: [
+      {id: 10, x: 0, y: 155, z: 0},
+      {id: 11, x: 90, y: 155, z: 0},
+    ],
+    lanes: [
+      {id: 601, from: 10, to: 11, offset: 0, width: 3, kind: 'motor', cls: 'tertiary', speedKmh: 30},
+    ],
+    walks: [
+      [10, 11, -2.5, 701],
+      [10, 11, 2.5, 702],
+    ],
+    signals: [],
+    quiet: [],
+  }
+  const surfaceAt = (_x, z) => (Math.abs(z) <= 1.7 ? [0] : [1])
+  const sim = new Traffic(graph, makeRng(64022), FLOW_DESKTOP_ACTORS, undefined, surfaceAt, {
+    enabled: true,
+    walkGraph: true,
+    initialHour: 18,
+    initialWeather: 'clear',
+  })
+  const walkGraphTracks = [...sim.allTracks()].filter(t => t.walkGraph && !t.alleySynth)
+  assert.equal(walkGraphTracks.length, 4, 'left (-2.5) and right (+2.5) walks must produce 2 bidirectional pairs (4 tracks)')
+  const zSet = new Set(walkGraphTracks.map(t => +t.start.z.toFixed(1)))
+  assert.ok(zSet.has(-2.5) && zSet.has(2.5), `expected both z=-2.5 and z=+2.5 tracks, got ${JSON.stringify([...zSet])}`)
+  assert.equal(zSet.has(0), false, 'must never collapse offset walks onto z=0 centerline')
+  const cam = {x: 45, y: 156, z: 0}
+  for (let i = 0; i < 180; i++) {
+    sim.step(0.05, cam)
+    for (const a of sim.actors) {
+      if (a.kind !== 'person') continue
+      assert.equal(sim.hitsMotorLane(a.x, a.z, 0.35), false)
+      assert.ok(Math.abs(a.z) >= 2.0, `walker drifted toward centerline: z=${a.z.toFixed(2)}`)
+    }
+  }
+})
+
+test('B3 negative: cross-cell inherit never teleports alley walkers to a different alley and preserves matching alleys seamlessly', () => {
+  const cellA = {
+    nodes: [
+      {id: 100, x: 0, y: 155, z: 0},
+      {id: 101, x: 60, y: 155, z: 0},
+      {id: 102, x: 10, y: 155, z: 40},
+      {id: 103, x: 70, y: 155, z: 40},
+    ],
+    lanes: [
+      {id: 8001, from: 100, to: 101, offset: 0, width: 3, kind: 'motor', cls: 'tertiary', speedKmh: 25, street: '老城甲巷'},
+      {id: 8002, from: 102, to: 103, offset: 0, width: 3, kind: 'motor', cls: 'tertiary', speedKmh: 25, street: '共享乙巷'},
+    ],
+    walks: [],
+    signals: [],
+    quiet: [],
+  }
+  const cellB = {
+    nodes: [
+      {id: 200, x: 400, y: 155, z: 400},
+      {id: 201, x: 460, y: 155, z: 400},
+      {id: 102, x: 10, y: 155, z: 40},
+      {id: 103, x: 70, y: 155, z: 40},
+    ],
+    lanes: [
+      // Completely different alley far away, listed first in cellB!
+      {id: 9001, from: 200, to: 201, offset: 0, width: 3, kind: 'motor', cls: 'tertiary', speedKmh: 25, street: '远处丙巷'},
+      // Shared alley from cellA
+      {id: 8002, from: 102, to: 103, offset: 0, width: 3, kind: 'motor', cls: 'tertiary', speedKmh: 25, street: '共享乙巷'},
+    ],
+    walks: [],
+    signals: [],
+    quiet: [],
+  }
+  const opts = {enabled: true, walkGraph: true, initialHour: 18, initialWeather: 'clear'}
+  const simA = new Traffic(cellA, makeRng(64033), FLOW_DESKTOP_ACTORS, undefined, undefined, opts)
+  const cam = {x: 35, y: 156, z: 20}
+  for (let i = 0; i < 160; i++) simA.step(0.05, cam)
+  const beforePos = new Map(simA.actors.map(a => [a, {x: a.x, z: a.z, street: a.track.street}]))
+  assert.ok(beforePos.size > 0, 'cellA should spawn alley walkers')
+
+  const simB = new Traffic(cellB, makeRng(64034), FLOW_DESKTOP_ACTORS, undefined, undefined, opts)
+  simB.inherit(simA)
+  simB.step(0.05, cam)
+  for (const a of simB.actors) {
+    const prev = beforePos.get(a)
+    if (!prev) continue
+    const jump = Math.hypot(a.x - prev.x, a.z - prev.z)
+    assert.ok(jump < 1.5, `B3 violation: inherited actor teleported ${jump.toFixed(1)}m from ${prev.street} to ${a.track.street}`)
+    assert.equal(a.track.street, prev.street)
+  }
+})
+
+test('synthetic ebb-tide runs at full actorLimit, never pops visible near actors, and protects all duty states', () => {
+  // Always runs without requiring public/world/roads/graph.json.gz
+  const nodes = []
+  const walks = []
+  for (let i = 0; i < 4; i++) {
+    nodes.push({id: i * 2 + 1, x: -624 + (i - 1.5) * 20, y: 155, z: -190})
+    nodes.push({id: i * 2 + 2, x: -624 + (i - 1.5) * 20, y: 155, z: 50})
+    walks.push([i * 2 + 1, i * 2 + 2, 0, 2000 + i])
+  }
+  const graph = {nodes, lanes: [], walks, signals: [], quiet: []}
+  const cap = 16
+  const sim = new Traffic(graph, makeRng(64066), cap, undefined, () => [], {
+    enabled: true,
+    walkGraph: true,
+    initialHour: 18,
+    initialWeather: 'clear',
+  })
+  const cam = {x: -624, y: 156, z: -70}
+  const visible = pt => pt.z > cam.z
   for (let i = 0; i < 300; i++) sim.step(0.05, cam, undefined, visible)
-  const peakCount = sim.actors.length
-  // Switch to 02:30 late night -> gentle ebb tide
+  assert.equal(sim.actors.length, cap, 'expected synthetic mall to reach full actorLimit at 18:00 peak')
+
+  // Tag several actors with active duty states to verify ebb-tide never retires them
+  const protectedStates = ['fleeing', 'evading', 'cited', 'leaving_with_ticket', 'pulled_over']
+  const protectedActors = sim.actors.slice(0, protectedStates.length)
+  protectedActors.forEach((a, idx) => {
+    const st = protectedStates[idx]
+    if (st === 'cited') { a.cited = true; a.ticketReceived = true }
+    else a.dutyState = st
+  })
+
   sim.setCityClock(2.5, 'clear')
   let popOutVisibleNear = 0
   let prev = new Set(sim.actors)
-  for (let i = 0; i < 600; i++) {
+  for (let i = 0; i < 500; i++) {
     sim.step(0.05, cam, undefined, visible)
     const cur = new Set(sim.actors)
     for (const a of prev) {
@@ -239,8 +397,44 @@ test('ebb-tide soft retirement never pops out visible near actors', () => {
     }
     prev = cur
   }
-  assert.equal(popOutVisibleNear, 0, 'ebb-tide retirement must never pop out a visible near actor')
-  assert.ok(sim.actors.length < peakCount, `expected late-night count (${sim.actors.length}) < evening peak (${peakCount})`)
+  assert.equal(popOutVisibleNear, 0, 'ebb-tide must never pop out visible near actors')
+  assert.ok(sim.getCityFlowDiagnostics().softRetiredCount > 0, 'ebb-tide must retire actors even when starting at full actorLimit')
+  assert.ok(sim.actors.length < cap, `expected late-night actors (${sim.actors.length}) < full cap (${cap})`)
+  for (const a of protectedActors) {
+    assert.equal(Boolean(a.softRetiring), false, `duty-protected actor (${a.dutyState ?? 'cited'}) must never be soft-retired`)
+  }
+})
+
+test('dead-end turnaround flips actor.dodge to prevent sideways snap', () => {
+  const graph = {
+    nodes: [{id: 1, x: -620, y: 155, z: -80}, {id: 2, x: -620, y: 155, z: -60}],
+    lanes: [],
+    walks: [[1, 2, 0, 3001]],
+    signals: [],
+    quiet: [],
+  }
+  const sim = new Traffic(graph, makeRng(64077), 4, undefined, () => [], {
+    enabled: true,
+    walkGraph: true,
+    initialHour: 18,
+    initialWeather: 'clear',
+  })
+  const fwd = [...sim.allTracks()].find(t => t.walkGraph && t.dz > 0)
+  assert.ok(fwd)
+  const actor = {
+    track: fwd, dist: fwd.length - 0.1, speed: 1.2, pace: 1.2, kind: 'person', down: 0, dodge: 0.55,
+    x: -620 - 0.55, y: 155, z: -60.1, yaw: 0, scale: 1, leaving: false, halfWidth: 0.3, halfLength: 0.3, height: 1.5,
+  }
+  sim.actors.push(actor)
+  const cam = {x: -620, y: 156, z: -70}
+  const prevX = -620 - 0.55
+  // Step until dwell pause completes and walker reverses onto pairTrack
+  for (let i = 0; i < 140; i++) {
+    sim.step(0.05, cam)
+    if (actor.track === fwd.pairTrack) break
+  }
+  assert.equal(actor.track, fwd.pairTrack, 'walker should reverse onto pairTrack after dead-end dwell')
+  assert.ok(Math.abs(actor.x - prevX) < 0.25, `turnaround snapped laterally: prevX=${prevX.toFixed(2)} nowX=${actor.x.toFixed(2)}`)
 })
 
 test('real Guilin graph with cityFlow+walkGraph keeps quiet zones strictly motor-free and populates Zhengyang', () => {
@@ -255,13 +449,16 @@ test('real Guilin graph with cityFlow+walkGraph keeps quiet zones strictly motor
   })
   const zyCam = {x: -624, y: 160, z: -75}
   let quietMotorViolations = 0
+  let motorHitViolations = 0
   for (let i = 0; i < 300; i++) {
     sim.step(0.05, zyCam)
     for (const a of sim.actors) {
       if (a.kind !== 'person' && isPointInQuietZone(a.x, a.z)) quietMotorViolations++
+      if (a.kind === 'person' && sim.hitsMotorLane(a.x, a.z, 0.35)) motorHitViolations++
     }
   }
   const near60Peds = sim.actors.filter(a => a.kind === 'person' && Math.hypot(a.x - zyCam.x, a.z - zyCam.z) <= 60).length
   assert.equal(quietMotorViolations, 0, 'quiet zones must remain 100% motor-free under cityFlow')
+  assert.equal(motorHitViolations, 0, 'real Guilin pedestrians must never hit any motor lane (all road classes)')
   assert.ok(near60Peds >= 8, `Zhengyang pedestrian mall should have active near walkers, got ${near60Peds}`)
 })
