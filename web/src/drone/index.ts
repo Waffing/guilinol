@@ -9,6 +9,7 @@ import {createRc, type RcView} from './rc-ui'
 import {createNav, type NavMark, type NavTarget, type NavView} from './radar'
 import {createRoute, type RouteView} from './route'
 import {addWear, batteryOf, chargeFleet, clearDamage, damageOf, DAMAGE_INTEGRITY, healthSnapshot, integrityOf, raiseDamage, resetHealth, setBattery, setCharging, stateOf, CHARGE_SECONDS, type DamageCause} from './health'
+import {campusReturn} from './campus-return'
 import {getState} from '../game/state'
 import {roster} from '../mp-roster'
 import {applyFine} from '../game/commerce'
@@ -385,10 +386,13 @@ export function droneMode(host:Host, deps:{
     const at = flight.pos.clone()
     raiseDamage(id,cause,{x:at.x,y:at.y,z:at.z})
     if (rcActive) exitRc()
+    // IDOK-618: 摔进关着门的校园里走不过去，残骸改到校外公共街道上，走近时再重建模型。
+    const back = campusReturn(at.x,at.z)
     const wreckMesh = mesh
     wreckMesh.root.position.y = deps.groundAt(at.x,at.z) + drone(id).height * .32
     wreckMesh.root.rotation.set(cause === '落水' ? 0 : .35,wreckMesh.root.rotation.y,1.15)
-    wreck = {id,pos:wreckMesh.root.position.clone(),mesh:wreckMesh,cause}
+    if (back) disposeDrone(wreckMesh)
+    else wreck = {id,pos:wreckMesh.root.position.clone(),mesh:wreckMesh,cause}
     mesh = null
     flight = null
     placed = null
@@ -397,7 +401,7 @@ export function droneMode(host:Host, deps:{
     hideHint()
     refreshDock()
     notifySlot()
-    window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`${drone(id).short} ${cause}损坏，走近它点击维修`,ms:5200}}))
+    window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:back ? `${drone(id).short} 掉进${back.name}，已送到校外路边，在机库点它就能导航过去` : `${drone(id).short} ${cause}损坏，走近它点击维修`,ms:5200}}))
   }
 
   function seekWreck(id:DroneId, quiet = false) {
@@ -1306,6 +1310,15 @@ export function droneMode(host:Host, deps:{
 
   // --- Frame
   let hangarPaintAt = 0
+  /** IDOK-618: 远处重建的残骸拿不到当地地面高度，走近、碰撞加载好之后再落到地上。 */
+  function settleWreck() {
+    if (!wreck || !host.walker()?.active) return
+    const y = deps.groundAt(wreck.pos.x,wreck.pos.z) + drone(wreck.id).height * .32
+    if (Math.abs(y - wreck.pos.y) < .3) return
+    wreck.pos.y = wreck.mesh.root.position.y = y
+    if (beacon) beacon.position.y = y
+  }
+
   function autoSeekNearby() {
     // 只在地面上找人：飞在天上时不为了 40 m 外的残骸去建模型。
     if (rcActive) return
@@ -1315,7 +1328,10 @@ export function droneMode(host:Host, deps:{
     const walker = host.walker()
     const from = walker?.active ? walker.position : host.camera.position
     // 已经有一台残骸就在附近，就别为了另一台反复换模型。
-    if (wreck && Math.hypot(wreck.pos.x - from.x,wreck.pos.z - from.z) < 48) return
+    if (wreck && Math.hypot(wreck.pos.x - from.x,wreck.pos.z - from.z) < 48) {
+      settleWreck()
+      return
+    }
     let best:DroneId|null = null
     let bestDist = 48
     for (const id of DRONE_IDS) {
