@@ -11,6 +11,7 @@ import {
   GUILIN_DIVIDER_CORRIDORS,
   matchDividerCorridor,
 } from '../web/src/road-divider-profiles.ts'
+import {buildRoadBarriers} from '../web/src/road-barriers.ts'
 import {sampleDividerSpanGrade} from '../web/src/roadbed-clearance.ts'
 
 function geometry(decor) {
@@ -465,5 +466,19 @@ test('every corridor in GUILIN_DIVIDER_CORRIDORS is reachable (no shadowed dead-
     const heading = Math.atan2(bz - az, bx - ax)
     const matched = matchDividerCorridor(mx, mz, heading)
     assert.equal(matched?.id, c.id, `corridor ${c.id} shadowed at midpoint (${mx},${mz}) by ${matched?.id}`)
+  }
+})
+
+test('IDOK-657: Zhongshan Middle Rd draws its central divider wherever the collider stands', () => {
+  const origin = [-1024, 0]
+  // Baked kind=1 medians around (-999, 212), headings along the carriageway pair.
+  const decor = [[1, 257, 2094, 187, 30], [1, 248, 2122, 187, 30], [1, 240, 2151, 187, 30]]
+  const boxes = []
+  const add = (x, y, z, w, h, d) => boxes.push({x, z, top: y + h / 2})
+  const palette = Object.fromEntries(['railing', 'stoneLight', 'stoneMid', 'bannerRed', 'hedge', 'iron'].map(k => [k, new THREE.Color()]))
+  emitRoadDividers(decor, [], () => false, () => 153.7, origin, add, palette)
+  assert.ok(buildRoadBarriers(decor, () => 153.7, origin).length > 0)
+  for (const [, x, z] of decor) {
+    assert.ok(boxes.some(b => Math.hypot(b.x - x / 10, b.z - z / 10) < 3 && b.top > 153.7 + 0.5), `no divider at ${x / 10},${z / 10}`)
   }
 })

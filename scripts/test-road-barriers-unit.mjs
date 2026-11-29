@@ -6,7 +6,6 @@ import {
   DECOR_KIND_VERGE_METAL_RAIL,
   DECOR_KIND_VERGE_SOFT_DELINEATOR,
   DECOR_KIND_VERGE_TREE_PLANTER,
-  isZhongshanLandmarkMedianSuppressed,
   resolveMedianDividerKind,
   resolveVergeDividerKind,
 } from '../web/src/road-divider-profiles.ts'
@@ -166,11 +165,6 @@ test('narrow old-town streets emit zero rigid barrier walls (soft_delineator) an
   // Orthogonal cross street near Zhongshan Rd must not falsely inherit Zhongshan's profile
   const eastWestHeading = 0 // perpendicular to N-S Zhongshan Rd
   assert.equal(resolveMedianDividerKind(-838.8, -321.0, 1, eastWestHeading), 'median_metal_rail')
-
-  // Hand-modeled zhongshan_road.glb central median suppression only triggers inside [-74, 296] along centerline
-  assert.equal(isZhongshanLandmarkMedianSuppressed(-955, 76, 1), true)
-  assert.equal(isZhongshanLandmarkMedianSuppressed(-838.8, -321.0, 1), false)
-  assert.equal(isZhongshanLandmarkMedianSuppressed(-955, 76, 5), false)
 })
 
 test('IDOK-607: Jiefang East Rd metal_guardrail collider tracks motor-side rail (-0.86 m) without air wall over open grass verge', () => {
