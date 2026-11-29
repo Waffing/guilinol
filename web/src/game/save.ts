@@ -99,9 +99,11 @@ export interface SaveMetaBlock {
 }
 
 import {emptyFishing, readFishing, type FishingSave} from '../fishing/save-block'
+import {emptyCards, mergeCards, readCards, type CardsSave} from '../cards/save-block'
 
 export interface LocalSaveV1 {
   fishing: FishingSave
+  cards: CardsSave
   [AVATAR_KEY]?: Avatar
   schemaVersion: 2
   money: number
@@ -310,6 +312,7 @@ function sanitizeTxRing(raw: unknown, limit = TX_HISTORY_RING_LIMIT): LedgerTxRe
 export function createDefaultSave(nowMs = Date.now()): LocalSaveV1 {
   return {
     fishing: emptyFishing(),
+    cards: emptyCards(),
     schemaVersion: SAVE_SCHEMA_VERSION,
     packs: [],
     money: DEFAULT_START_MONEY,
@@ -352,6 +355,7 @@ export function cloneSave(save: LocalSaveV1): LocalSaveV1 {
   return {
     schemaVersion: SAVE_SCHEMA_VERSION,
     fishing: structuredClone(save.fishing ?? emptyFishing()),
+    cards: readCards(save.cards),
     [AVATAR_KEY]: sanitizeAvatar(save[AVATAR_KEY]),
     packs: readPacks(save.packs),
     money: save.money,
@@ -522,6 +526,7 @@ export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSave
 
   const save: LocalSaveV1 = {
     fishing: readFishing(raw.fishing),
+    cards: readCards(raw.cards),
     schemaVersion: SAVE_SCHEMA_VERSION,
     money,
     owned: mirrorOwnedModels(vehicles, rawOwned),
@@ -899,6 +904,7 @@ export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSav
 
   const merged: LocalSaveV1 = {
     fishing: readFishing(newer.fishing),
+    cards: mergeCards(readCards(local.cards), readCards(cloud.cards)),
     schemaVersion: SAVE_SCHEMA_VERSION,
     [AVATAR_KEY]: newer[AVATAR_KEY] ?? older[AVATAR_KEY],
     packs: readPacks(newer.packs),

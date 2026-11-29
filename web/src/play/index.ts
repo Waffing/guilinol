@@ -224,6 +224,16 @@ export function play(host:Host) {
   // IDOK-182: 相机包（换机身），打开时冻住移动，跟拍照模式一样。
   mountRackEntry(buttons)
   bindRackGuard(on=>{const walker = host.walker(); if(!walker?.active) return; walker.hold(on); if(!on) walker.hold(false)})
+  // 桂林牌局：字牌 / 桂柳麻将 / 斗地主，点开时才加载规则引擎与牌桌。
+  const cardsEntry = button('牌局','桂林牌局：字牌 / 麻将 / 斗地主','dock-cards')
+  cardsEntry.onclick = () => void import('../cards').then(module => {
+    module.configureCards({
+      hold: on => { const walker = host.walker(); if (walker?.active) walker.hold(on) },
+      toast: text => window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text, ms: 2600}})),
+    })
+    module.openCards()
+  }).catch(error => console.error('cards open failed', error))
+  buttons.append(cardsEntry)
 
   // --- Card
   const card = document.createElement('aside'); card.className = 'spot-card'; card.hidden = true; card.setAttribute('role','dialog')
