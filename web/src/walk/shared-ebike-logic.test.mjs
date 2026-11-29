@@ -12,10 +12,12 @@ import {
   clampHeadlightForVehicle,
   createSharedTurnSlipDetector,
   evaluateSharedEbikeCompEligibility,
+  hasEbikeParkGear,
   isSharedEbikeGearLocked,
   isSharedHeadlightSwitchLocked,
   localDayKey,
 } from './shared-ebike-logic.ts'
+import {createInitialTwoWheelOpState, resolveTwoWheelTransition} from './ebike-state-coupling.ts'
 import {EBIKE_SHARED_MAX_KMH, resolveEbikeProfile} from './tuning.ts'
 import {createBikeControl} from './ride.ts'
 import {
@@ -85,28 +87,48 @@ test('shared e-bike real-life locks: 25 km/h cap, single gear D, no shifting, no
   assert.equal(profile.gears[0].label, 'D')
   assert.equal(profile.gears[0].maxKmh, 25)
 
+  assert.equal(hasEbikeParkGear('bike', 'shared'), false)
+  assert.equal(hasEbikeParkGear('bike', 'normal'), true)
+  assert.equal(hasEbikeParkGear('bicycle', 'normal'), false)
+
   const bike = createBikeControl()
   bike.mount(0, 0, 'bike', {vehicleType: 'shared', autoCrash: false, drainEnabled: false, parkStart: true, envHour: 12})
-  // Shifting or pressing Digit1..4 while parked on shared e-bike MUST NOT unlock P-gear or change gear.
-  assert.equal(bike.parkLocked, true)
-  bike.setGear(1)
-  bike.setGear(4)
-  bike.shiftGear(1)
-  assert.equal(bike.parkLocked, true, 'gear keys must not unlock P-gear on shared e-bike')
-  assert.equal(bike.gear, 1)
-  assert.equal(bike.gearCount, 1)
-
-  // Brake / P unlocks cleanly into single gear D (max 25 km/h)
-  bike.setPark(false, true)
-  assert.equal(bike.parkLocked, false)
+  // IDOK-638: Shared e-bike has NO P-gear lock (even if parkStart:true is passed); twisting throttle moves immediately!
+  assert.equal(bike.parkLocked, false, 'shared e-bike must never start in P-gear')
+  assert.equal(bike.kickstandDown, false, 'shared e-bike must mount ready to twist-and-go')
+  assert.equal(bike.telemetry().parkLocked, false)
   assert.equal(bike.telemetry().gearLabel, 'D')
   assert.equal(bike.telemetry().maxKmh, 25)
+  assert.equal(bike.setPark(true, true), false, 'shared e-bike must reject P-gear lock')
+  assert.equal(bike.togglePark(true), false, 'shared e-bike togglePark must be a no-op')
+  assert.equal(bike.parkLocked, false)
+  bike.steer(1, 0, 0.05, true)
+  assert(bike.speed > 0, `shared e-bike must accelerate immediately on throttle after mount, got speed=${bike.speed}`)
+  assert.equal(bike.telemetry().throttleBlockedByPark, false)
 
   bike.setGear(4)
   bike.shiftGear(1)
   bike.shiftGear(-1)
   assert.equal(bike.gear, 1)
+  assert.equal(bike.gearCount, 1)
   assert.equal(bike.telemetry().gearLabel, 'D')
+
+  // State-coupling module also guarantees shared e-bikes never enter P-gear while personal e-bikes do
+  const sharedMountOp = resolveTwoWheelTransition(createInitialTwoWheelOpState(), {
+    type: 'mount', kind: 'bike', verifyMode: false, nightLevel: 0, parkStart: true, shared: true,
+  }).state
+  assert.equal(sharedMountOp.parkLocked, false)
+  assert.equal(sharedMountOp.kickstandDown, false)
+  const sharedParkRej = resolveTwoWheelTransition(sharedMountOp, {
+    type: 'toggle_park', kind: 'bike', speedMs: 0, crashLocked: false, shared: true,
+  })
+  assert.equal(sharedParkRej.changed, false)
+  assert.equal(sharedParkRej.rejectedReason, 'not_supported')
+  const personalMountOp = resolveTwoWheelTransition(createInitialTwoWheelOpState(), {
+    type: 'mount', kind: 'bike', verifyMode: false, nightLevel: 0, parkStart: true, shared: false,
+  }).state
+  assert.equal(personalMountOp.parkLocked, true)
+  assert.equal(personalMountOp.kickstandDown, true)
 
   // Full throttle caps strictly at 25 km/h with zero wheelie
   let peakKmh = 0
@@ -137,9 +159,14 @@ test('shared e-bike real-life locks: 25 km/h cap, single gear D, no shifting, no
   assert.equal(ped.setHeadlight('high', true), 'off')
   assert.equal(ped.setHeadlight('low', true), 'off')
 
-  // Personal / normal e-bike still shifts gears & cycles off -> low -> high -> off
+  // Personal / normal e-bike keeps P-gear lock, shifts gears & cycles off -> low -> high -> off
   const personal = createBikeControl()
-  personal.mount(0, 0, 'bike', {vehicleType: 'normal', autoCrash: false, drainEnabled: false, parkStart: false, envHour: 12})
+  personal.mount(0, 0, 'bike', {vehicleType: 'normal', autoCrash: false, drainEnabled: false, parkStart: true, envHour: 12})
+  assert.equal(personal.parkLocked, true, 'personal e-bike must retain P-gear lock on mount')
+  personal.steer(1, 0, 0.05, true)
+  assert.equal(personal.speed, 0, 'personal e-bike throttle must stay blocked while in P-gear')
+  assert.equal(personal.setPark(false, true), false)
+  assert.equal(personal.parkLocked, false)
   assert.equal(personal.gearCount, 4)
   personal.setGear(4)
   assert.equal(personal.gear, 4)

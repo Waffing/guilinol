@@ -538,12 +538,35 @@ try {
   await page.evaluate(() => window.viewer.walk.ebike.setBattery(100))
   await page.evaluate(() => window.viewer.walk.ebike.setVehicleType('shared'))
   await stepTicks(page, 1, 0.05)
-  const sharedHud = await page.evaluate(() => ({
-    type: document.querySelector('.ride-type')?.textContent,
-    modHidden: getComputedStyle(document.querySelector('.ride-mod')).display === 'none',
-  }))
-  assert(sharedHud.type === '共享' && sharedHud.modHidden, `Shared HUD check failed: ${JSON.stringify(sharedHud)}`)
+  const sharedParkAttempt = await page.evaluate(() => {
+    window.viewer.walk.ebike.setPark?.(true, true)
+    return {
+      type: document.querySelector('.ride-type')?.textContent,
+      gear: document.querySelector('.ride-gear')?.textContent,
+      modHidden: getComputedStyle(document.querySelector('.ride-mod')).display === 'none',
+      parkHidden: getComputedStyle(document.querySelector('.ride-park')).display === 'none',
+      parkLocked: window.viewer.walk.probe()?.ebike?.parkLocked ?? false,
+    }
+  })
+  assert(
+    sharedParkAttempt.type === '共享' &&
+      sharedParkAttempt.gear === 'D' &&
+      sharedParkAttempt.modHidden &&
+      sharedParkAttempt.parkHidden &&
+      sharedParkAttempt.parkLocked === false,
+    `Shared HUD / no-P-gear check failed: ${JSON.stringify(sharedParkAttempt)}`,
+  )
+  await page.keyboard.down('KeyW')
+  const sharedLaunch = await stepTicks(page, 10, 0.05)
+  await page.keyboard.up('KeyW')
+  assert(sharedLaunch.speed > 0.6 && sharedLaunch.ebike?.parkLocked === false, `Shared e-bike must launch immediately on throttle without P-gear lock: speed=${sharedLaunch.speed}`)
+  await page.keyboard.down('KeyS')
+  for (let i = 0; i < 20 && (await stepTicks(page, 1, 0.05)).speed > 0.1; i++) {}
+  await page.keyboard.up('KeyS')
   await page.evaluate(() => window.viewer.walk.ebike.setVehicleType('normal'))
+  await stepTicks(page, 1, 0.05)
+  const personalParkVisible = await page.evaluate(() => getComputedStyle(document.querySelector('.ride-park')).display !== 'none')
+  assert(personalParkVisible, 'Personal e-bike must keep P-gear button visible')
   await page.keyboard.press('Digit4')
   await stepTicks(page, 1, 0.05)
   assert((await page.locator('.ride-gear').textContent()) === 'S', 'Expected gear S before dismount')
