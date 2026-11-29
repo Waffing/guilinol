@@ -54,7 +54,7 @@ const bench = page=>page.evaluate(()=>{const nav = window.viewer.tour.nav, out =
 
 try {
   if(process.env.PERF_ONLY) {
-    for(const [label,query] of [['tour',''],['solo','&solo=1']]) {
+    for(const [label,query] of [['tour',''],['solo','&solo=1&mp=1']]) {
       const {page,context} = await open(query)
       await enter(page,...FROM,[TARGET.x,TARGET.z])
       await page.evaluate(t=>window.viewer.tour.map.setNavTarget(t),TARGET)
@@ -66,7 +66,7 @@ try {
     console.log(JSON.stringify(results,null,2))
   } else {
   // ---------------- 联机模式 (solo)
-  const {page,context} = await open('&solo=1')
+  const {page,context} = await open('&solo=1&mp=1')
   await enter(page,...FROM,[-608,-108])
   assert.equal(await page.evaluate(()=>localStorage.getItem('glol.missionNav')),null,'toggle should default to on (unset)')
 
@@ -156,19 +156,19 @@ try {
   results.tick_solo = await bench(page)
   await context.close()
 
-  // ---------------- 游览模式 (tour): same target, nothing clipped
-  {
-    const {page,context} = await open('')
+  // ---------------- 游览模式 (tour) and 个人模式 (solo without multiplayer, no fog): same target, nothing clipped
+  for(const [label,query] of [['tour',''],['offline','&solo=1&mp=0']]) {
+    const {page,context} = await open(query)
     await enter(page,...FROM,[TARGET.x,TARGET.z])
     await page.evaluate(t=>window.viewer.tour.map.setNavTarget(t),TARGET)
     await until(page,()=>window.viewer.tour.nav.state().route)
     await page.waitForTimeout(1200)
     const t = await state(page)
-    assert(!t.clip&&t.reveal.visible===t.reveal.total,`tour reveal ${JSON.stringify(t.reveal)}`)
+    assert(!t.clip&&t.reveal.visible===t.reveal.total,`${label} reveal ${JSON.stringify(t.reveal)}`)
     assert.equal(t.fogExit,null)
     assert.equal((await page.evaluate(()=>window.viewer.tour.nav.path())).length,1)
-    results.tour = {reveal:t.reveal,fogExit:t.fogExit}
-    results.tick_tour = await bench(page)
+    results[label] = {reveal:t.reveal,fogExit:t.fogExit}
+    results[`tick_${label}`] = await bench(page)
     await context.close()
   }
   assert.deepEqual(errors.filter(e=>!/WebGL|GPU|favicon/.test(e)),[],`page errors: ${errors.join('\n')}`)
