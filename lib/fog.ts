@@ -37,10 +37,13 @@ export function fogValidKey(key:unknown):key is number {
   return typeof key === 'number' && Number.isInteger(key) && key >= 0 && key < FOG_AXIS * FOG_AXIS
 }
 
-/** 把落点周围 FOG_REVEAL 米内的格子收集到 `out`，返回新增格数。按格心判距离，边缘不会漏角。 */
-export function fogReveal(x:number, z:number, out:Set<number>):number {
+/**
+ * 把落点周围 `radius` 米内的格子收集到 `out`，返回新增格数。按格心判距离，边缘不会漏角。
+ * 走路用默认 10 m；无人机航拍用 20 m（IDOK-613）。
+ */
+export function fogReveal(x:number, z:number, out:Set<number>, radius = FOG_REVEAL):number {
   const before = out.size
-  const r = FOG_REVEAL
+  const r = Math.max(1,radius)
   const minX = Math.floor((x - r - FOG_ORIGIN) / FOG_CELL), maxX = Math.floor((x + r - FOG_ORIGIN) / FOG_CELL)
   const minZ = Math.floor((z - r - FOG_ORIGIN) / FOG_CELL), maxZ = Math.floor((z + r - FOG_ORIGIN) / FOG_CELL)
   for (let iz = minZ; iz <= maxZ; iz += 1) {

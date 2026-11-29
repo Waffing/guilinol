@@ -22,6 +22,7 @@ import { createIndoorGreyboxScene, type IndoorGreyboxSceneHandle } from './indoo
 import { XXG_CROWD_MAX, XXG_CROWD_MAX_TOUCH, createXxgCrowd, type XxgCrowd } from './crowd.ts'
 import { createXxgCrowdFigures, type XxgCrowdFigures } from './crowd-figures.ts'
 import { createXxgRuntimeStateMachine } from './state-machine.ts'
+import { isRendererContextLost, warmShaders } from '../../shader-warmup.ts'
 import {
   XXG_WELL_DOOR,
   distanceToNearestLanding,
@@ -393,9 +394,9 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
           for (const v of Object.values(m)) if ((v as THREE.Texture | null)?.isTexture) textures.add(v as THREE.Texture)
         }
       })
+      if (isRendererContextLost(renderer)) return
       if (typeof renderer.initTexture === 'function') for (const t of textures) renderer.initTexture(t)
-      if (typeof renderer.compileAsync === 'function') await renderer.compileAsync(scene, camera)
-      else if (typeof renderer.compile === 'function') renderer.compile(scene, camera)
+      if (typeof renderer.compile === 'function') await warmShaders(renderer, scene, camera, scene)
     } catch {
       // 预热失败不影响进入：首帧照常编译。
     }

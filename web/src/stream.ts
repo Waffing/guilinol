@@ -1,4 +1,5 @@
 import {fault,record} from './telemetry'
+import {createExpectedAbort} from './lib/error-normalize'
 import * as THREE from 'three'
 import {ChunkBatcher} from './batch'
 import {DistantBuildings} from './distant-buildings'
@@ -20,6 +21,8 @@ import {buildingGeometry, type Building} from './buildings'
 import {ensureShardForTile, hasShardForTile, releaseUnusedShards, shardKeyForTile} from './city-upgrade/state'
 import {registerTunnels, loadShizijieUnderground} from './tunnels'
 import {freezeStatic} from './static-freeze'
+import {captureError} from './sentry'
+import {setBatchErrorReporter} from './batch'
 
 import {TileGrid, streamBudget, frameSlots, tileEdgeDistance} from './tile-grid'
 export function tileCenterDistance(tile:Tile, position:THREE.Vector3){
@@ -70,6 +73,11 @@ export class Stream {
     this.grid = new TileGrid(manifest)
     if(manifest.distantBuildings)this.distant=new DistantBuildings(scene,manifest.distantBuildings.file,manifest.chunks)
     this.forest = new Forest(scene,this.grid,camera,initialMetrics)
+    setBatchErrorReporter((diag, error) => {
+      const err = error instanceof Error ? error : new RangeError(`[batch] ${diag.reason} (${diag.estimatedBytes} B)`)
+      fault('chunk', diag.file ?? 'batch.ts', 0, err)
+      captureError(err, { ...diag })
+    })
     this.batches = new ChunkBatcher(scene)
     registerTunnels(manifest.tunnels,manifest.groundCutouts,manifest.shizijieUnderpass)
     void loadShizijieUnderground()
@@ -276,7 +284,7 @@ export class Stream {
     this.updateBatches(position,metrics)
 
     for(const [tile,controller] of this.pending){
-      if(!keep(tile)) controller.abort()
+      if(!keep(tile)) controller.abort(createExpectedAbort('stream-evict'))
     }
 
     this.queueIsInner=innerBusy

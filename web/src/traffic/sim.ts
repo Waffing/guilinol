@@ -1091,6 +1091,7 @@ export class Traffic {
   private prevOfficerPos:Position={x:0,y:0,z:0}
   private officerSpeed=0
   private externalExclusion?:{center:{x:number,z:number},radius:number}
+  private pedestrianExclusions:readonly {x:number,z:number,innerRadius:number,outerRadius?:number,maxInOuter?:number}[]=[]
   private lastHitAt=-Infinity
   private lastViolatorCitedAt=-Infinity
   private countedCitedActors=new WeakSet<Actor>()
@@ -1215,6 +1216,26 @@ export class Traffic {
   }
   setExternalExclusion(zone:{center:{x:number,z:number},radius:number}|null|undefined){
     this.externalExclusion=zone??undefined
+  }
+  setPedestrianExclusions(zones:Iterable<{x:number,z:number,innerRadius:number,outerRadius?:number,maxInOuter?:number}>|null|undefined){
+    this.pedestrianExclusions=zones?[...zones]:[]
+  }
+  private isPedestrianExcluded(x:number,z:number,self?:Actor):boolean{
+    if(!this.pedestrianExclusions.length)return false
+    for(const zone of this.pedestrianExclusions){
+      const d2=(x-zone.x)**2+(z-zone.z)**2
+      if(zone.innerRadius>0&&d2<zone.innerRadius*zone.innerRadius)return true
+      if(zone.outerRadius&&zone.outerRadius>0&&zone.maxInOuter!==undefined&&d2<zone.outerRadius*zone.outerRadius){
+        let inOuter=0
+        const o2=zone.outerRadius*zone.outerRadius
+        for(const other of this.actors){
+          if(other===self||other.kind!=='person'||other.leaving||other.pendingRecycle||other.down)continue
+          if((other.x-zone.x)**2+(other.z-zone.z)**2<o2)inOuter++
+        }
+        if(inOuter>=zone.maxInOuter)return true
+      }
+    }
+    return false
   }
   findActor(actorOrId:string|number|Actor|null|undefined):Actor|undefined{
     if(!actorOrId)return undefined
@@ -2110,6 +2131,7 @@ export class Traffic {
       const ex=this.externalExclusion
       if((actor.x-ex.center.x)**2+(actor.z-ex.center.z)**2<=ex.radius**2)return null
     }
+    if(walk&&this.isPedestrianExcluded(actor.x,actor.z))return null
     if(hl){
       const gate=this.evalHiddenGate(actor,camera,visible,hl)
       if(!gate.allowed){
@@ -2480,6 +2502,7 @@ export class Traffic {
         return
       }
       if(actor.leaving){actor.scale=Math.max(0,actor.scale-dt/.4);return}
+      if(person&&this.isPedestrianExcluded(actor.x,actor.z,actor)){actor.leaving=true;actor.scale=Math.max(0,actor.scale-dt/.4);return}
       if(person&&track.surfaceState==='pending'&&this.surfaceAt){
         if(!this.resolveWalkSurface(track)){actor.leaving=true;return}
       }

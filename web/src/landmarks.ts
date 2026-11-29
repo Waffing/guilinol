@@ -1,6 +1,6 @@
 import {record} from './telemetry'
 import * as THREE from 'three'
-import {warmShaders} from './shader-warmup'
+import {isRendererContextLost,warmShaders} from './shader-warmup'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js'
 import {nightLit} from './look/night'
@@ -12,6 +12,7 @@ import {atlasTriangles} from '../../lib/atlas-ground.mjs'
 import {deriveRangeMetrics, RENDER_RADIUS_DEFAULT, type RenderRangeMetrics} from './render-range'
 import {getLodNodes, landmarkCulling} from './landmark-culling'
 import {freezeStatic} from './static-freeze'
+import {shouldMountDrinksShop} from './drinks/site'
 
 export {landmarkCulling}
 
@@ -329,6 +330,12 @@ export function landmarkStream(
     })).then(group=>{
       parsing=false
       group.position.fromArray(entry.position);group.rotation.y=THREE.MathUtils.degToRad(entry.rotation)
+      if(entry.id==='wangcheng_mall'&&shouldMountDrinksShop({isDev:import.meta.env.DEV,search:location.search})){
+        group.traverse(node=>{
+          if(!/nw_infill/i.test(node.name))return
+          node.traverse(child=>{child.visible=false;child.userData.skipCollision=true})
+        })
+      }
       if(entry.collision!=='none'){
         group.updateMatrixWorld(true)
         options?.collisionLandmarks?.set(entry,group)
@@ -493,7 +500,7 @@ export function landmarkStream(
     states.set(group,state)
 
     // Pre-upload unique textures for this single landmark so turning the camera never stalls on texStorage2D.
-    for(const texture of collectTextures(group))renderer.initTexture(texture)
+    if(!isRendererContextLost(renderer))for(const texture of collectTextures(group))renderer.initTexture(texture)
 
     // If this landmark enters inside the fade zone, build the fade variant before compileAsync so it compiles off-frame too.
     if(distance<fadeCutoff&&distance>fadeCutoff-60){

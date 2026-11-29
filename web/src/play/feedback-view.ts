@@ -9,7 +9,10 @@ import {describeHit,dynamicPick} from './pick-diagnostic'
 let build: string | undefined
 async function currentBuild(): Promise<string> {
   if (build !== undefined) return build
-  const sha = (await (await fetch('/version.json')).json()).sha
+  // IDOK-622: the running bundle already knows its sha — no network round-trip (a stalled /version.json fetch
+  // used to hang the feedback screenshot, and with it the whole feedback panel).
+  if (typeof __BUILD_SHA__ === 'string' && /^[a-f0-9]{40}$/.test(__BUILD_SHA__)) return build = __BUILD_SHA__
+  const sha = (await (await fetch('/version.json', {signal: AbortSignal.timeout(4000)})).json()).sha
   if (typeof sha === 'string' && /^[a-f0-9]{40}$/.test(sha)) build = sha
   return typeof sha === 'string' ? sha : ''
 }

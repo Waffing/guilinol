@@ -4,8 +4,9 @@ import {bindingLabel, hits} from './input/keymap'
 import {inRegion,nearestPlayable} from '../../lib/play-region'
 import {installGeolocation} from './geolocation'
 import {identifyWorld,instrument,operation,record} from './telemetry'
+import {createExpectedAbort,isAbortError} from './lib/error-normalize'
 import * as THREE from 'three'
-import {landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
+import {createWebGLContextGuard,isRendererContextLost,landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
 import {vehicleModel} from './walk/vehicle-model'
 import {bytes, fetchAsset, measureFirstWorldBytes, openingTerrain, startOverview, type Manifest} from './world'
 import {Stream} from './stream'
@@ -33,6 +34,7 @@ import {skyClock} from './ui/sky'
 import {installWorldClock, worldNow, clockSource, clockFailures, worldSnapshot, calibrateWorldClock} from './global-time'
 import type {Host} from './play/host'
 import {streamIndicator,veil,type FullLoader,type Veil} from './ui/loading'
+import {recoverFromChunkError} from './ui/update-check'
 import {loadTiles} from './look/tiles'
 import {
   getCityUpgradeStats,
@@ -70,6 +72,7 @@ import {mountLazyTianyuanMifen} from './mifen/entry'
 import {mountLazyXiaoxianggang} from './xiaoxianggang/entry'
 import {mountLazyShizijie} from './shizijie/entry'
 import {shouldMountDrinksShop} from './drinks/site'
+import {isFirstPerson,setViewMode,enterIndoorFirstPerson,leaveIndoorFirstPerson} from './walk/view-mode'
 import {
   createJiefangRailingsVisual,
   createTrafficDuty,
@@ -133,7 +136,46 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const bounds=terrain??previousWorld!
   const renderer = new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',preserveDrawingBuffer:params.has('verify')})
   renderer.debug.checkShaderErrors = import.meta.env.DEV || params.has('debug')
+  // Declare lifecycle state BEFORE binding WebGL context listeners so an early context loss
+  // during presentOpening()/loadFullScene() never hits TDZ or deadlocks the active opening loop.
+  let previous=0, first=0, frame=0, sum=0, samples=0
+  let walkProgramsReady=false, prepareLandingContent:(()=>Promise<void>)|undefined
+  let onResizeReady:(()=>void)|undefined
+  let notifyToast:((text:string,ms?:number)=>void)|undefined
+  let contextLostBanner: HTMLDivElement | null = null
+  const showContextLostBanner = () => {
+    if (contextLostBanner) return
+    const bar = document.createElement('div')
+    bar.className = 'update-pill show'
+    bar.setAttribute('role', 'alert')
+    bar.innerHTML = '<i aria-hidden="true">!</i><span>画面上下文已中断，正在恢复…</span><b role="button" tabindex="0">刷新</b>'
+    const reload = () => location.reload()
+    bar.querySelector('b')?.addEventListener('click', reload)
+    bar.querySelector('b')?.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') reload() })
+    document.body.append(bar)
+    contextLostBanner = bar
+  }
+  const hideContextLostBanner = () => {
+    contextLostBanner?.remove()
+    contextLostBanner = null
+  }
+  const glGuard = createWebGLContextGuard(renderer, {
+    onLost() {
+      walkProgramsReady = false
+      showContextLostBanner()
+      console.warn('[webgl] context lost; rendering paused until restored')
+    },
+    onRestored() {
+      walkProgramsReady = false
+      hideContextLostBanner()
+      onResizeReady?.()
+      previous = 0
+      notifyToast?.('画面已恢复', 2400)
+      console.info('[webgl] context restored; rendering resumed')
+    },
+  })
   const warmPrograms=async(root:THREE.Object3D,budget?:WarmBudget)=>{
+    if(glGuard.lost)return
     try{await warmShaders(renderer,root,camera,scene,budget)}catch(error){console.warn('Shader warmup unavailable',error)}
   }
   renderer.toneMapping = THREE.NoToneMapping; renderer.toneMappingExposure = look.exposure
@@ -154,10 +196,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // tapFrame：录像在这里、present 之前拷帧（IDOK-383，主画布没开 preserveDrawingBuffer）。
   let cabinCruise=false
   const drawMark=sessionMarkPass(renderer)
-  function drawMain(){if(post)stats.shadowCasters=post.render(walker?.active?walker.position:camera.position,cabinCruise);else renderer.render(scene,camera);drawMark();tapFrame(renderer.domElement)}
+  function drawMain(){if(glGuard.lost)return;if(post)stats.shadowCasters=post.render(walker?.active?walker.position:camera.position,cabinCruise);else renderer.render(scene,camera);drawMark();tapFrame(renderer.domElement)}
   renderer.info.autoReset=false
   const hemi = new THREE.HemisphereLight(look.hemiSky,look.hemiGround,look.hemiPower); scene.add(hemi)
-  const arrivalReady=import('./arrival-programs').then(module=>warmPrograms(module.arrivalPrograms()))
+  const arrivalReady=import('./arrival-programs').then(module=>warmPrograms(module.arrivalPrograms())).catch(error=>{console.warn('Arrival warmup unavailable',error);void recoverFromChunkError(error)})
   const [left,top,width,depth] = bounds.extent
   scene.add(freezeStatic(outerGround(bounds.extent)))
   // IDOK-105: choose the opening camera pose. The camera is NOT touched here — `flight()` below sets
@@ -183,7 +225,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let cinema=false
   let walkModPromise:Promise<typeof import('./walk')>|undefined
   const prefetchWalk = ()=>{
-    walkModPromise ??= import('./walk').then(mod=>{void mod.preloadWalk();return mod})
+    walkModPromise ??= import('./walk').then(mod=>{void mod.preloadWalk();return mod}).catch(error=>{walkModPromise=undefined;void recoverFromChunkError(error);throw error})
     return walkModPromise
   }
   if(soloStart||params.get('mode')==='walk'||params.has('spawn')) void prefetchWalk()
@@ -233,12 +275,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     renderer.setPixelRatio(currentDpr); renderer.setSize(innerWidth,innerHeight)
     camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix()
   }
+  onResizeReady=resize
   resize(); window.addEventListener('resize',resize)
   const clock = skyClock(params)
   // IDOK-502: start the全服 clock calibration early so the opening frame is already on world time.
   installWorldClock(params)
   if(!soloStart)setPreset(camera,params.get('cam')??params.get('spawn'),bounds.bbox)
-  let previous=0, first=0, frame=0, sum=0, samples=0
   const flightAhead=new THREE.Vector3()
   const stats = {firstMs:0,readyMs:0,openingRingMs:0,firstWorldBytes:0,ms:0,calls:0,shadowCasters:0,frame:0,loaded:0,pending:0,visited:0,failures:0,
     geometries:0,textures:0,dpr:currentDpr}
@@ -265,7 +307,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     // animation callback marks the first presented frame on both paths.
     await new Promise<void>(resolve=>{
       let rendered=false
-      renderer.setAnimationLoop(now=>{
+      glGuard.setLoop(now=>{
+        if(glGuard.lost)return
         if(rendered && !first){
           markFirstFrame()
           document.querySelector('output')!.value='正在载入街区…'
@@ -304,7 +347,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   }
   function ringProgress(done:number,total:number){loader.stage('ring',total?done:1,total||1,`街区 ${done} / ${total}`)}
   const {manifest,base,peaks}=await loadFullScene().finally(()=>{
-    if(terrain){renderer.setAnimationLoop(null);terrain.dispose()}
+    if(terrain){glGuard.setLoop(null);terrain.dispose()}
   })
   entrySignal?.throwIfAborted()
   scene.add(base.mesh,peaks)
@@ -317,7 +360,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       entrySignal?.throwIfAborted()
       await stream.loadOpeningRing(camera.position,ringProgress)
       entrySignal?.throwIfAborted()
-    }finally{renderer.setAnimationLoop(null)}
+    }finally{glGuard.setLoop(null)}
   }
   stats.openingRingMs=performance.now()
   if(first)void finishLoading()
@@ -338,7 +381,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         isInnerBusy:()=>stream.isInnerBusy(),
         onPendingChange:()=>stream.onPendingChange?.(),
       })
-    })
+    }).catch(error=>{landmarksPromise=undefined;console.warn('Landmarks unavailable',error);void recoverFromChunkError(error)})
     return landmarksPromise
   }
   function primeLanding(x:number, z:number,signal:AbortSignal){
@@ -384,7 +427,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const interrupted=new Promise<never>((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
     void interrupted.catch(()=>{})
     const parent=transition?.view
-    const cover=parent??veil(reason==='flight'||reason.startsWith('solo')?'正在落地':reason==='creator'?'正在进入桂林':`正在前往${name?' '+name:'目的地'}`,{onCancel:titleTransition?.cancel??(()=>controller.abort()),destination:name})
+    const cover=parent??veil(reason==='flight'||reason.startsWith('solo')?'正在落地':reason==='creator'?'正在进入桂林':`正在前往${name?' '+name:'目的地'}`,{onCancel:titleTransition?.cancel??(()=>controller.abort(createExpectedAbort('land-cancel'))),destination:name})
     try{
       signal.throwIfAborted();primeLanding(x,z,signal)
       const player=await Promise.race([loadWalker(),interrupted])
@@ -454,8 +497,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         if(!checkedCards){checkedCards=true; void import('./ui/update-cards').then(module=>module.startCards(params.has('verify'))).catch(()=>{})}
       }
       return completed
-    }catch(error){completed=false;if(signal.aborted&&signal.reason?.name==='AbortError')return false;throw error}
-    finally{clearTimeout(deadline);controller.abort();operation('teleport',start,completed);switching=false;showMode();if(!parent)await cover.done()}
+    }catch(error){completed=false;if(isAbortError(error)||(signal.aborted&&isAbortError(signal.reason)))return false;throw error}
+    finally{clearTimeout(deadline);controller.abort(createExpectedAbort('land-done'));operation('teleport',start,completed);switching=false;showMode();if(!parent)await cover.done()}
   }
   async function landSolo(initial:boolean) {
     if(walker?.active)return
@@ -469,6 +512,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(await walkTo(point.x,point.z,point.yaw,'solo'))return
     titleTransition?.signal.throwIfAborted()
     if(await walkTo(gate.x,gate.z,gate.yaw,'solo-fallback'))return
+    titleTransition?.signal.throwIfAborted()
+    const cause=walker?.lastEnterFailure?.()
+    if(cause==='collision-load-timeout')throw Error('附近街区或建筑加载超时，请检查网络后重试')
     throw Error('单人模式未找到可落脚的位置')
   }
   function takeFlight() {
@@ -495,7 +541,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(isGlobalHotkeyBlocked(event.target))return
     if(event.code==='KeyV'&&!event.repeat)void toggle().then(showMode)
   })
-  const touch=touchUi(),hint=document.querySelector<HTMLElement>('.hint')!,toast=document.querySelector<HTMLElement>('.toast')!
+  const touch=touchUi(),hint=document.querySelector<HTMLElement>('.hint')!,toast=document.querySelector<HTMLElement>('.toast')
   const modeButton=document.createElement('button');modeButton.className='btn-mode'
   modeButton.addEventListener('pointerenter',()=>void prefetchWalk())
   modeButton.addEventListener('touchstart',()=>void prefetchWalk(),{passive:true})
@@ -523,13 +569,18 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   onPrefs(showMode)
   new MutationObserver(()=>showMode()).observe(document.body,{attributes:true,attributeFilter:['data-aboard','data-ride','data-td-duty-active']})
   let toastTimer=0
-  const showToast=(text:string,ms=3200)=>{toast.textContent=text;toast.classList.add('show')
-    clearTimeout(toastTimer);toastTimer=window.setTimeout(()=>toast.classList.remove('show'),ms)}
+  const showToast=(text:string,ms=3200)=>{
+    const el=toast??document.querySelector<HTMLElement>('.toast')
+    if(!el){console.info('[toast]',text);return}
+    el.textContent=text;el.classList.add('show')
+    clearTimeout(toastTimer);toastTimer=window.setTimeout(()=>el.classList.remove('show'),ms)
+  }
   window.addEventListener('walk:spawn-failed',()=>showToast('这里没有可以落脚的地方，飞近岸边或街道再试'))
   window.addEventListener('walk:toast',event=>{const detail=(event as CustomEvent<{text?:string;message?:string;ms?:number}|string>).detail
     const text=typeof detail==='string'?detail:detail?.text??detail?.message
     if(text)showToast(text,typeof detail==='object'&&detail?.ms?detail.ms:2600)})
   modeButton.onclick=()=>void toggle().then(showMode);document.body.append(modeButton);void touch
+  notifyToast=showToast
   showMode()
   // IDOK-221: 按键卡 + 玩法指南 + 首次进城的新手引导（测试和分享/反馈链接不自动弹引导，?tour 强制）。
   mountGuide({autoTour:params.has('tour')||!(params.has('verify')||params.has('view')||params.has('debug'))})
@@ -602,7 +653,6 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       showMode()
     })()
   })
-  let walkProgramsReady=false,prepareLandingContent:(()=>Promise<void>)|undefined
   await syncSolo()
   const renderUi = renderRangeControl({
     gfx,
@@ -636,6 +686,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     { eagerVerify: params.has('mifen') },
   )
   if (shouldMountDrinksShop({ isDev: import.meta.env.DEV, search: location.search })) {
+    const sampleDrinksGroundY = (x: number, z: number): number => stream.groundAt(x, z) ?? NaN
+    const wangchengLandmark = manifest.landmarks?.find(l => l.id === 'wangcheng_mall')
+    const wangchengCanopyWorldY =
+      wangchengLandmark && Number.isFinite(wangchengLandmark.position?.[1])
+        ? wangchengLandmark.position[1] + 8.87
+        : 160.95
     void Promise.all([import('./drinks'), import('./drinks/hold/payment')]).then(([mod, pay]) => {
       const mounted = mod.mountDrinksShop({
         scene,
@@ -644,7 +700,14 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         getWalker: () => walker,
         getHour: () => clock.hour,
         getNightFactor: () => env.night,
-        sampleGroundY: sampleMissionGroundY,
+        sampleGroundY: sampleDrinksGroundY,
+        canopyClearWorldY: wangchengCanopyWorldY,
+        viewMode: {
+          isFirstPerson,
+          setViewMode,
+          enterIndoorFirstPerson,
+          leaveIndoorFirstPerson,
+        },
         walkTo,
         wallet: pay.mainGameDrinkWallet,
       })
@@ -878,7 +941,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       getStats: () => ({ ...getCityUpgradeStats(), mountedPropGroups: cityUpgradeProps.mountedCount() }),
       setEnabled: (on: boolean) => { if (setCityUpgradeEnabled(on)) applyCityUpgradeState() },
     },
-    get drinks(){return drinks?.getProbe()??null},trafficDuty,dutyTraffic,jiefangRailings,dutyOfficers,shizijieSignals,knockdown,openFineTerminal,getActiveFineTerminalSession,
+    get drinks(){return (import.meta.env.DEV || params.has('verify')) ? (drinks?.getProbe() ?? null) : null},trafficDuty,dutyTraffic,jiefangRailings,dutyOfficers,shizijieSignals,knockdown,openFineTerminal,getActiveFineTerminalSession,
     get trafficCount(){return (scene.getObjectByName('G2 traffic') as THREE.InstancedMesh|undefined)?.count??0},
     get trafficProbe(){return scene.getObjectByName('G2 traffic')?.userData},
     async trafficPixels(){return (await import('./traffic/visibility-probe')).pixelVisible(renderer,scene,camera)},
@@ -905,13 +968,15 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     setPreset(name:string){if(getPlayMode()==='solo')return {ok:false,code:'FLIGHT_DISABLED_IN_SOLO'}
       setPreset(camera,name,manifest.bbox);camera.updateMatrixWorld();return stats.frame},
     freeze(){return new Promise<void>(resolve=>requestAnimationFrame(()=>{
-      renderer.setAnimationLoop(null)
-      const gl=renderer.getContext()
-      gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4))
+      glGuard.setLoop(null)
+      if(!glGuard.lost){
+        const gl=renderer.getContext()
+        gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4))
+      }
       resolve()
     }))},
     ...(params.has('verify')?{redrawGfx(){if(!post)throw Error('Graphics pipeline not ready');drawMain()}}:{}),
-    resume(){previous=0;renderer.setAnimationLoop(animate)},
+    resume(){previous=0;glGuard.setLoop(animate)},
     probeFoot(){
       const ray = new THREE.Raycaster(camera.position,new THREE.Vector3(0,-1,0))
       ray.layers.enable(MAIN_DETAIL_LAYER)
@@ -939,6 +1004,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     readLastViewNow:()=>readLastView(),
     applyLastViewNow:(view:FeedbackView)=>getPlayMode()==='solo'?{ok:false,code:'FLIGHT_DISABLED_IN_SOLO'}:restoreOpening(view)}})
   function draw(){
+    if(glGuard.lost)return
     if(xxg.render()||szj.render())return
     renderer.info.reset()
     base.update(camera,heli.phase==='cruise')
@@ -997,6 +1063,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   }
   const trafficOverride=params.get('traffic')
   function animate(now:number){
+    if(glGuard.lost)return
     const start=profiling?performance.now():0
     let streamMs=0
     geoTick()
@@ -1009,7 +1076,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     cabinCruise=heli.first&&heli.phase==='cruise'
     if(frame===1) {
       if(!first)markFirstFrame()
-      void import('./play').then(mod=>{tour=mod.play(host)})
+      void import('./play').then(mod=>{tour=mod.play(host)}).catch(error=>{console.warn('Play HUD unavailable',error);void recoverFromChunkError(error)})
     }
     if(frame===2) void ensureLandmarks()
     if(frame===2){
@@ -1105,7 +1172,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     staticAudit=await makeStaticVerifier(host);publishViewer()
   }
   if(!walkProgramsReady)await warmPrograms(scene)
-  renderer.setAnimationLoop(animate)
+  glGuard.setLoop(animate)
   const token=params.get('view')
   if(soloStart||creatorSpawn)return
   if(token){try{if(token.length>4096)throw Error();await host.setView(JSON.parse(atob(token.replace(/-/g,'+').replace(/_/g,'/'))))}catch{console.warn('Invalid feedback view')}}

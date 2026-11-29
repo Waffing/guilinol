@@ -3,14 +3,37 @@ import {existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'n
 import {execFileSync} from 'node:child_process'
 import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {sentryVitePlugin} from '@sentry/vite-plugin'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 let pwaBuildFailed = false
 const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version as string
 const buildSha=()=>execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()
 
+// Source map 上传只在 CI 里做：有 SENTRY_AUTH_TOKEN 才开，避免把 .map 公开发到 dist/。
+// release 必须和前端 SDK 里的 release（__BUILD_SHA__）一致，否则栈对不上。
+// 不直接引用 process：这个配置文件在 web 的 tsconfig 下没有 node 类型。
+const env = ((globalThis as {process?: {env?: Record<string, string | undefined>}}).process?.env) ?? {}
+const sentryAuthToken = env.SENTRY_AUTH_TOKEN
+const sentryUpload = Boolean(sentryAuthToken)
+
+function sentrySourcemaps(): Plugin[] {
+  if (!sentryUpload) return []
+  return [sentryVitePlugin({
+    org: env.SENTRY_ORG || 'hellofhz',
+    project: env.SENTRY_PROJECT || 'guilinol-frontend',
+    authToken: sentryAuthToken,
+    release: {name: buildSha()},
+    // 只上传 dist 里的产物；传完删掉 .map，CDN 上不留源码
+    // assets 必须是 glob：传目录字符串会匹配不到任何文件，上传静默变成 no-op
+    sourcemaps: {assets: [join(root, 'dist/**')], filesToDeleteAfterUpload: [join(root, 'dist/**/*.map')]},
+    telemetry: false,
+  }) as unknown as Plugin]
+}
+
 function rapierExternalWasm(): Plugin {
   const inlineBase64 = /oC\.toByteArray\("AGFzbQE[A-Za-z0-9+/=]+"\)(?:\.buffer)?/
+  const loaderPath = join(root, 'web/src/lib/rapier-wasm.ts').replace(/\\/g, '/')
   return {
     name: 'rapier-external-wasm',
     enforce: 'pre',
@@ -18,9 +41,29 @@ function rapierExternalWasm(): Plugin {
       if (!id.includes('rapier3d-compat') || !id.endsWith('rapier.mjs')) return null
       if (!inlineBase64.test(code)) return null
       return {
-        code: `import __rapierWasmUrl from './rapier_wasm3d_bg.wasm?url';\n` + code.replace(inlineBase64, '__rapierWasmUrl'),
+        code:
+          `import __rapierWasmUrl from './rapier_wasm3d_bg.wasm?url';\n` +
+          `import { loadRapierWasm as __loadRapierWasm } from ${JSON.stringify(loaderPath)};\n` +
+          code.replace(inlineBase64, '(yield __loadRapierWasm(__rapierWasmUrl))'),
         map: null,
       }
+    },
+  }
+}
+
+// 旧浏览器补丁：必须在所有 module 之前执行，所以注入 <head> 最前，而不是靠 import 顺序
+function legacyPolyfills(): Plugin {
+  const sha = buildSha()
+  return {
+    name: 'legacy-polyfills',
+    transformIndexHtml() {
+      return [{ tag: 'script', attrs: { src: `/polyfills/${sha}.js` }, injectTo: 'head-prepend' }]
+    },
+    closeBundle() {
+      if (pwaBuildFailed) return
+      const dist = join(root, 'dist')
+      mkdirSync(join(dist, 'polyfills'), { recursive: true })
+      writeFileSync(join(dist, 'polyfills', sha + '.js'), readFileSync(join(root, 'web/polyfills.js'), 'utf8'))
     },
   }
 }
@@ -28,7 +71,7 @@ function rapierExternalWasm(): Plugin {
 export default defineConfig({
   define:{__BUILD_SHA__:JSON.stringify(buildSha())},
   publicDir: '../public',
-  plugins: [rapierExternalWasm(), {name:'world-preloads',transformIndexHtml(_,ctx){
+  plugins: [legacyPolyfills(), rapierExternalWasm(), {name:'world-preloads',transformIndexHtml(_,ctx){
     if(ctx.filename!==join(root,'web/index.html'))return []
     const chunks=Object.values(ctx.bundle??{}).filter(chunk=>chunk.type==='chunk')
     const main=chunks.find(chunk=>chunk.facadeModuleId?.endsWith('/src/main.ts'))
@@ -84,9 +127,9 @@ export default defineConfig({
     const dir=join(root,'web/errors')
     for(const file of readdirSync(dir).filter(name=>name.endsWith('.html')))
       this.emitFile({type:'asset',fileName:'errors/'+file,source:readFileSync(join(dir,file),'utf8')})
-  }}],
+  }}, ...sentrySourcemaps()],
   optimizeDeps: {exclude: ['@dimforge/rapier3d-compat']},
-  build: {outDir: '../dist', emptyOutDir: true, rollupOptions: {input: {
+  build: {outDir: '../dist', emptyOutDir: true, sourcemap: sentryUpload ? 'hidden' as const : false, rollupOptions: {input: {
     index: join(root,'web/index.html'), admin: join(root,'web/admin/index.html'),
     citizen: join(root,'web/id.html'), backpack: join(root,'web/backpack.html'),
   }}},

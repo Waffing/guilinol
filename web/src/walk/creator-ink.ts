@@ -97,8 +97,9 @@ export function streetShading(material: T.MeshStandardMaterial, garment = false,
       vec3 shadeN = normal;
       ${garment
         ? `// The face is one skin layer (nothing coincident to z-fight), so it may shade smoothly: facet patches
-      // on a close-up face read as blotches.
-      if (zone == 0.0 && rest.y > 1.47) shadeN = normalize(vSmoothN);`
+      // on a close-up face read as blotches. The hands (bind |x| past the wrist) are single soft tubes too:
+      // facets there read as bony knuckles.
+      if (zone == 0.0) shadeN = normalize(mix(normal, normalize(vSmoothN), max(step(1.47, rest.y), smoothstep(0.725, 0.75, abs(rest.x)))));`
         : ''}
       float lit = smoothstep(-0.55, 0.85, dot(shadeN, keyDir));
       vec3 toEye = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(vViewPosition);

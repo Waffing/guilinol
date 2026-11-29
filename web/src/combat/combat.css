@@ -154,7 +154,12 @@
 
 /* 和其他全屏界面让位 */
 body[data-home] .cb-ui, body[data-photo="on"] .cb-ui, body[data-shop-open="1"] .cb-ui { display: none !important; }
+/* IDOK-603 打击特效层：fx.ts 懒创建，所有部件都是一次性 WAAPI 动画，播完即删 */
+.cb-fx { position: fixed; inset: 0; z-index: 7; pointer-events: none; overflow: hidden; contain: strict; }
+.cb-fx > i { position: absolute; display: block; pointer-events: none; will-change: transform, opacity; }
+body[data-home] .cb-fx, body[data-photo="on"] .cb-fx, body[data-shop-open="1"] .cb-fx { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .cb-hp, .cb-hp-fill, .cb-hp-lag { transition: none; }
   .cb-hp.is-low .cb-hp-fill { animation: none; }
+  .cb-fx > i { will-change: opacity; }
 }

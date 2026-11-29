@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {safeSetPointerCapture} from '../lib/dom-guards'
 import {disposeCharacterParts, previewCharacter} from '../walk/character'
 import {resetCharacterLight, setCharacterLight, type CharacterLightSettings} from '../walk/character-light'
 import type {Avatar} from '../../../lib/avatar'
@@ -407,7 +408,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     cursor()
     canvas.addEventListener('pointerdown', (e) => {
       pointers.set(e.pointerId, {x: e.clientX, y: e.clientY})
-      canvas.setPointerCapture(e.pointerId)
+      safeSetPointerCapture(canvas, e.pointerId)
       wake()
       velocity = 0
       if (pointers.size >= 2) {

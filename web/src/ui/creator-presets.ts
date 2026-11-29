@@ -21,7 +21,7 @@ export const creatorPresets: readonly {name: string; look: CreatorLook}[] = [
   },
   {
     name: '江边晨跑',
-    look: {body: 'f', skin: 2, face: 1, brows: 1, eyes: 3, hair: 'f_pony', hairColor: 0, look: 'track'},
+    look: {body: 'f', skin: 2, face: 0, brows: 1, eyes: 3, hair: 'f_pony', hairColor: 0, look: 'track'},
   },
   {
     name: '山野徒步',

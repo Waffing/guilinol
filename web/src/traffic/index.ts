@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import {MAX_ACTORS,MOBILE_ACTORS,Traffic,type Graph} from './sim'
 import {curbside,staticSolids,useTrafficSolids,type Solid,contactSamples,sampleContacts} from './contact'
 import {trafficModels,trafficMaterial,loadCarMeshes,resolveTwoWheelSpec,type TrafficViolation,type TwoWheelSubtype,type Variant} from './models'
-import {crowd} from './crowd'
+import {crowd,getCrowdThinningZones} from './crowd'
 import {getActiveDutyTraffic, getDutyTrafficExclusionZone} from './duty-traffic'
 import {riderPool} from './rider-pool'
 import {alignWheels} from './wheel-pose'
@@ -10,6 +10,7 @@ import {interactions} from './interactions'
 import {SIGNAL_DRIVER_RANK,citySignalClock,citySignalColor,citySignalState,citySignals} from './signals'
 import {signalApproaches} from './signal-approach'
 import {parkingBayLines} from './parking-bays'
+import {parkedGrounding,type ParkedCarItem} from './parked-grounding'
 import {manholeCovers} from './manhole-covers'
 import {bollards} from './bollards'
 import {busStops} from './bus-stops'
@@ -81,7 +82,6 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const hide=(from:number,to:number)=>{for(let slot=from;slot<to;slot++)if(slotShown[slot]){batch.setVisibleAt(slot,false);slotShown[slot]=0}}
   type Row=[number,number,number,number,number,string]
   let parkKey='',parkCount=0,parkLodAt=0
-  const parkedRows:[number,Variant,number,number,number,number][]=[]
   const cache=new Map<string,Promise<Row[]>>()
   const updateParking=(east:number,south:number)=>{
     const col=Math.floor(east/256),row=Math.floor(south/256),target=`${col}_${row}`
@@ -99,13 +99,16 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     }))
     void Promise.all([...needed].map(cell=>cache.get(cell)!)).then(groups=>{
       if(target!==parkKey)return
-      curbside.clear();let count=0;parkedRows.length=0
+      curbside.clear();let count=0
+      const items:ParkedCarItem<Variant>[]=[]
       for(const rows of groups)for(const [x,y,z,yaw,seed] of rows){
         const variant=models.variant('parked',(seed%256)/256,(seed>>>8)/256),geometry=models.geometries[variant.geometry]
         if(!geometry.boundingBox)geometry.computeBoundingBox();const {min,max}=geometry.boundingBox!
-        curbside.add({x,y,z,yaw,halfWidth:Math.max(-min.x,max.x),halfLength:Math.max(-min.z,max.z),height:max.y})
-        parkedRows.push([STATIC+count,variant,x,y,z,yaw]);show(STATIC+count++,variant,x,y,z,yaw,1)
+        const solid:Solid={x,y,z,yaw,halfWidth:Math.max(-min.x,max.x),halfLength:Math.max(-min.z,max.z),height:max.y}
+        curbside.add(solid)
+        items.push({slot:STATIC+count++,variant,wheels:geometry.userData.wheels??[],x,bakedY:y,z,yaw,solid})
       }
+      parked.setItems(items)
       hide(STATIC+count,STATIC+parkCount);parkCount=count;mesh.userData.parked=count
       // A failure here must not reach the catch below: that one drops the cells and fetches them again.
       try{bays?.setRows(groups.flat())}catch(error){console.warn('Parking bays unavailable',error)}
@@ -134,7 +137,10 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   // IDOK-399: kerb bollards beside the signal poles. One instanced mesh; they stand where `heads` found a kerb,
   // on the ground as drawn (tile ground mesh / street surface layer, `drawn-ground.ts`) where that is known, else on the collider.
   // One reader of the ground as drawn, shared by the posts and the bus stops.
-  const drawn=sampleGround?drawnGround(scene,streetSurfaceMat):undefined
+  const drawn=drawnGround(scene,streetSurfaceMat)
+  // IDOK-595: ground curbside parked cars onto the drawn carriageway / road collider and match slopes.
+  const parked=parkedGrounding<Variant>((item,y,pitch,roll)=>show(item.slot,item.variant,item.x,y,item.z,item.yaw,1,false,pitch,roll),sampleGround,drawn,surfaceAt,()=>curbside.touch())
+  if(verify)mesh.userData.parkedGround=parked.probe
   const posts=heads&&sampleGround&&surfaceAt&&bollards(scene,sampleGround,surfaceAt,drawn)
   if(posts)void warm?.(posts.mesh)
   // IDOK-399 5b: bus stop signs and shelters from `street-furniture/bus-stops.json`. Two meshes (parts, name faces); same ground rules as the posts.
@@ -182,9 +188,10 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     const dutyActive=Boolean(getActiveDutyTraffic())
     if(enabled)useTrafficSolids(near)
     else if(!dutyActive)useTrafficSolids(undefined)
-    if(!enabled){effects.clear();people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();mesh.count=0;hide(0,SLOTS);parkKey='';parkCount=0;curbside.clear();heads?.hide();bays?.hide();covers?.hide();posts?.hide();stops?.hide();return}
+    if(!enabled){effects.clear();people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();mesh.count=0;hide(0,SLOTS);parkKey='';parkCount=0;parked.clear();curbside.clear();heads?.hide();bays?.hide();covers?.hide();posts?.hide();stops?.hide();return}
     updateParking(camera.position.x,camera.position.z)
-    parkLodAt-=dt;if(parkLodAt<=0){parkLodAt=.5;for(const [slot,variant,x,y,z,yaw] of parkedRows)show(slot,variant,x,y,z,yaw,1)}
+    parked.update(dt,player??camera.position)
+    parkLodAt-=dt;if(parkLodAt<=0){parkLodAt=.5;parked.refreshLod()}
     bays?.update(dt,player??camera.position)
     // A failure in the street furniture must not skip the traffic below; one warning each, not one a frame.
     try{covers?.update(dt,player??camera.position)}catch(error){if(!coversFailed){coversFailed=true;console.warn('Manhole covers unavailable',error)}}
@@ -215,6 +222,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     camera.updateMatrixWorld()
     frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
     sim.setExternalExclusion(getDutyTrafficExclusionZone())
+    sim.setPedestrianExclusions(getCrowdThinningZones(scene))
     const elapsed=accumulator
     while(accumulator>=.05){
       const start=verify?performance.now():0;sim.step(.05,center,vehicle,visible,profile);accumulator-=.05

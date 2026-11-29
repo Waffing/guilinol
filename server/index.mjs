@@ -7,6 +7,7 @@ import {monitor} from './perf-monitor.mjs'
 import {analytics} from './admin-analytics.mjs'
 import {receive,queryPerf} from './telemetry.mjs'
 import {onRequest} from '../functions/api/[[path]].ts'
+import {withSentry} from './sentry.mjs'
 import {database, measuredConnections} from './postgres.mjs'
 import {bucket} from './bucket.mjs'
 import {cardRoutes} from './update-cards.mjs'
@@ -110,7 +111,7 @@ const mpOnline = mpPresence()
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json','cache-control':'no-store'}})
 
-const server=serve({port:Number(process.env.PORT || 3000),fetch: async (request,serverEnv) => {
+const apiFetch=async (request,serverEnv) => {
   const url = new URL(request.url)
   if (!url.pathname.startsWith('/api/')) return new Response(null,{status:404})
   if(url.pathname==='/api/smoke')return request.method==='GET'?json(await readSmoke()):json({error:'method'},405)
@@ -154,7 +155,9 @@ const server=serve({port:Number(process.env.PORT || 3000),fetch: async (request,
     }
     return response
   }finally{if(!request.headers.get('user-agent')?.startsWith('kube-probe/'))metrics.request(url.pathname,status,performance.now()-start)}
-}})
+}
+// Sentry 包一层：请求级隔离 scope + 未捕获异常上报；没配 DSN 时原样直通。
+const server=serve({port:Number(process.env.PORT || 3000),fetch:(request,serverEnv)=>withSentry(request,()=>apiFetch(request,serverEnv))})
 
 // 启动后立刻探一次，别让第一个探针等到 TTL 到期
 void readiness.kick()

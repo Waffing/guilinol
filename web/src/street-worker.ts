@@ -9,9 +9,9 @@ import {stationPaving,type StationPavingCut} from './station-paving'
 import {stationRoadSurface,type StationRoadSegment} from './station-road-surface'
 import {railwayGeometry,type RailSection,type RailFace,type CrossingSign} from './railways'
 import {buildRoadBarriers} from './road-barriers'
-import {emitRoadDividers} from './road-divider-profiles'
+import {emitRoadDividers,jiefangBridgeheadBaseLevel} from './road-divider-profiles'
 import {isShizijieCrosswalkRing,isShizijieDecorSuppressed,isShizijieSignalSuppressed,touchesShizijieTile} from './shizijie-zone.ts'
-import {curbEdgeKeyCm,repairStreetPaths} from './ground-repair'
+import {curbEdgeKeyCm,isWangchengTerrainTile,repairStreetPaths} from './ground-repair'
 import {isOuterOsmanthusBed} from './outer-osmanthus'
 import * as THREE from 'three'
 import {look} from './look/config'
@@ -66,7 +66,8 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   const trackside = paving?.tracksideShoulders && stationShoulders(paving.tracksideShoulders, 2)
   const crossing = paving?.crossingGrades && stationShoulders(paving.crossingGrades, 2)
   const remaining=stationCuts?stationPaving(stationCuts,stationLevel?.protectedAt):null
-  const baseLevel=(x:number,z:number)=>{const g=ground(x,z);const level=roadCtrl?Math.max(evalRoadCtrl(roadCtrl,x,z),g):g;return stationLevel?stationLevel.height(x,z,level):level}
+  const rawBaseLevel=(x:number,z:number)=>{const g=ground(x,z);const level=roadCtrl?Math.max(evalRoadCtrl(roadCtrl,x,z),g):g;return stationLevel?stationLevel.height(x,z,level):level}
+  const baseLevel=(x:number,z:number)=>jiefangBridgeheadBaseLevel(x,z,rawBaseLevel,origin)
   const curbSegments=curbCuts.flatMap(line=>line.slice(1).map(([x,z],i)=>
     new THREE.Line3(new THREE.Vector3(line[i][0]/100,0,line[i][1]/100),new THREE.Vector3(x/100,0,z/100)))).filter(segment=>segment.distanceSq()>0)
   const testPoint=new THREE.Vector3(), closest=new THREE.Vector3()
@@ -239,7 +240,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     for(const pt of pts){xyz.push(pt.x,pt.y,pt.z);rgb.push(c.r,c.g,c.b)}
   }
   const checkShizijie=origin?touchesShizijieTile(origin[0],origin[1]):false
-  const repaired=repairStreetPaths(paths)
+  const repaired=repairStreetPaths(paths,origin)
   const activePaths=repaired.paths
   const skipCurbEdges=repaired.skipCurbEdges
   for(const [index,[kind,...rings]] of activePaths.entries()){
@@ -330,8 +331,9 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
         }else{
           const topP=vector(p,height),topQ=vector(q,height),botP=vector(p,.045),botQ=vector(q,.045)
           if(!platformPath&&!lowerPath){
-            botP.y=Math.max(botP.y-.6,Math.min(botP.y,ground(p.x,p.y)-.02))
-            botQ.y=Math.max(botQ.y-.6,Math.min(botQ.y,ground(q.x,q.y)-.02))
+            const maxDrop=origin&&isWangchengTerrainTile(origin[0],origin[1])?.85:.6
+            botP.y=Math.max(botP.y-maxDrop,Math.min(botP.y,ground(p.x,p.y)-.02))
+            botQ.y=Math.max(botQ.y-maxDrop,Math.min(botQ.y,ground(q.x,q.y)-.02))
           }
           triangle(botP,topP,topQ,1,0,0,0,true)
           triangle(botP,topQ,botQ,1,0,0,0,true)

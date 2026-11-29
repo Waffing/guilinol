@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import {safeSetPointerCapture} from '../lib/dom-guards'
 import {hotbarSlot,selectSlot} from '../ui/hotbar'
 import {getActiveSaveSnapshot} from '../game/save'
 import {FishingEngine,type Catch} from './engine'
@@ -240,7 +241,7 @@ export function createFishing(host:Host,verify:boolean){
     const el=event.target as HTMLElement
     if(el!==action&&!(el.tagName==='CANVAS'&&event.pointerType==='mouse'))return
     if(el!==action&&document.pointerLockElement!==el)return
-    event.preventDefault();event.stopImmediatePropagation();if(el===action)el.setPointerCapture(event.pointerId);press(String(event.pointerId))
+    event.preventDefault();event.stopImmediatePropagation();if(el===action)safeSetPointerCapture(el,event.pointerId);press(String(event.pointerId))
   },true)
   for(const type of ['pointerup','pointercancel','lostpointercapture'] as const)window.addEventListener(type,event=>release(String(event.pointerId),type!=='pointerup'),true)
   function key(event:KeyboardEvent){if(event.code!=='Space'||!active()||textFocus()||!drawer.hidden)return

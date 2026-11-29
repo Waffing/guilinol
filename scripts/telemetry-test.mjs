@@ -182,6 +182,7 @@ test('admin aggregate rejects invalid dimensions and ranges before querying',asy
 test('anonymous session context and event schemas',()=>{
   const context={vid:randomUUID(),firstDay:'2026-11-22',language:'zh',referrer:'search',maxTextureSize:8192,webgl2:1}
   const rows=[{kind:'vitals',cls:0},{kind:'session',total:42,walkMeters:10,walkSeconds:4},{kind:'error',count:1,errorKind:'error',signature:'deadbeef'},
+    {kind:'error',count:1,errorKind:'script',signature:'feedface'},
     {kind:'retry',category:'landmark'},{kind:'failure',category:'chunk'},{kind:'funnel',step:'feedbackSuccess'}]
   assert.ok(validate({...batch(),context,rows}))
   for(const playMode of ['tour','solo']) assert.ok(validate({...batch(),context,rows:[{kind:'session',total:42,playMode}]}))

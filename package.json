@@ -107,6 +107,9 @@
     "@aws-sdk/client-s3": "^3.1173.0",
     "@dimforge/rapier3d-compat": "0.21.0",
     "@hono/node-server": "^2.1.11",
+    "@sentry/browser": "^11.20.0",
+    "@sentry/hono": "^11.20.0",
+    "@sentry/node": "^11.20.0",
     "chinese-conv": "4.1.0",
     "exifr": "^7.1.3",
     "heic2any": "^0.0.4",
@@ -121,6 +124,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261119.1",
+    "@sentry/vite-plugin": "^11.20.0",
     "@types/three": "0.180.0",
     "playwright": "^1.56.1",
     "typescript": "~5.9.3",

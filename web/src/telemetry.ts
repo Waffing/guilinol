@@ -1,6 +1,11 @@
 import {getPlayMode} from './game/play-mode'
 import {sessionMetrics, visitor, vitals} from './session-metrics'
+import {describeRejectionReason, installExpectedAbortGuard, isCrossOriginScriptError, isExpectedAbort, sendTelemetryPayload} from './lib/error-normalize'
 import type {WebGLRenderer} from 'three'
+import {breadcrumb, captureSignal, setSentryState} from './sentry'
+
+// Idempotent fallback if telemetry is loaded outside entry.ts/sentry-boot.ts.
+installExpectedAbortGuard()
 
 const enabled = typeof crypto.randomUUID==='function' && Math.random() < Number(import.meta.env.VITE_TELEMETRY_SAMPLE_RATE ?? 1)
 const sid = enabled ? crypto.randomUUID() : ''
@@ -13,14 +18,16 @@ let currentState:(()=>State)|undefined
 const session=enabled?sessionMetrics(()=>currentState?.()):undefined
 export function fault(errorKind:string,filename='',line=0,reason?:unknown) {
   if(!enabled)return
-  if(!filename && reason instanceof Error && typeof reason.stack==='string'){
-    // Examine stack frames locally. Only the basename hash leaves the browser.
-    const frame=reason.stack.split('\n').slice(1).join('\n').match(/(?:https?:\/\/[^\s)]+\/)([^/\s)]+?):(\d+):\d+(?:\)|$)/m)
-    if(frame){filename=frame[1];line=Number(frame[2])}
+  let signatureSource=''
+  if(!filename && reason!==undefined){
+    const info=describeRejectionReason(reason)
+    if(info.filename){filename=info.filename;line=info.line}
+    else if(info.summary)signatureSource=info.summary
   }
   const file=filename.split(/[?#]/)[0].split('/').pop()??''
+  const key=file?file+':'+line:(signatureSource||':0')
   let hash=2166136261
-  for(const c of file+':'+line) hash=Math.imul(hash^c.charCodeAt(0),16777619)
+  for(const c of key) hash=Math.imul(hash^c.charCodeAt(0),16777619)
   record('error',{count:1,errorKind,signature:(hash>>>0).toString(16).padStart(8,'0')})
 }
 export function record(kind: string, fields: Fields) {
@@ -28,6 +35,8 @@ export function record(kind: string, fields: Fields) {
   const s=currentState?.()
   const grid=s?Math.floor(s.x/250)+','+Math.floor(s.z/250):''
   queue.push({kind,mode:s?.mode??'menu',grid,...fields})
+  // 同一条遥测也留一份给 Sentry 当 breadcrumb：出错时能看到当时的动作序列
+  breadcrumb(kind, s ? {...fields, mode:s.mode, grid} : fields)
 }
 export function operation(kind: string, start: number, completed=true) {
   if(kind==='teleport'&&completed)session?.teleport()
@@ -45,7 +54,7 @@ function flush() {
       rows.push(event)
       blob = next
     }
-    if (!rows.length || !navigator.sendBeacon('/api/t', blob)) break
+    if (!rows.length || !sendTelemetryPayload('/api/t', blob)) break
     queue.splice(0, rows.length)
   }
 }
@@ -108,8 +117,16 @@ if (enabled) {
   Object.assign(context,visitor())
   const getVitals=vitals()
   const checkpoint=()=>{record('session',{...session!.snapshot(),playMode:getPlayMode()});const values=getVitals();if(Object.keys(values).length)record('vitals',values);report()}
-  addEventListener('error',e=>fault('error',e.filename,e.lineno))
-  addEventListener('unhandledrejection',e=>fault('rejection','',0,e.reason))
+  addEventListener('error',e=>{
+    if(isCrossOriginScriptError(e))fault('script','',0)
+    else fault('error',e.filename,e.lineno,e.error)
+  })
+  addEventListener('unhandledrejection',e=>{
+    if(isExpectedAbort(e.reason))return
+    const info=describeRejectionReason(e.reason)
+    if(info.isPlainObject)console.warn('[telemetry] non-Error rejection:',info.summary)
+    fault('rejection',info.filename,info.line,e.reason)
+  })
   setInterval(report,30000)
   addEventListener('pagehide',checkpoint)
   document.addEventListener('visibilitychange',()=>{if(document.hidden)checkpoint();else session?.sample()})
@@ -120,7 +137,17 @@ export function identifyWorld(bytes:ArrayBuffer) {
   })
 }
 export function instrument(renderer: WebGLRenderer, state:()=>State) {
-  if (!enabled) return ()=>{}
+  // Sentry 不跟着遥测采样开关走：玩法/位置标签和 WebGL 上下文丢失都要记，
+  // 否则 VITE_TELEMETRY_SAMPLE_RATE<1 或老浏览器没有 randomUUID 时这些线索会一并丢失。
+  setSentryState(state)
+  const onContextLost = () => captureSignal('WebGL context lost', {
+    webgl2: Number(renderer.capabilities.isWebGL2),
+    dpr: window.devicePixelRatio,
+    drawingBufferWidth: renderer.domElement.width,
+    drawingBufferHeight: renderer.domElement.height,
+  })
+  renderer.domElement.addEventListener('webglcontextlost', onContextLost)
+  if (!enabled) return () => renderer.domElement.removeEventListener('webglcontextlost', onContextLost)
   currentState=state
   const gl=renderer.getContext(), ext=gl.getExtension('WEBGL_debug_renderer_info')
   context.maxTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE)

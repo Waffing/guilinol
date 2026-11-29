@@ -8,6 +8,7 @@ import {photoMode} from './photo'
 import {mapView} from './map'
 import {isAdminUserFromDom, isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {getPlayMode,soloServices,onPlayMode} from '../game/play-mode'
+import {soloOffline} from '../ui/mp-pref'
 import {checkForUpdate} from '../ui/update-check'
 import {type ShopTriggerDef} from '../game/shops'
 import {getState, onState} from '../game/state'
@@ -159,14 +160,16 @@ export function play(host:Host) {
   void fogBoot()
   // 套件用：读已探明格子数/面积，或直接点亮一格（走在路上太慢，验证只看迷雾层对不对）。
   // open/close 也走这里：加载遮罩（.ld-veil）在流式加载期间有 document 级捕获监听，合成点击到不了小地图。
+  let fogProbe = 0
   ;(window as unknown as {mapFog?:unknown}).mapFog = {count:fogCount,area:fogAreaKm2,reveal:fogRevealAt,
+    walkAt:(x:number,z:number,radius=10)=>fogWalk(x,z,radius,performance.now()+fogProbe++*300),
     open:async()=>{const view = await ensureMap(); view?.open()}, close:()=>map?.close()}
   // Atlas loads only after the scene has been running a couple of seconds, never inside the first-frame budget.
   let mapLoading:Promise<ReturnType<typeof mapView>|undefined>|undefined
   const ensureMap = (background=false)=>{if(mapLoading)return mapLoading;const done=inlineBusy(slot,'载入地图',{quiet:background});return mapLoading = import('../map/atlas').then(m=>m.loadAtlas(host.manifest)).then(loaded=>{
     atlas = loaded; return map = mapView(host,loaded,{slot,buttons,stamps,goPoint:(x,z,n)=>void goPoint(x,z,n),goSpot:s=>void goTo(s),goDock:d=>void goDock(d),goShop:sh=>void goShop(sh),
       onNav:target=>{nav.set(target,{source:'map'}); missionNav.mapNav(target)},navPath:()=>nav.path(),
-      navTarget:()=>nav.target,navFog:()=>nav.fogExit&&nav.straightTo?{exit:nav.fogExit,to:nav.straightTo}:null,navSource:()=>nav.source})
+      navTarget:()=>nav.target,navFog:()=>nav.fogExit&&nav.straightTo?{exit:nav.fogExit,to:nav.straightTo}:null,navSource:()=>nav.source,droneWrecks:()=>drone.wrecks()})
   }).catch(error=>{console.warn('atlas',error); mapLoading = undefined
     // IDOK-204: a failed load used to leave the minimap gone for the rest of the session. Retry with backoff, and
     // ask whether the site was redeployed under us (old chunks 404 after a release) so the player can refresh.
@@ -177,12 +180,21 @@ export function play(host:Host) {
   const feedbackEntry=button('反馈','反馈','dock-feedback');buttons.append(feedbackEntry)
   let feedbackOpening = false
   const openFeedbackPanel = () => {
-    if (feedbackOpening || document.querySelector('.fb-panel,.fb-aim-bar')) return
+    if (feedbackOpening || document.querySelector('.fb-panel[open],.fb-aim-bar')) return
     feedbackOpening = true
     document.exitPointerLock?.()
+    // IDOK-622: the panel shows itself right away; this flag only debounces double-taps, so release it promptly
+    // instead of waiting for the whole open flow (screenshot + /api/me) to settle.
+    const release = setTimeout(() => { feedbackOpening = false }, 1500)
     void import('../ui/feedback')
       .then(module => module.openFeedback(host, () => { mapRequested = true; return ensureMap() }))
-      .finally(() => { feedbackOpening = false })
+      .catch(error => {
+        // A stale tab whose feedback chunk was replaced by a release lands here — say so instead of doing nothing.
+        console.error('feedback open failed', error)
+        void checkForUpdate(true)
+        window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text: '反馈面板加载失败，可能刚发布了新版本，请刷新页面后再试', ms: 4200}}))
+      })
+      .finally(() => { clearTimeout(release); feedbackOpening = false })
   }
   const syncAdminKeyPHints = (admin: boolean) => {
     const hint = getKeyPHotkeyHint(admin)
@@ -333,12 +345,14 @@ export function play(host:Host) {
     raining:()=>host.clock.weather === 'rain',
     // IDOK-529: 落到水面上也算落水（openWater 没有水时返回 null）。
     waterY:(x,z)=>host.walker()?.waterAt?.(x,z) ?? null,
+    // IDOK-613: 机库损坏卡片 → 直接把步行导航设到残骸（和地图里点「导航过去」一致）。
+    navigateTo:(x,z,name)=>nav.set({x,z,name}),
   })
   drone.mountEntry(buttons)
   // IDOK-350: 街景导航（路网寻路 + 场景路线 + 转向提示）；入口仍是地图面板的「标记导航」。
-  // IDOK-619: in 联机模式 (solo) the route only shows where the map fog is lifted (+10 m)
+  // IDOK-619: in 联机模式 the route only shows where the map fog is lifted (+10 m); 个人模式 (soloOffline) has no fog, so no clipping
   const nav = navigation(host,{visible:()=>!photo.active&&!drone.active&&document.body.dataset.photo!=='on',
-    onEnd:source=>{map?.setNavTarget(null,false); missionNav.navEnded(source)},clip:()=>getPlayMode()==='solo'})
+    onEnd:source=>{map?.setNavTarget(null,false); missionNav.navEnded(source)},clip:()=>getPlayMode()==='solo'&&!soloOffline()})
   // IDOK-619: noodle / taxi missions drive the navigation target (step switches re-target quietly)
   const missionNav = createMissionNav(nav,{solo:()=>getPlayMode()==='solo'})
   onState((s,changed)=>{if(changed.has('mission')) missionNav.update(s.mission)})
@@ -377,7 +391,7 @@ export function play(host:Host) {
   // --- Per-frame: marker placement/fade, arrival, summit pill.
   // Indoor & shop-building occlusion keeps distant scenic stamps (秀/街/巷/楼) from floating through walls.
   // Both shops are added straight under the scene by their own modules, and only once the player is near.
-  const mifenShop = namedChild(host.scene,'tianyuan_mifen_shop'), drinksShop = namedChild(host.scene,'wangcheng_drinks_shop')
+  const mifenShop = namedChild(host.scene,'tianyuan_mifen_shop'), drinksShop = namedChild(host.scene,'wangcheng_drinks_root')
   const tmpLocalA = new THREE.Vector3(), tmpLocalB = new THREE.Vector3(), tmpMarkWorld = new THREE.Vector3()
   const shopObjs:{mifen:THREE.Object3D|null, drinks:THREE.Object3D|null} = {mifen: null, drinks: null}
   function resolveShopObjs() {
@@ -415,8 +429,12 @@ export function play(host:Host) {
     pulse += dt
     if(!mapRequested&&pulse>mapRetryAt){mapRequested = true; loadMap()}
     const walker = host.walker(), walking = !!walker?.active, p = walking?walker!.position:host.camera.position
-    // IDOK-588：走到哪儿，地图开到哪儿；遥控无人机飞出去的航线不算「走过」。
-    if(!drone.active) fogWalk(p.x,p.z)
+    // IDOK-588/629：个人模式全图直接开，不跑迷雾；其余走到哪儿开到哪儿，
+    // 遥控无人机飞过的航线也算探索，按机身坐标开 20 m（步行 10 m）。
+    if(!soloOffline()) {
+      const sky = drone.active ? drone.position() : null
+      if(sky) fogWalk(sky.x,sky.z,20); else fogWalk(p.x,p.z)
+    }
     // IDOK-238（Rock）：默认空手、手臂跟走路动画；底部物品栏切到「相机」才拿机身、抬到胸前。
     // 每帧都喂一次 setCameraShown：walker 是首帧之后才拿到的，只在状态翻转时调用会漏掉持机姿势。
     const onFoot = walking && !photo.active && !isRackOpen() && !riding()
@@ -424,6 +442,7 @@ export function play(host:Host) {
     setCameraShown(onFoot && hotbarSlot() === 'camera', walker)
     const shops = resolveShopObjs()
     const indoors = document.body.dataset.mifenIndoor==='1'
+      || document.body.dataset.drinksIndoor==='1'
       || (!!shops.mifen&&(pointInsideMifenShop(host.camera.position,shops.mifen)||pointInsideMifenShop(p,shops.mifen)))
       || (!!shops.drinks&&(pointInsideDrinksShop(host.camera.position,shops.drinks)||pointInsideDrinksShop(p,shops.drinks)))
     const nearMifen = !!shops.mifen&&host.camera.position.distanceTo(shops.mifen.position)<55

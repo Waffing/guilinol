@@ -1,12 +1,22 @@
 import type {DroneSpec} from './specs'
 import type {Sticks} from './flight'
 import type {Telemetry} from './flight'
+import {safeSetPointerCapture} from '../lib/dom-guards'
 
 // IDOK-215/IDOK-256: two remote controllers. Mini 5 Pro gets the 傻瓜式 layout (big pads, four buttons);
 // everything else gets the professional DJI RC screen: a translucent top status bar (mode, RC/HD signal,
 // GNSS, battery + remaining time), side rails for 返航/降落 and 拍照/录像/退出, a white shutter at the
 // bottom centre and a telemetry line (H/D/H.S/V.S) like DJI Fly. The two touch pads stand in for the
 // physical sticks of the RC.
+export interface RcMount {
+  id:string
+  label:string
+  detail:string
+  disabled?:boolean
+  /** 真人玩家（联机挂载要确认）。 */
+  player?:boolean
+}
+
 export interface RcHandlers {
   takeoff():void
   land():void
@@ -16,6 +26,9 @@ export interface RcHandlers {
   exit():void
   gimbal(deg:number):void
   sticks(patch:Partial<Sticks>):void
+  /** IDOK-613: 点「附近可挂载」里的一项。 */
+  mount(id:string):void
+  unmount():void
   /** IDOK-526: open the hangar from inside the RC screen (swap drone without leaving the session). */
   hangar():void
   /** IDOK-526: 傻瓜式 mode only — drag the picture to swing the camera around. */
@@ -35,9 +48,11 @@ export interface RcView {
   /** IDOK-529: 避障按钮的状态（blocked = 正在避让）。 */
   setAvoid(on:boolean, blocked:boolean):void
   /** IDOK-530: 四面障碍距离（米，Infinity = 空），靠得太近的那一边屏幕会泛红。 */
-  setProximity(front:number, back:number, left:number, right:number):void
+  setProximity(front:number, back:number, left:number, right:number, enabled?:boolean):void
   /** IDOK-530: 机身完整度与进水量（%），显示在状态条上。 */
   setHealth(integrity:number, moisture:number):void
+  /** IDOK-613: 附近可挂载物 + 当前已挂载 + 等待确认。 */
+  setMounts(list:RcMount[], mounted:{label:string;detail:string}|null, pending:string|null):void
   toast(text:string):void
 }
 
@@ -109,6 +124,10 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
   // IDOK-530: 顶栏的机身完整度 / 进水量读数（修不修看这两个数字）。
   const hullValue = q<HTMLElement>('.rc-hull')
   const wetValue = q<HTMLElement>('.rc-wet')
+  // IDOK-613: 最近障碍的方向 + 距离，代替之前满屏红晕。
+  const obstacleBox = q<HTMLElement>('.rc-obstacle')
+  const mountBox = q<HTMLElement>('.rc-mounts')
+  const mountList = q<HTMLElement>('.rc-mount-list')
 
   function setAvoid(on:boolean, blocked:boolean) {
     avoidOn = on
@@ -130,16 +149,80 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
     }
   }
 
-  // IDOK-530: 避障的「看得见的边界」——哪一侧离楼太近，画面那一侧就泛红，越近越红。
-  function setProximity(front:number, back:number, left:number, right:number) {
-    const warn = (meters:number) => Math.max(0,Math.min(1,1 - meters / 8))
+  // IDOK-530 / IDOK-613: 避障的「看得见的边界」——哪一侧离楼太近，画面那一侧就泛红。
+  // 之前 8 m 内就线性拉满、整屏压红，贴楼时几乎看不清图传；现在只保留贴边窄光带，
+  // 强度按 6.4→1.2 m 非线性收敛，另给一个「前方 2.1 m」读数。
+  function setProximity(front:number, back:number, left:number, right:number, enabled = true) {
+    const warn = (meters:number) => {
+      if (!enabled || !Number.isFinite(meters)) return 0
+      const t = Math.max(0,Math.min(1,(6.4 - meters) / 5.2))
+      return Math.pow(t,1.55)
+    }
     const values = {front:warn(front),back:warn(back),left:warn(left),right:warn(right)}
     for (const [side, value] of Object.entries(values)) {
-      root.style.setProperty(`--rc-near-${side}`,value.toFixed(3))
+      root.style.setProperty(`--rc-near-${side}`,(value * .55).toFixed(3))
     }
-    // 四面里最危险的那一侧再把整屏压一层红晕，提醒「再往前就撞了」。
-    root.style.setProperty('--rc-near-max',Math.max(values.front,values.back,values.left,values.right).toFixed(3))
-    root.dataset.blocked = Math.min(front,back,left,right) < 2.4 ? '1' : '0'
+    // 整屏只留很淡的一层红晕，红色主要落在贴边光带上。
+    root.style.setProperty('--rc-near-max',(Math.max(values.front,values.back,values.left,values.right) * .1).toFixed(3))
+    const sides:[keyof typeof values,number,string][] = [
+      ['front',front,'前方'],['back',back,'后方'],['left',left,'左方'],['right',right,'右方'],
+    ]
+    const closest = sides.filter(([,meters]) => Number.isFinite(meters)).sort((a,b) => a[1] - b[1])[0]
+    if (obstacleBox) {
+      const show = !!closest && closest[1] < 6.5
+      obstacleBox.hidden = !show
+      if (show && closest) {
+        const [,meters,label] = closest
+        obstacleBox.dataset.side = closest[0]
+        obstacleBox.dataset.danger = meters < 2.5 ? '1' : '0'
+        const name = obstacleBox.querySelector<HTMLElement>('b')
+        const value = obstacleBox.querySelector<HTMLElement>('span')
+        if (name) name.textContent = label
+        if (value) value.textContent = `${meters.toFixed(1)} m`
+      }
+    }
+    root.dataset.blocked = enabled && !!closest && closest[1] < 2.4 ? '1' : '0'
+  }
+
+  let mountKey = ''
+  function setMounts(list:RcMount[], mounted:{label:string;detail:string}|null, pending:string|null) {
+    if (!mountBox || !mountList) return
+    // 0.6 s 刷一次：内容没变就别重建按钮，否则按下和抬起之间换了节点，点击会丢。
+    const key = JSON.stringify([list,mounted,pending])
+    if (key === mountKey) return
+    mountKey = key
+    mountBox.hidden = !(list.length || mounted || pending)
+    mountList.replaceChildren()
+    if (pending) {
+      const row = document.createElement('div')
+      row.className = 'rc-mount-pending'
+      row.textContent = pending
+      mountList.append(row)
+    }
+    if (mounted) {
+      const row = document.createElement('div')
+      row.className = 'rc-mount-current'
+      const text = document.createElement('span')
+      text.textContent = `已挂载 ${mounted.label} · ${mounted.detail}`
+      const off = document.createElement('button')
+      off.type = 'button'; off.textContent = '卸下'
+      off.onclick = () => handlers.unmount()
+      row.append(text,off)
+      mountList.append(row)
+    }
+    for (const item of list) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'rc-mount-item'
+      button.disabled = !!item.disabled
+      const name = document.createElement('b')
+      name.textContent = item.label
+      const detail = document.createElement('span')
+      detail.textContent = item.disabled ? `${item.detail} · 超载` : item.player ? `${item.detail} · 需本人确认` : item.detail
+      button.append(name,detail)
+      button.onclick = () => handlers.mount(item.id)
+      mountList.append(button)
+    }
   }
 
   function setHealth(integrity:number, moisture:number) {
@@ -196,7 +279,7 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
     }
     pad.addEventListener('pointerdown',event => {
       active = true
-      pad.setPointerCapture(event.pointerId)
+      safeSetPointerCapture(pad,event.pointerId)
       apply(event)
       event.preventDefault()
     })
@@ -223,7 +306,7 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
       looking = true
       lastX = event.clientX
       lastY = event.clientY
-      lookPad.setPointerCapture(event.pointerId)
+      safeSetPointerCapture(lookPad,event.pointerId)
       root.dataset.look = '1'
     })
     lookPad.addEventListener('pointermove',event => {
@@ -290,6 +373,8 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
       record.textContent = on ? '停止 ●' : '录像'
     }
     if (shutter) shutter.dataset.live = on ? '1' : '0'
+    // 状态一变就写到根节点，别等下一帧 update() —— 软件渲染下一帧可能几秒后才来。
+    root.dataset.rec = on ? '1' : '0'
     root.classList.toggle('rc-rec',on)
   }
 
@@ -301,7 +386,7 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
     toastTimer = window.setTimeout(() => toastBox.classList.remove('show'),2600)
   }
 
-  return {root,update,setRecording,setReturning,setAvoid,setProximity,setHealth,toast}
+  return {root,update,setRecording,setReturning,setAvoid,setProximity,setHealth,setMounts,toast}
 }
 
 function round(value:number) { return Math.round(value * 100) / 100 }
@@ -360,6 +445,8 @@ function proMarkup(spec:DroneSpec) {
       <button class="rc-side" data-act="exit" title="退出遥控">退出</button>
     </div>
     <div class="rc-center"><div class="rc-reticle"></div></div>
+    <div class="rc-obstacle" hidden><b>前方</b><span>—</span></div>
+    <div class="rc-mounts" hidden><b>附近可挂载</b><div class="rc-mount-list"></div></div>
     <div class="rc-rth-banner" hidden><span class="rc-rth-dash"></span><b>返航中</b><span class="rc-rth-dist"></span><span class="rc-rth-dash"></span><button class="rc-rth-cancel" data-act="cancel" type="button">取消返航</button></div>
     <div class="rc-gimbal" title="云台俯仰">
       <b class="rc-gimbalval"></b>
@@ -397,6 +484,8 @@ function simpleMarkup(spec:DroneSpec) {
     <div class="rc-rth-banner" hidden><span class="rc-rth-dash"></span><b>返航中</b><span class="rc-rth-dist"></span><span class="rc-rth-dash"></span><button class="rc-rth-cancel" data-act="cancel" type="button">取消返航</button></div>
     <div class="rc-look" aria-hidden="true"></div>
     <div class="rc-readout"></div>
+    <div class="rc-obstacle" hidden><b>前方</b><span>—</span></div>
+    <div class="rc-mounts" hidden><b>附近可挂载</b><div class="rc-mount-list"></div></div>
     <div class="rc-sticks"><div class="rc-stick" data-side="left"><i></i></div><div class="rc-stick" data-side="right"><i></i></div></div>
     <div class="rc-actions">
       <button data-act="exit">退出</button>

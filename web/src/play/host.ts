@@ -17,9 +17,11 @@ export interface Walker {
   blockedAt?(x:number,y:number,z:number):boolean
   /** Water surface height at x/z, or null on dry land (IDOK-529). */
   waterAt?(x:number,z:number):number|null
+  /** 联机客户端（IDOK-613：无人机挂真人要先征得对方同意）。 */
+  net?:{send:(packet:object)=>void;status:()=>{state:string}}
 }
 export interface Clock {
-  hour:number; weather:Weather; flowing:boolean; goal:number|null
+  hour:number; weather:Weather; flowing:boolean; rate:number; goal:number|null
   /** IDOK-502: true while the hour follows the全服 clock; a local preview sets it false. */
   world:boolean
   /** ms time constant for easing into a new weather (manual picks use ~1.2 s, a world change ~12 s). */

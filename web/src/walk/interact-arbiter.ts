@@ -197,9 +197,10 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
   }
 
   if ((ctx.soloEnabled || ctx.nearShop?.shopId === 'wangcheng_drinks_shop') && !ctx.inQuietZone && ctx.nearShop) {
-    const label = ctx.nearShop.displayName.startsWith('取杯')
-      ? ctx.nearShop.displayName
-      : `进店 · ${ctx.nearShop.brandName}`
+    const label =
+      ctx.nearShop.displayName.startsWith('取杯') || ctx.nearShop.displayName.startsWith('点单')
+        ? ctx.nearShop.displayName
+        : `进店 · ${ctx.nearShop.brandName}`
     return {
       priority: 4,
       action: 'open_shop',

@@ -3,6 +3,7 @@ import {FOG_AXIS, FOG_CELL, FOG_ORIGIN} from '../../../lib/fog'
 import {fogAreaKm2, fogCells} from '../walk/fog'
 import {getPlayMode} from '../game/play-mode'
 import {operation} from '../telemetry'
+import {safeSetPointerCapture} from '../lib/dom-guards'
 import * as THREE from 'three'
 import type {Host} from './host'
 import type {Atlas, Place} from '../map/atlas'
@@ -17,6 +18,8 @@ import {listShops, type ShopTriggerDef} from '../game/shops'
 import {roster, bearing, type RosterPlayer} from '../mp-roster'
 import {requestRoster} from '../net'
 import {touchUi} from '../ui/input-mode'
+import {soloOffline} from '../ui/mp-pref'
+import type {DroneWreck} from '../drone'
 
 // 地图 (M4): one canvas painter shared by the minimap and the full map. North up, world z grows south.
 // Look follows docs/style.md: rice-paper ground, jade water, pale-green parks, karst peaks as ink mounds,
@@ -27,10 +30,9 @@ const C = {paper:'#efe8d8', green:'#d3dcc0', water:'#a6c9c1', waterEdge:'#86ada5
   lmHub:'#2c4257', lmScenic:'#2f5d4b', lmCivic:'#8c5a2b', lmCampus:'#5c4569', lmFill:'rgba(244,239,226,.94)',
   shop:'#d9822b', shopText:'#9c4e0e', route:'#20d6c1', peer:'#2f7d70',
   halo:'rgba(239,232,216,.92)', roadHalo:'rgba(252,250,243,.95)',
-  // IDOK-605：未探索区域改成「雾」而不是墨块 —— 冷灰的水汽，压住细节但仍隐约看得出山形水势。
-  fog:'rgba(104,116,122,.93)', fogVeil:'rgba(84,98,105,.22)',
-  // 小地图只有 150 px，浅雾会把整盘糊成一块灰：换更厚的一档，走过的街道才像被点亮。
-  fogMini:'rgba(120,128,132,.9)'}
+  // IDOK-620：未探索区域只蒙一层半透明薄雾（Rock：不要全部遮住），街道、水系、地标都看得见，走过的地方更清亮。
+  fog:'rgba(104,116,122,.42)', fogVeil:'rgba(84,98,105,.12)',
+  fogMini:'rgba(120,128,132,.38)'}
 // Phase 2 街头 palette (docs/style.md 第二期 · 小地图): night-asphalt ground, grey roads, white arterials, jade water.
 const STREET:typeof C = {paper:'#1b1f25', green:'#1f3329', water:'#17414c', waterEdge:'#245866', building:'#2a2f37', buildingEdge:'#353b45',
   road:'#7d838c', casing:'#14171b', major:'#e9e6de', majorCasing:'#0d0f12', path:'#4c525b', ink:'#f6f4ef', inkSoft:'#c9ccd2',
@@ -38,7 +40,7 @@ const STREET:typeof C = {paper:'#1b1f25', green:'#1f3329', water:'#17414c', wate
   lmHub:'#66b2ff', lmScenic:'#4bd4a0', lmCivic:'#e8b058', lmCampus:'#b896e8', lmFill:'rgba(27,31,37,.92)',
   shop:'#f5b841', shopText:'#ffd166', route:'#20d6c1', peer:'#8fe3ff',
   halo:'rgba(16,18,22,.9)', roadHalo:'rgba(16,18,22,.9)',
-  fog:'rgba(64,76,84,.84)', fogVeil:'rgba(102,116,124,.26)', fogMini:'rgba(56,62,68,.9)'}
+  fog:'rgba(64,76,84,.45)', fogVeil:'rgba(102,116,124,.14)', fogMini:'rgba(56,62,68,.42)'}
 function landmarkColor(kind:LandmarkKind){
   return kind==='hub'?C.lmHub:kind==='scenic'?C.lmScenic:kind==='civic'?C.lmCivic:C.lmCampus
 }
@@ -120,7 +122,9 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   /** IDOK-619: the live nav target (also set by missions), fog hint, and who owns the route */
   navTarget?:()=>{x:number,z:number,name:string}|null
   navFog?:()=>{exit:{x:number,z:number,dir:[number,number]},to:{x:number,z:number}}|null
-  navSource?:()=>'map'|'mission'}) {
+  navSource?:()=>'map'|'mission'
+  /** IDOK-613: 损坏待修的无人机 —— 地图上画残骸标记，点开可以导航过去。 */
+  droneWrecks?:()=>DroneWreck[]}) {
   // Index the footprints citywide; create canvas paths when they enter the map viewport.
   const polygon = (rings:number[][]):Item=>({rings,closed:true,box:bounds(rings)})
   const water = index(atlas.water.map(polygon)), green = index(atlas.green.map(polygon))
@@ -168,6 +172,8 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     return value - Math.floor(value)
   }
   function paintFog(g:CanvasRenderingContext2D, w:number, h:number, dpr:number, cx:number, cz:number, scale:number, mini:boolean) {
+    // IDOK-629: 个人模式整张图默认全开；联机虽然也跑在 solo 玩法层上，迷雾照画。
+    if(soloOffline()) return
     const pw = Math.max(1,Math.round(w*dpr)), ph = Math.max(1,Math.round(h*dpr)), pad = Math.round(FOG_PAD*dpr)
     if(fogLayer.width!==pw+pad*2||fogLayer.height!==ph+pad*2){fogLayer.width = pw+pad*2; fogLayer.height = ph+pad*2}
     const mg = fogLayer.getContext('2d'); if(!mg) return
@@ -495,12 +501,49 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       }
       g.restore()
     }
+    paintWreckMarks(g,w,h,cx,cz,scale,mini)
     // Player: vermilion arrow with a paper outline, pointing where the camera faces.
     const a = heading()
     g.save(); g.translate(hx,hy); g.rotate(Math.PI-a)
     g.fillStyle = C.sealSoft; g.globalAlpha = .35; g.beginPath(); g.arc(0,0,mini?11:16,0,Math.PI*2); g.fill(); g.globalAlpha = 1
     g.beginPath(); g.moveTo(0,-9); g.lineTo(6.5,7); g.lineTo(0,3.5); g.lineTo(-6.5,7); g.closePath()
     g.fillStyle = C.seal; g.strokeStyle = C.paperText; g.lineWidth = 1.8; g.stroke(); g.fill(); g.restore()
+  }
+
+  /** IDOK-613: 损坏的无人机 —— 橙色四旋翼标记；小地图上超出视野时压到盘边指方向。 */
+  function paintWreckMarks(g:CanvasRenderingContext2D, w:number, h:number, cx:number, cz:number, scale:number, mini:boolean) {
+    const sx = (x:number)=>w/2+(x-cx)*scale, sz = (z:number)=>h/2+(z-cz)*scale
+    const wreckMarks = ui.droneWrecks?.() ?? []
+    for(const wreck of wreckMarks) {
+      let x = sx(wreck.x), y = sz(wreck.z)
+      const s = mini ? 10 : 17
+      let edgeMark = false
+      if(x < -s || y < -s || x > w + s || y > h + s) {
+        if(!mini) continue
+        const dx = x - w/2, dy = y - h/2, len = Math.hypot(dx,dy) || 1
+        const k = (Math.min(w,h)/2 - s - 2) / len
+        x = w/2 + dx*k; y = h/2 + dy*k; edgeMark = true
+      }
+      g.save(); g.translate(x,y); g.globalAlpha = edgeMark ? .55 : 1
+      g.fillStyle = 'rgba(224,138,46,.2)'
+      g.beginPath(); g.arc(0,0,s*(.9+Math.sin(performance.now()/420)*.12),0,Math.PI*2); g.fill()
+      g.strokeStyle = 'rgba(224,138,46,.75)'; g.lineWidth = mini ? 1 : 1.4
+      g.beginPath(); g.arc(0,0,s*.74,0,Math.PI*2); g.stroke()
+      for(const [ax,ay] of [[1,1],[1,-1],[-1,1],[-1,-1]]) {
+        g.strokeStyle = '#e08a2e'; g.lineWidth = mini ? 1 : 1.8
+        g.beginPath(); g.moveTo(0,0); g.lineTo(ax*s*.33,ay*s*.33); g.stroke()
+        g.fillStyle = '#e08a2e'; g.strokeStyle = C.paperText; g.lineWidth = mini ? .8 : 1.3
+        g.beginPath(); g.arc(ax*s*.4,ay*s*.4,s*.2,0,Math.PI*2); g.fill(); g.stroke()
+      }
+      g.fillStyle = '#fff6ec'; g.beginPath(); g.arc(0,0,s*.17,0,Math.PI*2); g.fill()
+      g.fillStyle = '#e08a2e'; g.beginPath(); g.arc(0,0,s*.075,0,Math.PI*2); g.fill()
+      g.restore()
+      if(!mini) {
+        g.font = `600 12px ${SERIF}`; g.textAlign = 'center'; g.textBaseline = 'middle'
+        g.lineWidth = 3.2; g.strokeStyle = C.halo; g.strokeText(wreck.label,x,y+s*.74+10)
+        g.fillStyle = '#a35a12'; g.fillText(wreck.label,x,y+s*.74+10)
+      }
+    }
   }
 
   // --- Minimap + road name (dock slot)
@@ -552,7 +595,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   const sheet = document.createElement('section'); sheet.className = 'atlas'; sheet.hidden = true
   sheet.innerHTML = `<canvas></canvas><div class="atlas-search"><input type="search" placeholder="搜地名" aria-label="搜索地点" enterkeyhint="search"><div class="atlas-docks">${shops.map(sh=>`<button type="button" class="atlas-shop-btn" data-shop="${sh.shopId}">${sh.mapMarker.label} · ${sh.mapMarker.badge}</button>`).join('')}${waterDocks.map(d=>`<button type="button" data-dock="${d.id}">${d.name} · ${d.badge}</button>`).join('')}</div><ol></ol></div>
     <button class="atlas-close" aria-label="关闭地图">×</button><button class="atlas-here" aria-label="回到我的位置">◎</button>
-    <div class="atlas-pop" hidden></div><p class="atlas-legend">朱印＝景册 · 八角标＝区域地标 · 商铺签＝商圈商铺 · <span class="atlas-travel-legend">已开放区域可传送 · </span><span class="atlas-fog"></span>© OpenStreetMap contributors</p>`
+    <div class="atlas-pop" hidden></div><p class="atlas-legend">朱印＝景册 · 八角标＝区域地标 · 商铺签＝商圈商铺 · <span class="atlas-wreck-legend">橙机＝损坏无人机 · </span><span class="atlas-travel-legend">已开放区域可传送 · </span><span class="atlas-fog"></span>© OpenStreetMap contributors</p>`
   document.body.append(sheet)
   markSurface(sheet)
   const canvas = sheet.querySelector('canvas')!, input = sheet.querySelector('input')!, results = sheet.querySelector('ol')!, pop = sheet.querySelector<HTMLElement>('.atlas-pop')!
@@ -560,7 +603,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   for(const b of Array.from(sheet.querySelectorAll<HTMLButtonElement>('.atlas-docks button[data-dock]'))) b.onclick = ()=>{const d = waterDocks.find(x=>x.id===b.dataset.dock); if(d){close(); ui.goDock(d)}}
   const view = {x:0,z:0,scale:.5}
   const fogText = sheet.querySelector<HTMLElement>('.atlas-fog')!
-  let pin:{x:number,z:number,name:string,spot?:Spot,landmark?:MapLandmark,dock?:WaterDock,shop?:ShopTriggerDef,peer?:RosterPlayer}|null = null
+  let pin:{x:number,z:number,name:string,spot?:Spot,landmark?:MapLandmark,dock?:WaterDock,shop?:ShopTriggerDef,peer?:RosterPlayer,wreck?:DroneWreck}|null = null
   let navTarget:{x:number,z:number,name:string}|null = null
   function redraw() {
     if(sheet.hidden) return
@@ -569,15 +612,17 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     const g = canvas.getContext('2d')!; paint(g,w,h,dpr,view.x,view.z,view.scale,false)
     const explored = fogAreaKm2()
     // IDOK-605：8 m 一格之后，走一段街才 0.01 km²，用公顷报出来更直观。
-    fogText.textContent = `已探明 ${explored >= 1 ? `${explored.toFixed(1)} km²` : `${(explored * 100).toFixed(1)} 公顷`} `
+    fogText.textContent = soloOffline()
+      ? '个人模式 · 全图已开 · '
+      : `已探明 ${explored >= 1 ? `${explored.toFixed(1)} km²` : `${(explored * 100).toFixed(1)} 公顷`} `
     if(pin) {
       const x = w/2+(pin.x-view.x)*view.scale, y = h/2+(pin.z-view.z)*view.scale
       if(pin.landmark&&view.scale<.09){
         g.setTransform(dpr,0,0,dpr,0,0); g.textAlign = 'center'; g.textBaseline = 'middle'
         drawLandmarkBadge(g,x,y,15,pin.landmark,true)
-      }else if(!pin.spot&&!pin.landmark&&!pin.shop&&!pin.peer){g.setTransform(dpr,0,0,dpr,0,0); g.fillStyle = C.ink; g.beginPath(); g.arc(x,y-14,7,0,Math.PI*2); g.moveTo(x-5.5,y-10); g.lineTo(x,y); g.lineTo(x+5.5,y-10); g.fill()
+      }else if(!pin.spot&&!pin.landmark&&!pin.shop&&!pin.peer&&!pin.wreck){g.setTransform(dpr,0,0,dpr,0,0); g.fillStyle = C.ink; g.beginPath(); g.arc(x,y-14,7,0,Math.PI*2); g.moveTo(x-5.5,y-10); g.lineTo(x,y); g.lineTo(x+5.5,y-10); g.fill()
         g.fillStyle = C.paper; g.beginPath(); g.arc(x,y-14,2.6,0,Math.PI*2); g.fill()}
-      pop.style.transform = `translate(${Math.round(x)}px,${Math.round(y-(pin.peer?12:pin.spot||pin.landmark||pin.shop?20:26))}px) translate(-50%,-100%)`
+      pop.style.transform = `translate(${Math.round(x)}px,${Math.round(y-(pin.peer?12:pin.spot||pin.landmark||pin.shop||pin.wreck?20:26))}px) translate(-50%,-100%)`
     }
   }
   function clampView(){view.scale = Math.min(3,Math.max(Math.min(sheet.clientWidth/(southeast.x-northwest.x),sheet.clientHeight/(southeast.z-northwest.z))*.9,view.scale))
@@ -597,11 +642,13 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   function setPin(next:typeof pin) {
     pin = next; pop.hidden = !pin
     if(pin) {
-      if(!built.contains(pin.x,pin.z)){pop.textContent='未开放'; redraw(); return}
+      // 残骸可能落在开放区外（落水/山里），仍然允许导航过去找。
+      if(!pin.wreck&&!built.contains(pin.x,pin.z)){pop.textContent='未开放'; redraw(); return}
       const me = roster().me
-      const sub = pin.peer?`同城玩家${pin.peer.uid?` · ${pin.peer.uid}`:''}${me?` · ${bearing(me,pin.peer)}`:''}`:pin.shop?pin.shop.displayName:pin.spot?pin.spot.sub:pin.landmark?`${pin.landmark.region} · ${pin.landmark.sub}`:pin.dock?pin.dock.sub:atlas.roadAt(pin.x,pin.z,40)?.name ?? ''
+      const sub = pin.wreck?`${pin.wreck.cause}损坏 · 点「导航过去」走到残骸旁修复`
+        :pin.peer?`同城玩家${pin.peer.uid?` · ${pin.peer.uid}`:''}${me?` · ${bearing(me,pin.peer)}`:''}`:pin.shop?pin.shop.displayName:pin.spot?pin.spot.sub:pin.landmark?`${pin.landmark.region} · ${pin.landmark.sub}`:pin.dock?pin.dock.sub:atlas.roadAt(pin.x,pin.z,40)?.name ?? ''
       const isNav = !!navTarget && Math.hypot(navTarget.x-pin.x,navTarget.z-pin.z)<1
-      pop.innerHTML = `<b>${pin.name}</b>${sub&&sub!==pin.name?`<span>${sub}</span>`:''}<button type="button" data-act="go" ${getPlayMode()==='solo'?'hidden disabled':''}>前往</button><button type="button" class="atlas-nav-btn" data-act="nav">${isNav?'取消导航':'标记导航'}</button>`
+      pop.innerHTML = `<b>${pin.name}</b>${sub&&sub!==pin.name?`<span>${sub}</span>`:''}<button type="button" data-act="go" ${getPlayMode()==='solo'||pin.wreck?'hidden disabled':''}>前往</button><button type="button" class="atlas-nav-btn" data-act="nav">${isNav?'取消导航':pin.wreck?'导航过去':'标记导航'}</button>`
       pop.querySelector<HTMLButtonElement>('[data-act="nav"]')!.onclick = ()=>{
         const target = pin!
         navTarget = isNav ? null : {x:target.x,z:target.z,name:target.name}
@@ -644,7 +691,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   sheet.querySelector<HTMLButtonElement>('.atlas-here')!.onclick = ()=>{const p = here(); focus(p.x,p.z,view.scale); redraw()}
   // Pan / zoom / tap
   const pointers = new Map<number,{x:number,y:number}>(); let moved = 0, pinch = 0
-  canvas.onpointerdown = e=>{canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); moved = 0
+  canvas.onpointerdown = e=>{safeSetPointerCapture(canvas,e.pointerId); pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); moved = 0
     if(pointers.size===2){const [a,b] = [...pointers.values()]; pinch = Math.hypot(a.x-b.x,a.y-b.y)}}
   canvas.onpointermove = e=>{const last = pointers.get(e.pointerId); if(!last) return
     if(pointers.size===1){view.x -= (e.clientX-last.x)/view.scale; view.z -= (e.clientY-last.y)/view.scale; moved += Math.abs(e.clientX-last.x)+Math.abs(e.clientY-last.y)}
@@ -659,7 +706,9 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       const near = !nearShop&&built.contains(x,z)&&spots.filter(s=>built.contains(s.x,s.z)&&r2(s)<16).sort((a,b)=>r2(a)-r2(b))[0]
       const nearLandmark = !nearShop&&!near&&built.contains(x,z)&&activeLandmarks.filter(m=>(m.tier===1||view.scale>=.09)&&r2(m)<16).sort((a,b)=>r2(a)-r2(b))[0]
       const nearPeer = roster().players.filter(p=>r2(p)<14).sort((a,b)=>r2(a)-r2(b))[0]
-      if(nearPeer) setPin({x:nearPeer.x,z:nearPeer.z,name:nearPeer.name,peer:nearPeer})
+      const nearWreck = ui.droneWrecks?.().find(w=>Math.hypot(w.x-x,w.z-z)*view.scale<18)
+      if(nearWreck) setPin({x:nearWreck.x,z:nearWreck.z,name:nearWreck.label,wreck:nearWreck})
+      else if(nearPeer) setPin({x:nearPeer.x,z:nearPeer.z,name:nearPeer.name,peer:nearPeer})
       else if(nearShop) setPin({x:nearShop.triggerPos[0],z:nearShop.triggerPos[2],name:nearShop.mapMarker.label,shop:nearShop})
       else if(near) setPin({x:near.x,z:near.z,name:near.name,spot:near})
       else if(nearLandmark) setPin({x:nearLandmark.x,z:nearLandmark.z,name:nearLandmark.name,landmark:nearLandmark})

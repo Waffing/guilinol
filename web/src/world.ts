@@ -1,4 +1,6 @@
-import {cacheResponse} from './telemetry'
+import {cacheResponse,fault} from './telemetry'
+import {captureError} from './sentry'
+import {fetchValidatedAsset,setAssetFailureReporter} from './lib/rapier-wasm'
 import * as THREE from 'three'
 import {buildingGeometry,isLegacyKuiguangSliver,type Building} from './buildings'
 import {ensureShardForTile,hasShardForTile} from './city-upgrade/state'
@@ -14,7 +16,7 @@ import {chunkWater, farWater} from './look/water'
 import type {TileBatchInput} from './batch'
 import type {Peaks} from './peaks'
 import {cutStairwellStreets,getRegisteredShizijieUnderground,groundStairwellsReady,joinPortalRoads,tunnelGeometry,type GroundCutout,type ShizijieUnderpass,type Tunnel} from './tunnels'
-import {gradeRenminShoulder,isRenminTile,repairBridgeDeck,setBridgeRepairKeepouts} from './ground-repair'
+import {gradeRenminShoulder,gradeWangchengShoulder,isRenminTile,isWangchengTerrainTile,repairBridgeDeck,setBridgeRepairKeepouts} from './ground-repair'
 import {freezeStatic} from './static-freeze'
 
 interface Asset {file:string; bytes:number}
@@ -45,19 +47,25 @@ export interface Manifest {
 }
 export let bytes = 0
 type ByteProgress=(done:number,total:number)=>void
+setAssetFailureReporter((info, error) => {
+  const summary =
+    `${info.reason} url=${info.url}` +
+    (info.status !== undefined ? ` status=${info.status}` : '') +
+    (info.bytes !== undefined ? ` bytes=${info.bytes}` : '') +
+    (info.expectedBytes !== undefined ? ` expected=${info.expectedBytes}` : '') +
+    (info.contentType ? ` type=${info.contentType}` : '')
+  fault('error', info.url, info.status ?? 0, error)
+  captureError(error instanceof Error ? error : new Error(summary), { ...info })
+})
+
 export async function fetchAsset(file:string, signal?:AbortSignal,progress?:ByteProgress) {
-  const response = await fetch(`./world/${file}`, {signal})
-  cacheResponse(response)
-  if (!response.ok) throw Error(`${file}: HTTP ${response.status}`)
-  let data:ArrayBuffer
-  const total=Number(response.headers.get('content-length'))
-  if(progress&&total>0&&response.body){
-    const reader=response.body.getReader(),parts:Uint8Array<ArrayBuffer>[]=[];let done=0
-    while(true){const part=await reader.read();if(part.done)break
-      parts.push(part.value as Uint8Array<ArrayBuffer>);done+=part.value.length;progress(done,Math.max(done,total))}
-    data=await new Blob(parts).arrayBuffer()
-  }else data=await response.arrayBuffer()
-  progress?.(data.byteLength,data.byteLength)
+  const data = await fetchValidatedAsset(`./world/${file}`, {
+    retries: 1,
+    retryDelayMs: 350,
+    signal,
+    progress,
+    onResponse: cacheResponse,
+  })
   bytes += data.byteLength
   return data
 }
@@ -378,11 +386,12 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const deck = Float32Array.from(new Int16Array(buffer.slice(end,tail)),value=>value/100)
   const underlay = extra ? new Int16Array(buffer.slice(tail)) : terrain
   if(isRenminTile(tile.x,tile.z))shoulderGrades.set(tile,gradeRenminShoulder(tile.x,tile.z,terrain,underlay,water,paths[5],solids))
+  if(isWangchengTerrainTile(tile.x,tile.z))shoulderGrades.set(tile,gradeWangchengShoulder(tile.x,tile.z,terrain,underlay,water))
   return {vertices,terrain,underlay,water,paths,rings,thin,deck,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
 }
 
 export async function treeGroundGrade(tile:Tile,signal:AbortSignal){
-  if(!isRenminTile(tile.x,tile.z))return
+  if(!isRenminTile(tile.x,tile.z)&&!isWangchengTerrainTile(tile.x,tile.z))return
   if(!shoulderGrades.has(tile))unpackDetail(tile,await readDetailBuffer(tile,signal))
   return shoulderGrades.get(tile)
 }

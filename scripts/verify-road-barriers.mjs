@@ -20,8 +20,18 @@ const baked = JSON.parse(gunzipSync(await readFile('dist/world/vehicles.bin')))
 // 6) Non-blocking ground curb strip (kind=9) at (-1542.0, -2.7) & yellow stripe (kind=10) at (-1358.2, -9.8).
 const JF_MEDIAN = {x: -544.3, z: -83.3, tx: -0.969, tz: -0.249, nx: 0.249, nz: -0.969}
 const JF_VERGE = {x: -544.1, z: -71.9, tx: 0.969, tz: 0.247, nx: -0.247, nz: 0.969}
+// Actual Jiefang East Rd motor-side metal guardrail line (-0.86 m from verge centerline toward motor lane)
+const JF_VERGE_RAIL = {
+  x: JF_VERGE.x - 0.86 * JF_VERGE.nx,
+  z: JF_VERGE.z - 0.86 * JF_VERGE.nz,
+  tx: JF_VERGE.tx,
+  tz: JF_VERGE.tz,
+  nx: JF_VERGE.nx,
+  nz: JF_VERGE.nz,
+}
 const JF_GAP = {x: -609.0, z: -99.8, nx: 0.249, nz: -0.969}
-const JF_EAST_GAP = {x: -431.3, z: -48.8, nx: 0.307, nz: -0.952}
+// IDOK-611: Jiefang East Rd at (-431.3, -48.8) is a one-sided north alley T-junction; central guardrail is continuous.
+const JF_EAST_CONTINUOUS = {x: -431.3, z: -48.8, nx: 0.307, nz: -0.952}
 const ZS_MEDIAN = {x: -838.8, z: -321.0, tx: -0.256, tz: 0.967, nx: -0.967, nz: -0.256}
 const ZS_VERGE = {x: -854.3, z: -320.4, tx: -0.256, tz: 0.967, nx: -0.967, nz: -0.256}
 const KIND7_HEDGE = {x: -1393.9, z: -296.0, nx: -0.497, nz: 0.868}
@@ -49,11 +59,12 @@ const obDirX = JF_MEDIAN.nx * 0.65 + JF_MEDIAN.tx * 0.76
 const obDirZ = JF_MEDIAN.nz * 0.65 + JF_MEDIAN.tz * 0.76
 const carObliqueStart = [JF_MEDIAN.x - JF_MEDIAN.nx * 4.5 - JF_MEDIAN.tx * 14.5, 156.5, JF_MEDIAN.z - JF_MEDIAN.nz * 4.5 - JF_MEDIAN.tz * 14.5, headingToward(obDirX, obDirZ), 3]
 const carVergeStart = [ZS_VERGE.x - ZS_VERGE.nx * 5.2, 153.3, ZS_VERGE.z - ZS_VERGE.nz * 5.2, headingToward(ZS_VERGE.nx, ZS_VERGE.nz), 1]
-const carGapStart = [JF_EAST_GAP.x - JF_EAST_GAP.nx * 5.0, 151.8, JF_EAST_GAP.z - JF_EAST_GAP.nz * 5.0, headingToward(JF_EAST_GAP.nx, JF_EAST_GAP.nz), 2]
+const carGapStart = [JF_GAP.x - JF_GAP.nx * 5.0, 156.8, JF_GAP.z - JF_GAP.nz * 5.0, headingToward(JF_GAP.nx, JF_GAP.nz), 2]
+const carJfEastContinuousStart = [JF_EAST_CONTINUOUS.x - JF_EAST_CONTINUOUS.nx * 5.0, 151.8, JF_EAST_CONTINUOUS.z - JF_EAST_CONTINUOUS.nz * 5.0, headingToward(JF_EAST_CONTINUOUS.nx, JF_EAST_CONTINUOUS.nz), 2]
 
 const fixtureBikes = [bikeMedianStart]
 const fixtureBicycles = [bicycleVergeStart]
-const fixtureCars = [carMedianStart, carObliqueStart, carVergeStart, carGapStart]
+const fixtureCars = [carMedianStart, carObliqueStart, carVergeStart, carGapStart, carJfEastContinuousStart]
 const patchedVehicles = gzipSync(JSON.stringify({
   ...withFixtureBays(baked, [...fixtureBikes, ...fixtureBicycles]),
   bikes: [...baked.bikes, ...fixtureBikes],
@@ -252,9 +263,9 @@ try {
     assert(!results.ebikeJfMedian.crossed && results.ebikeJfMedian.endSigned < -0.25 && (results.ebikeJfMedian.hitRail || results.ebikeJfMedian.obstacleSeen === 'collision'), `e-bike median block failed: ${JSON.stringify(results.ebikeJfMedian)}`)
     await dismountClean()
 
-    // 5. Bicycle head-on against Jiefang East Rd verge (kind=5) from cycleway
-    results.bicycleJfVerge = await mountAndDrive(bicycleVergeStart, '骑单车', 'bicycle', JF_VERGE, 2.4)
-    assert(!results.bicycleJfVerge.crossed && results.bicycleJfVerge.endSigned > 0.5 && (results.bicycleJfVerge.hitRail || results.bicycleJfVerge.obstacleSeen === 'collision'), `bicycle verge block failed: ${JSON.stringify(results.bicycleJfVerge)}`)
+    // 5. Bicycle head-on against Jiefang East Rd motor-side metal guardrail (kind=5) from cycleway
+    results.bicycleJfVerge = await mountAndDrive(bicycleVergeStart, '骑单车', 'bicycle', JF_VERGE_RAIL, 2.4)
+    assert(!results.bicycleJfVerge.crossed && results.bicycleJfVerge.endSigned > 0.25 && (results.bicycleJfVerge.hitRail || results.bicycleJfVerge.obstacleSeen === 'collision'), `bicycle verge guardrail block failed: ${JSON.stringify(results.bicycleJfVerge)}`)
     await dismountClean()
 
     // 6. Car head-on & oblique against Jiefang East Rd median (kind=1/2) and Zhongshan Middle Rd verge (kind=5)
@@ -275,8 +286,16 @@ try {
     results.footGapPass = await walkAttempt(JF_GAP.x - JF_GAP.nx * 4.5, JF_GAP.z - JF_GAP.nz * 4.5, JF_GAP.nx, JF_GAP.nz, JF_GAP, 2.0, true)
     assert(results.footGapPass.crossed && results.footGapPass.endSigned > 2.0, `foot intersection gap blocked: ${JSON.stringify(results.footGapPass)}`)
 
-    results.carGapPass = await mountAndDrive(carGapStart, '开车', 'car', JF_EAST_GAP, 3.0)
+    results.carGapPass = await mountAndDrive(carGapStart, '开车', 'car', JF_GAP, 3.0)
     assert(results.carGapPass.crossed && results.carGapPass.endSigned > 2.5 && !results.carGapPass.obstacleSeen, `car intersection gap blocked: ${JSON.stringify(results.carGapPass)}`)
+    await dismountClean()
+
+    // 7b. IDOK-611: Jiefang East Rd (-431.3, -48.8) continuous central guardrail must block both foot & car
+    results.footJfEastContinuous = await walkAttempt(JF_EAST_CONTINUOUS.x - JF_EAST_CONTINUOUS.nx * 2.8, JF_EAST_CONTINUOUS.z - JF_EAST_CONTINUOUS.nz * 2.8, JF_EAST_CONTINUOUS.nx, JF_EAST_CONTINUOUS.nz, JF_EAST_CONTINUOUS, 1.8, true)
+    assert(!results.footJfEastContinuous.crossed && results.footJfEastContinuous.endSigned < -0.25 && results.footJfEastContinuous.hitRail, `foot Jiefang East continuous median failed: ${JSON.stringify(results.footJfEastContinuous)}`)
+
+    results.carJfEastContinuous = await mountAndDrive(carJfEastContinuousStart, '开车', 'car', JF_EAST_CONTINUOUS, 2.6)
+    assert(!results.carJfEastContinuous.crossed && results.carJfEastContinuous.endSigned < -1.2 && results.carJfEastContinuous.obstacleSeen === 'collision', `car Jiefang East continuous median block failed: ${JSON.stringify(results.carJfEastContinuous)}`)
     await dismountClean()
 
     // 8. Planted median (kind=7) & stone-pillar iron fence (kind=8) must block

@@ -56,12 +56,15 @@ function save() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify([...cells].sort((a, b) => a - b))) } catch {}
 }
 
-/** 走路时调用：把脚下这一圈记下来。返回本次新点亮了几格。 */
-export function fogWalk(x:number, z:number, now = performance.now()):number {
+/**
+ * 走路 / 飞无人机时调用：把脚下这一圈记下来。返回本次新点亮了几格。
+ * `radius` 默认 10 m（步行）；无人机航拍传 20 m（IDOK-613）。
+ */
+export function fogWalk(x:number, z:number, radius = 10, now = performance.now()):number {
   load()
   if (now - lastTrack < TRACK_MS) return 0
   lastTrack = now
-  const added = fogReveal(x, z, cells)
+  const added = fogReveal(x, z, cells, radius)
   if (!added) return 0
   version++
   save()

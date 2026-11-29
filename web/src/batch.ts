@@ -125,6 +125,24 @@ function inFrustum(frustum:THREE.Frustum, pt:THREE.Vector3, radius:number) {
   return true
 }
 
+export interface BatchAllocationDiagnostic {
+  reason: 'oversized' | 'allocation-failed'
+  tiles: string[]
+  chunks: number
+  totalVerts: number
+  totalIdx: number
+  estimatedBytes: number
+  file?: string
+}
+
+export type BatchErrorReporter = (diag: BatchAllocationDiagnostic, error?: unknown) => void
+
+let batchErrorReporter: BatchErrorReporter | null = null
+
+export function setBatchErrorReporter(reporter: BatchErrorReporter | null): void {
+  batchErrorReporter = reporter
+}
+
 class StaticLayerBatch {
   mesh:THREE.Mesh
   private geom = new THREE.BufferGeometry()
@@ -150,48 +168,112 @@ class StaticLayerBatch {
     this.geom.boundingSphere = WORLD_SPHERE
     this.mesh.geometry = this.geom
     this.idxAttr = null
+    const MAX_BATCH_VERTS = 4_000_000
+    const MAX_BATCH_INDICES = 16_000_000
+    const MAX_BATCH_BYTES = 128 * 1024 * 1024
+    const bytesPerVert = this.attrDefs.reduce((sum, def) => sum + def.size * (def.ctor === 'u8' ? 1 : 4), 0)
+    const validEntries:{tile:Tile; geom:THREE.BufferGeometry}[] = []
     let totalVerts = 0, totalIdx = 0
-    for(const {geom} of entries) {
-      const vCount = geom.getAttribute('position').count
-      totalVerts += vCount
-      totalIdx += geom.index ? geom.index.count : vCount
+    for(const entry of entries) {
+      const posAttr = entry.geom.getAttribute('position')
+      if(!posAttr) continue
+      const vCount = posAttr.count
+      const iCount = entry.geom.index ? entry.geom.index.count : vCount
+      if(!Number.isInteger(vCount) || vCount <= 0 || !Number.isInteger(iCount) || iCount <= 0) continue
+      let attrsValid = true
+      for(const def of this.attrDefs) {
+        const attr = entry.geom.getAttribute(def.name)
+        if(!attr || attr.array.length < vCount * def.size) { attrsValid = false; break }
+      }
+      if(!attrsValid) continue
+      const nextVerts = totalVerts + vCount
+      const nextIdx = totalIdx + iCount
+      const estimatedBytes = nextVerts * bytesPerVert + nextIdx * 4
+      if(nextVerts > MAX_BATCH_VERTS || nextIdx > MAX_BATCH_INDICES || estimatedBytes > MAX_BATCH_BYTES) {
+        const diag: BatchAllocationDiagnostic = {
+          reason: 'oversized',
+          tiles: [`${entry.tile.x},${entry.tile.z}`],
+          chunks: entries.length,
+          totalVerts: nextVerts,
+          totalIdx: nextIdx,
+          estimatedBytes,
+          file: entry.tile.file,
+        }
+        console.warn('[batch] skipping oversized tile during rebuild', {
+          tile: [entry.tile.x, entry.tile.z],
+          file: entry.tile.file,
+          chunks: entries.length,
+          vCount,
+          iCount,
+          nextVerts,
+          estimatedBytes,
+        })
+        try { batchErrorReporter?.(diag, new RangeError(`Batch geometry limit exceeded (${estimatedBytes} B)`)) } catch {}
+        continue
+      }
+      validEntries.push(entry)
+      totalVerts = nextVerts
+      totalIdx = nextIdx
     }
-    if(!totalVerts) {
+    if(!totalVerts || !validEntries.length) {
       this.slices = []
       this.mesh.visible = false
       this.geom.setDrawRange(0,0)
       return
     }
-    // A single tile can bind its source buffers directly. Rebuilding a
-    // neighbouring bucket must never translate or mutate those buffers.
-    for(const def of this.attrDefs) {
-      if(entries.length===1){
-        this.geom.setAttribute(def.name,entries[0].geom.getAttribute(def.name))
-        continue
+    try {
+      // A single tile can bind its source buffers directly. Rebuilding a
+      // neighbouring bucket must never translate or mutate those buffers.
+      for(const def of this.attrDefs) {
+        if(validEntries.length===1){
+          this.geom.setAttribute(def.name,validEntries[0].geom.getAttribute(def.name))
+          continue
+        }
+        const merged = def.ctor==='u8' ? new Uint8Array(totalVerts*def.size) : new Float32Array(totalVerts*def.size)
+        let offset = 0
+        for(const {geom} of validEntries) {
+          const vCount = geom.getAttribute('position').count
+          const src = geom.getAttribute(def.name).array as Float32Array|Uint8Array
+          const len = vCount * def.size
+          merged.set(src.length === len ? src : src.subarray(0, len), offset)
+          offset += len
+        }
+        this.geom.setAttribute(def.name,new THREE.BufferAttribute(merged,def.size))
       }
-      const merged = def.ctor==='u8' ? new Uint8Array(totalVerts*def.size) : new Float32Array(totalVerts*def.size)
-      let offset = 0
-      for(const {geom} of entries) {
-        const src = geom.getAttribute(def.name).array as Float32Array|Uint8Array
-        merged.set(src,offset)
-        offset += src.length
-      }
-      this.geom.setAttribute(def.name,new THREE.BufferAttribute(merged,def.size))
-    }
 
-    let vertexStart=0
-    this.slices=entries.map(({tile,geom})=>{
-      const vertices=geom.getAttribute('position').count
-      const count=geom.index?.count??vertices
-      const slice={tile,vertexStart,count,indices:geom.index?.array??null,farCount:geom.userData.farIndexCount??count}
-      vertexStart+=vertices
-      return slice
-    })
-    if(totalIdx>this.idxArray.length) this.idxArray = new Uint32Array(Math.max(totalIdx,1024))
-    this.idxAttr = new THREE.BufferAttribute(this.idxArray,1)
-    this.idxAttr.setUsage(THREE.DynamicDrawUsage)
-    this.geom.setIndex(this.idxAttr)
-    this.geom.setDrawRange(0,0)
+      let vertexStart=0
+      this.slices=validEntries.map(({tile,geom})=>{
+        const vertices=geom.getAttribute('position').count
+        const count=geom.index?.count??vertices
+        const slice={tile,vertexStart,count,indices:geom.index?.array??null,farCount:geom.userData.farIndexCount??count}
+        vertexStart+=vertices
+        return slice
+      })
+      if(totalIdx>this.idxArray.length) this.idxArray = new Uint32Array(Math.max(totalIdx,1024))
+      this.idxAttr = new THREE.BufferAttribute(this.idxArray,1)
+      this.idxAttr.setUsage(THREE.DynamicDrawUsage)
+      this.geom.setIndex(this.idxAttr)
+      this.geom.setDrawRange(0,0)
+    } catch (error) {
+      const diag: BatchAllocationDiagnostic = {
+        reason: 'allocation-failed',
+        tiles: validEntries.map(e => `${e.tile.x},${e.tile.z}`),
+        chunks: entries.length,
+        totalVerts,
+        totalIdx,
+        estimatedBytes: totalVerts * bytesPerVert + totalIdx * 4,
+      }
+      console.warn('[batch] buffer allocation failed; skipping bucket layer', diag, error)
+      try { batchErrorReporter?.(diag, error) } catch {}
+      this.geom.dispose()
+      this.geom = new THREE.BufferGeometry()
+      this.geom.boundingSphere = WORLD_SPHERE
+      this.mesh.geometry = this.geom
+      this.slices = []
+      this.idxAttr = null
+      this.mesh.visible = false
+      this.geom.setDrawRange(0,0)
+    }
   }
 
   cull(visibleTiles:Set<Tile>, farTiles?:Set<Tile>) {

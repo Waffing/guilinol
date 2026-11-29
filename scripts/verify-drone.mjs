@@ -118,16 +118,46 @@ try {
       loads: document.querySelectorAll('[data-load]').length,
       batt: document.querySelectorAll('.drone-card .drone-batt').length,
       battText: [...document.querySelectorAll('.drone-card .drone-batt')].map(node => node.textContent.trim()),
+      fpvText: (document.querySelector('[data-drone="fpv"]')?.textContent ?? '').replace(/\s+/g,' ').trim(),
     }
   })
   console.log('hangar', JSON.stringify(hangar))
   assert.equal(hangar.open, true, 'hangar should open')
   assert.equal(hangar.cards, 2, 'two aircraft: the FPV racer and the FlyCart lifter')
   assert.deepEqual(hangar.names, ['GLI FPV 穿越机','GLI FlyCart 200'])
-  assert.equal(hangar.loads, 4, 'FlyCart exposes four load presets')
+  assert.equal(hangar.loads, 0, 'load presets moved out of the hangar (IDOK-613)')
   // IDOK-529: every card carries its own battery/repair line.
   assert.equal(hangar.batt, 2, 'each aircraft shows a battery chip')
   assert.match(hangar.battText.join(' '), /\d+%|充电中/, `battery chips render: ${hangar.battText.join(' / ')}`)
+  // IDOK-613: 穿越机提速到 75 m/s（270 km/h），卡片和文案要跟着改。
+  assert.match(hangar.fpvText, /75 m\/s/, `FPV top speed is raised: ${hangar.fpvText}`)
+  assert.match(hangar.fpvText, /270 km\/h/, `FPV tagline matches the new top speed: ${hangar.fpvText}`)
+
+  // 1b) IDOK-613: 机库手动充电 —— 没满电才有按钮；时间流动时电量才涨。
+  const charge = await page.evaluate(() => {
+    window.droneBattery('fpv', 40)
+    const before = {
+      button: document.querySelector('[data-drone="fpv"] [data-charge]')?.textContent.trim() ?? null,
+      battery: window.droneDebug().health.fpv.battery,
+    }
+    window.droneFlow(true)
+    document.querySelector('[data-drone="fpv"] [data-charge]')?.click()
+    const started = window.droneDebug().health.fpv.charging
+    window.droneStep(1, 10)
+    const after = window.droneDebug().health.fpv.battery
+    // 时间暂停时应停止充电（冷却一下，避免把上一段计时带进来）。
+    window.droneFlow(false)
+    window.droneStep(1, 10)
+    const paused = window.droneDebug().health.fpv.battery
+    window.droneBattery('fpv', 100)
+    window.droneFlow(false)
+    return {before, started, after, paused}
+  })
+  console.log('charge', JSON.stringify(charge))
+  assert.match(charge.before.button ?? '', /充电/, 'a low battery exposes the 充电 button')
+  assert.equal(charge.started, true, 'clicking 充电 starts the charger')
+  assert.ok(charge.after > charge.before.battery + 8, `charging follows game time: ${charge.before.battery} -> ${charge.after}`)
+  assert.equal(charge.paused, charge.after, 'a paused game clock also pauses charging')
 
   // 2) place the FPV racer (IDOK-530: the fleet is down to the racer and the lifter)
   await tap('[data-drone="fpv"]')
@@ -296,54 +326,38 @@ try {
   console.log('closed', JSON.stringify(closed))
   assert.equal(closed.rc, false)
 
-  // 11) FlyCart payload gate: cargo up to the 200 kg rating flies, the 1200 kg car is refused.
+  // 11) IDOK-613: FlyCart 机库里不再有运人/运货芯片，挂载改到遥控画面。
   await tap('.dock-drone')
-  const overWeight = await page.evaluate(() => {
-    const card = document.querySelector('[data-drone="flycart200"]')
-    const car = card?.querySelector('[data-load="car"]')
-    car?.click()
-    return {
-      over: car?.classList.contains('over') ?? false,
-      note: (card?.querySelector('[data-load-note]')?.textContent ?? '').trim(),
-      selected: card?.querySelector('[data-load].on')?.getAttribute('data-load') ?? null,
-    }
-  })
-  console.log('overweight', JSON.stringify(overWeight))
-  assert.equal(overWeight.over, true, 'the 1200 kg car is marked over the 200 kg rating')
-  assert.match(overWeight.note, /超重/, `over-weight note: ${overWeight.note}`)
-  assert.notEqual(overWeight.selected, 'car', 'an over-weight load cannot be selected')
-
-  // Max the cargo slider: 200 kg is exactly the rating, so it must be allowed.
-  // The slider only exists once 运货 is the selected preset, so click it first and re-query.
-  await page.evaluate(() => document.querySelector('[data-drone="flycart200"] [data-load="cargo"]')?.click())
-  await page.waitForFunction(() => !!document.querySelector('[data-drone="flycart200"] [data-cargoweight]'), null, {timeout: 20000, polling: 250})
-  const cargo = await page.evaluate(() => {
-    const slider = document.querySelector('[data-drone="flycart200"] [data-cargoweight]')
-    if (slider) {
-      slider.value = slider.max
-      slider.dispatchEvent(new Event('input', {bubbles: true}))
-    }
-    const card = document.querySelector('[data-drone="flycart200"]')
-    return {
-      max: slider?.max ?? null,
-      chip: card?.querySelector('[data-load="cargo"]')?.textContent ?? '',
-      line: card?.querySelector('.drone-load')?.textContent ?? '',
-    }
-  })
-  console.log('cargo', JSON.stringify(cargo))
-  assert.equal(cargo.max, '200', 'the cargo slider tops out at the 200 kg rating')
-  assert.equal(cargo.chip, '运货 200 kg')
   await tap('[data-drone="flycart200"]')
   await page.waitForFunction(() => !!window.droneDebug?.().flight, null, {timeout: 120000, polling: 250})
   const cart = await page.evaluate(() => ({dock: document.querySelector('.dock-drone')?.textContent.trim(), state: window.droneDebug?.()}))
   console.log('cart', JSON.stringify(cart))
   assert.equal(cart.dock, '无人机')
-  assert.equal(cart.state.flight.load, 200, 'cargo at the rating flies at 200 kg')
+  assert.equal(cart.state.flight.load, 0, 'the lifter starts empty — mounting happens in the RC view')
   await tap('.hotbar-drone')
   await page.waitForSelector('.rc.rc-pro', {timeout: 20000})
   // The telemetry line is written by the flight tick; software rendering can starve rAF, so step it.
   await page.evaluate(() => window.droneStep(0.1, 4))
   await page.waitForFunction(() => ((document.querySelector('.rc .rc-tele')?.textContent ?? '').trim().length > 0), null, {timeout: 60000, polling: 250})
+  // IDOK-613: 遥控画面里「附近可挂载」——点一下真的挂上，卸下也走这里。
+  await page.evaluate(() => window.droneAddMount('person'))
+  await page.waitForFunction(() => !!document.querySelector('.rc-mount-item'), null, {timeout: 20000, polling: 200})
+  const mountUi = await page.evaluate(() => ({
+    title: (document.querySelector('.rc-mounts')?.textContent ?? '').replace(/\s+/g,' ').trim(),
+    buttons: document.querySelectorAll('.rc-mount-item').length,
+    label: (document.querySelector('.rc-mount-item')?.textContent ?? '').trim(),
+  }))
+  console.log('mount ui', JSON.stringify(mountUi))
+  assert.ok(mountUi.buttons >= 1, 'nearby mountables show a mount button in the RC view')
+  assert.match(mountUi.label, /测试乘客/, `the mount button names the target: ${mountUi.label}`)
+  await page.evaluate(() => document.querySelector('.rc-mount-item')?.click())
+  await page.waitForFunction(() => window.droneDebug().attached === true, null, {timeout: 30000, polling: 200})
+  const mountedState = await page.evaluate(() => window.droneDebug())
+  console.log('mounted', JSON.stringify({load: mountedState.load, grams: mountedState.flight?.load, payload: mountedState.payload}))
+  assert.equal(mountedState.load, 'person', 'clicking 挂载 attaches the person')
+  assert.equal(mountedState.flight.load, 80, 'the person weighs 80 kg into the flight model')
+  assert.ok(mountedState.payload, 'the figure hangs under the airframe')
+
   const pro = await page.evaluate(() => ({
     pro: !!document.querySelector('.rc.rc-pro'),
     topbar: !!document.querySelector('.rc-topbar .rc-mode') && !!document.querySelector('.rc-bars[data-kind="rc"]') && !!document.querySelector('.rc-bars[data-kind="hd"]') && !!document.querySelector('.rc-gps'),
@@ -362,7 +376,7 @@ try {
   assert.deepEqual(pro.modes, ['照片', '录像'])
   assert.deepEqual(pro.sideActions, ['hangar', 'rth', 'avoid', 'photo', 'record', 'exit'])
   assert.equal(pro.gimbal, true)
-  assert.equal(pro.load, 200, 'cargo at the rating is 200 kg')
+  assert.equal(pro.load, 80, 'the mounted person is 80 kg')
   // IDOK-527: the nav disc rides along in the RC screen — plain minimap for the camera drones,
   // radar with the sweep only for the FPV racer.
   const nav = await page.evaluate(() => ({
@@ -390,7 +404,7 @@ try {
   assert.equal(sling.model.source, 'gltf')
   assert.equal(sling.model.props.length, 8, 'FlyCart spins eight props')
   assert.equal(sling.model.cargoBox, false, 'cargo box comes off in winch mode')
-  assert.equal(sling.payload.kind, 'cargo')
+  assert.equal(sling.payload.kind, 'person')
   // IDOK-530: Q/E 只推云台的目标角度，机身角度在后续帧里慢慢追上去（灵敏度调低，不再瞬间跳）。
   const gimbal = await page.evaluate(() => {
     const input = document.querySelector('.rc-gimbal input')
@@ -424,6 +438,16 @@ try {
   assert.ok(hull.integrity > 0 && hull.integrity <= 100, `完整性 is tracked: ${hull.integrity}`)
   assert.match(hull.hull, /完整度/, `the top bar prints the integrity: ${hull.hull}`)
   assert.equal(typeof hull.proximity.front, 'number', 'the four obstacle distances are measured')
+  // IDOK-613: 红色不再整屏拉满 —— 最浓也只有 10% 的底晕，另有方向/距离读数。
+  const maxNear = parseFloat(hull.near || '0')
+  assert.ok(maxNear >= 0 && maxNear <= .11, `the red veil is capped: ${hull.near}`)
+  const nearPill = await page.evaluate(() => {
+    const el = document.querySelector('.rc-obstacle')
+    return {exists: !!el, hidden: el?.hidden ?? null, text: (el?.textContent ?? '').trim()}
+  })
+  console.log('near pill', JSON.stringify(nearPill))
+  assert.equal(nearPill.exists, true, 'the RC screen carries the obstacle readout')
+  if (!nearPill.hidden) assert.match(nearPill.text, /(前方|后方|左方|右方)\s*[\d.]+ m/, `nearby obstacle names side + distance: ${nearPill.text}`)
   // IDOK-529: 避障 is on by default and the pilot can switch it off from the RC screen.
   const avoidOff = await page.evaluate(() => {
     document.querySelector('.rc [data-act="avoid"]')?.click()
@@ -523,7 +547,7 @@ try {
 
   // 12) IDOK-529: a crash wrecks the airframe — the hangar shows 损坏 + 寻找无人机, and the repair
   //     countdown hands the aircraft back once it hits zero.
-  // IDOK-530: 维修点要求人走到 7 m 内，所以先让飞机返航落到脚边再把它摔坏。
+  // IDOK-530: 维修点要求人走到 8 m 内，所以先让飞机返航落到脚边再把它摔坏。
   await tap('.rc [data-act="rth"]')
   const homeAgain = await page.evaluate(() => {
     for (let i = 0; i < 400; i++) {
@@ -572,14 +596,22 @@ try {
   console.log('seek', JSON.stringify(seeking))
   assert.match(seeking.hint, /修复点/, `a repair hint points the way: ${seeking.hint}`)
   const repair = await page.evaluate(() => {
+    const wrecks = window.droneWrecks?.() ?? []
+    const moneyBefore = window.droneDebug().money
     const start = window.droneRepair(1)
     window.droneStep(0.2, 8)
-    return {start, after: window.droneDebug()}
+    return {start, wrecks, moneyBefore, after: window.droneDebug()}
   })
-  console.log('repair', JSON.stringify({start: repair.start, wreck: repair.after.wreck, health: repair.after.health.fpv}))
+  console.log('repair', JSON.stringify({start: repair.start, wrecks: repair.wrecks, money: [repair.moneyBefore, repair.after.money], wreck: repair.after.wreck, health: repair.after.health.fpv}))
   assert.equal(repair.start, 1, 'the repair countdown can be driven from the suite')
+  // IDOK-613: 残骸坐标交给地图画标记 / 导航。
+  assert.equal(repair.wrecks.length, 1, 'the damaged airframe is exposed as a map wreck')
+  assert.ok(Number.isFinite(repair.wrecks[0].x) && Number.isFinite(repair.wrecks[0].z), `wreck coordinates: ${JSON.stringify(repair.wrecks[0])}`)
   assert.equal(repair.after.wreck, null, 'finishing the repair clears the wreck')
   assert.equal(repair.after.health.fpv.damage, null, 'the airframe is airworthy again')
+  // IDOK-613: 维修收 10 元，修好不会自动充电。
+  assert.equal(repair.after.money, repair.moneyBefore - 10, `repair costs ¥10: ${repair.moneyBefore} -> ${repair.after.money}`)
+  assert.equal(repair.after.health.fpv.charging, false, 'a repaired airframe still waits for the 充电 click')
   assert.deepEqual(errors, [], 'no page errors')
   console.log(`drone suite passed in ${((performance.now() - start) / 1000).toFixed(1)}s`)
 } finally {

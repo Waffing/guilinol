@@ -8,8 +8,8 @@ import {
   stepCarRollaway,
 } from './car-gearbox.ts'
 
-test('resolveCarStrict honors query override and defaults strict off in verify mode', () => {
-  assert.equal(resolveCarStrict({verify: false, param: null}), true)
+test('resolveCarStrict honors query override and defaults to automatic (strict off)', () => {
+  assert.equal(resolveCarStrict({verify: false, param: null}), false)
   assert.equal(resolveCarStrict({verify: true, param: null}), false)
   assert.equal(resolveCarStrict({verify: true, param: '1'}), true)
   assert.equal(resolveCarStrict({verify: false, param: '0'}), false)

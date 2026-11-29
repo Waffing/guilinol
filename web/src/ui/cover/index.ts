@@ -19,6 +19,7 @@ import {createTerrain} from './terrain'
 import {createTrees, roofBox} from './trees'
 import {loadView} from './view'
 import {createWater} from './water'
+import {invalidateShaderWarmup, isRendererContextLost, warmShaders} from '../../shader-warmup'
 
 export type {CoverTier}
 
@@ -273,7 +274,12 @@ export function mountCover(host: HTMLElement, options: CoverOptions): Cover {
     }
   }
 
+  let contextLost = false
   function loop(now: number) {
+    if (disposed || contextLost || isRendererContextLost(renderer)) {
+      stop()
+      return
+    }
     raf = requestAnimationFrame(loop)
     const frameMs = last ? now - last : 16.7
     last = now
@@ -299,7 +305,7 @@ export function mountCover(host: HTMLElement, options: CoverOptions): Cover {
     }
   }
   const run = () => {
-    if (disposed || raf || userPaused || document.hidden || !compiled) return
+    if (disposed || contextLost || raf || userPaused || document.hidden || !compiled || isRendererContextLost(renderer)) return
     last = 0
     raf = requestAnimationFrame(loop)
   }
@@ -310,8 +316,11 @@ export function mountCover(host: HTMLElement, options: CoverOptions): Cover {
   document.addEventListener('visibilitychange', () => (document.hidden ? stop() : run()), {signal: ac.signal})
   canvas.addEventListener(
     'webglcontextlost',
-    () => {
+    (event) => {
+      event.preventDefault()
+      contextLost = true
       stop()
+      invalidateShaderWarmup(renderer)
       options.onLost?.()
     },
     {signal: ac.signal},
@@ -320,24 +329,29 @@ export function mountCover(host: HTMLElement, options: CoverOptions): Cover {
   // ---------- 异步建场：远景数据 + 角色模型 → 编译 shader → 出第一帧 ----------
   build({u, spec, reduced, track, renderer, rig, signal: ac.signal})
     .then(async (w) => {
-      if (disposed) return
+      if (disposed || contextLost || isRendererContextLost(renderer)) return
       world = w
       scene.add(...w.objects)
       applyTier(tier, 1)
       rig.update(0)
       applyTime(u, tod)
       await w.heroLoad
-      if (disposed) return
+      if (disposed || contextLost || isRendererContextLost(renderer)) return
+      const coverBudget = {signal: ac.signal, progress() {}}
       renderer.setRenderTarget(w.water.rt)
-      const pre = renderer.compileAsync(scene, w.water.vcam)
-      renderer.setRenderTarget(null)
-      await Promise.all([pre, renderer.compileAsync(scene, camera)]).catch(() => undefined)
-      if (disposed) return
+      try {
+        await warmShaders(renderer, scene, w.water.vcam, scene, coverBudget)
+      } finally {
+        renderer.setRenderTarget(null)
+      }
+      if (disposed || contextLost || isRendererContextLost(renderer)) return
+      await warmShaders(renderer, scene, camera, scene, coverBudget)
+      if (disposed || contextLost || isRendererContextLost(renderer)) return
       compiled = true
       run()
     })
     .catch((e) => {
-      if (disposed || (e as Error).name === 'AbortError') return
+      if (disposed || contextLost || (e as Error).name === 'AbortError') return
       console.warn('[cover]', e)
       options.onLost?.()
     })
@@ -394,6 +408,7 @@ export function mountCover(host: HTMLElement, options: CoverOptions): Cover {
       if (dbg) dbg.disposed = {before, after}
       scene.clear()
       world = null
+      invalidateShaderWarmup(renderer)
       renderer.dispose()
       renderer.forceContextLoss()
       canvas.remove()

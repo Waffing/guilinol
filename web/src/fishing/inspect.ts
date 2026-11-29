@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import {safeShowModal} from '../lib/dom-guards'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {inventory} from './inventory'
 import {species} from './config'
@@ -28,6 +29,7 @@ export async function inspect(id:string){
   const stage=dialog.querySelector<HTMLElement>('.fi-stage')!
   const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});renderer.outputColorSpace=THREE.SRGBColorSpace
   renderer.setPixelRatio(Math.min(2,devicePixelRatio));stage.append(renderer.domElement)
+  renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();renderer.setAnimationLoop(null)})
   const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(30,1,.01,20),fish=buildFish(row.id)
   scene.add(fish,new THREE.HemisphereLight(0xfff6e6,0x2a3a36,2));const key=new THREE.DirectionalLight(0xffffff,2);key.position.set(1,2,2.5);scene.add(key)
   const rim=new THREE.DirectionalLight(0x9fe0d0,1.2);rim.position.set(-2,.5,-2);scene.add(rim)
@@ -39,7 +41,7 @@ export async function inspect(id:string){
   const observer=new ResizeObserver(fit);observer.observe(stage);fit()
   dialog.querySelector('.fi-close')!.addEventListener('click',()=>dialog.close())
   dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close()})
-  dialog.showModal()
+  safeShowModal(dialog)
   renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera)})
   dialog.addEventListener('close',()=>{renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();renderer.dispose();renderer.forceContextLoss();dialog.remove()},{once:true})
   return info

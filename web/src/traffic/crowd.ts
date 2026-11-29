@@ -20,6 +20,21 @@ type Template = PasserbyTemplate
 export type PasserbyGait = {instance:THREE.Object3D,mixer:THREE.AnimationMixer,walk?:THREE.AnimationAction,idle?:THREE.AnimationAction,moving:boolean,walkWeight:number}
 type View = PasserbyGait&{root:THREE.Group,template:number,placed:boolean,lastGx:number,lastGz:number,lastGy:number,groundAcc:number,animAcc:number}
 
+import {
+  CROWD_THINNING_KEY,
+  getCrowdThinningZones,
+  selectCrowdWalkers,
+  setCrowdThinningZone,
+  type CrowdThinningZone,
+} from './crowd-thinning.ts'
+export {
+  CROWD_THINNING_KEY,
+  getCrowdThinningZones,
+  selectCrowdWalkers,
+  setCrowdThinningZone,
+  type CrowdThinningZone,
+}
+
 // Street mix — present-day casual first; uniforms/office are a minority.
 const LOOK_WEIGHTS:Record<(typeof looks)[number],number>={basic:5,sport:8,outdoor:9,chinese:6,office:4,campus:3,
   hoodie:6,shell:6,denim:6,plaid:5,knit:5,track:5}
@@ -227,16 +242,15 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
     return view
   }
   return {
-    /** Picks which pedestrians get a character this step; returns the set the batch must hide. */
+    /** Picks which pedestrians get a character this step; returns the set the batch must hide (rigged ∪ thinned/cleared). */
     select(actors:readonly Walker[]){
-      const cx=camera.position.x,cz=camera.position.z
-      const near=actors.filter(a=>a.kind==='person'&&!a.down&&(a.x-cx)**2+(a.z-cz)**2+(a.y-camera.position.y)**2<RANGE**2)
-        .sort((a,b)=>((a.x-cx)**2+(a.z-cz)**2)-((b.x-cx)**2+(b.z-cz)**2)).slice(0,LIMIT)
+      const zones=scene.userData[CROWD_THINNING_KEY] as Map<string, CrowdThinningZone> | undefined
+      const {near,hiddenByZone}=selectCrowdWalkers(actors,camera.position.x,camera.position.y,camera.position.z,RANGE,LIMIT,zones)
       const keep=new Set(near)
       for(const [walker,view] of active)if(!keep.has(walker))release(walker,view)
-      const shown=new Set<object>()
-      for(const walker of near){if(active.has(walker)||build(walker))shown.add(walker)}
-      return shown
+      const hideFromBatch=new Set<object>(hiddenByZone)
+      for(const walker of near){if(active.has(walker)||build(walker))hideFromBatch.add(walker)}
+      return hideFromBatch
     },
     /** Every frame: extrapolate along the heading between 20 Hz sim steps, blend walk/idle, advance clips. */
     animate(dt:number,lag:number){
