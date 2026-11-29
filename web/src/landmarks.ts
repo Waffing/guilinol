@@ -35,12 +35,6 @@ export interface LandmarkStreamOptions {
   deferFar?: () => boolean
 }
 
-/** Collision landmarks the stream treats as must-load for an eye at `eye` (same test as the scheduler's nearCollision). */
-export function nearCollisionLandmarks(entries:readonly Landmark[], eye:THREE.Vector3, metrics:RenderRangeMetrics){
-  const guardDist=metrics.spawnRingEdge+48
-  return entries.filter(entry=>entry.collision!=='none'&&landmarkDistance(eye,entry)<=guardDist)
-}
-
 interface MaterialBinding {
   mesh: THREE.Mesh
   opaque: THREE.Material | THREE.Material[]
@@ -249,7 +243,7 @@ export function landmarkStream(
   const loaderReady=sharedKtx2Loader(renderer).then(basis=>new GLTFLoader().setKTX2Loader(createCachedKtx2Loader(basis)).setMeshoptDecoder(MeshoptDecoder))
   const query=new URLSearchParams(location.search),profileId=query.has('verify')&&query.get('collisionProfile')
   let requestedAt=0,fetchedAt=0,parsingAt=0
-  const pending=new Set<Landmark>(), priorityPending=new Set<Landmark>(), retry=new Map<Landmark,number>()
+  const pending=new Set<Landmark>(), priorityPending=new Set<Landmark>(), priorityQueue=new Set<Landmark>(), retry=new Map<Landmark,number>()
   const states=new WeakMap<THREE.Group,LandmarkState>()
   const fetchedQueue:FetchedEntry[]=[]
   const decodedQueue:DecodedEntry[]=[]
@@ -257,6 +251,7 @@ export function landmarkStream(
   const lastEye=new THREE.Vector3(Infinity,0,0)
   let parsing=false
   let compiling=false
+  let networkInFlight=0
   let fadeCompileInFlight=false
   let pumpScheduled=false
   let lastDrainAt=-Infinity
@@ -295,15 +290,40 @@ export function landmarkStream(
     for(const asset of assets)asset.dispose()
   }
 
+  const currentInFlight=()=>networkInFlight
+
   function finishPending(entry:Landmark){
     pending.delete(entry)
     priorityPending.delete(entry)
+    priorityQueue.delete(entry)
     options?.onPendingChange?.()
   }
 
-  function loadEntry(entry:Landmark, isPriority:boolean){
-    if(loaded.has(entry)||pending.has(entry))return
+  function pumpPriorityQueue(){
+    if(!priorityQueue.size)return
+    const hold=options?.deferFar?.()??false
+    let inFlight=currentInFlight()
+    let changed=false
+    for(const entry of [...priorityQueue]){
+      if(loaded.has(entry)||pending.has(entry)){
+        priorityQueue.delete(entry)
+        changed=true
+        continue
+      }
+      if(performance.now()<(retry.get(entry)??0))continue
+      if(hold&&inFlight>=1)break
+      priorityQueue.delete(entry)
+      if(loadEntry(entry,true))inFlight++
+      else changed=true
+    }
+    if(changed)options?.onPendingChange?.()
+  }
+
+  function loadEntry(entry:Landmark, isPriority:boolean):boolean{
+    if(loaded.has(entry)||pending.has(entry))return false
+    priorityQueue.delete(entry)
     pending.add(entry)
+    networkInFlight++
     options?.onPendingChange?.()
     if(isPriority)priorityPending.add(entry)
     if(retry.has(entry))record('retry',{category:'landmark'})
@@ -312,15 +332,20 @@ export function landmarkStream(
       if(!response.ok)throw Error(`HTTP ${response.status}`)
       return response.arrayBuffer()
     }).then(buffer=>{
+      networkInFlight=Math.max(0,networkInFlight-1)
       if(entry.id===profileId)fetchedAt=performance.now()
       fetchedQueue.push({entry,buffer,isPriority})
+      pumpPriorityQueue()
       schedulePump()
     }).catch(error=>{
+      networkInFlight=Math.max(0,networkInFlight-1)
       record('failure',{category:'landmark'})
       console.warn(entry.id,error)
       retry.set(entry,performance.now()+30000)
       finishPending(entry)
+      pumpPriorityQueue()
     })
+    return true
   }
 
   function startParse(item:FetchedEntry, eye:THREE.Vector3, metrics:RenderRangeMetrics, guardDist:number){
@@ -597,14 +622,24 @@ export function landmarkStream(
     lastEye.copy(eye)
     const metrics=options?.getMetrics?.()??fallbackMetrics
     const guardDist=metrics.spawnRingEdge+48
+    const hold=options?.deferFar?.()??false
+    pumpPriorityQueue()
     if(priority){
       const distance=landmarkDistance(eye,priority)
       const root=loaded.get(priority)
       if(root){
+        priorityQueue.delete(priority)
         const {fadeCutoff}=entryCutoffs(priority,metrics,guardDist)
         updateVisibility(priority,root,distance,fadeCutoff,metrics)
       }else if(!pending.has(priority)&&performance.now()>=(retry.get(priority)??0)){
-        loadEntry(priority,true)
+        if(hold&&currentInFlight()>=1){
+          if(!priorityQueue.has(priority)){
+            priorityQueue.add(priority)
+            options?.onPendingChange?.()
+          }
+        }else{
+          loadEntry(priority,true)
+        }
       }
       schedulePump()
       return
@@ -622,7 +657,7 @@ export function landmarkStream(
       if(root){
         if(distance>unload){loaded.delete(entry);disposeGroup(entry,root);continue}
         updateVisibility(entry,root,distance,fadeCutoff,metrics,aerial)
-      }else if((distance<=load||nearCollision)&&!pending.has(entry)&&now>=(retry.get(entry)??0)){
+      }else if((distance<=load||nearCollision)&&!pending.has(entry)&&!priorityQueue.has(entry)&&now>=(retry.get(entry)??0)){
         candidates.push({entry,distance,nearCollision})
       }
     }
@@ -632,20 +667,20 @@ export function landmarkStream(
       return a.distance-b.distance
     })
     const innerBusy=options?.isInnerBusy?.()??false
-    const hold=options?.deferFar?.()??false, nearCore=Math.min(metrics.landmarkLod0,220)
-    const inFlight=pending.size-fetchedQueue.length-decodedQueue.length-attachQueue.length-(parsing?1:0)-(compiling?1:0)
+    const nearCore=Math.min(metrics.landmarkLod0,220)
+    let inFlight=currentInFlight()
     for(const candidate of candidates){
       if(innerBusy&&!candidate.nearCollision)break
       // Candidates are sorted collision-first, then by distance, so everything after the first far one is far too.
       if(hold&&!candidate.nearCollision&&candidate.distance>nearCore)break
       const maxPending=hold?1:candidate.nearCollision?4:candidate.distance<=metrics.landmarkLod0?Math.max(metrics.landmarkConcurrency,3):metrics.landmarkConcurrency
-      if(inFlight>=maxPending||pending.size>=maxPending+4)break
-      loadEntry(candidate.entry,candidate.nearCollision)
+      if(inFlight>=maxPending||(hold&&priorityQueue.size>0)||pending.size+priorityQueue.size>=maxPending+4)break
+      if(loadEntry(candidate.entry,candidate.nearCollision))inFlight++
     }
   }
   return Object.assign(tick,{
-    busyPriorityCount:()=>priorityPending.size,
-    pendingCount:()=>pending.size,
-    pendingFiles:()=>Array.from(pending,entry=>entry.file),
+    busyPriorityCount:()=>priorityPending.size+priorityQueue.size,
+    pendingCount:()=>pending.size+priorityQueue.size,
+    pendingFiles:()=>[...Array.from(pending,entry=>entry.file),...Array.from(priorityQueue,entry=>entry.file)],
   })
 }

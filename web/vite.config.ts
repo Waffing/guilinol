@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process'
 import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {sentryVitePlugin} from '@sentry/vite-plugin'
+import {DEEP_LINK_KEYS} from './src/deeplink'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 let pwaBuildFailed = false
@@ -122,8 +123,9 @@ function legacyPolyfills(): Plugin {
 
 export default defineConfig({
   publicDir: '../public',
-  plugins: [legacyPolyfills(), rapierExternalWasm(), {name:'world-preloads',transformIndexHtml(_,ctx){
-    if(ctx.filename!==join(root,'web/index.html'))return []
+  plugins: [legacyPolyfills(), rapierExternalWasm(), {name:'world-preloads',transformIndexHtml:{order:'post',handler(html,ctx){
+    if(ctx.filename!==join(root,'web/index.html'))return html
+    const syncedHtml=html.replace(/\/\*__DEEP_LINK_KEYS__\*\/\[[^\]]*\]/,`/*__DEEP_LINK_KEYS__*/${JSON.stringify(DEEP_LINK_KEYS)}`)
     const chunks=Object.values(ctx.bundle??{}).filter(chunk=>chunk.type==='chunk')
     const main=chunks.find(chunk=>chunk.facadeModuleId?.endsWith('/src/main.ts'))
     const sizes:Record<string,number>={}
@@ -131,16 +133,16 @@ export default defineConfig({
       sizes[file]=Buffer.byteLength(chunk.code);chunk.imports.forEach(collect)}
     if(main)collect(main.fileName)
     const engine={tag:'meta',attrs:{name:'engine-chunks',content:JSON.stringify(sizes)}}
-    if(existsSync(join(root,'public/world/opening.bin')))return [engine,
+    if(existsSync(join(root,'public/world/opening.bin')))return {html:syncedHtml,tags:[engine,
       {tag:'link',attrs:{rel:'preload',as:'fetch',crossorigin:'',href:'./world/opening.bin',id:'opening-terrain'}},
-    ]
+    ]}
     const file=join(root,'public/world/manifest.json')
-    if(!existsSync(file))return []
+    if(!existsSync(file))return syncedHtml
     const world=JSON.parse(readFileSync(file,'utf8'))
     const files=['manifest.json',world.overview.texture.file,world.overview.packedUnderlay?.file??world.overview.underlay.file,
       world.peaks.sectorSize?'peaks-far.bin':world.peaks.file]
-    return [engine,...files.map(asset=>({tag:'link',attrs:{rel:'preload',as:'fetch',crossorigin:'',href:'./world/'+asset}}))]
-  }}, {name:'deploy-version',configureServer(server){
+    return {html:syncedHtml,tags:[engine,...files.map(asset=>({tag:'link',attrs:{rel:'preload',as:'fetch',crossorigin:'',href:'./world/'+asset}}))]}
+  }}}, {name:'deploy-version',configureServer(server){
     server.middlewares.use('/version.json',(_request,response)=>{response.setHeader('Content-Type','application/json');response.end(JSON.stringify({sha:buildSha()}))})
   }, generateBundle(){
     const sha = buildSha()

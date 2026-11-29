@@ -416,15 +416,43 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     measureFirstWorldBytes(first,total=>{stats.firstWorldBytes=total})
   }
   // IDOK-495: #boot lifts only once the landing is done, the scene loop runs and has drawn a frame — never early.
+  let openingStream:Stream|undefined
+  let stopLandmarkWatch=()=>{}
+  entrySignal?.addEventListener('abort',()=>stopLandmarkWatch(),{once:true})
+  function tryMarkPlayable(now=performance.now()){
+    if(playable || !first || paused || switching || !bootClosed)return
+    const activeStream=openingStream
+    if(!activeStream)return
+    if(deferred.length && bootClosedAt>0 && now-bootClosedAt>=8000){
+      for(const run of deferred.splice(0))run()
+    }
+    if(activeStream.loaded.size>0){
+      const onGround=Boolean(walker?.active)
+      const p=onGround?walker!.position:camera.position
+      const supportsReady=!onGround||supportsNear(p.x,p.z).every(entry=>activeStream.landmarks.has(entry)||activeStream.collisionLandmarks.has(entry))
+      const settled=(activeStream.isInnerReady(p,false)&&supportsReady)||(bootClosedAt>0&&now-bootClosedAt>=8000)
+      if(settled){
+        playable=true;phaseStep('playable')
+        for(const run of deferred.splice(0))run()
+        warmWorldPrecache()
+        if(!arrivalPromise)window.setTimeout(()=>void warmArrival(),2000)
+      }
+    }
+  }
   let finishing:Promise<void>|undefined
   function finishLoading(){
     return finishing??=(async()=>{
-      if(walker?.active||soloStart||creatorSpawn)await warmArrival()
+      if(walker?.active||soloStart||creatorSpawn){
+        phaseProgress('playable',.9,1,'')
+        await warmArrival()
+      }
+      stopLandmarkWatch()
       bootView=undefined
-      await loader.finish()
       bootClosed=true
       bootClosedAt=performance.now()
-      stats.readyMs=bootClosedAt
+      tryMarkPlayable(bootClosedAt)
+      await loader.finish()
+      stats.readyMs=performance.now()
     })()
   }
   // Resolves after the next animate() frame; the timeout keeps a lost GL context from holding the boot forever.
@@ -441,7 +469,6 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     dome.update(); drops.update()
   }
 
-  let openingStream:Stream|undefined
   async function presentOpening(){
     // Draw the real terrain with the active flight camera. The second
     // animation callback marks the first presented frame on both paths.
@@ -479,8 +506,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // on the way stops it and frees the opening terrain, as the old loadFullScene().finally() did.
   let openingLive=true
   const endOpening=()=>{if(!openingLive)return;openingLive=false;glGuard.setLoop(null);terrain?.dispose()}
-  const guarded=<T,>(work:Promise<T>)=>work.catch((error:unknown)=>{endOpening();throw error})
-  const checkpoint=()=>{if(entrySignal?.aborted){endOpening();entrySignal.throwIfAborted()}}
+  const guarded=<T,>(work:Promise<T>)=>work.catch((error:unknown)=>{stopLandmarkWatch();endOpening();throw error})
+  const checkpoint=()=>{if(entrySignal?.aborted){stopLandmarkWatch();endOpening();entrySignal.throwIfAborted()}}
   // 地标 stage: overview + peaks are its first 60 %, the collision landmarks around the opening focus the rest.
   let sceneryDone=0, nearNeed=-1, nearDone=0, landmarkReport=''
   function reportLandmarks(){
@@ -572,36 +599,58 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // entry there is no ground support to block on — overview + peaks complete the stage and detailed GLBs stream after frame 2.
   let landmarkFocus:{x:number;z:number}|null=landing
   const primeEye=new THREE.Vector3()
-  if(!landmarkFocus){
-    nearNeed=0
-    reportLandmarks()
-  }else{
-    const initialSupports=supportsNear(landmarkFocus.x,landmarkFocus.z)
-    if(!initialSupports.length){
-      nearNeed=0
-      reportLandmarks()
-    }else{
-      const watchLandmarks=()=>{
-        const since=performance.now()
-        let primed:typeof landmarkFocus=null
-        const poll=()=>{
-          const focus=landmarkFocus
-          const supports=focus?supportsNear(focus.x,focus.z):[]
-          if(!frame&&stream.updateLandmarks&&focus&&primed!==focus){
-            primed=focus
-            for(const entry of supports)stream.updateLandmarks(primeEye.set(focus.x,entry.position[1],focus.z),entry)
-          }
-          nearNeed=supports.length;nearDone=0
-          for(const entry of supports)if(stream.landmarks.has(entry)||stream.collisionLandmarks.has(entry))nearDone++
-          reportLandmarks()
-          if(stepReported('landmarkReady')||performance.now()-since>60000)clearInterval(timer)
-        }
-        const timer=window.setInterval(poll,120)
-        poll()
-      }
-      void ensureLandmarks().then(watchLandmarks).catch(error=>{nearNeed=0;reportLandmarks();console.warn('Landmark watch unavailable',error)})
+  let landmarkWatchTimer=0, landmarkWatchSince=0
+  let primedFocus:{x:number;z:number}|null=null
+  stopLandmarkWatch=()=>{
+    if(landmarkWatchTimer){
+      clearInterval(landmarkWatchTimer)
+      landmarkWatchTimer=0
     }
   }
+  function syncLandmarkWatch(){
+    if(bootClosed||entrySignal?.aborted){stopLandmarkWatch();return}
+    const focus=landmarkFocus
+    if(!focus){
+      stopLandmarkWatch()
+      nearNeed=0;nearDone=0
+      reportLandmarks()
+      return
+    }
+    const supports=supportsNear(focus.x,focus.z)
+    if(!supports.length){
+      stopLandmarkWatch()
+      nearNeed=0;nearDone=0
+      reportLandmarks()
+      return
+    }
+    nearNeed=supports.length;nearDone=0
+    for(const entry of supports)if(stream.landmarks.has(entry)||stream.collisionLandmarks.has(entry))nearDone++
+    if(!frame&&stream.updateLandmarks&&primedFocus!==focus){
+      primedFocus=focus
+      for(const entry of supports)stream.updateLandmarks(primeEye.set(focus.x,entry.position[1],focus.z),entry)
+    }
+    reportLandmarks()
+    if(nearDone>=nearNeed&&stepReported('landmarkReady')){
+      stopLandmarkWatch()
+      return
+    }
+    if(!stream.updateLandmarks){
+      void ensureLandmarks()
+        .then(()=>{if(!bootClosed&&!entrySignal?.aborted)syncLandmarkWatch()})
+        .catch(error=>{stopLandmarkWatch();nearNeed=0;reportLandmarks();console.warn('Landmark watch unavailable',error)})
+    }
+    if(!landmarkWatchTimer){
+      landmarkWatchSince=performance.now()
+      landmarkWatchTimer=window.setInterval(()=>{
+        if(bootClosed||entrySignal?.aborted||performance.now()-landmarkWatchSince>60000){
+          stopLandmarkWatch()
+          return
+        }
+        syncLandmarkWatch()
+      },120)
+    }
+  }
+  syncLandmarkWatch()
   await guarded(stream.loadOpeningRing(openingFocus,ringProgress))
   stats.openingRingMs=performance.now()
   checkpoint()
@@ -615,7 +664,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const target=new THREE.Vector3(x,0,z)
     stream.tick(target)
     // A landing the boot did not plan for (resume rescued, fallback gate, preset without a walk spot): re-aim the watch.
-    if(!bootClosed&&(landmarkFocus?.x!==x||landmarkFocus?.z!==z))landmarkFocus={x,z}
+    if(!bootClosed&&(landmarkFocus?.x!==x||landmarkFocus?.z!==z)){
+      landmarkFocus={x,z}
+      syncLandmarkWatch()
+    }
     if(!manifest.landmarks?.length) return
     const supports=supportsNear(x,z)
     void ensureLandmarks().then(()=>{
@@ -1551,22 +1603,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(!frame)record('firstFrame',{ms:first||performance.now()})
     // IDOK-495: playable = #boot gone and the ground under the player is real (inner ring + collision landmarks), not
     // the whole render radius — with an 8 s post-boot safety bound so a broken edge tile never holds weakHold forever.
-    if(!playable && first && !paused && !switching && bootClosed){
-      if(deferred.length && bootClosedAt>0 && now-bootClosedAt>=8000){
-        for(const run of deferred.splice(0))run()
-      }
-      if(stream.loaded.size>0){
-        const onGround=Boolean(walker?.active)
-        const p=onGround?walker!.position:camera.position
-        const settled=(onGround?!stream.isInnerBusy(p)&&stream.isInnerReady(p,true):stream.isInnerReady(p,false))||(bootClosedAt>0&&now-bootClosedAt>=8000)
-        if(settled){
-          playable=true;phaseStep('playable')
-          for(const run of deferred.splice(0))run()
-          warmWorldPrecache()
-          if(!arrivalPromise)window.setTimeout(()=>void warmArrival(),2000)
-        }
-      }
-    }
+    tryMarkPlayable(now)
     frame++; sum+=elapsed;samples++
     if(adaptiveDprEnabled && frame>=45 && !switching && elapsed>0 && elapsed<150){
       dprWinSum+=elapsed; dprWinCount++
@@ -1596,25 +1633,30 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   spawnCreatedCharacter=async()=>{const gate=getPlayMode()==='solo'&&!isDeepLink(openParams)?plazaSpawn:walkConfig.gate
     if(!await walkTo(gate.x,gate.z,gate.yaw,'creator'))throw Error('出生点暂时无法进入')
     showMode()}
-  if(creatorSpawn)await spawnCreatedCharacter()
-  else if(soloStart){await landSolo(true);showMode()}
-  if(params.has('verify')){
-    const {makeStaticVerifier}=await import('./verify-static')
-    staticAudit=await makeStaticVerifier(host);publishViewer()
+  try{
+    if(creatorSpawn)await spawnCreatedCharacter()
+    else if(soloStart){await landSolo(true);showMode()}
+    if(params.has('verify')){
+      const {makeStaticVerifier}=await import('./verify-static')
+      staticAudit=await makeStaticVerifier(host);publishViewer()
+    }
+    if(!walkProgramsReady&&(soloStart||creatorSpawn||walkStart||params.has('view')))await warmPrograms(scene,quickWarmBudget(900))
+    glGuard.setLoop(animate)
+    if(!soloStart&&!creatorSpawn){
+      const token=params.get('view')
+      if(token){try{if(token.length>4096)throw Error();await host.setView(JSON.parse(atob(token.replace(/-/g,'+').replace(/_/g,'/'))))}catch{console.warn('Invalid feedback view')}}
+      else if(walkStart){await toggle(true);showMode()}
+    }
+    // IDOK-495: the scene loop is live; #boot lifts after its first frame (bounded for a lost GL context).
+    phaseProgress('playable',.8,1,'')
+    if(weakRange)showToast('网络较慢，已先用「极速」视野加载 · 点「视野」可调',4200)
+    await nextFrame()
+    await finishLoading()
+    flushBootToasts()
+  }catch(error){
+    stopLandmarkWatch()
+    throw error
   }
-  if(!walkProgramsReady&&(soloStart||creatorSpawn||walkStart||params.has('view')))await warmPrograms(scene,quickWarmBudget(900))
-  glGuard.setLoop(animate)
-  if(!soloStart&&!creatorSpawn){
-    const token=params.get('view')
-    if(token){try{if(token.length>4096)throw Error();await host.setView(JSON.parse(atob(token.replace(/-/g,'+').replace(/_/g,'/'))))}catch{console.warn('Invalid feedback view')}}
-    else if(walkStart){await toggle(true);showMode()}
-  }
-  // IDOK-495: the scene loop is live; #boot lifts after its first frame (bounded for a lost GL context).
-  phaseProgress('playable',.8,1,'')
-  if(weakRange)showToast('网络较慢，已先用「极速」视野加载 · 点「视野」可调',4200)
-  await nextFrame()
-  await finishLoading()
-  flushBootToasts()
 }
 export const boot=start
 import {sessionMarkPass} from './session-mark-pass'

@@ -1333,16 +1333,21 @@ const pages: Record<string, (view: View) => void> = {
     }, skeleton(5))
     async(funnelSlot, () => api<{ step: string; sessions: unknown }[]>('admin/funnel?' + q), (rows) => {
       const items = list(rows)
-      // 首步是 manifestReady；IDOK-495 之前的旧数据没有它，分母退到各步最大会话数，免得整张漏斗空白。
-      const first = num(items[0]?.sessions) || Math.max(0, ...items.map((r) => num(r.sessions) ?? 0))
-      if (!first) return emptyState('还没有会话数据')
+      const head = num(items[0]?.sessions) ?? 0
+      const peak = Math.max(0, ...items.map((r) => num(r.sessions) ?? 0))
+      // 首步是 manifestReady；旧版数据缺失首步时分母退到最高步，混合发布期若后续步骤高于首步则条宽按峰值防溢出、比例如实展示不截断。
+      const fallbackToPeak = head <= 0
+      const base = fallbackToPeak ? peak : head
+      const barBase = Math.max(head, peak)
+      if (!barBase) return emptyState('还没有会话数据')
+      const pctTitle = fallbackToPeak ? '首步暂无样本，按最高步会话数折算' : '占首步会话的比例'
       return h('ol', { class: 'adm-funnel' },
         items.map((row, i) => {
           const n = num(row.sessions) ?? 0
           return h('li', null,
-            h('div', { class: 'adm-funnel-bar', style: `width:${Math.min(100, Math.max(3, (n / first) * 100)).toFixed(1)}%` }),
+            h('div', { class: 'adm-funnel-bar', style: `width:${Math.min(100, n > 0 ? Math.max(3, (n / barBase) * 100) : 0).toFixed(1)}%` }),
             h('span', { class: 'adm-funnel-label' }, funnelText[row.step] ?? row.step),
-            h('span', { class: 'adm-funnel-num' }, fmt.int(n), i ? h('small', { title: '占首步会话的比例' }, ` ${fmt.pct(Math.min(1, n / first))}`) : null))
+            h('span', { class: 'adm-funnel-num' }, fmt.int(n), (fallbackToPeak || i > 0) ? h('small', { title: pctTitle }, ` ${fmt.pct(n / base)}`) : null))
         }))
     }, skeleton(5))
   },

@@ -6,14 +6,16 @@
  *   - 缓存优先只用于 /assets/ 与固定图标，其它非世界资源一律直连网络（避免把不带哈希的图冻住）
  *   - /api/* 永不缓存
  * 世界（WORLD_CACHE，跨构建保留，IDOK-495）：
- *   - 核心世界文件（/world/manifest.json、opening.bin、overview*、peaks-far.bin，及 WORLD_PRECACHE 里的 /world/ 项）：
- *     stale-while-revalidate。命中立即返回，约 3 s 后在后台带 ETag / Last-Modified 条件头重验（没变只回 304）。
+ *   - /world/manifest.json：带条件头（ETag / Last-Modified）的 1.8 s 完整下载+校验限时网络优先。未发版回 304 立即用缓存；
+ *     1.8 s 内收到新 200 且内容变化时递增代际并清空旧版世界配套文件，当次会话即用全套新数据；超时（含慢响应体）或离线立即返回缓存，
+ *     晚到的换版响应只置 WORLD_STALE 并递增代际，留到下一次会话读 manifest 时原子清库。
+ *   - 其余核心世界文件（opening.bin、overview*、peaks*.bin、/city-upgrade/index.json 及 WORLD_PRECACHE 中的 /world/ 项）：
+ *     stale-while-revalidate。命中立即返回，约 3 s 后在后台带条件头静默重验。
  *   - 地标 /landmarks/*.glb|json：缓存优先；存了超过 6 h 的在后台串行静默重验。非核心地标按 FIFO 限条数。
- *   - 街区瓦片 /world/*.glc：缓存优先，FIFO 上限约 80 块。
- *   - 文件名不带内容哈希，瓦片 / 地标和 manifest.json 成套生成：重验发现 manifest 变了，只记一个标记，
- *     下一次有页面取 manifest 时（新会话，瓦片请求都在它之后）先清掉缓存里的瓦片与地标——当次会话不换血。
+ *   - 街区瓦片 /world/*.glc：缓存优先（入库前经完整 gzip 解压与 GL04 段长校验），FIFO 上限约 80 块。
+ *   - 全部异步落盘操作均绑定 manifest 代际（worldGen），严防换版清库期间旧代际飞行请求覆盖写回。
  *   - 只存 200 / basic 的完整响应；带 Range 的请求、显式 no-store / reload 的请求不读缓存。
- *   - 进城可操作后页面发 'warm-world'：以并发 2、低优先级补齐 WORLD_PRECACHE 里缺的条目。
+ *   - 进城可操作后页面发 'warm-world'：以并发 2、低优先级补齐缺项；新页面导航立即通过 AbortController 中止飞行预热。
  * BUILD 由 vite 插件在打包时替换为当次提交 sha；PRECACHE / WORLD_PRECACHE 同时内联。
  */
 const BUILD = '__BUILD__'
@@ -48,6 +50,48 @@ const worldKind = (pathname) => {
 }
 const storable = (response) => !!response && response.ok && response.status === 200 && response.type === 'basic'
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
+const discardBody = (response) => { try { response?.body?.cancel?.()?.catch?.(() => {}) } catch { /* ignore */ } }
+
+async function validWorldBytes(buf, pathname) {
+  try {
+    if (pathname.endsWith('.json')) {
+      const parsed = JSON.parse(new TextDecoder().decode(buf))
+      if (!parsed || typeof parsed !== 'object') return false
+      if (pathname.endsWith('/manifest.json') && (!Array.isArray(parsed.chunks) || typeof parsed.version !== 'number')) return false
+      return true
+    }
+    if (buf.byteLength < 16) return false
+    const head = new Uint8Array(buf, 0, 4)
+    if (pathname.endsWith('.glc')) {
+      let raw = buf
+      if (head[0] === 0x1f && head[1] === 0x8b) {
+        if (typeof DecompressionStream !== 'function') return false
+        raw = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+      }
+      if (raw.byteLength < 24) return false
+      const view = new DataView(raw)
+      if (view.getUint32(0, false) !== 0x474c3034) return false
+      const vertices = view.getUint32(4, true)
+      const count = view.getUint32(8, true)
+      const collision = view.getUint32(12, true)
+      const imageBytes = view.getUint32(16, true)
+      const triangles = view.getUint32(20, true)
+      const tail = 24 + 8450 + 8450 + vertices * 9 + count * 4 + collision + imageBytes + triangles * 18
+      const extra = raw.byteLength - tail
+      return extra === 0 || extra === 8450
+    }
+    if (pathname.endsWith('.glb')) {
+      if (head[0] !== 0x67 || head[1] !== 0x6c || head[2] !== 0x54 || head[3] !== 0x46) return false
+      return new DataView(buf).getUint32(8, true) === buf.byteLength
+    }
+    if (pathname.endsWith('/opening.bin')) {
+      return new DataView(buf).getUint32(0, false) === 0x474c4631
+    }
+    return true
+  } catch {
+    return false
+  }
+}
 
 /** 世界与地标响应入库前验真：严拒 text/html（SPA 回落页 / 公共 Wi-Fi 登录页）、截断包与坏格式，防止污染持久缓存。 */
 async function validWorldResponse(response, pathname) {
@@ -62,23 +106,7 @@ async function validWorldResponse(response, pathname) {
   try {
     const buf = await response.clone().arrayBuffer()
     if (unencoded && hasLength && buf.byteLength !== declared) return false
-    if (pathname.endsWith('.json')) {
-      const parsed = JSON.parse(new TextDecoder().decode(buf))
-      if (!parsed || typeof parsed !== 'object') return false
-      if (pathname.endsWith('/manifest.json') && (!Array.isArray(parsed.chunks) || typeof parsed.version !== 'number')) return false
-      return true
-    }
-    if (buf.byteLength < 16) return false
-    const head = new Uint8Array(buf, 0, 4)
-    if (pathname.endsWith('.glc')) {
-      const isGzip = head[0] === 0x1f && head[1] === 0x8b
-      const isGl04 = head[0] === 0x47 && head[1] === 0x4c && head[2] === 0x30 && head[3] === 0x34
-      return isGzip || isGl04
-    }
-    if (pathname.endsWith('.glb')) {
-      return head[0] === 0x67 && head[1] === 0x6c && head[2] === 0x54 && head[3] === 0x46
-    }
-    return true
+    return await validWorldBytes(buf, pathname)
   } catch {
     return false
   }
@@ -135,6 +163,7 @@ self.addEventListener('message', (event) => {
     event.waitUntil(warmWorld(Array.isArray(data.extra) ? data.extra : []))
   }
   if (data === 'purge') {
+    abortWarmWorld()
     event.waitUntil((async () => {
       for (const key of await caches.keys()) await caches.delete(key)
       await self.registration.unregister()
@@ -183,6 +212,27 @@ function trimWorld() {
   return trimming
 }
 
+let worldGen = 0
+let purgePromise = null
+let warming = null, warmEpoch = 0, warmController = null
+const revalidated = new Set()
+
+function abortWarmWorld() {
+  warmEpoch++
+  if (warmController) {
+    try { warmController.abort() } catch { /* ignore */ }
+    warmController = null
+  }
+}
+
+/** 绑定 manifest 代际（worldGen）并与清库互斥，杜绝换版清库期间旧代际飞行响应脏写回新缓存。 */
+async function storeWorld(cache, key, response, expectedGen) {
+  if (!cache) { discardBody(response); return }
+  if (purgePromise) await purgePromise
+  if (expectedGen !== worldGen || purgePromise) { discardBody(response); return }
+  await store(cache, key, response)
+}
+
 /** 清掉与 manifest 成套生成的全部世界二进制、分片与地标（包括 peaks-far.bin / overview* / opening.bin / city-upgrade，避免偏移错位）。 */
 async function dropWorldSet(cache) {
   const keys = await cache.keys()
@@ -190,6 +240,21 @@ async function dropWorldSet(cache) {
     const path = new URL(request.url).pathname
     return (path === '/world/manifest.json' || path === WORLD_STALE) ? undefined : cache.delete(request)
   }))
+}
+
+async function purgeWorldGeneration(cache) {
+  const nextGen = ++worldGen
+  revalidated.clear()
+  abortWarmWorld()
+  const run = (async () => {
+    await store(cache, WORLD_STALE, new Response('1'))
+    await dropWorldSet(cache).catch(() => {})
+    if (nextGen === worldGen) await cache.delete(WORLD_STALE).catch(() => {})
+  })()
+  const current = (purgePromise || Promise.resolve()).then(() => run, () => run)
+  const tracked = current.finally(() => { if (purgePromise === tracked) purgePromise = null })
+  purgePromise = tracked
+  await tracked
 }
 
 /** 条件重验：没变只回 304（返回 'same'），变了且验真通过返回可存的新响应，失败返回 null。 */
@@ -201,31 +266,42 @@ async function refetch(key, cached) {
   const response = await fetch(new Request(key, { cache: 'no-cache', headers, priority: 'low' })).catch(() => null)
   if (response && response.status === 304) return 'same'
   const pathname = new URL(key).pathname
-  return (await validWorldResponse(response, pathname)) ? response : null
+  if (await validWorldResponse(response, pathname)) return response
+  discardBody(response)
+  return null
 }
 
-async function differs(cached, fresh) {
-  const a = cached.headers.get('etag'), b = fresh.headers.get('etag')
-  if (a && b) return a !== b
-  const [left, right] = await Promise.all([cached.arrayBuffer(), fresh.arrayBuffer()])
-  if (left.byteLength !== right.byteLength) return true
-  const x = new Uint8Array(left), y = new Uint8Array(right)
+async function differsFromBuffer(cachedSnapshot, cachedEtag, freshEtag, freshBytes) {
+  if (cachedEtag && freshEtag) return cachedEtag !== freshEtag
+  const left = await cachedSnapshot.arrayBuffer()
+  if (left.byteLength !== freshBytes.byteLength) return true
+  const x = new Uint8Array(left), y = new Uint8Array(freshBytes)
   for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return true
   return false
 }
 
-const revalidated = new Set()
+function buildManifestResponse(bytes, source) {
+  const headers = new Headers(source.headers)
+  headers.delete('content-encoding')
+  headers.set('content-length', String(bytes.byteLength))
+  if (!headers.has('content-type')) headers.set('content-type', 'application/json; charset=utf-8')
+  return new Response(bytes, { status: 200, statusText: source.statusText, headers })
+}
+
 /** 核心文件后台重验（manifest.json 已走 manifestNetworkFirst，不进此处）：每个 SW 生命周期每个文件一次，延后几秒，不和进城首屏抢带宽。 */
 async function revalidateCore(key) {
   if (revalidated.has(key)) return
   revalidated.add(key)
+  const gen = worldGen
   await sleep(CORE_REVALIDATE_DELAY_MS)
+  if (gen !== worldGen) return
   const cache = await openWorld()
-  if (!cache) return
+  if (!cache || gen !== worldGen) return
   const cached = await lookup(cache, key)
+  if (gen !== worldGen) return
   const fresh = await refetch(key, cached)
-  if (!fresh || fresh === 'same') return
-  await store(cache, key, fresh)
+  if (!fresh || fresh === 'same' || gen !== worldGen) return
+  await storeWorld(cache, key, fresh, gen)
 }
 
 let revalidateQueue = Promise.resolve()
@@ -234,11 +310,12 @@ function revalidateLater(key) {
   if (revalidated.has(key)) return revalidateQueue
   revalidated.add(key)
   revalidateQueue = revalidateQueue.then(async () => {
+    const gen = worldGen
     const cache = await openWorld()
     const cached = await lookup(cache, key)
-    if (!cached) return
+    if (!cached || gen !== worldGen) return
     const fresh = await refetch(key, cached)
-    if (fresh && fresh !== 'same') await store(cache, key, fresh)
+    if (fresh && fresh !== 'same' && gen === worldGen) await storeWorld(cache, key, fresh, gen)
   }).catch(() => {})
   return revalidateQueue
 }
@@ -250,28 +327,29 @@ const aged = (response) => {
 const bypass = (request) => request.cache === 'no-store' || request.cache === 'reload'
 
 async function fromNetwork(event, request, cache, key, trim) {
+  const gen = worldGen
   const response = await fetch(request)
-  if (request.cache !== 'no-store' && cache) {
+  if (request.cache !== 'no-store' && cache && gen === worldGen) {
     const copy = response.clone()
     const pathname = new URL(key).pathname
     event.waitUntil((async () => {
-      if (!(await validWorldResponse(copy, pathname))) return
-      await store(cache, key, copy)
-      if (trim) await trimWorld()
+      if (gen !== worldGen) { discardBody(copy); return }
+      if (!(await validWorldResponse(copy, pathname))) { discardBody(copy); return }
+      await storeWorld(cache, key, copy, gen)
+      if (trim && gen === worldGen) await trimWorld()
     })())
   }
   return response
 }
 
-/** manifest.json 专用：带条件头（If-None-Match / If-Modified-Since）短超时网络优先。
- *  未发版时源站回 304 秒用本地缓存；刚发版回 200 时先立标记并清掉旧瓦片/地标，当次会话即用全套新数据；
- *  慢网超时（>1.8s）或离线时立即回退本地缓存，不拖慢二次进城。 */
+/** manifest.json 专用：带条件头（If-None-Match / If-Modified-Since）1.8s 全量下载+校验限时网络优先。
+ *  未发版时源站回 304 秒用本地缓存；1.8s 内完成 200 下载且内容变化时立即递增代际清库，当次会话即用全套新数据；
+ *  慢网（含 TTFB 快但响应体慢传）超时（>1.8s）或离线时立即回退本地缓存，不拖慢二次进城。 */
 async function manifestNetworkFirst(event, request, key) {
   const cache = await openWorld()
   if (bypass(request) || !cache) return fromNetwork(event, request, cache, key, false)
   if (await lookup(cache, WORLD_STALE)) {
-    await dropWorldSet(cache).catch(() => {})
-    await cache.delete(WORLD_STALE).catch(() => {})
+    await purgeWorldGeneration(cache)
   }
   const cached = await lookup(cache, key)
   if (!cached) return fromNetwork(event, request, cache, key, false)
@@ -281,35 +359,49 @@ async function manifestNetworkFirst(event, request, key) {
   if (etag && !headers.has('If-None-Match')) headers.set('If-None-Match', etag)
   if (modified && !headers.has('If-Modified-Since')) headers.set('If-Modified-Since', modified)
 
-  const check = fetch(new Request(key, { cache: 'no-cache', headers })).catch(() => null)
-  const live = await Promise.race([check, sleep(MANIFEST_TIMEOUT_MS).then(() => 'timeout')])
+  // 先为后台字节对比预留一份未消费快照，完整下载 + JSON 验真 + 换版判定全部包入 1.8s 竞速且仅做单次 arrayBuffer 拷贝。
+  const snapshot = cached.clone()
+  const check = (async () => {
+    const live = await fetch(new Request(key, { cache: 'no-cache', headers })).catch(() => null)
+    if (!live) return { state: 'error' }
+    if (live.status === 304) return { state: 'same' }
+    if (!storable(live)) return { state: 'invalid' }
+    const ct = (live.headers.get('content-type') || '').toLowerCase()
+    if (ct.includes('text/html')) return { state: 'invalid' }
+    const rawLen = live.headers.get('content-length')
+    const declared = rawLen !== null && rawLen !== '' ? Number(rawLen) : NaN
+    const enc = (live.headers.get('content-encoding') || '').trim().toLowerCase()
+    const unencoded = !enc || enc === 'identity'
+    const bytes = await live.arrayBuffer()
+    if (unencoded && Number.isFinite(declared) && declared >= 0 && bytes.byteLength !== declared) return { state: 'invalid' }
+    if (!(await validWorldBytes(bytes, '/world/manifest.json'))) return { state: 'invalid' }
+    const changed = await differsFromBuffer(snapshot, etag, live.headers.get('etag'), bytes).catch(() => true)
+    return { state: 'fresh', bytes, source: live, changed }
+  })().catch(() => ({ state: 'error' }))
 
-  if (live === 'timeout') {
-    // 必须在把 cached 的响应流交给页面之前先 clone 一份供后台对比，否则流消费后 cached.clone() 会同步抛 TypeError
-    const snapshot = cached.clone()
+  const outcome = await Promise.race([check, sleep(MANIFEST_TIMEOUT_MS).then(() => ({ state: 'timeout' }))])
+
+  if (outcome.state === 'timeout') {
     event.waitUntil((async () => {
       const late = await check
-      if (!late || late.status === 304) return
-      if (!(await validWorldResponse(late, '/world/manifest.json'))) return
-      const changed = await differs(snapshot, late.clone()).catch(() => true)
-      if (changed) await store(cache, WORLD_STALE, new Response('1'))
-      await store(cache, key, late)
+      if (late.state !== 'fresh') return
+      if (late.changed) {
+        worldGen++
+        revalidated.clear()
+        abortWarmWorld()
+        await store(cache, WORLD_STALE, new Response('1'))
+      }
+      await store(cache, key, buildManifestResponse(late.bytes, late.source))
     })())
     return cached
   }
-  if (!live || live.status === 304) return cached
-  if (!(await validWorldResponse(live, '/world/manifest.json'))) return cached
+  if (outcome.state !== 'fresh') return cached
 
-  const changed = await differs(cached.clone(), live.clone()).catch(() => true)
-  if (changed) {
-    await store(cache, WORLD_STALE, new Response('1'))
-    await dropWorldSet(cache).catch(() => {})
-    await store(cache, key, live.clone())
-    await cache.delete(WORLD_STALE).catch(() => {})
-  } else {
-    await store(cache, key, live.clone())
+  if (outcome.changed) {
+    await purgeWorldGeneration(cache)
   }
-  return live
+  await store(cache, key, buildManifestResponse(outcome.bytes, outcome.source))
+  return buildManifestResponse(outcome.bytes, outcome.source)
 }
 
 async function staleWhileRevalidate(event, request, key) {
@@ -332,28 +424,34 @@ async function cacheFirst(event, request, key, kind) {
   return fromNetwork(event, request, cache, key, true)
 }
 
-let warming = null, warmEpoch = 0
 /** 页面进城可操作后发 'warm-world'：补齐已加载资源与 WORLD_PRECACHE 里缺的条目，并发 2、低优先级，已有的不重下。
- *  一旦发生新的页面导航（warmEpoch 递增），立即停止旧预热，绝不与新会话首屏争抢同源连接池。 */
+ *  一旦发生新的页面导航，立即通过 AbortController 中止飞行中的预热 fetch，绝不与新会话首屏争抢同源连接池。 */
 function warmWorld(extra = []) {
-  const epoch = ++warmEpoch
+  abortWarmWorld()
+  const epoch = warmEpoch
+  const controller = new AbortController()
+  warmController = controller
   const safeExtra = extra.filter(p => typeof p === 'string' && worldKind(p) !== null).slice(0, 64)
   const targets = [...new Set([...safeExtra, ...WORLD_LIST])]
   const run = async () => {
-    if (epoch !== warmEpoch) return
+    if (epoch !== warmEpoch || controller.signal.aborted) return
+    const gen = worldGen
     const cache = await openWorld()
-    if (!cache) return
+    if (!cache || gen !== worldGen) return
     await pool(targets, 2, async (path) => {
-      if (epoch !== warmEpoch) return
+      if (epoch !== warmEpoch || controller.signal.aborted || gen !== worldGen) return
       const key = self.location.origin + path
       if (await lookup(cache, key)) return
-      const response = await fetch(new Request(key, { priority: 'low' }))
-      if (epoch !== warmEpoch) return
-      if (await validWorldResponse(response, path)) await store(cache, key, response)
+      const response = await fetch(new Request(key, { priority: 'low', signal: controller.signal }))
+      if (epoch !== warmEpoch || controller.signal.aborted || gen !== worldGen) { discardBody(response); return }
+      if (await validWorldResponse(response, path)) await storeWorld(cache, key, response, gen)
+      else discardBody(response)
     })
-    if (epoch === warmEpoch) await trimWorld()
+    if (epoch === warmEpoch && !controller.signal.aborted && gen === worldGen) await trimWorld()
   }
-  warming = (warming || Promise.resolve()).then(run, run).catch(() => {})
+  warming = (warming || Promise.resolve()).then(run, run).catch(() => {}).finally(() => {
+    if (warmController === controller) warmController = null
+  })
   return warming
 }
 
@@ -365,7 +463,7 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) return
 
   if (request.mode === 'navigate') {
-    warmEpoch++
+    abortWarmWorld()
     event.respondWith((async () => {
       const cache = await caches.open(VERSION)
       // 缓存键用 origin+pathname：分享链接的 ?code= 之类不会每条都占一个缓存条目

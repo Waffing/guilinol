@@ -67,12 +67,16 @@ try {
     await page.waitForFunction(()=>!window.viewer.stream.pending.size&&!window.viewer.stream.updateLandmarks?.pendingCount())
     await page.waitForFunction(()=>document.querySelector('.ld-corner')?.hidden,null,{timeout:1200,polling:30})
     console.log('corner drained',await page.evaluate(()=>window.lastPending));await shot('corner-hidden')
-    failLimit=3;await page.goto(`${origin}/?verify`,{waitUntil:'domcontentloaded'});await page.locator('#boot.failed').waitFor();await shot('full-fail')
-    assert.equal(attempts.length,3);assert(attempts.slice(1).every((time,index)=>time-attempts[index]>=9900))
-    await page.getByRole('button',{name:'重试'}).click();await page.waitForFunction(()=>window.viewer?.stats.readyMs>0);assert(attempts.length>=4)
-    failLimit=1;failedPath='';attempts=[];noOpening=true
+    // fetchAsset fast-retries transient 5xx twice (350 ms apart -> 3 HTTP requests per enqueue round),
+    // and loadOpeningRing runs 3 outer rounds spaced by 10 s backoff -> 9 HTTP requests before #boot.failed.
+    failLimit=9;await page.goto(`${origin}/?verify`,{waitUntil:'domcontentloaded'});await page.locator('#boot.failed').waitFor();await shot('full-fail')
+    assert.equal(attempts.length,9)
+    assert(attempts[1]-attempts[0]>=300&&attempts[1]-attempts[0]<3000)
+    assert(attempts[3]-attempts[2]>=9900&&attempts[6]-attempts[5]>=9900)
+    await page.getByRole('button',{name:'重试'}).click();await page.waitForFunction(()=>window.viewer?.stats.readyMs>0);assert(attempts.length>=10)
+    failLimit=3;failedPath='';attempts=[];noOpening=true
     await page.goto(`${origin}/?verify`,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>window.viewer?.stats.readyMs>0)
-    assert(attempts.length>=2&&attempts[1]-attempts[0]>=9900)
+    assert(attempts.length>=4&&attempts[3]-attempts[2]>=9900)
     const fallback=await page.evaluate(()=>({stats:window.viewer.stats,firstTile:Math.min(...performance.getEntriesByType('resource').filter(entry=>entry.name.endsWith('.glc')).map(entry=>entry.startTime)),progress:window.samples.filter(item=>item.level===1).map(item=>item.fraction)}))
     assert(Number.isFinite(fallback.firstTile)&&fallback.stats.firstMs>0&&fallback.stats.firstMs<=fallback.firstTile)
     assert(fallback.stats.openingRingMs>=fallback.firstTile+9900&&fallback.stats.readyMs>=fallback.stats.openingRingMs)

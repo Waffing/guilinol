@@ -16,7 +16,7 @@ import {cancelRestore} from './lastview'
 import {pullSpots} from './spot-sync'
 import {polyfillRoundRect} from './lib/compat'
 polyfillRoundRect()
-import {fullLoader,veil,inlineBusy,type FullLoader,type Veil} from './ui/loading'
+import {dismissBoot,fullLoader,veil,inlineBusy,type FullLoader,type Veil} from './ui/loading'
 import {assertModuleExports,isChunkLoadError} from './lib/chunk-recovery'
 import {mountMpGate} from './ui/mp-gate'
 import {ENGINE_SHARE,LOAD_PHASES,onPhaseProgress,onPhaseStep,phaseProgress} from './loading-phase'
@@ -49,6 +49,10 @@ const title = home((mode,online) => {
   if (!started && !entering) fullscreenOnEntry()
   void enter(mode,true,online)
 })
+const openTitle = (resumed: boolean) => {
+  dismissBoot()
+  title.open(resumed)
+}
 window.addEventListener('glol:registered',()=>void enter(lastPlayMode()))
 let entering = false
 async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEnabled()) {
@@ -64,7 +68,7 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
     if (!harness) {
       const user = await requireUser()
       if (user) await pullSpots(user.id)
-      if (!user) { cancelRestore(); if (!title.shown) title.open(started); return }
+      if (!user) { cancelRestore(); dismissBoot(); if (!title.shown) openTitle(started); return }
     }
     // The title camera dives on the press; let it play before the loader covers it (~0.8 s, 0 without a live cover).
     await title.launch()
@@ -96,7 +100,7 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
     controller.signal.throwIfAborted()
     title.close()
     if(started){if(creator)await main.spawnCreatedCharacter();main.setPaused(false)}
-    else {const world=main;mountMpGate(()=>{world.setPaused(true);title.open(true)});hud(main);await main.boot(loader!,creator);started=true}
+    else {const world=main;mountMpGate(()=>{world.setPaused(true);openTitle(true)});hud(main);await main.boot(loader!,creator);started=true}
     if(!initial&&online&&remember&&changed){
       cover?.progress(.95,'正在连接联机服务…')
       try{await waitForOnline(controller.signal)}catch{
@@ -126,12 +130,13 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
     main?.setTitleTransition(undefined)
     if(changed&&started){main?.leaveLocation(false);setMpEnabled(wasOnline);await setPlayMode(previous,false);await main?.waitForMode();if(previous===mode)await main?.enterLocation()}
     main?.setPaused(true)
-    title.open(started)
+    openTitle(started)
     if(!controller.signal.aborted){
       if(isChunkLoadError(error)) void recoverFromChunkError(error, { force: true })
       else window.alert(error instanceof Error ? error.message : '无法进入模式')
     }
   } finally {
+    if(initial&&!started&&!loader)dismissBoot()
     clearInterval(timer);clearTimeout(cancelTimer);unbind.forEach(off=>off());main?.setTitleTransition(undefined);await cover?.done()
     title.idle()
     entering = false
@@ -140,11 +145,11 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
 
 function hud(main: typeof import('./main')) {
   // Signing out mid-game goes back to the title screen; 继续游览 then asks for a login again.
-  if (!harness) onUser(user => { if (!user && !title.shown) { main.setPaused(true); title.open(true) } })
+  if (!harness) onUser(user => { if (!user && !title.shown) { main.setPaused(true); openTitle(true) } })
   const box = document.createElement('div'); box.className = 'hud-me'
   const menu = document.createElement('button'); menu.type = 'button'; menu.className = 'btn-menu'
   menu.innerHTML = '<span>菜单</span>'; menu.setAttribute('aria-label', '主菜单'); menu.title = '主菜单（Esc）'
-  menu.onclick = () => { main.setPaused(true); title.open(true) }
+  menu.onclick = () => { main.setPaused(true); openTitle(true) }
   box.append(menu); accountEntry(box); document.body.append(box)
   registerPageUI(box)
   // Phase 2 street HUD (IDOK-109 / IDOK-123): live game state by default, demoSource when ?hudDemo= is passed.
@@ -181,7 +186,7 @@ const retry=sessionStorage.getItem('glol.retryMode');sessionStorage.removeItem('
 if(retry==='solo'||retry==='tour')void enter(retry)
 else if (deepLink) void enter(linkedPlayMode(params), false)
 else {
-  title.open(false)
+  openTitle(false)
   // Warm the engine module while the player reads the menu; the world data is already preloaded by index.html.
   const warm = () => void loadEngine().catch(()=>{})
   if ('requestIdleCallback' in window) requestIdleCallback(warm, {timeout: 2500}); else setTimeout(warm, 1200)

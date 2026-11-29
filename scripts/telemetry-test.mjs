@@ -274,3 +274,57 @@ test('admin/perf/server summary=1 downsamples series and aggregates routes while
   assert.equal(sum.routes[0].route,'/api/admin/mp')
   assert.deepEqual(sum.routes[1],{route:'/api/me',count:15,errors:1,p95:18,p99:30})
 })
+test('loading deep-link whitelist, no-fake-verify guard, and SW .glc/.glb truncation checks',async()=>{
+  const {readFileSync}=await import('node:fs')
+  const {gzipSync}=await import('node:zlib')
+  const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8')
+  const deeplinkTs=readFileSync(new URL('../web/src/deeplink.ts',import.meta.url),'utf8')
+  const tsMatch=deeplinkTs.match(/DEEP_LINK_KEYS\s*=\s*\[([^\]]+)\]/)
+  const htmlMatch=html.match(/\/\*__DEEP_LINK_KEYS__\*\/(\[[^\]]+\])/)
+  assert.ok(tsMatch&&htmlMatch,'DEEP_LINK_KEYS must exist in both deeplink.ts and index.html')
+  const tsKeys=JSON.parse('['+tsMatch[1].replace(/'/g,'"')+']')
+  const htmlKeys=JSON.parse(htmlMatch[1])
+  assert.deepEqual(htmlKeys,tsKeys)
+  for(const nonDeep of ['?code=test','?mifen=1','?fly=1','?xxg=1','?szj=1','']){
+    const p=new URLSearchParams(nonDeep)
+    assert.equal(htmlKeys.some(k=>p.has(k)),false,nonDeep)
+  }
+  for(const deep of ['?verify','?solo=1','?cam=foot','?spawn=zhengyang','?mode=walk','?view=x','?feedback=1','?play=1','?slot=0']){
+    const p=new URLSearchParams(deep)
+    assert.equal(htmlKeys.some(k=>p.has(k)),true,deep)
+  }
+
+  const loadingTs=readFileSync(new URL('../web/src/ui/loading.ts',import.meta.url),'utf8')
+  assert.equal(/\bverify\b/.test(loadingTs),false,'loading.ts must not branch on ?verify')
+  const worldTs=readFileSync(new URL('../web/src/world.ts',import.meta.url),'utf8')
+  assert.equal(worldTs.includes('fetchAsset(tile.file,signal,undefined,0)'),false,'world.ts must keep fast retries on .glc')
+
+  const swSrc=readFileSync(new URL('../web/sw.js',import.meta.url),'utf8')
+  const fnMatch=swSrc.match(/async function validWorldBytes\(buf, pathname\) \{[\s\S]*?\n\}/)
+  assert.ok(fnMatch,'validWorldBytes must exist in sw.js')
+  const validWorldBytes=new Function('return ('+fnMatch[0]+')')()
+
+  // Construct minimal valid GL04 buffer (vertices=0, count=0, collision=2 "[]", imageBytes=0, triangles=0 => 24+8450+8450+2 = 16926 B)
+  const gl04=new ArrayBuffer(24+8450+8450+2)
+  const dv=new DataView(gl04)
+  dv.setUint32(0,0x474c3034,false)
+  dv.setUint32(12,2,true)
+  new Uint8Array(gl04,24+16900,2).set([0x5b,0x5d])
+  assert.equal(await validWorldBytes(gl04,'/world/t.glc'),true)
+  assert.equal(await validWorldBytes(gl04.slice(0,gl04.byteLength-4),'/world/t.glc'),false)
+
+  const gz=gzipSync(Buffer.from(gl04))
+  const gzBuf=gz.buffer.slice(gz.byteOffset,gz.byteOffset+gz.byteLength)
+  assert.equal(await validWorldBytes(gzBuf,'/world/t.glc'),true)
+  const truncatedGz=gzBuf.slice(0,gzBuf.byteLength-10)
+  assert.equal(new Uint8Array(truncatedGz)[0],0x1f)
+  assert.equal(await validWorldBytes(truncatedGz,'/world/t.glc'),false)
+
+  const glb=new ArrayBuffer(20)
+  const gdv=new DataView(glb)
+  gdv.setUint32(0,0x676c5446,false)
+  gdv.setUint32(4,2,true)
+  gdv.setUint32(8,20,true)
+  assert.equal(await validWorldBytes(glb,'/landmarks/a.glb'),true)
+  assert.equal(await validWorldBytes(glb.slice(0,16),'/landmarks/a.glb'),false)
+})

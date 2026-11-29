@@ -21,8 +21,22 @@ export interface FullLoader {
 }
 /** 慢网提示：命中弱网 6 s、或任何网络 12 s 还没进城就出现——远在 30 s 硬线之内。15 s 的「取消」由 entry.ts 负责。 */
 export const SLOW_HINT='网络较慢，正在加载…'
-const LABEL_DWELL_MS=260, STAGE_TICK_MS=120
+const LABEL_DWELL_MS=200, STAGE_TICK_MS=110
 const SLOW_WEAK_MS=6000, SLOW_ANY_MS=12000
+
+/** Reset early-shown #boot and its inline slow timers whenever entry falls back to the title screen without fullLoader. */
+export function dismissBoot(){
+  const win=window as Window&{__bootSlowTimers?:number[]}
+  win.__bootSlowTimers?.splice(0).forEach(clearTimeout)
+  const root=document.querySelector<HTMLElement>('#boot')
+  if(!root||root.classList.contains('failed'))return
+  root.hidden=true
+  root.classList.remove('enter','out')
+  const slow=root.querySelector<HTMLElement>('.ld-slow')
+  if(slow){slow.hidden=true;slow.textContent=''}
+  const cancel=root.querySelector<HTMLElement>('.ld-cancel')
+  if(cancel)cancel.hidden=true
+}
 export interface Veil {progress(fraction:number,detail?:string):void;done():Promise<void>}
 type State = {level:number;stage:string;fraction:number}
 declare global {interface Window {__loading?:State}}
@@ -70,14 +84,14 @@ function mountSteps(root:HTMLElement,stages:Stage[]){
 }
 
 export function fullLoader(stages:Stage[]):FullLoader {
-  const root=document.querySelector<HTMLElement>('#boot')!, key=Symbol(), values=new Map<string,number>(), texts=new Map<string,string>()
+  const root=document.querySelector<HTMLElement>('#boot')!, key=Symbol(), values=new Map<string,number>(), completed=new Set<string>(), texts=new Map<string,string>()
   const bar=root.querySelector<HTMLElement>('.boot-bar')!, msg=root.querySelector<HTMLElement>('#boot-msg')!
   const detail=root.querySelector<HTMLElement>('.ld-detail')!, number=root.querySelector<HTMLElement>('.ld-percent')!
   const tip=root.querySelector<HTMLElement>('.ld-tip')!, slow=root.querySelector<HTMLElement>('.ld-slow')
   const nodes=mountSteps(root,stages)
   const skip=new URLSearchParams(location.search).get('loading')==='skip'
   const totalWeight=stages.reduce((sum,item)=>sum+item.weight,0)
-  let index=Math.floor(Math.random()*loadingTips.length), idle=0, fade=0, closed=false, last=-1, lastId=stages[0]?.id??''
+  let index=Math.floor(Math.random()*loadingTips.length), idle=0, fade=0, closed=false, terminal=false, last=-1, maxFraction=0, lastId=stages[0]?.id??''
   tip.textContent=loadingTips[index]
   // No blank frame before the card (IDOK-495). From the title screen the paper dissolves in over it; on a deep link
   // (nothing on screen yet) it is shown in this very task.
@@ -105,14 +119,19 @@ export function fullLoader(stages:Stage[]):FullLoader {
   const clean=()=>{
     clearTimeout(idle);clearTimeout(fade);clearTimeout(dwell);clearTimeout(tickTimer);clearInterval(rotate)
     slowTimers.forEach(clearTimeout)
-    ;(window as Window&{__bootSlowTimers?:number[]}).__bootSlowTimers?.forEach(clearTimeout)
+    ;(window as Window&{__bootSlowTimers?:number[]}).__bootSlowTimers?.splice(0).forEach(clearTimeout)
   }
   const value=(id:string)=>values.get(id)??0
+  const hasActivity=(id:string)=>completed.has(id)||value(id)>0
+  const stageFraction=(id:string)=>completed.has(id)?1:Math.min(.99,value(id))
   // Each stage that progresses holds the caption >= LABEL_DWELL_MS and outlives at least one 100 ms timer tick even across
   // main-thread shader compiles, so parallel completions never flash unreadably; the ink bar and four seals update immediately.
   function pickActive(){
-    const unseen=stages.find(item=>value(item.id)>0&&!shownStages.has(item.id))?.id
-    const wanted=unseen??(value(lastId)<1?lastId:stages.find(item=>value(item.id)<1)?.id??lastId), now=performance.now()
+    if(terminal)return activeId
+    const unseen=stages.find(item=>hasActivity(item.id)&&!shownStages.has(item.id))?.id
+    const furthest=[...stages].reverse().find(item=>hasActivity(item.id))?.id??activeId
+    const wanted=unseen??(!completed.has(lastId)?lastId:stages.find(item=>hasActivity(item.id)&&!completed.has(item.id))?.id??furthest)
+    const now=performance.now()
     if(wanted===activeId)return activeId
     const held=now-activeSince
     if(!closed&&(held<LABEL_DWELL_MS||!activeTicked)){
@@ -126,18 +145,20 @@ export function fullLoader(stages:Stage[]):FullLoader {
   function draw(){
     const active=pickActive()
     const stage=stages.find(item=>item.id===active)!
-    const fraction=stages.reduce((sum,item)=>sum+item.weight*value(item.id),0)/totalWeight
+    const rawFraction=stages.reduce((sum,item)=>sum+item.weight*stageFraction(item.id),0)/totalWeight
+    maxFraction=Math.max(maxFraction,rawFraction)
+    const fraction=maxFraction
     msg.textContent=stage.label
     detail.textContent=texts.get(active)??''
     number.textContent=String(Math.round(fraction*100))
     bar.style.setProperty('--fraction',fraction.toFixed(4))
     meter(bar,stage.label,fraction)
     for(const item of stages){
-      const node=nodes.get(item.id)!, f=value(item.id)
-      const state=f>=1?'done':item.id===active||f>0?'active':'pending'
+      const node=nodes.get(item.id)!, f=stageFraction(item.id), done=completed.has(item.id)
+      const state=done?'done':item.id===active||f>0?'active':'pending'
       if(node.dataset.state!==state)node.dataset.state=state
-      node.style.setProperty('--f',(state==='active'?Math.max(.2,f):f).toFixed(3))
-      if(item.id===active&&state!=='done')node.setAttribute('aria-current','step');else node.removeAttribute('aria-current')
+      node.style.setProperty('--f',(done?1:state==='active'?Math.max(.2,f):f).toFixed(3))
+      if(item.id===active&&!done)node.setAttribute('aria-current','step');else node.removeAttribute('aria-current')
     }
     shownStages.add(active)
     publish(key,{level:1,stage:active,fraction})
@@ -157,15 +178,15 @@ export function fullLoader(stages:Stage[]):FullLoader {
     },
     stage(id,done,total,text=''){
       if(closed||!stages.some(item=>item.id===id))return
-      const next=Math.max(value(id),clamp(done/Math.max(1,total)))
+      const next=completed.has(id)?1:Math.max(value(id),clamp(done/Math.max(1,total)))
       // Repeats of the same reading are not progress: they must not steal the label from another stage.
       if(next===value(id)&&text===(texts.get(id)??''))return
-      values.set(id,next);texts.set(id,text);lastId=id
+      values.set(id,next);texts.set(id,text);if(!completed.has(id))lastId=id
       draw()
     },
     complete(id){
-      if(closed||!stages.some(item=>item.id===id)||value(id)>=1)return
-      values.set(id,1);texts.set(id,'');lastId=id
+      if(closed||!stages.some(item=>item.id===id)||completed.has(id))return
+      completed.add(id);values.set(id,1);texts.set(id,'');lastId=id
       draw()
     },
     fail(reason,retry){
@@ -186,28 +207,12 @@ export function fullLoader(stages:Stage[]):FullLoader {
     async finish(){
       if(closed)return
       closed=true
-      const verifyStages=new URLSearchParams(location.search).has('verify')
-      if(verifyStages&&!skip&&!root.hidden&&!reducedMotion()){
-        const waitCap=performance.now()+1000
-        while((performance.now()-activeSince<LABEL_DWELL_MS||!activeTicked)&&performance.now()<waitCap)await wait(60)
-      }
+      terminal=true
       clean()
-      if(verifyStages){
-        for(const item of stages.slice(0,-1)){
-          if(!shownStages.has(item.id)){
-            values.set(item.id,1);activeId=item.id;activeSince=performance.now();lastId=item.id
-            shownStages.add(item.id)
-            const fraction=stages.reduce((sum,s)=>sum+s.weight*value(s.id),0)/totalWeight
-            msg.textContent=item.label;number.textContent=String(Math.round(fraction*100))
-            bar.style.setProperty('--fraction',fraction.toFixed(4))
-            publish(key,{level:1,stage:item.id,fraction})
-            if(!skip&&!root.hidden&&!reducedMotion())await wait(LABEL_DWELL_MS)
-          }
-        }
+      const finalStage=[...stages].reverse().find(item=>hasActivity(item.id))??stages[stages.length-1]
+      if(finalStage){
+        activeId=finalStage.id;activeSince=performance.now();lastId=finalStage.id;shownStages.add(finalStage.id)
       }
-      for(const item of stages)values.set(item.id,1)
-      const finalId=stages[stages.length-1]?.id??lastId
-      activeId=finalId;activeSince=performance.now();lastId=finalId;shownStages.add(finalId)
       draw()
       // The live scene is already running underneath: the paper lifts away like mist (loading.css), 360 ms / 120 ms.
       root.classList.remove('enter')
