@@ -450,6 +450,12 @@ export interface DrinksSim {
   setPlayerPresence(player: PlayerPresenceInput | null): void
   setPlayerStaffMode(onDuty: boolean): void
   isPlayerStaffMode(): boolean
+  /** IDOK-316: 玩家员工认领队列中未分配的 NPC 顾客订单，避免与 NPC 店员重复制作同一单。 */
+  claimOrderForStaff?(orderId?: string): OrderSnapshot | null
+  /** IDOK-316: 玩家员工退还或下班释放尚未叫号的认领单给 NPC 店员。 */
+  releaseStaffOrder?(orderId: string): boolean
+  /** IDOK-316: 玩家员工出杯叫号，唤醒对应顾客 NPC 前往取餐台取杯。 */
+  completeStaffOrder?(orderId: string, stars?: 1 | 2 | 3): OrderSnapshot | null
   placePlayerOrder(req: PlacePlayerOrderRequest): PlacePlayerOrderResult
   collectPlayerOrder(orderIdOrKey: string): CollectPlayerOrderResult
   cancelPlayerOrder(orderIdOrKey: string, reason?: string): CancelPlayerOrderResult

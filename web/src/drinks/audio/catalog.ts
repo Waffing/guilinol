@@ -12,11 +12,16 @@ export const DRINK_SOUND_IDS = [
   'straw_poke',
   'drink_sip',
   'action_reject',
+  'staff_clock_in',
+  'staff_step_done',
+  'lemon_muddle',
+  'pour_perfect',
+  'shift_settle',
 ] as const
 
 export type DrinkSoundId = (typeof DRINK_SOUND_IDS)[number]
 
-export type DrinkSoundCategory = 'counter' | 'prep' | 'handheld' | 'ui'
+export type DrinkSoundCategory = 'counter' | 'prep' | 'handheld' | 'ui' | 'staff'
 
 export interface DrinkSoundSpec {
   readonly id: DrinkSoundId
@@ -131,5 +136,45 @@ export const DRINK_SOUND_CATALOG: Readonly<Record<DrinkSoundId, DrinkSoundSpec>>
     trigger: '余额不足、未解锁或空杯时温和拒绝提示音',
     durationSec: 0.28,
     defaultVolume: 0.55,
+  },
+  staff_clock_in: {
+    id: 'staff_clock_in',
+    category: 'staff',
+    label: '打卡穿工装',
+    trigger: '应聘穿戴员工服进入工作模式（轻柔布料摩擦 + 明快三和弦提示）',
+    durationSec: 0.54,
+    defaultVolume: 0.72,
+  },
+  staff_step_done: {
+    id: 'staff_step_done',
+    category: 'staff',
+    label: '工序完成音',
+    trigger: '完成单道制作工序时的轻脆木琴回响',
+    durationSec: 0.34,
+    defaultVolume: 0.7,
+  },
+  lemon_muddle: {
+    id: 'lemon_muddle',
+    category: 'staff',
+    label: '鲜果捣汁',
+    trigger: '捣棒锤捣鲜柠檬片出汁的钝木撞击与果液溅响',
+    durationSec: 0.22,
+    defaultVolume: 0.74,
+  },
+  pour_perfect: {
+    id: 'pour_perfect',
+    category: 'staff',
+    label: '精准落区',
+    trigger: '液位或封口游标精准落入宣纸准区的清透泛音叮声',
+    durationSec: 0.36,
+    defaultVolume: 0.74,
+  },
+  shift_settle: {
+    id: 'shift_settle',
+    category: 'staff',
+    label: '收工结算',
+    trigger: '下班结算整数元工钱入账钱包的温暖收银和弦',
+    durationSec: 0.68,
+    defaultVolume: 0.76,
   },
 }
