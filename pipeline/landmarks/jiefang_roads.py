@@ -118,6 +118,17 @@ def stair_section(way):
     return xy,n,along
 
 
+def stair_slope(model,slope):
+    """Collision for one piece of a flight: a slope for feet and wheels, and the rails.
+
+    `slope` holds the left and right edge, each as a pair of points.
+    """
+    model.solid.append(np.asarray([slope[0][0],slope[1][0],slope[1][1],slope[0][1]])[[[0,2,1],[0,3,2],[0,1,2],[0,2,3]]])
+    for p,q in slope:
+        wall=[p,q,q+[0,1.05,0],p+[0,1.05,0]]
+        model.solid.append(np.asarray(wall)[[[0,1,2],[0,2,3],[2,1,0],[3,2,0]]])
+
+
 def stairs(model,way):
     xy,n,along=stair_section(way)
     # The top step sits in the parapet opening; descend from there to the bank.
@@ -130,12 +141,23 @@ def stairs(model,way):
             h=y[i]+(y[i+1]-y[i])*u
             left=[vertex(start-na*1.4,h),vertex(end-nb*1.4,h)]
             right=[vertex(start+na*1.4,h),vertex(end+nb*1.4,h)]
-            surface(model,left,right,'pave')
+            surface(model,left,right,'pave',False)
             surface(model,[left[1],right[1]],[left[1]-[0,.19,0],right[1]-[0,.19,0]],'granite',False)
+        # Half a riser up, the slope runs through the middle of the treads; the
+        # two ends stay flush with the deck and the bank.
+        lift=[0 if k in (0,len(xy)-1) else .08 for k in (i,i+1)]
+        slope=[]
         for sign in (-1,1):
             p=vertex(a+n[i]*sign*1.4,y[i]);q=vertex(b+n[i+1]*sign*1.4,y[i+1])
+            slope.append([p+[0,lift[0],0],q+[0,lift[1],0]])
             model.beam(p+[0,1,0],q+[0,1,0],.075,'handrail_white',6)
-            model.box(p[0],p[1],p[2],.1,1,.1,'white')
+            if model.detail:
+                model.beam(p+[0,.5,0],q+[0,.5,0],.045,'handrail_white',6)
+            posts=max(1,round(np.linalg.norm(q-p)/1.8)) if model.detail else 1
+            for k in range(posts+(i==len(xy)-2)):
+                post=p+(q-p)*k/posts
+                model.box(post[0],post[1],post[2],.1,1,.1,'white')
+        stair_slope(model,slope)
 
 
 def east_stairs(model,way,frame):
@@ -180,10 +202,7 @@ def east_stairs(model,way,frame):
         # Feet and wheels follow one slope through the nosings, between the rails.
         slope=[[edges[k][side]+[0,max(levels[k]-riser/2,foot),0] for k in (i,i+1)] for side in (0,1)]
         if i==0: slope[0][0][1]+=riser/2; slope[1][0][1]+=riser/2
-        model.solid.append(np.asarray([slope[0][0],slope[1][0],slope[1][1],slope[0][1]])[[[0,2,1],[0,3,2],[0,1,2],[0,2,3]]])
-        for p,q in slope:
-            wall=[p,q,q+[0,1.05,0],p+[0,1.05,0]]
-            model.solid.append(np.asarray(wall)[[[0,1,2],[0,2,3],[2,1,0],[3,2,0]]])
+        stair_slope(model,slope)
     # Continuous rails follow the nosings; the posts stand on every sixth tread.
     marks=list(range(0,count,6 if model.detail else 12))+[count]
     for side in (0,1):
