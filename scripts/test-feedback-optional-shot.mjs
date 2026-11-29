@@ -15,7 +15,7 @@ registerHooks({
   },
 })
 
-const { APPEAL, BUG, kinds, photosOptional } = await import('../lib/feedback-contract.ts')
+const { APPEAL, BUG, hasPlace, kinds, photosOptional } = await import('../lib/feedback-contract.ts')
 const { ll2xz, xz2ll } = await import('../lib/projection.ts')
 const {
   FEEDBACK_MAX_X,
@@ -282,4 +282,17 @@ test('Opus 终审回归项：申诉隐藏默认游戏画面、补充信息校验
     }),
     { ok: true, needsAutoCapture: true },
   )
+})
+
+test('IDOK-663 附带位置：只有 bug 可关，关掉后不带坐标、视角、朝向', () => {
+  const at = { lat: 25.29, lon: 110.29 }, view = { heading: 10, landmark_id: 'x' }
+  const bug = buildFeedbackDraftPayload({ kind: BUG, title: 't', body: 'b', location: at, view, withoutPlace: true })
+  assert.equal(bug.view, null)
+  assert.equal(bug.heading, null)
+  assert.equal(bug.landmark_id, null)
+  assert.equal(hasPlace(bug), false)
+  const other = buildFeedbackDraftPayload({ kind: '外观不像', title: 't', body: 'b', location: at, view, withoutPlace: true })
+  assert.equal(other.lat, at.lat)
+  assert.equal(other.view, view)
+  assert.equal(hasPlace({ ...at, view: null }), true)
 })

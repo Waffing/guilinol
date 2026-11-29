@@ -1,4 +1,4 @@
-import { APPEAL, photosOptional, stripAppealTemplate, type FeedbackView } from '../../../lib/feedback-contract'
+import { APPEAL, photosOptional, placeOptional, stripAppealTemplate, type FeedbackView } from '../../../lib/feedback-contract'
 import { ll2xz, xz2ll } from '../../../lib/projection'
 
 export const FEEDBACK_MAX_X = 3072
@@ -16,6 +16,7 @@ export interface FeedbackMediaState {
   photoCount: number
   canCapture: boolean
   captureFailed?: boolean
+  withoutPlace?: boolean
 }
 
 export interface FeedbackMediaPresentation {
@@ -82,6 +83,7 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
     canCapture,
     captureFailed = false,
   } = state
+  const placeless = !!state.withoutPlace && placeOptional(kind)
   const isAppeal = kind === APPEAL
   const optional = photosOptional(kind)
   const hasDefault = !hasItem && !isAppeal && useDefaultShot && hasSelection
@@ -120,7 +122,7 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
       title: `已选图片（${photoCount} 张）`,
       meta: isAppeal
         ? '随申诉一起上传'
-        : hasView
+        : hasView && !placeless
           ? '已保留当前视角供定位'
           : missingRequiredView
             ? !canCapture
@@ -135,7 +137,7 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
           : captureFailed
             ? `已附 ${photoCount} 张图片，还需截取游戏画面（或改选「游戏 bug」）`
             : `已附 ${photoCount} 张图片，还需截取游戏画面`
-        : `已附 ${photoCount} 张图片${!hasItem && !isAppeal ? '与当前位置' : ''}`,
+        : `已附 ${photoCount} 张图片${!hasItem && !isAppeal && !placeless ? '与当前位置' : ''}`,
       countEmpty: missingRequiredView,
       replaceLabel: '继续添加',
       showCaptureNow: !isAppeal && canCapture && !hasSelection,
@@ -148,7 +150,7 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
       mode: 'default-shot',
       title: '当前游戏画面',
       meta: '默认附图 · 可直接提交',
-      countText: '已带当前画面与位置',
+      countText: placeless ? '已带当前画面，不带位置' : '已带当前画面与位置',
       countEmpty: false,
       replaceLabel: '更换',
       showCaptureNow: false,
@@ -261,9 +263,11 @@ export function shouldUploadFeedbackViewShot(opts: {
   useDefaultShot: boolean
   photoCount: number
   viewShotUploaded: boolean
+  withoutPlace?: boolean
 }): boolean {
   return (
     opts.kind !== APPEAL &&
+    !(opts.withoutPlace && placeOptional(opts.kind)) &&
     opts.hasSelection &&
     (opts.useDefaultShot || opts.photoCount > 0) &&
     !opts.viewShotUploaded
@@ -295,10 +299,13 @@ export function buildFeedbackDraftPayload(opts: {
   location: { lat: number; lon: number }
   view?: FeedbackView | null
   banRecordId?: string
+  /** 提交人关掉「附带位置」：不传坐标、朝向、视角 */
+  withoutPlace?: boolean
 }) {
   const appeal = opts.kind === APPEAL
-  const safeLoc = appeal ? xz2ll(0, 0) : safeFeedbackLocation(opts.location)
-  const view = appeal ? null : (opts.view ?? null)
+  const placeless = appeal || (!!opts.withoutPlace && placeOptional(opts.kind))
+  const safeLoc = placeless ? xz2ll(0, 0) : safeFeedbackLocation(opts.location)
+  const view = placeless ? null : (opts.view ?? null)
   return {
     ...safeLoc,
     view,

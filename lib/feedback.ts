@@ -1,6 +1,6 @@
 import { type Env, Problem, equal, hash, invalid, limited, now, sessionAccount, sessionHash, unauthorized } from './auth'
 import { ll2xz } from './projection'
-import { APPEAL, BUG, TERMINAL_STATUSES, appealEdges, edges, extractBanRecordId, kinds, labels, photosOptional, stripAppealTemplate, views, validView } from './feedback-contract'
+import { APPEAL, BUG, TERMINAL_STATUSES, appealEdges, edges, extractBanRecordId, hasPlace, kinds, labels, photosOptional, stripAppealTemplate, views, validView } from './feedback-contract'
 import { adminList, adminMergeUsers, adminSetEmail, adminSetPassword, adminUserDetail, audit, setBan, setRole } from './admin'
 import {flushMail} from './feedback-mail'
 
@@ -231,7 +231,7 @@ export async function feedback(request: Request, env: Env, path: string) {
           (isAdmin && method === 'GET' && (action === 'view-shot' || action?.startsWith('photos/'))) ||
           false,
       ),
-    ).first<{ kind: string; status: string; body?: string; ban_record_id?: string | null; appeal_triage?: unknown; multica_issue: string | null; view_json: string | null; shot_state: number }>()
+    ).first<{ kind: string; status: string; body?: string; ban_record_id?: string | null; appeal_triage?: unknown; multica_issue: string | null; view_json: string | null; shot_state: number; lat: number; lon: number }>()
   if (!row) missing()
   if(method==='POST'&&bridge&&action==='bind'){
     const issue=text((await fields(request)).issue,128,true)!
@@ -356,6 +356,8 @@ export async function feedback(request: Request, env: Env, path: string) {
       view_json: undefined,
       shot_state: undefined,
       view: row.view_json ? JSON.parse(row.view_json) : null,
+      // 没附位置的反馈存的是投影原点：给 bridge 的证据里写 null，免得被当成真实位置（IDOK-663）
+      ...(machine && !hasPlace({ lat: row.lat, lon: row.lon, view: row.view_json }) ? { lat: null, lon: null } : {}),
       has_view_shot: row.shot_state === 1,
       ...(admin
         ? {

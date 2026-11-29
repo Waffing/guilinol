@@ -4,7 +4,7 @@ import { safeShowModal } from '../lib/dom-guards'
 import type { Host } from '../play/host'
 import type { mapView } from '../play/map'
 import { spots, waterDocks } from '../play/spots'
-import { APPEAL, TERMINAL_STATUSES, appealReasons, kinds, labels, photosOptional, type FeedbackView } from '../../../lib/feedback-contract'
+import { APPEAL, TERMINAL_STATUSES, appealReasons, hasPlace, kinds, labels, photosOptional, placeOptional, type FeedbackView } from '../../../lib/feedback-contract'
 import { ll2xz, xz2ll } from '../../../lib/projection'
 import { readJson, jsonError } from '../lib/json'
 import { photoPicker } from './feedback-photo'
@@ -754,8 +754,8 @@ export async function openFeedback(
       }
       fact('类型', item.kind ?? '')
       fact('记录编号', item.ban_record_id ?? '')
-      if (item.kind !== APPEAL || Math.abs(item.lat) > 1e-4 || Math.abs(item.lon) > 1e-4) {
-        fact('位置', `${item.lat.toFixed(5)}, ${item.lon.toFixed(5)}`)
+      if (item.kind !== APPEAL) {
+        fact('位置', hasPlace(item) ? `${item.lat.toFixed(5)}, ${item.lon.toFixed(5)}` : '未附带')
       }
       fact('行走路径', route)
       fact('描述', text)
@@ -933,7 +933,7 @@ export async function openFeedback(
     const paintDock = (item: Item) => {
       const open = item.status !== 'draft' && !TERMINAL.has(item.status)
       const extra = item.status === 'need_info' ? '补充信息' : item.status === 'draft' ? '继续上传' : ''
-      const fly = getPlayMode() === 'tour' && (!!item.view || item.status === 'live')
+      const fly = getPlayMode() === 'tour' && (!!item.view || (item.status === 'live' && hasPlace(item)))
       const sig = `${open}|${extra}|${fly}|${item.status === 'draft'}`
       if (sig === dockSig) return
       dockSig = sig
@@ -1256,8 +1256,18 @@ export async function openFeedback(
       locTag = el('span', '当前位置', 'fb-loc-tag'),
       locName = el('strong', '', 'fb-loc-name'),
       locCoords = el('span', '', 'fb-loc-coords ui-num')
+    // 「附带位置」开关：只有 bug 类可关；实景类必须带位置，开关不出现
+    const placeSwitch = el('label', '', 'fb-place'),
+      placeInput = el('input')
+    placeInput.type = 'checkbox'
+    placeInput.checked = true
+    placeInput.setAttribute('role', 'switch')
+    placeInput.onchange = () => syncSummary()
+    placeSwitch.append(placeInput, el('span', '附带位置'))
+    placeSwitch.hidden = true
+    const withoutPlace = () => !item && placeOptional(chosenKind()) && !placeInput.checked
     locLeft.append(locTag, locName)
-    locBar.append(locLeft, locCoords)
+    locBar.append(locLeft, locCoords, placeSwitch)
     locBar.hidden = !!banId
     if (!item) formEl.append(locBar)
 
@@ -1265,8 +1275,15 @@ export async function openFeedback(
       if (item) return
       const view = selection?.view
       locSummary = describeLocation(host, activePos.x, activePos.z, view, mapApi)
-      locName.textContent = locSummary
-      locName.title = locSummary
+      const off = withoutPlace()
+      locBar.classList.toggle('fb-loc--off', off)
+      locTag.textContent = off ? '不带位置' : '当前位置'
+      locName.textContent = off ? '只提交文字和图片' : locSummary
+      locName.title = off ? '' : locSummary
+      if (off) {
+        locCoords.textContent = ''
+        return
+      }
       const headingText = view ? ` · 朝向 ${Math.round(view.heading)}°` : ''
       locCoords.textContent = `${location.lat.toFixed(5)}, ${location.lon.toFixed(5)}${headingText}`
     }
@@ -1438,6 +1455,7 @@ export async function openFeedback(
         photoCount,
         canCapture,
         captureFailed,
+        withoutPlace: withoutPlace(),
       })
       mediaCard.hidden = false
       mediaCard.classList.toggle('fb-media--empty', presentation.mode === 'empty' || presentation.mode === 'appeal-empty')
@@ -1486,6 +1504,8 @@ export async function openFeedback(
         if (banRecordField) banRecordField.hidden = !isAppeal
         appealReasonWrap.hidden = !isAppeal
         locBar.hidden = isAppeal
+        placeSwitch.hidden = !placeOptional(current)
+        updateLocationDisplay()
         if (isAppeal) {
           if (!name.value.trim()) name.value = APPEAL
           if (!banRecordInput.value.trim() && recentBanId) banRecordInput.value = recentBanId
@@ -1516,6 +1536,7 @@ export async function openFeedback(
         photoCount,
         canCapture,
         captureFailed,
+        withoutPlace: withoutPlace(),
       })
       count.textContent = presentation.countText
       count.classList.toggle('fb-count--empty', presentation.countEmpty)
@@ -1645,7 +1666,7 @@ export async function openFeedback(
         })
         if (!check.ok) throw Error(check.error)
 
-        const fallbackName = truncateChars(`${current} · ${locSummary || '当前位置'}`, 40)
+        const fallbackName = truncateChars(withoutPlace() ? current : `${current} · ${locSummary || '当前位置'}`, 40)
         const resolvedTitle =
           name.value.trim() || (text ? truncateChars(text.replace(/\s+/g, ' '), 40) : fallbackName)
 
@@ -1668,7 +1689,8 @@ export async function openFeedback(
               throw Error('请先截取游戏画面')
             }
           }
-          const safeLoc = appeal ? xz2ll(0, 0) : safeFeedbackLocation(location)
+          const placeless = withoutPlace()
+          const safeLoc = appeal || placeless ? xz2ll(0, 0) : safeFeedbackLocation(location)
           const nextSignature = !item
             ? JSON.stringify({
                 current,
@@ -1679,7 +1701,7 @@ export async function openFeedback(
                 mediaResetSeq,
                 lat: safeLoc.lat,
                 lon: safeLoc.lon,
-                view: appeal ? null : selection?.view ?? null,
+                view: appeal || placeless ? null : selection?.view ?? null,
               })
             : ''
           if (!item && id && draftSignature && draftSignature !== nextSignature) {
@@ -1703,6 +1725,7 @@ export async function openFeedback(
                   location: safeLoc,
                   view: selection?.view ?? null,
                   banRecordId: recordIdVal,
+                  withoutPlace: placeless,
                 }),
               )
             ).id
@@ -1716,6 +1739,7 @@ export async function openFeedback(
             useDefaultShot,
             photoCount: picker.count(),
             viewShotUploaded,
+            withoutPlace: placeless,
           })
           if (shouldUploadViewShot && selection) {
             try {

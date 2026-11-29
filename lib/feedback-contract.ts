@@ -5,6 +5,14 @@ export const BUG = '游戏 bug'
 export const APPEAL = '封禁申诉'
 export const kinds = ['缺失建筑', '位置或朝向不对', '外观不像', '道路水系', BUG, APPEAL, '其他']
 export const photosOptional = (kind?: string | null) => kind === BUG || kind === APPEAL
+/** 位置由提交人决定是否附带的类型（IDOK-663）：实景类必须带位置，申诉从不带，bug 可关。 */
+export const placeOptional = (kind?: string | null) => kind === BUG
+/** lat/lon 列不可空：没附位置的反馈存原点（ll2xz 的投影中心）。 */
+export const hasPlace = (item: { lat: number; lon: number; view?: unknown }) => {
+  if (item.view) return true
+  const { x, z } = ll2xz(item.lat, item.lon)
+  return Math.abs(x) > 0.5 || Math.abs(z) > 0.5
+}
 export const isAppealKind = (kind?: string | null) => kind === APPEAL
 export const appealReasons = [
   '当时网络卡顿或断线重连',

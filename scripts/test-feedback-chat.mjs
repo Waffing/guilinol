@@ -26,7 +26,10 @@ try{
   await call(bridge+'/messages','bridge',{source:'one',body:'请确认方向'});await call(bridge+'/messages','bridge',{source:'one',body:'请确认方向'});await call(admin+'/messages','admin',{body:'请看附件'});for(let index=0;index<19;index++)await call(path+'/messages','user',{body:'朝东'})
   await call(path+'/messages','user',{body:'超额'},429);assert.equal((await call(path,'user')).messages.length,21)
   await call(admin+'/status','admin',{status:'approved'});await call(bridge+'/status','bridge',{status:'queued'});assert.equal((await call(path,'user')).status,'queued')
-  await call('bridge/mail','bridge',{});const mail=await db.prepare('SELECT summary,next_at FROM feedback_mail').first();assert.equal(mail.summary,'');assert.ok(mail.next_at>Date.now()/1000+590)
+  await call('bridge/mail','bridge',{});const mail=await db.prepare('SELECT summary,next_at FROM feedback_mail').first();assert.equal(mail.summary,'');assert.ok(mail.next_at>Date.now()/1000+3590)
+  // IDOK-663：进度类事件与不带提问的协调人回复不发信
+  await db.prepare('UPDATE feedback_mail SET next_at=0').run();await call(bridge+'/messages','bridge',{source:'two',body:'已收到，等待制作'});await call(bridge+'/status','bridge',{status:'modelling'});assert.equal((await db.prepare('SELECT summary FROM feedback_mail').first()).summary,'')
+  await call(bridge+'/messages','bridge',{source:'three',body:'请补一张远景'});await call(bridge+'/status','bridge',{status:'need_info',message:'请补一张远景'});assert.equal((await db.prepare('SELECT summary FROM feedback_mail').first()).summary,'请补一张远景')
   await call('me','user',{notify_email:false},200,'PATCH');assert.equal((await call('me','user')).notify_email,false);await call('me','user',{notify_email:true},200,'PATCH')
   await call('unsubscribe?user=user&sig=bad',null,null,400);await call('unsubscribe?user=user&sig='+createHmac('sha256','local-test').update('feedback-unsubscribe:user').digest('hex'),null);assert.equal((await call('me','user')).notify_email,false)
   // 管理员定向路由：bridge/pending 与 bridge detail 带出 submitter_email/submitter_role；xiepy244@gmail.com 管理员直提非申诉自动 approved 且免 5 条限额
@@ -81,6 +84,7 @@ try{
   await call(`feedback/${okBugNoView}/submit`,'user',{},200)
   const bugNoViewDetail=await call(`feedback/${okBugNoView}`,'user')
   assert.equal(bugNoViewDetail.view,null);assert.equal(bugNoViewDetail.has_view_shot,false);assert.equal(bugNoViewDetail.photos.length,0)
+  const placelessDetail=await call(`feedback/${okBugNoView}`,'bridge');assert.equal(placelessDetail.lat,null);assert.equal(placelessDetail.lon,null)
   const okBugPhotoNoView=(await call('feedback','user',{view:null,heading:null,landmark_id:null,kind:'游戏 bug',title:'无视角带本地图',body:'上传本地截图反馈',lat:25.28,lon:110.3})).id
   const bugPhotoRes=await worker.dispatchFetch(`https://example.test/api/feedback/${okBugPhotoNoView}/photos/1`,{method:'PUT',headers:{Origin:'https://example.test',Cookie:'glol_session='+'a'.repeat(64),'Content-Type':'image/jpeg','Content-Length':String(image.length)},body:image})
   assert.equal(bugPhotoRes.status,200,await bugPhotoRes.text())
