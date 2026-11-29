@@ -17,6 +17,7 @@
     "zhuangyuan_gallery": {"pave": "sidewalk"},
     "guanyi_bridge": {"pave": "sidewalk", "curb": "curb"},
     "yiwu_street": {"pave": "sidewalk", "curb": "curb"},
+    "ximen_bridge": {"sidewalk": "sidewalk", "curb": "curb"},
     "lize_bridge": {"pave": "sidewalk", "road": "road", "curb": "curb"},
     "jiefang_bridge": {"pave": "sidewalk", "road": "road", "road_paint": "marking", "curb_face": "curb"},
     "jingjiang": {"pave": "plaza"},
