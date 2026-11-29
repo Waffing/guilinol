@@ -60,6 +60,7 @@
     "verify:signal-heads:city": "node scripts/verify-signal-heads.mjs",
     "verify:parking-bays": "node --import tsx --test scripts/test-parking-bays.mjs",
     "verify:parking-bays:city": "node --import tsx scripts/verify-parking-bays.mjs",
+    "verify:ground-ring": "node --import tsx --test scripts/test-ground-ring.mjs",
     "verify:street-furniture": "node --import tsx --test scripts/test-manholes.mjs scripts/test-bollards.mjs",
     "verify:street-furniture:city": "node --import tsx scripts/verify-street-furniture.mjs",
     "verify:bus-stops": "node --import tsx --test scripts/test-bus-stops.mjs",

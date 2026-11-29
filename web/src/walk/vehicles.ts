@@ -7,6 +7,7 @@ import {onJiefangJunction} from '../game/car-free'
 import {CAR_SCALE} from '../drive/scale'
 import {ParkedBatches, parkedParts} from './parked-batches'
 import {probeParkedPickupCarGround, resetReparkedCarGroundState} from './parked-car-ground'
+import {drapeGroundRing, groundRingTopology} from './ground-ring'
 import {fetchAsset} from '../world'
 import {createFreeBoats, type MooringSlot} from './boat'
 import type {createPhysics} from './physics'
@@ -491,9 +492,29 @@ export async function vehicles(
   const freeBoats = env ? createFreeBoats({group, docks, routes, sim: env.sim, stream: env.stream}) : null
 
   const ringMat = new T.MeshBasicMaterial({color: 0xd86b4a, transparent: true, opacity: 0.45, depthWrite: false, side: T.DoubleSide, fog: false})
-  const interactRing = new T.Mesh(new T.RingGeometry(0.86, 1.08, 32).rotateX(-Math.PI / 2), ringMat)
+  const ringShape = groundRingTopology(0.86, 1.08)
+  const ringGeometry = new T.BufferGeometry()
+  const ringPosition = new T.BufferAttribute(ringShape.position, 3)
+  ringGeometry.setAttribute('position', ringPosition).setIndex(ringShape.index)
+  const interactRing = new T.Mesh(ringGeometry, ringMat)
+  interactRing.name = 'vehicle-interact-ring'
   interactRing.renderOrder = 4
   interactRing.visible = false
+  interactRing.frustumCulled = false
+  const ringHeights = new Float32Array(ringShape.position.length / 3)
+  let ringKey = ''
+  let ringDrapedAt = 0
+  function drapeInteractRing(hint: {x: number; y: number; z: number; radius: number; car: boolean}, now: number) {
+    const key = `${hint.x.toFixed(2)},${hint.y.toFixed(2)},${hint.z.toFixed(2)},${hint.radius}`
+    // Colliders stream in and kerbs are repaired after the fact, so a held target is sampled again now and then.
+    if (key === ringKey && now - ringDrapedAt < 4000) return
+    ringKey = key
+    ringDrapedAt = now
+    const sample = (hint.car ? env?.carSupportYAt : env?.supportYAt) ?? (() => undefined)
+    drapeGroundRing(hint.x, hint.y, hint.z, hint.radius * 0.86, hint.radius * 1.08, sample, ringHeights)
+    for (let i = 0; i < ringHeights.length; i++) ringPosition.setY(i, ringHeights[i])
+    ringPosition.needsUpdate = true
+  }
   group.add(interactRing)
 
   const button =
@@ -1189,7 +1210,7 @@ export async function vehicles(
     nearRoute = -1
     nearRouteDist = Infinity
     let bestScore = 4.6
-    let bestHint: {x: number; y: number; z: number; dist: number; reach: number; radius: number} | null = null
+    let bestHint: {x: number; y: number; z: number; dist: number; reach: number; radius: number; car: boolean} | null = null
     const nextCells = new Set<T.Group>()
     for (let col = Math.floor((x - 110) / cellSize); col <= Math.floor((x + 110) / cellSize); col++) {
       for (let row = Math.floor((z - 110) / cellSize); row <= Math.floor((z + 110) / cellSize); row++) {
@@ -1250,7 +1271,7 @@ export async function vehicles(
           }
           const hintCap = isCar ? 28 : 24
           if (!damaged && distance < hintCap && vertOk && (!bestHint || distance < bestHint.dist)) {
-            bestHint = {x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, dist: distance, reach, radius: isCar ? 2.35 : 1.15}
+            bestHint = {x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, dist: distance, reach, radius: isCar ? 2.35 : 1.15, car: isCar}
           }
         }
         if (visibilityChanged || !cell.userData.batchReady) {
@@ -1285,7 +1306,7 @@ export async function vehicles(
         if (!m.bank) continue
         const dist = Math.hypot(m.bank[0] - x, m.bank[2] - z)
         if (dist < 28 && (!bestHint || dist < bestHint.dist)) {
-          bestHint = {x: m.bank[0], y: m.bank[1], z: m.bank[2], dist, reach: 5.5, radius: 1.45}
+          bestHint = {x: m.bank[0], y: m.bank[1], z: m.bank[2], dist, reach: 5.5, radius: 1.45, car: false}
         }
       }
     }
@@ -1293,9 +1314,11 @@ export async function vehicles(
     if (onFoot && bestHint) {
       const inReach = bestHint.dist < bestHint.reach
       const wave = 0.5 + 0.5 * Math.sin(performance.now() * 0.005)
+      const spread = bestHint.radius * (inReach ? 1 + 0.05 * wave : 1.06 + 0.08 * wave)
+      drapeInteractRing(bestHint, performance.now())
       interactRing.visible = true
-      interactRing.position.set(bestHint.x, bestHint.y + 0.08, bestHint.z)
-      interactRing.scale.setScalar(bestHint.radius * (inReach ? 1 + 0.05 * wave : 1.06 + 0.08 * wave))
+      interactRing.position.set(bestHint.x, bestHint.y, bestHint.z)
+      interactRing.scale.set(spread, 1, spread)
       ringMat.opacity = inReach ? 0.72 + 0.18 * wave : 0.3 + 0.16 * wave
     } else {
       interactRing.visible = false
