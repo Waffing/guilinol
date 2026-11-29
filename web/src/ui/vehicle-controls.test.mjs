@@ -211,7 +211,7 @@ function makeCarSnap(over = {}) {
   }
 }
 
-test('personal vs shared e-bike: kickstand, headlight lock, 25 km/h cap & zero redundant DOM writes', () => {
+test('personal vs shared e-bike: kickstand, headlight lock, 38 km/h cap & zero redundant DOM writes', () => {
   const {hud, panel, vc, toasts, events} = createFakeEnv()
   const personal = makeEbikeSnap({kickstandDown: true, parkLocked: true, headlight: 'high'})
   vc.syncRide(personal, 'bike')
@@ -240,8 +240,8 @@ test('personal vs shared e-bike: kickstand, headlight lock, 25 km/h cap & zero r
   assert.equal(pulses.kickstandToggle, true)
   assert.equal(events.at(-1)?.detail?.action, 'kickstand')
 
-  // Switch to shared e-bike: tier=shared, P-gear button & P-lock hint hidden, headlight locked, 25 km/h lock badge shown
-  const shared = makeEbikeSnap({vehicleType: 'shared', vehicleBadge: '共享', vehicleLabel: '共享电动车', gearLabel: 'D', maxKmh: 25, headlight: 'low', kickstandDown: false, parkLocked: false})
+  // Switch to shared e-bike: tier=shared, P-gear button & P-lock hint hidden, headlight locked, 38 km/h lock badge shown
+  const shared = makeEbikeSnap({vehicleType: 'shared', vehicleBadge: '共享', vehicleLabel: '共享电动车', gearLabel: 'D', maxKmh: 38, headlight: 'low', kickstandDown: false, parkLocked: false})
   vc.syncRide(shared, 'bike')
   assert.equal(hud.getAttribute('data-vc-tier'), 'shared')
   assert.equal(panel.getAttribute('data-vc-tier'), 'shared')
@@ -253,7 +253,7 @@ test('personal vs shared e-bike: kickstand, headlight lock, 25 km/h cap & zero r
   assert.equal(vc.refs.keys.textContent.includes('0/P驻车'), false)
   assert.equal(vc.refs.light.getAttribute('data-locked'), '1')
   assert.equal(vc.refs.light.getAttribute('aria-disabled'), 'true')
-  assert.equal(vc.refs.cap.textContent, '25 km/h 锁速')
+  assert.equal(vc.refs.cap.textContent, '38 km/h 锁速')
 
   // Even if stale parkLocked:true arrives on a shared e-bike snapshot, HUD never shows P-gear lock or P status
   vc.syncRide({...shared, parkLocked: true}, 'bike')

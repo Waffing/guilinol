@@ -61,9 +61,9 @@ function mulberry32(seed) {
   }
 }
 
-test('shared e-bike real-life locks: 25 km/h cap, single gear D, no shifting, no high-beam toggle', () => {
-  assert.equal(SHARED_EBIKE_MAX_KMH, 25)
-  assert.equal(EBIKE_SHARED_MAX_KMH, 25)
+test('shared e-bike real-life locks: 38 km/h cap, single gear D, no shifting, no high-beam toggle', () => {
+  assert.equal(SHARED_EBIKE_MAX_KMH, 38)
+  assert.equal(EBIKE_SHARED_MAX_KMH, 38)
   assert.equal(SHARED_EBIKE_COMPENSATION_YUAN, 200)
   assert.equal(SHARED_EBIKE_COMPENSATION_COPY, '商家对于你的不幸感到糟糕的赔偿')
 
@@ -81,11 +81,12 @@ test('shared e-bike real-life locks: 25 km/h cap, single gear D, no shifting, no
   assert.equal(clampHeadlightForVehicle('bike', 'normal', 'high'), 'high')
 
   const profile = resolveEbikeProfile('shared', {motorLevel: 3, controllerLevel: 3, batteryLevel: 3})
-  assert.equal(profile.tierMaxKmh, 25)
+  assert.equal(profile.tierMaxKmh, 38)
   assert.equal(profile.defaultGear, 1)
   assert.equal(profile.gears.length, 1)
   assert.equal(profile.gears[0].label, 'D')
-  assert.equal(profile.gears[0].maxKmh, 25)
+  assert.equal(profile.gears[0].hint, '限速38')
+  assert.equal(profile.gears[0].maxKmh, 38)
 
   assert.equal(hasEbikeParkGear('bike', 'shared'), false)
   assert.equal(hasEbikeParkGear('bike', 'normal'), true)
@@ -98,7 +99,7 @@ test('shared e-bike real-life locks: 25 km/h cap, single gear D, no shifting, no
   assert.equal(bike.kickstandDown, false, 'shared e-bike must mount ready to twist-and-go')
   assert.equal(bike.telemetry().parkLocked, false)
   assert.equal(bike.telemetry().gearLabel, 'D')
-  assert.equal(bike.telemetry().maxKmh, 25)
+  assert.equal(bike.telemetry().maxKmh, 38)
   assert.equal(bike.setPark(true, true), false, 'shared e-bike must reject P-gear lock')
   assert.equal(bike.togglePark(true), false, 'shared e-bike togglePark must be a no-op')
   assert.equal(bike.parkLocked, false)
@@ -130,13 +131,13 @@ test('shared e-bike real-life locks: 25 km/h cap, single gear D, no shifting, no
   assert.equal(personalMountOp.parkLocked, true)
   assert.equal(personalMountOp.kickstandDown, true)
 
-  // Full throttle caps strictly at 25 km/h with zero wheelie
+  // Full throttle caps strictly at 38 km/h with zero wheelie
   let peakKmh = 0
   for (let i = 0; i < 200; i++) {
     bike.steer(1, 0, 0.05, true, {wheelie: 1})
     peakKmh = Math.max(peakKmh, bike.speed * 3.6)
   }
-  assert(peakKmh >= 22 && peakKmh <= 25.2, `expected shared peak near 25 km/h, got ${peakKmh.toFixed(2)}`)
+  assert(peakKmh >= 36 && peakKmh <= 38.2, `expected shared peak near 38 km/h, got ${peakKmh.toFixed(2)}`)
   assert.equal(bike.wheelie, 0)
 
   // Shared e-bike cannot toggle high beam, and manual presses do NOT freeze night auto-light

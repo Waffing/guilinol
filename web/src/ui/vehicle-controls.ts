@@ -8,6 +8,7 @@
 import type {CarDynamicTelemetry} from '../walk/car'
 import type {EbikeRideControlInput, EbikeTelemetrySnapshot} from '../walk/ebike-fx'
 import type {BoatBlockReason, BoatProbe, FreeBoatKind} from '../walk/boat'
+import {EBIKE_SHARED_MAX_KMH} from '../walk/tuning'
 
 export type CarGear = 'P' | 'R' | 'N' | 'D'
 export type VehicleUiRide = 'bike' | 'bicycle' | 'car' | 'boat'
@@ -159,7 +160,7 @@ const CAR_MODE_LABELS = ['合规40', '街道75', '运动108'] as const
 const PRND: readonly CarGear[] = ['P', 'R', 'N', 'D']
 const PRND_NAMES: Record<CarGear, string> = {P: '驻车挡', R: '倒挡', N: '空挡', D: '前进挡'}
 const DIAL_MAX_KMH = {bike: 60, bicycle: 36, car: 120} as const
-const DEFAULT_SHARED_CAP_KMH = 25
+const DEFAULT_SHARED_CAP_KMH = EBIKE_SHARED_MAX_KMH
 const BOAT_KIND_LABEL: Record<FreeBoatKind, string> = {rowboat: '小船', freeRaft: '竹筏'}
 const BOAT_BLOCK_LABEL: Record<Exclude<BoatBlockReason, ''>, string> = {
   bridge: '低桥', shallow: '浅滩', lock: '船闸', obstacle: '有障碍', offshore: '离岸',
@@ -470,7 +471,7 @@ export function createVehicleControls(opts: VehicleControlsOptions): VehicleCont
           ? `${state.vehicleLabel} · 单档限速 ${maxKmh} km/h（一扭即走 · 不可调档）`
           : `${state.vehicleLabel} · 本挡限速 ${maxKmh} km/h（1-4 / Q·E 换挡）`)
       w.text(r.keys, sharedNow
-        ? 'K撑 · Z/X/B · H喇叭 · U定速 · 单档限25(无P挡/禁调档/禁切远近光)'
+        ? `K撑 · Z/X/B · H喇叭 · U定速 · 单档限${sharedCap()}(无P挡/禁调档/禁切远近光)`
         : '0/P驻车 · K撑 · L灯 · Z/X/B · H喇叭 · U定速 · G改 · Shift压弯')
       w.cls(r.park, 'on', effectiveParkLocked)
       w.attr(r.park, 'aria-pressed', String(effectiveParkLocked))
@@ -554,7 +555,7 @@ export function createVehicleControls(opts: VehicleControlsOptions): VehicleCont
         const risky = Math.abs(state.lean) >= state.leanLimit * .82 || (state.crashRisk ?? 0) >= .72
         st(risky ? `压弯 ${leanDeg}° 易摔` : `压弯 ${leanDeg}°`, risky)
       } else if (kind === 'bike' && state.lowBattery) st('低电预警', true)
-      else if (kind === 'bike' && state.vehicleType === 'shared') st('单档 · 限25', false, true)
+      else if (kind === 'bike' && state.vehicleType === 'shared') st(`单档 · 限${sharedCap()}`, false, true)
       else st(null)
     }
   }

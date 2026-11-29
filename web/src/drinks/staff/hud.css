@@ -13,8 +13,8 @@ body[data-drinks-staff="1"] :is(.drinks-pickup-hud, .gl-mission-entry, .gl-missi
   display: none !important;
 }
 
-body[data-drinks-craft="1"] :is(.hint, .vehicle-action, .walk-ui, .cb-controls, .cb-hp, .ride-hud, .hotbar, .smoke-meter, .smoke-hint, .hud-stats, .hud-me, .dock, .sky-ui, .chat-dock, .drinks-hold-hud, .drinks-pickup-hud, .beta-note, output, footer),
-body[data-drinks-settling="1"] :is(.hint, .vehicle-action, .walk-ui, .cb-controls, .cb-hp, .ride-hud, .hotbar, .smoke-meter, .smoke-hint, .hud-stats, .hud-me, .dock, .sky-ui, .chat-dock, .drinks-hold-hud, .drinks-pickup-hud, .beta-note, output, footer) {
+body[data-drinks-craft="1"] :is(.hint, .vehicle-action, .walk-ui, .cb-controls, .cb-vitals, .ride-hud, .hotbar, .smoke-meter, .smoke-hint, .hud-stats, .hud-me, .dock, .sky-ui, .chat-dock, .drinks-hold-hud, .drinks-pickup-hud, .beta-note, output, footer),
+body[data-drinks-settling="1"] :is(.hint, .vehicle-action, .walk-ui, .cb-controls, .cb-vitals, .ride-hud, .hotbar, .smoke-meter, .smoke-hint, .hud-stats, .hud-me, .dock, .sky-ui, .chat-dock, .drinks-hold-hud, .drinks-pickup-hud, .beta-note, output, footer) {
   display: none !important;
 }
 

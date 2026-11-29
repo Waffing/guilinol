@@ -274,8 +274,8 @@ body[data-layout-editor="1"] .emote-toggle {
 body[data-layout-editor="1"] .walk-ui .btn-getup {
   display: none !important;
 }
-/* 编辑态下隐藏无关顶边 HUD，让画布和键位一目了然 */
-body[data-layout-editor="1"] :is(.hud-me, .sky-ui, .dock, .chat-dock, .hud-stats, .cb-hp, .hotbar, .vehicle-action, .ride-hud, .gl-mission-entry, .drinks-staff-bar, .drinks-ticket-rail) {
+/* 编辑态下隐藏无关顶边 HUD，让画布和键位一目了然（气血 / 体力匣整盒 .cb-vitals 一起降透，不在子匣上叠乘透明度） */
+body[data-layout-editor="1"] :is(.hud-me, .sky-ui, .dock, .chat-dock, .hud-stats, .cb-vitals, .hotbar, .vehicle-action, .ride-hud, .gl-mission-entry, .drinks-staff-bar, .drinks-ticket-rail) {
   opacity: .22 !important;
   pointer-events: none !important;
 }
