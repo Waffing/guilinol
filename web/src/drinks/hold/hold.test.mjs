@@ -921,14 +921,44 @@ test('IDOK-316 共用杯体 API：tabletop 模式杯底居中、getDimensions �
   }
 })
 
-test('IDOK-601 手模对齐：bakeDrinkHandFingerPose 严守红线，全 10 款杯体自适应挂点且新 16.53cm 手模零穿模', async () => {
-  const glbBuf = await readFile(new URL('../../../../public/avatar/figure.glb', import.meta.url))
-  const gltf = await new Promise((resolve, reject) => {
-    new GLTFLoader().parse(glbBuf.buffer.slice(glbBuf.byteOffset, glbBuf.byteOffset + glbBuf.byteLength), '', resolve, reject)
-  })
-  const figure = gltf.scene
-  figure.updateMatrixWorld(true)
+// Node 无 ProgressEvent：GLTFLoader 以 fetch(data:) 读取捏脸体外链 creator-rig.bin 时会构造进度事件
+globalThis.ProgressEvent ??= class ProgressEvent extends Event {
+  constructor(type, init = {}) {
+    super(type)
+    Object.assign(this, init)
+  }
+}
 
+const AVATAR_FILES = ['figure.glb', 'figure_m.glb', 'figure_f.glb']
+let creatorRigDataUri = null
+
+/** 载入 `public/avatar/*.glb`；捏脸男/女体的外链 `creator-rig.bin` 以 data URI 注入 */
+async function loadAvatarFigure(file) {
+  const buf = await readFile(new URL(`../../../../public/avatar/${file}`, import.meta.url))
+  if (!creatorRigDataUri) {
+    const rig = await readFile(new URL('../../../../public/avatar/creator-rig.bin', import.meta.url))
+    creatorRigDataUri = `data:application/octet-stream;base64,${rig.toString('base64')}`
+  }
+  const loader = new GLTFLoader()
+  loader.manager.setURLModifier(url => (url.endsWith('creator-rig.bin') ? creatorRigDataUri : url))
+  const gltf = await loader.parseAsync(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '/avatar/')
+  return gltf.scene
+}
+
+const RIGHT_HAND_BONES = new Set([
+  'hand_r',
+  'thumb_01_r', 'thumb_02_r', 'thumb_03_r',
+  'index_01_r', 'index_02_r', 'index_03_r',
+  'middle_01_r', 'middle_02_r', 'middle_03_r',
+  'ring_01_r', 'ring_02_r', 'ring_03_r',
+  'pinky_01_r', 'pinky_02_r', 'pinky_03_r',
+])
+const CUP_RIM_BAND_M = 0.008
+const CUP_RIM_BULGE_M = 0.003
+
+/** 挂好 `attach_hand_r` + 握杯可视化，返回逐组合几何测量器（右手蒙皮顶点按主导骨骼归类） */
+function rigHeldGrip(figure) {
+  figure.updateMatrixWorld(true)
   const handR = figure.getObjectByName('hand_r')
   assert.ok(handR)
   const handBind = bindRotation(figure, handR)
@@ -940,34 +970,15 @@ test('IDOK-601 手模对齐：bakeDrinkHandFingerPose 严守红线，全 10 款�
   anchor.quaternion.copy(anchorPose.quaternion)
   handR.add(anchor)
 
-  const holdLayer = cameraHoldLayer(figure)
   let skinned = null
-  const bindPos = new Map()
   figure.traverse(n => {
-    if (!skinned && n instanceof THREE.SkinnedMesh) {
-      skinned = n
-      n.skeleton.bones.forEach((b, i) => {
-        const m = new THREE.Matrix4().copy(n.skeleton.boneInverses[i]).invert()
-        bindPos.set(b.name, new THREE.Vector3().setFromMatrixPosition(m))
-      })
-    }
+    if (!skinned && n instanceof THREE.SkinnedMesh) skinned = n
   })
   assert.ok(skinned)
-  // 判断当前仓库 figure.glb 是否已升级为 IDOK-601 16.53cm 新手模（旧手模 ~21.5cm）
-  const handLenM = bindPos.get('middle_04_leaf_r').distanceTo(bindPos.get('hand_r'))
-  const isNewSmoothHand = handLenM < 0.185
-
-  const RIGHT_HAND_BONES = new Set([
-    'hand_r',
-    'thumb_01_r', 'thumb_02_r', 'thumb_03_r',
-    'index_01_r', 'index_02_r', 'index_03_r',
-    'middle_01_r', 'middle_02_r', 'middle_03_r',
-    'ring_01_r', 'ring_02_r', 'ring_03_r',
-    'pinky_01_r', 'pinky_02_r', 'pinky_03_r',
-  ])
-  const hbi = new Set()
-  skinned.skeleton.bones.forEach((b, i) => {
-    if (RIGHT_HAND_BONES.has(b.name)) hbi.add(i)
+  const bones = skinned.skeleton.bones
+  const bindPos = new Map()
+  bones.forEach((b, i) => {
+    bindPos.set(b.name, new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().copy(skinned.skeleton.boneInverses[i]).invert()))
   })
   const pa = skinned.geometry.getAttribute('position')
   const sia = skinned.geometry.getAttribute('skinIndex')
@@ -975,12 +986,21 @@ test('IDOK-601 手模对齐：bakeDrinkHandFingerPose 严守红线，全 10 款�
   const handVerts = []
   for (let i = 0; i < pa.count; i++) {
     let hw = 0
+    let best = 0
+    let bestW = -1
     for (let k = 0; k < 4; k++) {
-      if (hbi.has(sia.getComponent(i, k))) hw += swa.getComponent(i, k)
+      const bi = sia.getComponent(i, k)
+      const w = swa.getComponent(i, k)
+      if (RIGHT_HAND_BONES.has(bones[bi].name)) hw += w
+      if (w > bestW) {
+        bestW = w
+        best = bi
+      }
     }
-    if (hw > 0.45) handVerts.push(i)
+    if (hw > 0.45) handVerts.push({ index: i, bone: bones[best].name })
   }
 
+  const holdLayer = cameraHoldLayer(figure)
   const session = new DrinkHoldSession({ storage: null })
   let holdAim = { forward: 0.25, up: 0.02, side: 0.13 }
   const walker = {
@@ -992,56 +1012,184 @@ test('IDOK-601 手模对齐：bakeDrinkHandFingerPose 严守红线，全 10 款�
   const visual = createDrinkHoldVisual(session)
   visual.bindWalker(walker, figure)
 
-  const probeCup = createDrinkCupModel()
-  try {
-    let worstMm = Infinity
-    for (const item of DRINKS_MENU) {
-      probeCup.setDrink(item)
-      const dim = probeCup.getDimensions()
-      const off = computeDrinkCupGripOffset(dim)
-      assert.ok(Number.isFinite(off.x) && Number.isFinite(off.y) && Number.isFinite(off.z))
+  const v = new THREE.Vector3()
+  const az = p => THREE.MathUtils.radToDeg(Math.atan2(p.z, p.x))
 
-      const baked = bakeDrinkHandFingerPose(figure, dim)
-      assert.equal(baked.entries.length, 15, `${item.id} 烘焙全部 15 根右手手指骨骼`)
-      assert.ok(baked.maxThumb01Deg <= 35, `${item.id} thumb_01 偏角 ${baked.maxThumb01Deg.toFixed(1)}° 必须 <= 35°`)
-      assert.ok(baked.maxFingerCurlDeg <= 240, `${item.id} 四指总卷曲 ${baked.maxFingerCurlDeg.toFixed(1)}° 必须 <= 240°`)
+  /** 在当前姿态下测量杯体（`drinks-cup-pivot`）柱坐标几何 */
+  function measure(dim) {
+    const cupPivot = anchor.getObjectByName('drinks-cup-pivot')
+    assert.ok(cupPivot)
+    figure.updateMatrixWorld(true)
+    skinned.skeleton.update()
+    const worldToCup = cupPivot.matrixWorld.clone().invert()
+    const meshToCup = worldToCup.clone().multiply(skinned.matrixWorld)
+    const boneGap = {}
+    let minSkinGapMm = Infinity
+    let worstBone = ''
+    let thumbSkinMaxY = -Infinity
+    for (const { index, bone } of handVerts) {
+      v.fromBufferAttribute(pa, index)
+      skinned.applyBoneTransform(index, v)
+      v.applyMatrix4(meshToCup)
+      if (bone.startsWith('thumb_')) thumbSkinMaxY = Math.max(thumbSkinMaxY, v.y)
+      if (v.y < -CUP_RIM_BAND_M) continue // 杯底以下无杯体
+      // 全高度零裁剪：杯沿 8 mm 带叠加卷边外凸 3 mm，越过杯口的顶点按杯口半径从严判定
+      const wall = sampleCupOuterRadiusAtY(dim, v.y) + (v.y >= dim.heightM - CUP_RIM_BAND_M ? CUP_RIM_BULGE_M : 0)
+      const mm = (Math.hypot(v.x, v.z) - wall) * 1000
+      if (mm < minSkinGapMm) {
+        minSkinGapMm = mm
+        worstBone = bone
+      }
+      boneGap[bone] = Math.min(boneGap[bone] ?? Infinity, mm)
+    }
+    const joint = name => figure.getObjectByName(name).getWorldPosition(new THREE.Vector3()).applyMatrix4(worldToCup)
+    const cupQInv = cupPivot.getWorldQuaternion(new THREE.Quaternion()).invert()
+    // 拇指三节指腹法线（骨骼局部 +Z）与杯轴内向夹角：均投影到骨轴法平面
+    const thumbPadDeg = ['thumb_01_r', 'thumb_02_r', 'thumb_03_r'].map((name, k) => {
+      const a = joint(name)
+      const b = joint(['thumb_02_r', 'thumb_03_r', 'thumb_04_leaf_r'][k])
+      const axis = b.clone().sub(a).normalize()
+      const q = figure.getObjectByName(name).getWorldQuaternion(new THREE.Quaternion()).premultiply(cupQInv)
+      const pad = new THREE.Vector3(0, 0, 1).applyQuaternion(q)
+      pad.addScaledVector(axis, -pad.dot(axis))
+      const mid = a.add(b).multiplyScalar(0.5)
+      const inward = new THREE.Vector3(-mid.x, 0, -mid.z)
+      inward.addScaledVector(axis, -inward.dot(axis))
+      return THREE.MathUtils.radToDeg(pad.angleTo(inward))
+    })
+    const chain = finger => [1, 2, 3, 4].map(i => joint(`${finger}_0${i}${i === 4 ? '_leaf' : ''}_r`))
+    /** 相邻骨段夹角（deg）：[seg1→seg2, seg2→seg3]，即拇指 MCP/IP 或四指 PIP/DIP 屈曲角 */
+    const bends = pts => [0, 1].map(k =>
+      THREE.MathUtils.radToDeg(pts[k + 1].clone().sub(pts[k]).angleTo(pts[k + 2].clone().sub(pts[k + 1]))),
+    )
+    const thumbPts = chain('thumb')
+    const fingerBendDeg = Object.fromEntries(['index', 'middle', 'ring'].map(f => [f, bends(chain(f))]))
+    const [t1, , , t4] = thumbPts
+    const m4 = joint('middle_04_leaf_r')
+    return {
+      minSkinGapMm,
+      worstBone,
+      boneGap,
+      thumbSkinMaxY,
+      thumbRiseM: t4.y - t1.y,
+      thumbAzRoot: az(t1),
+      thumbAzTip: az(t4),
+      pinchDeg: Math.abs(az(t4)) + Math.abs(az(m4)),
+      indexLevelM: joint('index_04_leaf_r').y - joint('index_01_r').y,
+      middleLevelM: m4.y - joint('middle_01_r').y,
+      thumbPadDeg,
+      thumbRadiiM: thumbPts.map(p => Math.hypot(p.x, p.z)),
+      thumbBendDeg: bends(thumbPts),
+      fingerBendDeg,
+    }
+  }
 
-      session.pickup(item)
-      for (const drinking of [false, true]) {
-        if (drinking) {
-          session.startDrinking()
-          session.step(0.25)
-        } else {
-          session.stopDrinking()
-        }
-        holdLayer.apply(1.0, holdAim)
-        visual.step(0.016)
-        holdLayer.apply(1.0, holdAim)
-        visual.step(0)
+  return {
+    handR,
+    anchor,
+    session,
+    visual,
+    handLenM: bindPos.get('middle_04_leaf_r').distanceTo(bindPos.get('hand_r')),
+    pose() {
+      holdLayer.apply(1.0, holdAim)
+      visual.step(0.016)
+      holdLayer.apply(1.0, holdAim)
+      visual.step(0)
+    },
+    measure,
+  }
+}
 
-        if (isNewSmoothHand) {
-          const cupPivot = anchor.getObjectByName('drinks-cup-pivot')
-          assert.ok(cupPivot)
-          figure.updateMatrixWorld(true)
-          skinned.skeleton.update()
-          const m2c = cupPivot.matrixWorld.clone().invert().multiply(skinned.matrixWorld)
-          const v = new THREE.Vector3()
-          for (const vi of handVerts) {
-            v.fromBufferAttribute(pa, vi)
-            skinned.applyBoneTransform(vi, v)
-            v.applyMatrix4(m2c)
-            if (v.y < -0.008 || v.y > dim.heightM + 0.008) continue
-            const mm = (Math.hypot(v.x, v.z) - sampleCupOuterRadiusAtY(dim, v.y)) * 1000
-            if (mm < worstMm) worstMm = mm
+for (const file of AVATAR_FILES) {
+  test(`IDOK-317 握杯手型几何红线（${file}）：10 款饮品 × 静握/吸饮 零穿模、拇指凸弧短扣不越杯口、四指 C 弧贴壁`, async () => {
+    const figure = await loadAvatarFigure(file)
+    const rig = rigHeldGrip(figure)
+    assert.ok(rig.handLenM < 0.185, `${file} 须为 IDOK-601 16.53cm 新手模（实测 ${(rig.handLenM * 100).toFixed(2)}cm）`)
+    const probeCup = createDrinkCupModel()
+    try {
+      let worstGapMm = Infinity
+      for (const item of DRINKS_MENU) {
+        probeCup.setDrink(item)
+        const dim = probeCup.getDimensions()
+        const off = computeDrinkCupGripOffset(dim)
+        assert.ok(Number.isFinite(off.x) && Number.isFinite(off.y) && Number.isFinite(off.z))
+
+        const baked = bakeDrinkHandFingerPose(figure, dim)
+        assert.equal(baked.entries.length, 15, `${item.id} 烘焙全部 15 根右手手指骨骼`)
+        assert.ok(baked.maxThumb01Deg <= 35, `${item.id} thumb_01 偏角 ${baked.maxThumb01Deg.toFixed(1)}° 必须 <= 35°`)
+        assert.ok(baked.maxFingerCurlDeg <= 240, `${item.id} 四指总卷曲 ${baked.maxFingerCurlDeg.toFixed(1)}° 必须 <= 240°`)
+
+        rig.session.pickup(item)
+        for (const drinking of [false, true]) {
+          if (drinking) {
+            rig.session.startDrinking()
+            rig.session.step(0.25)
+          } else {
+            rig.session.stopDrinking()
           }
+          rig.pose()
+          const m = rig.measure(dim)
+          const tag = `${file} ${item.id} ${drinking ? '吸饮' : '静握'}`
+          const mm = n => `${n.toFixed(2)}mm`
+
+          // 红线 1：全高度零裁剪（含杯口卷边 +3 mm）全手蒙皮净距 >= 0.5 mm
+          assert.ok(m.minSkinGapMm >= 0.5, `${tag} 全手蒙皮最小净距 ${mm(m.minSkinGapMm)}（${m.worstBone}）须 >= 0.5mm`)
+          worstGapMm = Math.min(worstGapMm, m.minSkinGapMm)
+
+          // 红线 2：拇指远低于杯口，且不再竖成长棍
+          const thumbCap = Math.min(dim.heightM - 0.025, dim.heightM * 0.75)
+          assert.ok(m.thumbSkinMaxY <= thumbCap, `${tag} 拇指蒙皮最高点 ${(m.thumbSkinMaxY * 100).toFixed(2)}cm 须 <= ${(thumbCap * 100).toFixed(2)}cm`)
+          assert.ok(m.thumbRiseM <= 0.032, `${tag} 拇指竖跨 ${(m.thumbRiseM * 100).toFixed(2)}cm 须 <= 3.2cm`)
+
+          // 红线 3：拇指沿杯背周向对掌包覆
+          assert.ok(m.thumbAzTip - m.thumbAzRoot >= 50, `${tag} 拇指周向包角 ${(m.thumbAzTip - m.thumbAzRoot).toFixed(1)}° 须 >= 50°`)
+          assert.ok(m.thumbAzTip >= 105, `${tag} 拇指尖方位角 ${m.thumbAzTip.toFixed(1)}° 须 >= 105°`)
+
+          // 红线 4：中/远节指腹贴壁，既不穿模也不悬空
+          for (const bone of ['index_02_r', 'middle_02_r', 'ring_02_r']) {
+            const gap = m.boneGap[bone]
+            assert.ok(gap >= 0.5 && gap <= 5.5, `${tag} ${bone} 蒙皮净距 ${mm(gap)} 须在 [0.5, 5.5]mm`)
+          }
+          for (const bone of ['thumb_03_r', 'index_03_r', 'middle_03_r', 'ring_03_r', 'pinky_03_r']) {
+            const gap = m.boneGap[bone]
+            assert.ok(gap >= 0.5 && gap <= 4.5, `${tag} ${bone} 蒙皮净距 ${mm(gap)} 须在 [0.5, 4.5]mm`)
+          }
+
+          // 红线 5：拇指—中指 C 形对捏总包角超过半圆
+          assert.ok(m.pinchDeg >= 200, `${tag} 拇指—中指对捏总包角 ${m.pinchDeg.toFixed(1)}° 须 >= 200°`)
+
+          // 红线 6：食指/中指水平环抱，不扇形上翘
+          assert.ok(Math.abs(m.indexLevelM) <= 0.012, `${tag} 食指高差 ${(m.indexLevelM * 100).toFixed(2)}cm 须 <= 1.2cm`)
+          assert.ok(Math.abs(m.middleLevelM) <= 0.012, `${tag} 中指高差 ${(m.middleLevelM * 100).toFixed(2)}cm 须 <= 1.2cm`)
+
+          // 红线 7：拇指单调凸弧，关节半径逐节收拢、无 W 形外弹反折
+          const [r1, r2, r3, r4] = m.thumbRadiiM
+          assert.ok(r1 > r2 && r2 > r3 && r3 >= r4 - 0.002, `${tag} 拇指关节半径 ${m.thumbRadiiM.map(r => (r * 100).toFixed(2)).join('→')}cm 须单调收拢`)
+          const [mcp, ip] = m.thumbBendDeg
+          assert.ok(mcp <= 48 && ip <= 45, `${tag} 拇指 MCP/IP 折角 ${mcp.toFixed(1)}°/${ip.toFixed(1)}° 须 <= 48°/45°`)
+
+          // 红线 8：四指自然 C 弧（PIP 充分屈曲、DIP 不急勾），杜绝鹅颈折角
+          for (const [finger, [pip, dip]] of Object.entries(m.fingerBendDeg)) {
+            assert.ok(pip >= 22 && dip <= pip + 10, `${tag} ${finger} PIP/DIP ${pip.toFixed(1)}°/${dip.toFixed(1)}° 须 PIP >= 22° 且 DIP <= PIP + 10°`)
+          }
+
+          // 指腹朝向：大鱼际与拇指近/远节指腹朝杯轴内侧（远节最严），无轴向翻面（翻面 > 90°）
+          const [pad1, pad2, pad3] = m.thumbPadDeg
+          assert.ok(pad1 <= 30 && pad2 <= 45 && pad3 <= 40, `${tag} 拇指指腹偏角 ${m.thumbPadDeg.map(d => d.toFixed(1)).join('/')}° 须 <= 30/45/40°`)
         }
       }
+      assert.ok(worstGapMm >= 0.5, `${file} 全 10 款杯体须零穿模 (worst=${worstGapMm.toFixed(2)}mm)`)
+    } finally {
+      probeCup.dispose()
+      rig.visual.dispose()
     }
-    if (isNewSmoothHand) {
-      assert.ok(worstMm >= 0, `IDOK-601 16.53cm 新手模全 10 款杯体须零穿模 (worst=${worstMm.toFixed(2)}mm)`)
-    }
+  })
+}
 
-    // 回归校验（Opus diff 终审 #1/#3）：松手还原至最新外部姿态（不跳回首帧旧姿态），静态骨架手腕微倾不逐帧叠加
+test('IDOK-601 握杯回归：静态骨架手腕微倾不逐帧叠加，松手还原至最新外部指骨姿态', async () => {
+  const figure = await loadAvatarFigure('figure.glb')
+  const { handR, session, visual } = rigHeldGrip(figure)
+  try {
     session.pickup(getDrinkById('pearl_milk_tea'))
     visual.step(0) // 先切到休息态，取干净基准手腕四元数
     const idxBone = figure.getObjectByName('index_02_r')
@@ -1061,7 +1209,6 @@ test('IDOK-601 手模对齐：bakeDrinkHandFingerPose 严守红线，全 10 款�
     visual.step(0)
     assert.ok(idxBone.quaternion.angleTo(latestExternalQ) < 1e-4, '松手释放应还原到最新一帧外部指骨姿态，无跳帧')
   } finally {
-    probeCup.dispose()
     visual.dispose()
   }
 })
