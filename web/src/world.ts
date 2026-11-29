@@ -13,6 +13,7 @@ import {approachDecor,openYangqiaoChannel,yangqiaoDeck} from './yangqiao-deck'
 import {dropRoadFootways,dropStairSlabs,isJiefangStairTile} from './jiefang-stairs'
 import {xinyiAsphalt} from './xinyi-bridge'
 import {ximenAsphalt} from './ximen-bridge'
+import {clearMinzuUnderpass,isMinzuUnderpassTile} from './minzu-underpass'
 import {isLizeMedianTile,lizeMedian} from './lize-median'
 import {look} from './look/config'
 import {nightGround} from './look/night'
@@ -468,6 +469,11 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   if(stairTile)dropRoadFootways(paths[0],paths[11])
   const median=isLizeMedianTile(tile.x,tile.z)&&paths[9]?lizeMedian(packedDeck):null
   if(median)paths[9]=[...paths[9]!,...median.decor]
+  if(isMinzuUnderpassTile(tile.x,tile.z)){
+    paths[1]=clearMinzuUnderpass(paths[1],0,1)
+    if(paths[7])paths[7]=clearMinzuUnderpass(paths[7],0,1.6)
+    if(paths[9])paths[9]=clearMinzuUnderpass(paths[9],1,1.6)
+  }
   const {deck,thin,asphalt}=stairTile?dropStairSlabs(packedDeck,new Set(thinIndices),packedAsphalt):{deck:packedDeck,thin:new Set(thinIndices),asphalt:xinyiAsphalt(tile.x,tile.z,packedDeck,ximenAsphalt(tile.x,tile.z,packedDeck,packedAsphalt))}
   const underlay = extra ? new Int16Array(buffer.slice(tail)) : terrain
   if(isRenminTile(tile.x,tile.z))shoulderGrades.set(tile,gradeRenminShoulder(tile.x,tile.z,terrain,underlay,water,paths[5],solids))
