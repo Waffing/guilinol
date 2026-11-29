@@ -52,12 +52,10 @@ export interface CarMoveContext {
   heading: number
   speed: number
   step: number
-  motorPavement: (x:number, z:number)=>boolean
   insideHouse: (x:number, z:number)=>boolean
   carBlockedAt: (x:number, footY:number, z:number, heading:number, dirSign:-1|0|1)=>boolean
   collisionKind: (dirX:number, dirZ:number)=>'building'|'collision'|''
   stopCar: ()=>void
-  dampCar: (step:number)=>number
 }
 
 const IDENTITY = {x:0, y:0, z:0, w:1}
@@ -155,7 +153,6 @@ export function probeCarMount(ctx: DismountContext, px: number, py: number, pz: 
 export function createCarControl() {
   let vx = 0, vz = 0, vLong = 0, vLat = 0, yawRate = 0
   let heading = 0, roll = 0, pitch = 0, dynPitch = 0, steerInput = 0, revHold = 0
-  let onMotor = false, offRoadHold = 0, lastToastAt = -1e9
   let mode: CarDriveMode = 'street', gtaPhysics = true
   let gear = 1, rpm = 900, shiftTimer = 0
   let handbrake = false, braking = false, slipAngle = 0, driftIntensity = 0
@@ -216,8 +213,8 @@ export function createCarControl() {
 
   function reset() {
     vx = vz = vLong = vLat = yawRate = 0
-    roll = pitch = dynPitch = steerInput = revHold = offRoadHold = 0
-    onMotor = handbrake = braking = false
+    roll = pitch = dynPitch = steerInput = revHold = 0
+    handbrake = braking = false
     gear = 1; rpm = 900; shiftTimer = 0
     slipAngle = driftIntensity = impactStrength = reboundTimer = lastImpactPulse = 0
   }
@@ -323,13 +320,6 @@ export function createCarControl() {
       driftIntensity = slipAngle = 0
     },
     reset,
-    dampSpeed(step: number) {
-      const k = Math.max(0, 1 - ccfg.slideDamp * step)
-      vLong *= k
-      vLat *= Math.max(0, 1 - ccfg.slideDamp * 1.4 * step)
-      syncWorldVel()
-      return vLong
-    },
     steer(forward: number, right: number, dt: number, mounted = true, control?: CarStepControl) {
       const cdt = Math.min(.12, Math.max(0, dt))
       impactStrength = Math.max(0, impactStrength - 2.6 * cdt)
@@ -486,7 +476,7 @@ export function createCarControl() {
       return vLong
     },
     setPitch(frontY: number | undefined, backY: number | undefined, dt: number) {
-      const target = frontY !== undefined && backY !== undefined && Math.abs(frontY - backY) < 1.1
+      const target = frontY !== undefined && backY !== undefined && Math.abs(frontY - backY) < 1.5
         ? T.MathUtils.clamp(Math.atan2(frontY - backY, ccfg.wheelbase), -ccfg.pitchMax, ccfg.pitchMax)
         : 0
       pitch = T.MathUtils.damp(pitch, target, ccfg.pitchDamp, Math.min(.12, Math.max(0, dt)))
@@ -545,87 +535,9 @@ export function createCarControl() {
         if (hit) return handleImpact(hit)
       }
 
-      const motorScore = (cx: number, cz: number) => {
-        let score = ctx.motorPavement(cx, cz) ? 2 : 0
-        const axle = sign * 1.28
-        if (ctx.motorPavement(cx + fwdX * axle - rightX * .74, cz + fwdZ * axle - rightZ * .74)) score++
-        if (ctx.motorPavement(cx + fwdX * axle + rightX * .74, cz + fwdZ * axle + rightZ * .74)) score++
-        return score
-      }
-
-      const nextScore = motorScore(ctx.next.x, ctx.next.z)
-      if (nextScore === 4) {
-        onMotor = true
-        offRoadHold = 0
-        return {blocked: false, reason: '', speed: ctx.speed}
-      }
-
-      const curScore = motorScore(ctx.pos.x, ctx.pos.z)
-      // Always let a boundary-straddling car steer/reverse back onto the carriageway.
-      if (!onMotor && nextScore > curScore) {
-        if (nextScore === 4) onMotor = true
-        return {blocked: false, reason: '', speed: ctx.speed}
-      }
-
-      const mx = ctx.next.x - ctx.pos.x, mz = ctx.next.z - ctx.pos.z, mLen = Math.hypot(mx, mz)
-      const safeMotorAt = (sx: number, sz: number) =>
-        motorScore(sx, sz) >= Math.max(3, curScore)
-        && !leadHouseHit(sx, sz)
-        && !ctx.carBlockedAt(sx, footY, sz, ctx.heading, sign)
-
-      // Tangential curb glide on shallow angles (<= ~62 deg).
-      const canX = mLen > 1e-6 && Math.abs(mx) >= mLen * .42 && safeMotorAt(ctx.next.x, ctx.pos.z)
-      const canZ = mLen > 1e-6 && Math.abs(mz) >= mLen * .42 && safeMotorAt(ctx.pos.x, ctx.next.z)
-      if (canX && (!canZ || Math.abs(mx) >= Math.abs(mz))) {
-        ctx.next.z = ctx.pos.z
-        offRoadHold = 0
-        return {blocked: false, reason: '', speed: ctx.dampCar(ctx.step * .6)}
-      }
-      if (canZ) {
-        ctx.next.x = ctx.pos.x
-        offRoadHold = 0
-        return {blocked: false, reason: '', speed: ctx.dampCar(ctx.step * .6)}
-      }
-
-      let inX = 0, inZ = 0
-      for (const ox of [-2, 0, 2]) for (const oz of [-2, 0, 2]) {
-        if ((ox || oz) && ctx.motorPavement(ctx.next.x + ox, ctx.next.z + oz)) {
-          inX += ox; inZ += oz
-        }
-      }
-      const inLen = Math.hypot(inX, inZ)
-      if (inLen > 1e-4 && mLen > 1e-6) {
-        const nx = inX / inLen, nz = inZ / inLen
-        const outDot = mx * nx + mz * nz
-        if (outDot > 0 && !leadHouseHit(ctx.next.x, ctx.next.z) && !ctx.carBlockedAt(ctx.next.x, footY, ctx.next.z, ctx.heading, sign)) {
-          return {blocked: false, reason: '', speed: ctx.speed}
-        }
-        if (-outDot <= mLen * .88) {
-          let tx = outDot < 0 ? mx - outDot * nx : mx
-          let tz = outDot < 0 ? mz - outDot * nz : mz
-          tx += nx * mLen * .35; tz += nz * mLen * .35
-          const sx = ctx.pos.x + tx, sz = ctx.pos.z + tz
-          if (safeMotorAt(sx, sz)) {
-            ctx.next.x = sx; ctx.next.z = sz
-            offRoadHold = 0
-            return {blocked: false, reason: '', speed: ctx.dampCar(ctx.step * .6)}
-          }
-        }
-      }
-
-      if (ccfg.strictMotorway) {
-        ctx.next.x = ctx.pos.x; ctx.next.z = ctx.pos.z; ctx.stopCar()
-        offRoadHold += ctx.step
-        const now = typeof performance !== 'undefined' ? performance.now() : 0
-        if (offRoadHold >= .3 && now - lastToastAt > 3600 && typeof window !== 'undefined') {
-          lastToastAt = now
-          window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text: '前方为步行区或非机动车道，机动车禁行', ms: 2200}}))
-        }
-        return {blocked: true, reason: 'off-road', speed: 0}
-      }
-
-      onMotor = false
-      return {blocked: false, reason: '', speed: ctx.dampCar(ctx.step)}
+      // IDOK-630: every walkable surface is drivable. Kerbs, pavements, squares and grass neither steer
+      // the car along the carriageway edge nor slow it; only the solid hits above (and water) stop it.
+      return {blocked: false, reason: '', speed: ctx.speed}
     },
   }
 }

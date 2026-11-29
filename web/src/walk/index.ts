@@ -1734,7 +1734,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const still={right:0,forward:0,run:false,crouch:false,jump:false}
   function setSnap(on:boolean){if(snapEnabled===on)return;snapEnabled=on;if(on)sim.controller.enableSnapToGround(cfg.snap);else sim.controller.disableSnapToGround()}
   function resetMotion(){vx=vz=velocity=coyoteTimer=jumpTimer=bankLean=strideLean=prevSpeed=jumpStageTimer=0;grounded=false;wasGroundedFoot=true;crouching=false;wasLandmarkHit=false;jumpStage='none';resetAirTracker();setSnap(true);figure.rotation.x=figure.rotation.z=0;if(traveller)traveller.rotation.set(0,0,0)}
-  const {supportAt,carSupportAt}=playerSupport(sim)
+  const {supportAt,carSupportAt,carTreadAt}=playerSupport(sim)
   function loadRides(){if(loading||rides||!active||!manifest.vehicles)return;loading=true
     const file=manifest.vehicles.file
     void import('./vehicles').then(module=>module.vehicles(scene,file,(x,z,bikeHeading,bikeY,kind)=>{sim.sync(x,z,bikeHeading!==undefined)
@@ -1786,7 +1786,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       const check=sim.findLocalMount(cur.x,cur.y-cfg.height/2,cur.z,bx,by,bz)
       if(!check.ok){notifyDismountBlocked(check.reason==='blocked'?'中间有遮挡，绕过去再骑':'这里太窄了，挪一挪再骑');return null}
       return check
-    },{sim,stream,actionButton,externalArbiter:true,isFootAnimBusy:()=>!!(standUpSession||pickupSession||crashSession||knockdown.isDown),supportYAt:(x,z,refY)=>supportAt(x,z,refY)?.y??refY,carSupportYAt:(x,z,refY)=>carSupportAt(x,z,refY)?.y,
+    },{sim,stream,actionButton,externalArbiter:true,isFootAnimBusy:()=>!!(standUpSession||pickupSession||crashSession||knockdown.isDown),supportYAt:(x,z,refY)=>supportAt(x,z,refY)?.y??refY,carSupportYAt:(x,z,refY)=>carTreadAt(x,z,refY)?.y,
       kickstandStrict:()=>kickstandStrict,
       onUnsupportedDismount:info=>{
         const p=sim.body.translation()
@@ -2108,7 +2108,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
             if(r&&(r.car||r.bike)){
               // 位置校正时车辆与速度状态同步复位
               sim.sync(x,z,true)
-              const sup=r.car?carSupportAt(x,z,y):supportAt(x,z,y)
+              const sup=r.car?carTreadAt(x,z,y):supportAt(x,z,y)
               const gy=sup?sup.y:y,dest={x,y:gy+cfg.height/2+.055,z}
               sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest)
               safe.set(x,dest.y,z);figure.position.set(x,gy,z);external=null;vx=vz=velocity=accumulator=0
@@ -2422,6 +2422,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   let viewBlend:number|null=null
   const blendFrom=new THREE.Vector3(),blendTurn=new THREE.Quaternion(),blendEye=new THREE.Quaternion()
+  let carStepMesh:THREE.Object3D|null=null,carStepX=0,carStepBase=0,carStepZ=0,carStepLift=0
   function follow(dt=0,snap=false){const pos=sim.body.translation(),footY=pos.y-cfg.height/2
     figure.position.set(pos.x,footY,pos.z)
     if(downedBikes.size>0)syncAllDownedPoses(dt,pos.x,pos.z)
@@ -2450,13 +2451,22 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       mountedStaticCar.visible=false
       carRig.root.visible=true
       const fx=-Math.sin(rides.heading),fz=-Math.cos(rides.heading),baseY=footY
-      const cSup=carSupportAt(pos.x,pos.z,baseY)
+      const cSup=carTreadAt(pos.x,pos.z,baseY)
       const groundY=cSup&&baseY-cSup.y<=.16&&baseY>=cSup.y-.08?cSup.y:baseY-.03
-      figure.position.y=groundY
+      // Kerbs lift the capsule in one step; let the body rise and settle over a few frames instead of popping.
+      if(mountedStaticCar!==carStepMesh||snap){carStepMesh=mountedStaticCar;carStepLift=0}
+      else{
+        const jump=carStepBase-groundY
+        // A climb the wheels can follow (35 % grade) is a slope, not a step.
+        if(Math.abs(jump)>.04+.35*Math.hypot(pos.x-carStepX,pos.z-carStepZ)&&Math.abs(jump)<.5)carStepLift=THREE.MathUtils.clamp(carStepLift+jump,-.4,.4)
+        carStepLift=THREE.MathUtils.damp(carStepLift,0,14,Math.min(.12,dt))
+      }
+      carStepX=pos.x;carStepBase=groundY;carStepZ=pos.z
+      figure.position.y=groundY+carStepLift
       if(dt>0){
         const halfWb=carConfig.wheelbase*.5
-        const fSup=carSupportAt(pos.x+fx*halfWb,pos.z+fz*halfWb,groundY)
-        const bSup=carSupportAt(pos.x-fx*halfWb,pos.z-fz*halfWb,groundY)
+        const fSup=carTreadAt(pos.x+fx*halfWb,pos.z+fz*halfWb,groundY)
+        const bSup=carTreadAt(pos.x-fx*halfWb,pos.z-fz*halfWb,groundY)
         rides.setCarPitch(fSup?.y,bSup?.y,dt)
       }
       rides.park(figure.position)
@@ -2975,10 +2985,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
       const cx=rides.car.position.x,cz=rides.car.position.z,cur=sim.body.translation()
       sim.sync(cx,cz,true)
-      const sup=carSupportAt(cx,cz,rides.car.position.y)
+      const sup=carTreadAt(cx,cz,rides.car.position.y)
       const cy=sup?sup.y:rides.car.position.y
       driverPose.startMount({x:cur.x,y:cur.y-cfg.height/2,z:cur.z},figure.rotation.y)
-      sim.controller.enableAutostep(.10,.12,false)
+      sim.controller.enableAutostep(carConfig.curbStep,.12,false)
       sim.controller.setMaxSlopeClimbAngle(carConfig.maxSlope)
       sim.controller.setMinSlopeSlideAngle(carConfig.maxSlope)
       const dest={x:cx,y:cy+cfg.height/2+.055,z:cz}
@@ -3428,7 +3438,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(rides?.car){
         const res=rides.resolveCarMove({
           pos,next,move,heading:rides.heading,speed:bikeSpeed,step,
-          motorPavement:(x,z)=>tunnelFloor(manifest.tunnels,x,z,foot)!==undefined||rides!.motorPavement(x,z),insideHouse:sim.insideHouse,
+          insideHouse:sim.insideHouse,
           carBlockedAt:(x,footY,z,hdg,sgn)=>sim.carOverlap(x,footY,z,hdg,sgn),
           collisionKind:(dirX,dirZ)=>{
             let hit:''|'collision'|'building'=''
@@ -3438,14 +3448,13 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
               if(!contact||contact.normal1.y>=Math.cos(carConfig.maxSlope))continue
               if(contact.normal1.x*dirX+contact.normal1.z*dirZ>=-.2)continue
               const kind=contact.collider?sim.kinds.get(contact.collider.handle):undefined
-              if((kind==='deck'||kind==='deckThin'||kind==='ground'||kind==='sidewalk'||kind==='road')&&contact.witness1.y<=footY+.15)continue
+              if((kind==='deck'||kind==='deckThin'||kind==='ground'||kind==='sidewalk'||kind==='road')&&contact.witness1.y<=footY+carConfig.curbStep+.05)continue
               if(kind==='building')return 'building'
               hit='collision'
             }
             return hit
           },
           stopCar:()=>rides!.stop(),
-          dampCar:s=>rides!.dampCarSpeed(s),
         })
         bikeSpeed=res.speed
         vx=rides.carVelX;vz=rides.carVelZ
@@ -3690,7 +3699,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       const stopReason=stepCarRollaway(rs,clampedFrameDt,{
         segmentBlocked:(x0,z0,x1,z1,y)=>sim.pathBlocked(x0,z0,x1,z1,y),
         isWet:(x,z)=>sim.wet(x,z),
-        supportY:(x,z,refY)=>carSupportAt(x,z,refY)?.y??null,
+        supportY:(x,z,refY)=>carTreadAt(x,z,refY)?.y??null,
         playerPos:()=>({x:pCur.x,z:pCur.z}),
       })
       carRollaway.mesh.position.set(rs.x,rs.y,rs.z)

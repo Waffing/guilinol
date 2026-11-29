@@ -1688,7 +1688,6 @@ export async function vehicles(
     },
     stop() { carCtrl.stop(); bikeCtrl.stop(); freeBoats?.stop() },
     dampSpeed(stepDt: number) { return bikeCtrl.dampSpeed(stepDt) },
-    dampCarSpeed(stepDt: number) { return carCtrl.dampSpeed(stepDt) },
     capSpeed(stepDt: number, limit: number) { return bikeCtrl.capSpeed(stepDt, limit) },
     setPitch(frontY: number | undefined, backY: number | undefined, dt: number) { bikeCtrl.setPitch(frontY, backY, dt) },
     setCarPitch(frontY: number | undefined, backY: number | undefined, dt: number) { carCtrl.setPitch(frontY, backY, dt) },
