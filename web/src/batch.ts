@@ -18,6 +18,7 @@ import {
   onCityUpgradeShard,
   onCityUpgradeToggle,
 } from './city-upgrade/state'
+import {isAllocationError, readMemoryDiagnostics} from './lib/memory-alloc'
 
 function isProceduralShopBox(matrices:Float32Array, index:number):boolean {
   const o = index * 16
@@ -132,6 +133,11 @@ export interface BatchAllocationDiagnostic {
   totalVerts: number
   totalIdx: number
   estimatedBytes: number
+  requestedBytes?: number
+  deviceMemory?: number | null
+  dpr?: number | null
+  downgraded?: boolean
+  droppedTiles?: number
   file?: string
 }
 
@@ -169,7 +175,7 @@ class StaticLayerBatch {
     if(layer) this.mesh.layers.set(layer)
   }
 
-  rebuild(entries:{tile:Tile; geom:THREE.BufferGeometry}[]) {
+  rebuild(entries:{tile:Tile; geom:THREE.BufferGeometry}[], focus?:{x:number; z:number}) {
     this.lastMask = ''
     this.geom.dispose()
     this.geom = new THREE.BufferGeometry()
@@ -198,6 +204,7 @@ class StaticLayerBatch {
       const nextIdx = totalIdx + iCount
       const estimatedBytes = nextVerts * bytesPerVert + nextIdx * 4
       if(nextVerts > MAX_BATCH_VERTS || nextIdx > MAX_BATCH_INDICES || estimatedBytes > MAX_BATCH_BYTES) {
+        const mem = readMemoryDiagnostics(estimatedBytes)
         const diag: BatchAllocationDiagnostic = {
           reason: 'oversized',
           tiles: [`${entry.tile.x},${entry.tile.z}`],
@@ -205,6 +212,9 @@ class StaticLayerBatch {
           totalVerts: nextVerts,
           totalIdx: nextIdx,
           estimatedBytes,
+          requestedBytes: mem.requestedBytes,
+          deviceMemory: mem.deviceMemory,
+          dpr: mem.dpr,
           file: entry.tile.file,
         }
         console.warn('[batch] skipping oversized tile during rebuild', {
@@ -229,17 +239,37 @@ class StaticLayerBatch {
       this.geom.setDrawRange(0,0)
       return
     }
-    try {
+
+    const sortedByFocus = () => {
+      if (!focus || !Number.isFinite(focus.x) || !Number.isFinite(focus.z)) return validEntries
+      return [...validEntries].sort(
+        (a, b) =>
+          Math.hypot(a.tile.x + 128 - focus.x, a.tile.z + 128 - focus.z) -
+          Math.hypot(b.tile.x + 128 - focus.x, b.tile.z + 128 - focus.z),
+      )
+    }
+
+    const tryAllocate = (subset: {tile:Tile; geom:THREE.BufferGeometry}[]) => {
+      let verts = 0, idxs = 0
+      for (const e of subset) {
+        const vc = e.geom.getAttribute('position').count
+        verts += vc
+        idxs += e.geom.index ? e.geom.index.count : vc
+      }
+      this.geom.dispose()
+      this.geom = new THREE.BufferGeometry()
+      this.geom.boundingSphere = WORLD_SPHERE
+      this.mesh.geometry = this.geom
       // A single tile can bind its source buffers directly. Rebuilding a
       // neighbouring bucket must never translate or mutate those buffers.
       for(const def of this.attrDefs) {
-        if(validEntries.length===1){
-          this.geom.setAttribute(def.name,validEntries[0].geom.getAttribute(def.name))
+        if(subset.length===1){
+          this.geom.setAttribute(def.name,subset[0].geom.getAttribute(def.name))
           continue
         }
-        const merged = def.ctor==='u8' ? new Uint8Array(totalVerts*def.size) : new Float32Array(totalVerts*def.size)
+        const merged = def.ctor==='u8' ? new Uint8Array(verts*def.size) : new Float32Array(verts*def.size)
         let offset = 0
-        for(const {geom} of validEntries) {
+        for(const {geom} of subset) {
           const vCount = geom.getAttribute('position').count
           const src = geom.getAttribute(def.name).array as Float32Array|Uint8Array
           const len = vCount * def.size
@@ -254,37 +284,69 @@ class StaticLayerBatch {
       }
 
       let vertexStart=0
-      this.slices=validEntries.map(({tile,geom})=>{
+      this.slices=subset.map(({tile,geom})=>{
         const vertices=geom.getAttribute('position').count
         const count=geom.index?.count??vertices
         const slice={tile,vertexStart,count,indices:geom.index?.array??null,farCount:geom.userData.farIndexCount??count}
         vertexStart+=vertices
         return slice
       })
-      if(totalIdx>this.idxArray.length) this.idxArray = new Uint32Array(Math.max(totalIdx,1024))
+      if(idxs>this.idxArray.length) this.idxArray = new Uint32Array(Math.max(idxs,1024))
       this.idxAttr = new THREE.BufferAttribute(this.idxArray,1)
       this.idxAttr.setUsage(THREE.DynamicDrawUsage)
       this.geom.setIndex(this.idxAttr)
       this.geom.setDrawRange(0,0)
-    } catch (error) {
+    }
+
+    try {
+      tryAllocate(validEntries)
+    } catch (firstError) {
+      const estimatedBytes = totalVerts * bytesPerVert + totalIdx * 4
+      const mem = readMemoryDiagnostics(estimatedBytes)
+      let downgraded = false
+      let droppedTiles = 0
+      let finalError: unknown = firstError
+      if (isAllocationError(firstError) && validEntries.length > 1) {
+        const ordered = sortedByFocus()
+        let keepCount = Math.max(1, Math.floor(ordered.length / 2))
+        while (keepCount >= 1) {
+          try {
+            tryAllocate(ordered.slice(0, keepCount))
+            downgraded = true
+            droppedTiles = ordered.length - keepCount
+            break
+          } catch (retryError) {
+            finalError = retryError
+            if (!isAllocationError(retryError) || keepCount === 1) break
+            keepCount = Math.max(1, Math.floor(keepCount / 2))
+          }
+        }
+      }
       const diag: BatchAllocationDiagnostic = {
         reason: 'allocation-failed',
         tiles: validEntries.map(e => `${e.tile.x},${e.tile.z}`),
         chunks: entries.length,
         totalVerts,
         totalIdx,
-        estimatedBytes: totalVerts * bytesPerVert + totalIdx * 4,
+        estimatedBytes,
+        requestedBytes: mem.requestedBytes,
+        deviceMemory: mem.deviceMemory,
+        dpr: mem.dpr,
+        downgraded,
+        ...(droppedTiles > 0 ? { droppedTiles } : {}),
       }
-      console.warn('[batch] buffer allocation failed; skipping bucket layer', diag, error)
-      try { batchErrorReporter?.(diag, error) } catch {}
-      this.geom.dispose()
-      this.geom = new THREE.BufferGeometry()
-      this.geom.boundingSphere = WORLD_SPHERE
-      this.mesh.geometry = this.geom
-      this.slices = []
-      this.idxAttr = null
-      this.mesh.visible = false
-      this.geom.setDrawRange(0,0)
+      console.warn('[batch] buffer allocation failed; ' + (downgraded ? `retained nearest ${validEntries.length - droppedTiles}/${validEntries.length} tiles` : 'skipping bucket layer'), diag, finalError)
+      try { batchErrorReporter?.(diag, finalError) } catch {}
+      if (!downgraded) {
+        this.geom.dispose()
+        this.geom = new THREE.BufferGeometry()
+        this.geom.boundingSphere = WORLD_SPHERE
+        this.mesh.geometry = this.geom
+        this.slices = []
+        this.idxAttr = null
+        this.mesh.visible = false
+        this.geom.setDrawRange(0,0)
+      }
     }
   }
 
@@ -378,7 +440,7 @@ class Bucket {
 
   staticMeshes(){return [this.buildings.mesh,this.bridges.mesh]}
 
-  rebuild() {
+  rebuild(focus?:{x:number; z:number}) {
     this.dirty = false
     const wallList:{tile:Tile; geom:THREE.BufferGeometry}[] = []
     const waterList:{tile:Tile; geom:THREE.BufferGeometry}[] = []
@@ -396,16 +458,16 @@ class Bucket {
       if(item.streetSurface) streetList.push({tile, geom:item.streetSurface})
       if(item.streetFence) fenceList.push({tile, geom:item.streetFence})
     }
-    this.buildings.rebuild(wallList)
-    this.water.rebuild(waterList)
-    this.bridges.rebuild(bridgeList)
-    this.streets.rebuild(streetList)
+    this.buildings.rebuild(wallList, focus)
+    this.water.rebuild(waterList, focus)
+    this.bridges.rebuild(bridgeList, focus)
+    this.streets.rebuild(streetList, focus)
     if(fenceList.length){
       if(!this.fences){
         this.fences = new StaticLayerBatch(streetFenceMat,FENCE_ATTRS)
         this.scene.add(this.fences.mesh)
       }
-      this.fences.rebuild(fenceList)
+      this.fences.rebuild(fenceList, focus)
     }else if(this.fences){
       this.scene.remove(this.fences.mesh)
       this.fences.mesh.geometry.dispose()
@@ -565,15 +627,15 @@ export class ChunkBatcher {
     return false
   }
 
-  private rebuildDirty() {
+  private rebuildDirty(focus?:{x:number; z:number}) {
     if(this.tunnelDirty){
       const items=[...this.items.values()]
-      this.tunnelLining.rebuild(items.flatMap(({tile,tunnelLining:geom})=>geom?[{tile,geom}]:[]))
-      this.tunnelLights.rebuild(items.flatMap(({tile,tunnelLights:geom})=>geom?[{tile,geom}]:[]))
+      this.tunnelLining.rebuild(items.flatMap(({tile,tunnelLining:geom})=>geom?[{tile,geom}]:[]), focus)
+      this.tunnelLights.rebuild(items.flatMap(({tile,tunnelLights:geom})=>geom?[{tile,geom}]:[]), focus)
       this.tunnelDirty=false
     }
     let rebuilt = false
-    for(const bucket of this.buckets.values()) if(bucket.dirty) { bucket.rebuild(); rebuilt = true }
+    for(const bucket of this.buckets.values()) if(bucket.dirty) { bucket.rebuild(focus); rebuilt = true }
     // Only a geometry rebuild invalidates the furniture selection; a pure camera turn must not
     // re-run the selection loop and re-upload the instance buffers.
     if(rebuilt) this.lastFurnitureMask = ''
@@ -585,7 +647,7 @@ export class ChunkBatcher {
     const buildingFarLod = range?.buildingFarLod ?? 280
     const streetRadius = range?.streetRadius ?? 300
     if(!this.items.size) {
-      this.rebuildDirty()
+      this.rebuildDirty(focus)
       if(this.furniture) this.furniture.visible = false
       if(this.parked) this.parked.visible=false
       return
@@ -599,7 +661,7 @@ export class ChunkBatcher {
       !(mirrorLevel===this.lastMirror || (Number.isFinite(mirrorLevel) && Number.isFinite(this.lastMirror) && Math.abs(mirrorLevel-this.lastMirror)<.5))
     if(!moved && !this.anyDirty() && !this.furnitureStale) return
 
-    this.rebuildDirty()
+    this.rebuildDirty(focus)
     this.lastFocus.copy(focus); this.lastPos.copy(camera.position); this.lastQuat.copy(camera.quaternion); this.lastMirror = mirrorLevel
     this.lastHorizon = cullHorizon; this.lastBuildingLod = buildingFarLod; this.lastStreetRadius = streetRadius
     camera.updateMatrixWorld()

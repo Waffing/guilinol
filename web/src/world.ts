@@ -1,5 +1,6 @@
 import {cacheResponse,fault} from './telemetry'
-import {captureError} from './sentry'
+import {captureError,captureSignal} from './sentry'
+import {allocateWithDowngrade} from './lib/memory-alloc'
 import {fetchValidatedAsset,setAssetFailureReporter} from './lib/rapier-wasm'
 import * as THREE from 'three'
 import {buildingGeometry,hangingFoundations,isLegacyKuiguangSliver,type Building} from './buildings'
@@ -61,7 +62,7 @@ setAssetFailureReporter((info, error) => {
 
 export async function fetchAsset(file:string, signal?:AbortSignal,progress?:ByteProgress) {
   const data = await fetchValidatedAsset(`./world/${file}`, {
-    retries: 1,
+    retries: 2,
     retryDelayMs: 350,
     signal,
     progress,
@@ -80,8 +81,50 @@ function bitmapMaterial(bitmap:ImageBitmap,bakedWater=false) {
   return material
 }
 
+async function decodeBitmapWithDowngrade(
+  blob: Blob,
+  imageOrientation: 'flipY' | 'none',
+  label: string,
+  resizeFallbackSizes: readonly number[] = [512, 256],
+) {
+  const levels: Array<number | null> = [null, ...resizeFallbackSizes]
+  const res = await allocateWithDowngrade(
+    levels,
+    (resize) =>
+      resize === null
+        ? createImageBitmap(blob, { imageOrientation })
+        : createImageBitmap(blob, {
+            imageOrientation,
+            resizeWidth: resize,
+            resizeHeight: resize,
+            resizeQuality: 'low',
+          }),
+    {
+      estimateBytes: (resize) => (resize ? resize * resize * 4 : Math.max(blob.size * 4, 1024 * 1024)),
+      onDowngrade({ failedLevel, nextLevel, diagnostics, error }) {
+        console.warn('[world] ImageBitmap allocation failed, downgrading', {
+          label,
+          failedLevel: failedLevel ?? 'native',
+          nextLevel: nextLevel ?? null,
+          ...diagnostics,
+        })
+        captureSignal('World texture downgraded after allocation failure', {
+          subsystem: label,
+          failedLevel: failedLevel ?? 'native',
+          nextLevel: nextLevel ?? null,
+          ...diagnostics,
+        })
+        if (nextLevel === undefined) {
+          captureError(error, { subsystem: label, ...diagnostics })
+        }
+      },
+    },
+  )
+  return res.value
+}
+
 async function surfaceMaterial(data:ArrayBuffer,bakedWater=false) {
-  const bitmap = await createImageBitmap(new Blob([data],{type:'image/png'}),{imageOrientation:'flipY'})
+  const bitmap = await decodeBitmapWithDowngrade(new Blob([data],{type:'image/png'}), 'flipY', 'surface-material', [512, 256])
   return bitmapMaterial(bitmap,bakedWater)
 }
 
@@ -174,10 +217,21 @@ function terrainPattern(side:number,stride:number,coarse:boolean,edges:number){
 // Carry the last measured elevation and colour into the surrounding ground
 // plane. The apron is visual only and does not extend travel or physics bounds.
 function perimeterApron(width:number,depth:number,step:number,samples:Int16Array,image:ImageBitmap) {
-  const canvas = new OffscreenCanvas(image.width,image.height)
-  const ctx = canvas.getContext('2d')!
-  ctx.drawImage(image,0,0)
-  const pixels = ctx.getImageData(0,0,image.width,image.height).data
+  // Sample the outer rim at capped resolution so mobile devices never allocate a 64 MB OffscreenCanvas.
+  const maxDim = Math.max(image.width, image.height)
+  const cap = maxDim > 1024 ? 1024 / maxDim : 1
+  const sampleW = Math.max(16, Math.round(image.width * cap))
+  const sampleH = Math.max(16, Math.round(image.height * cap))
+  const canvas = new OffscreenCanvas(sampleW, sampleH)
+  let pixels: Uint8ClampedArray
+  try {
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(image, 0, 0, sampleW, sampleH)
+    pixels = ctx.getImageData(0, 0, sampleW, sampleH).data
+  } finally {
+    canvas.width = 0
+    canvas.height = 0
+  }
   const points:[number,number][] = []
   for(let x=0;x<width;x+=step)points.push([x,0])
   for(let z=0;z<depth;z+=step)points.push([width,z])
@@ -187,9 +241,9 @@ function perimeterApron(width:number,depth:number,step:number,samples:Int16Array
   const outer=new THREE.Color(look.outerGround),inner=new THREE.Color()
   for(const [i,[x,z]] of points.entries()) {
     const dx=x===0?-1:x===width?1:0, dz=z===0?-1:z===depth?1:0
-    const px=Math.min(image.width-1,Math.floor(x/width*image.width))
-    const py=Math.max(0,image.height-1-Math.floor(z/depth*image.height))
-    const at=4*(py*image.width+px)
+    const px=Math.min(sampleW-1,Math.floor(x/width*sampleW))
+    const py=Math.max(0,sampleH-1-Math.floor(z/depth*sampleH))
+    const at=4*(py*sampleW+px)
     inner.setRGB(pixels[at]/255,pixels[at+1]/255,pixels[at+2]/255,THREE.SRGBColorSpace)
     positions.push(x,samples[z/step*(width/step+1)+x/step]/10,z,
                    x+512*dx,look.outerGroundY+.01,z+512*dz)

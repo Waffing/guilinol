@@ -17,6 +17,7 @@ import {pullSpots} from './spot-sync'
 import {polyfillRoundRect} from './lib/compat'
 polyfillRoundRect()
 import {fullLoader,veil,inlineBusy,type FullLoader,type Veil} from './ui/loading'
+import {assertModuleExports,isChunkLoadError} from './lib/chunk-recovery'
 import {recoverFromChunkError,watchForUpdates} from './ui/update-check'
 import {registerPrecache} from './precache'
 
@@ -31,7 +32,14 @@ onUser(user => markSession(user?.uid ?? null))
 const harness = deepLink && ['127.0.0.1', 'localhost'].includes(location.hostname)
 
 let engine: Promise<typeof import('./main')> | undefined
-const loadEngine = () => engine ??= import('./main').catch(error => { engine = undefined; void recoverFromChunkError(error); throw error })
+const loadEngine = () =>
+  (engine ??= import('./main')
+    .then(mod => assertModuleExports<typeof import('./main')>(mod, './main', ['boot', 'setPaused', 'setTitleTransition', 'waitForMode', 'leaveLocation', 'enterLocation']))
+    .catch(error => {
+      engine = undefined
+      void recoverFromChunkError(error, { force: isChunkLoadError(error) })
+      throw error
+    }))
 let started = false
 
 import {mpEnabled,setMpEnabled,waitForOnline} from './ui/mp-pref'
@@ -98,12 +106,23 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
     controller.signal.throwIfAborted()
     if(remember)await setPlayMode(mode,true)
   } catch(error) {
-    if(loader){loader.fail(error instanceof Error&&error.message.includes('街区')?error.message:'网络或场景资源不可用，请重试',()=>{sessionStorage.setItem('glol.retryMode',mode);location.reload()});return}
+    if(loader){
+      const chunkMsg = isChunkLoadError(error)
+        ? '页面已更新或模块加载失败，请点击重试刷新'
+        : error instanceof Error && error.message.includes('街区')
+          ? error.message
+          : '网络或场景资源不可用，请重试'
+      loader.fail(chunkMsg,()=>{sessionStorage.setItem('glol.retryMode',mode);location.reload()})
+      return
+    }
     main?.setTitleTransition(undefined)
     if(changed&&started){main?.leaveLocation(false);setMpEnabled(wasOnline);await setPlayMode(previous,false);await main?.waitForMode();if(previous===mode)await main?.enterLocation()}
     main?.setPaused(true)
     title.open(started)
-    if(!controller.signal.aborted)window.alert(error instanceof Error ? error.message : '无法进入模式')
+    if(!controller.signal.aborted){
+      if(isChunkLoadError(error)) void recoverFromChunkError(error, { force: true })
+      else window.alert(error instanceof Error ? error.message : '无法进入模式')
+    }
   } finally {
     clearInterval(timer);clearTimeout(cancelTimer);main?.setTitleTransition(undefined);await cover?.done()
     title.idle()

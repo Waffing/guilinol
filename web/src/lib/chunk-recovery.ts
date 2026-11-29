@@ -2,9 +2,45 @@
 
 const RELOAD_STORAGE_KEY = 'glol.chunkReload'
 const CHUNK_ERROR_RE =
-  /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS for|Loading (?:CSS )?chunk .* failed/i
+  /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS for|Loading (?:CSS )?chunk .* failed|Stale chunk module|Cannot read properties of undefined \(reading '(?:preloadWalk|walk|boot|mainPass|play|landmarkStream)'\)/i
+
+export class StaleChunkModuleError extends Error {
+  readonly isStaleChunkModule = true
+  readonly moduleLabel: string
+  readonly missingExports: readonly string[]
+
+  constructor(moduleLabel: string, missingExports: readonly string[]) {
+    super(
+      `Stale chunk module "${moduleLabel}": missing export(s) ${missingExports.join(', ')}`,
+    )
+    this.name = 'StaleChunkModuleError'
+    this.moduleLabel = moduleLabel
+    this.missingExports = missingExports
+  }
+}
+
+export function assertModuleExports<T extends Record<string, unknown>>(
+  mod: unknown,
+  moduleLabel: string,
+  requiredFunctions: readonly (keyof T & string)[],
+): T {
+  const rec = mod && typeof mod === 'object' ? (mod as Record<string, unknown>) : null
+  const missing = requiredFunctions.filter((name) => !rec || typeof rec[name] !== 'function')
+  if (missing.length > 0) {
+    throw new StaleChunkModuleError(moduleLabel, missing)
+  }
+  return mod as T
+}
 
 export function isChunkLoadError(error: unknown): boolean {
+  if (
+    error instanceof StaleChunkModuleError ||
+    (typeof error === 'object' &&
+      error !== null &&
+      (error as { isStaleChunkModule?: unknown }).isStaleChunkModule === true)
+  ) {
+    return true
+  }
   const message =
     typeof error === 'string'
       ? error
@@ -118,4 +154,44 @@ export async function recoverFromChunkError(
     return true
   }
   return false
+}
+
+export interface GuardedChunkLoader {
+  readonly state: 'idle' | 'loading' | 'loaded' | 'failed'
+  maybeLoad(): boolean
+}
+
+/**
+ * One-shot hot-path dynamic chunk loader (e.g. post.ts loadHigh()).
+ * Moves idle -> loading -> loaded | failed and never resets back to idle after failure,
+ * preventing 60fps retry/log storms when a chunk 404s or the user is offline.
+ */
+export function createGuardedChunkLoader<T>(options: {
+  load: () => Promise<T>
+  onLoaded: (value: T) => void
+  onChunkError?: (error: unknown) => void
+  onError?: (error: unknown) => void
+}): GuardedChunkLoader {
+  let state: 'idle' | 'loading' | 'loaded' | 'failed' = 'idle'
+  return {
+    get state() { return state },
+    maybeLoad() {
+      if (state !== 'idle') return false
+      state = 'loading'
+      void options.load().then(
+        value => {
+          state = 'loaded'
+          options.onLoaded(value)
+        },
+        error => {
+          state = 'failed'
+          if (isChunkLoadError(error)) {
+            options.onChunkError?.(error)
+          }
+          options.onError?.(error)
+        },
+      )
+      return true
+    },
+  }
 }
