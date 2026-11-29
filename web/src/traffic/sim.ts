@@ -22,12 +22,15 @@ export type Track = Lane & {
   inQuietZone?:boolean,nearQuietZone?:boolean,
   virtual?:boolean,sourceLaneId?:number,
   outwardSign?:1|-1,dodgeMin?:number,dodgeMax?:number,tightEdge?:boolean,
-  surfaceState?:'pending'|'ok'|'rejected',suspectVerge?:boolean,pairTrack?:Track,
+  surfaceState?:'pending'|'ok'|'rejected',suspectVerge?:boolean,pairTrack?:Track,roams?:boolean,roamCheckedAt?:number,
 }
 type MotorSeg = {id:number,cls?:string,street?:string,ax:number,az:number,bx:number,bz:number,dx:number,dz:number,len:number,halfW:number}
 const MOTOR_CLEARANCE=.45
 const MEDIAN_HALF_SPAN=10
 const WALK_MIN_LEN=2
+// IDOK-654: a street's whole quota of walkers used to land on the one 2 m scrap of pavement left of it.
+const WALK_MIN_ROAM=8
+const ROAM_RETRY_S=4
 const WALK_EDGE_KEEP=.45
 const isSafeWalkSurface=(kinds:readonly number[])=>(kinds.includes(1)||kinds.includes(6))&&!kinds.includes(0)&&!kinds.includes(5)
 const isVergeSurface=(kinds:readonly number[])=>kinds.includes(4)&&!kinds.includes(1)&&!kinds.includes(6)
@@ -1919,6 +1922,24 @@ export class Traffic {
     }
     return best
   }
+  /** Whether a walker on this track can go WALK_MIN_ROAM metres, onward and back together, before running out of pavement. */
+  private roams(track:Track):boolean{
+    if(track.length>=WALK_MIN_ROAM)return true
+    // A yes is final. A no may only mean the neighbouring tile is not in yet, so ask again later.
+    if(track.roams||track.roamCheckedAt!==undefined&&this.time-track.roamCheckedAt<ROAM_RETRY_S)return Boolean(track.roams)
+    let metres=track.length
+    const seen=new Set<Track>([track])
+    for(const from of [track,track.pairTrack]){
+      let at:Track|undefined=from
+      while(at&&metres<WALK_MIN_ROAM){
+        const next:{track:Track,dist:number}|undefined=this.onwardWalk(at)
+        if(!next||seen.has(next.track)||next.track.pairTrack&&seen.has(next.track.pairTrack))break
+        seen.add(next.track);metres+=next.track.length-next.dist;at=next.track
+      }
+    }
+    track.roamCheckedAt=this.time
+    return track.roams=metres>=WALK_MIN_ROAM
+  }
   private shizijieTurnOrReverse(track:Track){
     const {x,z}=track.end
     if(!isNearShizijiePrecinct(x,z,12))return undefined
@@ -2030,7 +2051,7 @@ export class Traffic {
     const candidates:{track:Track,min:number,max:number,end:number}[]=[]
     let availableLength=0
     for(const track of tracks){
-      if(!this.usable(track))continue
+      if(!this.usable(track)||track.walk&&!this.roams(track))continue
       const dx=camera.x-track.start.x+track.dz*track.offset,dz=camera.z-track.start.z-track.dx*track.offset
       const center=dx*track.dx+dz*track.dz,span=Math.sqrt(searchRadius**2-(dx*track.dz-dz*track.dx)**2)
       const min=Math.max(0,center-span),max=Math.min(track.length,center+span)
