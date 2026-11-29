@@ -20,6 +20,8 @@ export function isRendererContextLost(renderer:WebGLRenderer|null|undefined):boo
 export type RenderLoopCallback=(now:number)=>void
 export interface WebGLContextGuard{
   readonly lost:boolean
+  readonly lostCount:number
+  readonly restoredCount:number
   setLoop:(callback:RenderLoopCallback|null)=>void
   dispose:()=>void
 }
@@ -29,16 +31,20 @@ export function createWebGLContextGuard(
   hooks:{onLost?:()=>void;onRestored?:()=>void}={},
 ):WebGLContextGuard{
   let lost=isRendererContextLost(renderer as WebGLRenderer)
+  let lostCount=0
+  let restoredCount=0
   let activeLoop:RenderLoopCallback|null=null
   const handleLost=(event:Event)=>{
     event.preventDefault()
     lost=true
+    lostCount++
     invalidateShaderWarmup(renderer as WebGLRenderer)
     renderer.setAnimationLoop(null)
     hooks.onLost?.()
   }
   const handleRestored=()=>{
     lost=false
+    restoredCount++
     invalidateShaderWarmup(renderer as WebGLRenderer)
     hooks.onRestored?.()
     if(activeLoop&&!isRendererContextLost(renderer as WebGLRenderer)){
@@ -49,6 +55,8 @@ export function createWebGLContextGuard(
   renderer.domElement?.addEventListener?.('webglcontextrestored',handleRestored)
   return {
     get lost(){return lost||isRendererContextLost(renderer as WebGLRenderer)},
+    get lostCount(){return lostCount},
+    get restoredCount(){return restoredCount},
     setLoop(callback){
       activeLoop=callback
       renderer.setAnimationLoop(lost||isRendererContextLost(renderer as WebGLRenderer)?null:callback)
