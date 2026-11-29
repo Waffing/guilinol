@@ -20,6 +20,7 @@ export interface LazyShizijieHandle {
   isIndoor(): boolean
   enter(stairId: SzjStairId): Promise<boolean>
   exit(): Promise<boolean>
+  abortToSurface(): { x: number; z: number; yaw: number } | null
   getProbe(): {
     getState(): {
       state: SzjState
@@ -90,7 +91,7 @@ export function mountLazyShizijie(
     Boolean(
       !disposed &&
         instance &&
-        (instance.state === 'inside' || instance.state === 'exiting'),
+        (instance.state === 'entering' || instance.state === 'inside' || instance.state === 'exiting'),
     )
   const getMetrics = () => (instance ? instance.getMetrics() : { ...ZERO_METRICS })
 
@@ -125,6 +126,7 @@ export function mountLazyShizijie(
     isIndoor,
     enter: async (stairId: SzjStairId) => (disposed ? false : (await ensureMounted()).enter(stairId)),
     exit: async () => (disposed || !instance ? false : instance.exit()),
+    abortToSurface: () => (disposed || !instance ? null : instance.abortToSurface()),
     getProbe: () => probe,
     dispose(): void {
       if (disposed) return

@@ -58,6 +58,8 @@ export interface CreateSzjIndoorSceneOptions {
 
 export interface SzjExtendedIndoorScene extends SzjIndoorScene {
   renderFrame(): boolean
+  /** Immediately unwinds entering/inside/exiting state back to idle for unstuck or teleport recovery. */
+  abortToSurface(): { x: number; z: number; yaw: number } | null
   getPlayerSnapshot(): SzjPlayerSnapshot
   getCrowdMetrics(): SzjCrowdMetrics | null
   getAtmosMetrics(): SzjAtmosMetrics | null

@@ -23,8 +23,9 @@ import {plazaSpawn} from './helicopter/site'
 import {helicopter} from './helicopter/runtime'
 import {isDeepLink} from './deeplink'
 import {readLastView, saveLastView, consumeRestore, applyLastView} from './lastview'
-import {readMpSpot, saveMpSpot} from './mp-spot'
+import {clearMpSpot, readMpSpot, saveMpSpot} from './mp-spot'
 import {pushSpot, SOLO_SPOT_KEY} from './spot-sync'
+import {findStairwellHazard, isUnsafeStairwellSpot, sanitizeResumeSpot, shouldPersistSpot} from './safe-spot'
 import {safeStore} from './lib/compat'
 import {mpEnabled} from './ui/mp-pref'
 import {walkConfig} from './walk/config'
@@ -421,6 +422,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   function loadWalker():Promise<Walker>{return loadingWalker??=prefetchWalk().then(module=>module.walk(scene,camera,renderer.domElement,manifest,stream,peaks,params.has('verify'))).then(player=>{walker=player;player.setDrinksBridge?.(drinks?{getCandidate:()=>drinks!.getInteractCandidate(),interact:()=>drinks!.interact()}:null);player.setTrafficDuty?.(trafficDuty??null);return player}).catch(error=>{loadingWalker=undefined;throw error})}
   let checkedCards=false
   let landingQueue=Promise.resolve()
+  let exitIndoorForSurface: () => { x: number; z: number; yaw: number } | null = () => null
   function walkTo(x:number,z:number,yaw:number,reason:string,name?:string,request?:AbortSignal,targetY?:number){
     if(heli.active){showToast('直升机飞行中无法传送');return Promise.resolve(false)}
     const parent=titleTransition
@@ -429,6 +431,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     return result
   }
   async function land(x:number,z:number,yaw:number,reason:string,name:string|undefined,transition:typeof titleTransition,request?:AbortSignal,targetY?:number){
+    exitIndoorForSurface()
     switching=true
     const start=performance.now()
     let completed=false
@@ -515,9 +518,42 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(walker?.active)return
     const gate = walkConfig.gate
     const fresh = initial && !isDeepLink(openParams)
-    // IDOK-566: 联机模式回到上次站的位置；落不下去再走广场 → 出生门。
-    const resume = !mpEnabled()&&(!initial||fresh)?readMpSpot(safeStore,Date.now(),SOLO_SPOT_KEY):null
-    if(resume&&await walkTo(resume.x,resume.z,resume.yaw,'solo-resume'))return
+    // IDOK-566 / IDOK-634: 恢复上次位置前先清洗脏坐标（如卡在小香港/十字街楼梯井或门口），
+    // 自动移回入口外安全开阔地面并覆盖本地与服务端存档，彻底消除重进软锁。
+    const rawResume = !mpEnabled()&&(!initial||fresh)?readMpSpot(safeStore,Date.now(),SOLO_SPOT_KEY):null
+    if(rawResume){
+      const {spot:resume, relocated} = sanitizeResumeSpot(rawResume)
+      if(relocated){
+        saveMpSpot(resume,safeStore,Date.now(),SOLO_SPOT_KEY)
+        pushSpot('solo',true)
+      }
+      if(await walkTo(resume.x,resume.z,resume.yaw,'solo-resume')){
+        const p=walker?.position
+        const unsafeLanding=!!walker?.active&&!!p&&(
+          isUnsafeStairwellSpot(p.x,p.z)
+          || (walker.isSafeToPersistSpot ? !walker.isSafeToPersistSpot({requireGrounded:false}) : false)
+        )
+        if(unsafeLanding){
+          const rescue=walker!.findUnstuck()??plazaSpawn
+          const rescueYaw='yaw' in rescue?rescue.yaw:walker!.yaw
+          if(await walkTo(rescue.x,rescue.z,rescueYaw,'solo-rescue')){
+            saveMpSpot({x:walker!.position.x,z:walker!.position.z,yaw:walker!.yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
+            pushSpot('solo',true)
+            showToast('检测到上次停留位置异常，已自动移回附近安全地面',3200)
+            return
+          }
+        }
+        if(relocated){
+          if(walker?.active){
+            saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
+            pushSpot('solo',true)
+          }
+          showToast('检测到上次停在地下入口附近，已自动移回地面安全位置',3200)
+        }
+        return
+      }
+      clearMpSpot(safeStore,SOLO_SPOT_KEY)
+    }
     titleTransition?.signal.throwIfAborted()
     const point = !initial||fresh||mpEnabled() ? plazaSpawn : gate
     if(await walkTo(point.x,point.z,point.yaw,'solo'))return
@@ -530,6 +566,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   }
   function takeFlight() {
     if(getPlayMode()==='solo'||heli.active)return {ok:false,code:'FLIGHT_DISABLED_IN_SOLO'} as const
+    exitIndoorForSurface()
     walker?.leave()
     showMode()
     return {ok:true} as const
@@ -538,7 +575,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(getPlayMode()==='solo')return
     if(switching)return
     const start=performance.now()
-    if(walker?.active){walker.leave();operation('switch',start);return}
+    if(walker?.active){exitIndoorForSurface();walker.leave();operation('switch',start);return}
     try{
       const name=params.get('spawn'),preset=initial&&name&&Object.hasOwn(presets,name)?presets[name]:null
       const original=camera.clone();if(preset)setPreset(original,name,manifest.bbox)
@@ -606,23 +643,41 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   async function unstuck(){
     const player=walker
     if(!player?.active||switching)return
-    if(document.body.hasAttribute('data-aboard')&&performance.now()>unstuckArmedUntil){
+    const indoor=xxg.isIndoor()||szj.isIndoor()
+    if(!indoor&&document.body.hasAttribute('data-aboard')&&performance.now()>unstuckArmedUntil){
       const what=document.body.dataset.ride==='boat'?'船':'车'
       unstuckArmedUntil=performance.now()+3000;unstuckButton.classList.add('armed');unstuckText.textContent=`再点一次 · 弃${what}复位`
       clearTimeout(unstuckTimer);unstuckTimer=window.setTimeout(disarmUnstuck,3000)
       showToast(`复位会把${what}留在原地，3 秒内再点一次「复位」或按 ${bindingLabel('unstuck')} 确认`,3000);return
     }
     disarmUnstuck()
-    const spot=player.findUnstuck()
-    if(!spot){showToast('附近没找到能站稳的平地，打开地图（M）换个地方');return}
-    await walkTo(spot.x,spot.z,player.yaw,'unstuck','最近的平地')
+    const indoorLanding=exitIndoorForSurface()
+    const p=player.position
+    const stairwellHazard=!indoorLanding?findStairwellHazard(p.x,p.z,0.85):null
+    const preferred=indoorLanding??stairwellHazard?.safeLanding??null
+    let landed=false
+    if(preferred){
+      landed=await walkTo(preferred.x,preferred.z,preferred.yaw,'unstuck','地面安全位置')
+    }
+    if(!landed){
+      const spot=player.findUnstuck()
+      if(spot)landed=await walkTo(spot.x,spot.z,player.yaw,'unstuck','最近的平地')
+    }
+    if(!landed){
+      landed=await walkTo(plazaSpawn.x,plazaSpawn.z,plazaSpawn.yaw,'unstuck','中心广场')
+    }
+    if(!landed){showToast('附近没找到能站稳的平地，打开地图（M）换个地方');return}
+    if(!mpEnabled()&&walker?.active){
+      saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
+      pushSpot('solo',true)
+    }
   }
   unstuckButton.onclick=()=>void unstuck()
   unstuckTitle();onPrefs(unstuckTitle)
   ;(document.querySelector('.hud-me')??document.body).append(unstuckButton)
   registerPageUI(unstuckButton,true)
   window.addEventListener('keydown',event=>{
-    if(event.repeat||isGlobalHotkeyBlocked(event.target)||!hits(event.code,'unstuck'))return
+    if(event.repeat||isGlobalHotkeyBlocked(event.target,{ignoreIndoor:true})||!hits(event.code,'unstuck'))return
     if(!walker?.active||document.body.hasAttribute('data-home')||document.body.dataset.photo==='on')return
     event.preventDefault();void unstuck()
   })
@@ -651,9 +706,18 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
   }
   const tourCamera=camera.clone()
-  function saveSolo(exit=false){if(!mpEnabled()&&walker?.active&&!switching&&!heli.active&&!szj.isIndoor()&&!xxg.isIndoor()){saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY);pushSpot('solo',exit)}}
+  function saveSolo(exit=false){
+    if(mpEnabled()||!walker?.active||switching||heli.active)return
+    const indoor=szj.isIndoor()||xxg.isIndoor()
+    const pos=walker.position
+    if(!shouldPersistSpot({x:pos.x,z:pos.z,isIndoor:indoor}))return
+    if(walker.isSafeToPersistSpot&&!walker.isSafeToPersistSpot())return
+    saveMpSpot({x:pos.x,z:pos.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
+    pushSpot('solo',exit)
+  }
   leaveLocation=(remember=true)=>{
     if(remember){if(getPlayMode()==='tour')tourCamera.copy(camera);else saveSolo(true)}
+    exitIndoorForSurface()
     if(walker?.active)walker.leave()
   }
   enterLocation=async()=>{if(getPlayMode()==='solo')await landSolo(false);else {camera.position.copy(tourCamera.position);camera.quaternion.copy(tourCamera.quaternion);camera.fov=tourCamera.fov;camera.updateProjectionMatrix()}}
@@ -903,6 +967,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         return walker.enter(pt.x, pt.z, pt.yaw, `${tag}-exit`, false)
       },
       setWorldViewBlend: (blend: number | null) => walker?.setViewBlend(blend),
+      getMoveInput: () => walker?.getIndoorMove?.() ?? { forward: 0, right: 0, run: false },
     }
   }
   const xxg = mountLazyXiaoxianggang({ ...indoorHost('xxg'), bodyFlag: 'xxgActive' }, { eager: params.has('xxg'), veilFadeInMs: 80 })
@@ -918,6 +983,23 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       })
   }
   const szj = mountLazyShizijie({ ...indoorHost('szj', ensureSzjStairs), bodyFlag: 'szjActive' }, { eager: params.has('szj') })
+  exitIndoorForSurface = () => {
+    if (xxg.isIndoor()) {
+      const pt = xxg.abortToSurface()
+      walker?.hold(false)
+      walker?.showFigure(true)
+      walker?.setViewBlend(null)
+      return pt
+    }
+    if (szj.isIndoor()) {
+      const pt = szj.abortToSurface()
+      walker?.hold(false)
+      walker?.showFigure(true)
+      walker?.setViewBlend(null)
+      return pt
+    }
+    return null
+  }
   prepareLandingContent=async()=>{
     mifen.step(0)
     const probe=mifen.getProbe() as ReturnType<typeof mifen.getProbe>&{ensureLoaded?:()=>Promise<unknown>}

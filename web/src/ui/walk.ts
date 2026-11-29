@@ -445,6 +445,14 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
       const jumped=jump;jump=false
       return {right,forward,run,crouch,jump:jumped}
     },
+    /** 室内（小香港 / 十字街）复用触屏摇杆方向与奔跑态，弹窗打开时归零。 */
+    readIndoorMove(){
+      if(isModalOrOverlayOpen(document,{ignoreIndoor:true})||document.body.dataset.tdKnockdown==='1'){
+        if(stick.mag>0)resetStick()
+        return {right:0,forward:0,run:false}
+      }
+      return {right:stick.x,forward:-stick.y,run:stick.mag>.9}
+    },
     readRideControls():VehicleRideControlInput{
       if(isModalOrOverlayOpen()){
         if(keys.size||wheelieTouch||tuckTouch||hornTouch||gearDelta||gearSelect!==null)clearTransientInput(true)

@@ -171,6 +171,12 @@ function createMockDomEnvironment() {
       }
       return evt
     },
+    dispatch(type, evt = {}) {
+      for (const capture of [true, false]) {
+        for (const fn of windowListeners.get(keyFor(type, capture)) ?? []) fn(evt)
+      }
+      return evt
+    },
     totalListenerCount() {
       let sum = 0
       for (const set of windowListeners.values()) sum += set.size
@@ -694,6 +700,86 @@ test('mountLazyXiaoxianggang prefetches on portal proximity, renders Hy1 B1 layo
     assert.ok(lazy.getProbe().getMetrics().drawCalls <= XXG_BUDGET.indoorDrawCallsMax)
     assert.equal(await lazy.exit(), true)
     assert.equal(lazy.isIndoor(), false)
+    lazy.dispose()
+    assert.equal(env.mockWindow.totalListenerCount(), 0)
+  })
+})
+
+test('IDOK-634: abortToSurface exits cleanly with zero residue, touch getMoveInput moves indoors, and UI taps pass through', async () => {
+  const cssText = fs.readFileSync(path.join(__dirname, 'xxg-ui.css'), 'utf8')
+  assert.equal(/\.btn-unstuck/.test(cssText), false, 'xxg-ui.css must keep .btn-unstuck visible indoors')
+
+  const { isUnsafeStairwellSpot } = await import('../../safe-spot.ts')
+  const env = createMockDomEnvironment()
+  await withMockGlobals(env, async () => {
+    const renderer = createCountingRenderer()
+    const worldCamera = new THREE.PerspectiveCamera(55, 16 / 9, 1, 2000)
+    const viewBlends = []
+    let touchInput = { forward: 0, right: 0, run: false }
+    const lazy = mountLazyXiaoxianggang(
+      {
+        renderer,
+        worldCamera,
+        bodyFlag: 'xxgActive',
+        getWalker: () => null,
+        openVeil: () => ({ done: async () => {} }),
+        suspendWorld() {},
+        resumeWorldAt: async () => true,
+        setWorldViewBlend: b => viewBlends.push(b),
+        getMoveInput: () => touchInput,
+      },
+      { layout: XIAOXIANGGANG_B1_LAYOUT, veilFadeInMs: 0 },
+    )
+
+    assert.equal(await lazy.enter('E1'), true)
+    assert.equal(lazy.isIndoor(), true)
+    assert.equal(env.body.dataset.xxgActive, '1')
+
+    // 1) Touch joystick moves the indoor player even without keyboard WASD.
+    const before = lazy.getProbe().getState().player
+    assert.ok(before)
+    touchInput = { forward: 1, right: 0, run: true }
+    for (let i = 0; i < 20; i++) lazy.step(0.05)
+    const after = lazy.getProbe().getState().player
+    assert.ok(after)
+    assert.ok(Math.hypot(after.x - before.x, after.z - before.z) > 0.5, 'touch joystick must move indoor player')
+    touchInput = { forward: 0, right: 0, run: false }
+
+    // 2) Pointerdown on UI button (.btn-unstuck / .joystick) must NOT be stopped by indoor look capture.
+    let stopped = false
+    const uiTarget = {
+      tagName: 'BUTTON',
+      closest: sel => (sel.includes('.btn-unstuck') || sel.includes('button') ? {} : null),
+    }
+    env.mockWindow.dispatch('pointerdown', {
+      button: 0,
+      pointerType: 'touch',
+      pointerId: 7,
+      clientX: 20,
+      clientY: 20,
+      target: uiTarget,
+      stopPropagation() {
+        stopped = true
+      },
+    })
+    assert.equal(stopped, false, 'pointerdown on HUD/joystick must pass through without stopPropagation')
+
+    // 3) abortToSurface exits immediately to safe open street landing with zero state residue.
+    const landing = lazy.abortToSurface()
+    assert.ok(landing, 'abortToSurface must return safe street landing')
+    assert.equal(isUnsafeStairwellSpot(landing.x, landing.z), false, 'abortToSurface landing must be outside stairwell')
+    assert.equal(lazy.isIndoor(), false)
+    assert.equal(lazy.getProbe().getState().state, 'idle')
+    assert.equal(env.body.dataset.xxgActive, undefined)
+    assert.equal(env.body.dataset.xxgIndoor, undefined)
+    assert.equal(viewBlends[viewBlends.length - 1], null)
+
+    // 4) Can re-enter cleanly after abortToSurface.
+    assert.equal(await lazy.enter('W1'), true)
+    assert.equal(lazy.isIndoor(), true)
+    assert.ok(lazy.abortToSurface())
+    assert.equal(lazy.isIndoor(), false)
+
     lazy.dispose()
     assert.equal(env.mockWindow.totalListenerCount(), 0)
   })

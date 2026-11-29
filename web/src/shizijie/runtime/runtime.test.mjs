@@ -386,3 +386,49 @@ test('B1 roller shutters sit on the door line and roll fully up', () => {
     content.dispose()
   }
 })
+
+test('IDOK-634: Shizijie abortToSurface exits cleanly to safe street landing and touch getMoveInput moves indoors', async () => {
+  const { isUnsafeStairwellSpot } = await import('../../safe-spot.ts')
+  const worldCamera = new THREE.PerspectiveCamera(55, 16 / 9, 1, 2000)
+  const renderer = {
+    info: { render: { calls: 0 }, reset() {} },
+    render() {
+      this.info.render.calls = 18
+    },
+  }
+  const blends = []
+  let touchInput = { forward: 0, right: 0, run: false }
+  const lazy = mountLazyShizijie({
+    renderer,
+    worldCamera,
+    bodyFlag: 'szjActive',
+    getWalker: () => null,
+    suspendWorld() {},
+    resumeWorldAt: async () => true,
+    setWorldViewBlend: b => blends.push(b),
+    getMoveInput: () => touchInput,
+  })
+  try {
+    assert.equal(await lazy.enter('nw'), true)
+    assert.equal(lazy.isIndoor(), true)
+    const p0 = lazy.getProbe().getState().player
+    assert.ok(p0)
+    touchInput = { forward: 1, right: 0, run: true }
+    for (let i = 0; i < 20; i++) lazy.step(0.05)
+    const p1 = lazy.getProbe().getState().player
+    assert.ok(p1 && Math.hypot(p1.x - p0.x, p1.z - p0.z) > 0.4, 'touch joystick moves player inside Shizijie')
+    touchInput = { forward: 0, right: 0, run: false }
+
+    const landing = lazy.abortToSurface()
+    assert.ok(landing, 'abortToSurface returns safe street landing')
+    assert.equal(isUnsafeStairwellSpot(landing.x, landing.z), false, 'Shizijie abortToSurface landing outside stairwell')
+    assert.equal(lazy.isIndoor(), false)
+    assert.equal(lazy.getProbe().getState().state, 'idle')
+    assert.equal(blends[blends.length - 1], null)
+
+    assert.equal(await lazy.enter('se'), true)
+    assert.equal(lazy.isIndoor(), true)
+  } finally {
+    lazy.dispose()
+  }
+})
