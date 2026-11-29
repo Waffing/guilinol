@@ -359,7 +359,7 @@ export function play(host:Host) {
   onPlayMode(()=>missionNav.update(getState().mission))
   window.addEventListener(MISSION_NAV_EVENT,()=>missionNav.sync())
   window.addEventListener('game:mission-nav-toggle',()=>missionNav.toggle())
-  window.addEventListener('storage',e=>{if(e.key==='glol.missionNav') missionNav.sync()})
+  window.addEventListener('storage',e=>{if(e.key==='glol.missionNav') window.dispatchEvent(new Event(MISSION_NAV_EVENT))})
   ;(window as unknown as {missionNav?:unknown}).missionNav = missionNav
   bindKeyPShortcuts({
     isAdmin: () => isCurrentUserAdmin() || isAdminUserFromDom(document),

@@ -21,6 +21,8 @@ test('fogNear: lit area grows by pad metres, measured to the cell edge', () => {
   const key = fogCell(4, 4), c = fogCellCenter(key), cells = new Set([key])
   const edge = c.x + FOG_CELL / 2
   assert.equal(fogNear(edge + 9.9, c.z, cells), true)
+  assert.equal(fogNear(edge + 10, c.z, cells), true) // exactly pad away, search bound on a cell border
+  assert.equal(fogNear(c.x, c.z + FOG_CELL / 2 + 10, cells), true)
   assert.equal(fogNear(edge + 10.1, c.z, cells), false)
   // diagonal: distance to the cell corner, not to the centre
   assert.equal(fogNear(edge + 7, c.z + FOG_CELL / 2 + 7, cells), true)
