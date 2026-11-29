@@ -449,3 +449,126 @@ test('adjacent parallel mapped carriageway never draws duplicate aux edge lines 
     assert.ok(!(t.cx > 98.65 && t.cx < 98.85), `duplicate aux right line drawn at partner median curb: cx=${t.cx}`)
   }
 })
+
+// --- IDOK-686: dashed by default, solid only where lane changes are not allowed ---
+/** Painted z-intervals of white paint around x, merged; `lo..hi` limits the stretch that is inspected. */
+function paintedZ(tris, x, lo, hi) {
+  const spans = tris.filter(t => t.isWhite && Math.abs(t.cx - x) < 0.2 && Math.max(...t.xs) - Math.min(...t.xs) < 0.3)
+    .map(t => [Math.max(lo, Math.min(...t.zs)), Math.min(hi, Math.max(...t.zs))]).filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0])
+  const out = []
+  for (const [a, b] of spans) {
+    if (out.length && a <= out.at(-1)[1] + 0.05) out.at(-1)[1] = Math.max(out.at(-1)[1], b)
+    else out.push([a, b])
+  }
+  return out
+}
+const coverage = spans => spans.reduce((sum, [a, b]) => sum + b - a, 0)
+
+/** One-way 2-lane N-S road (travel +Z, divider at x=100), split at `cuts`, with a cross street at z=240. */
+function oneWay({cuts = [], lanes = {}, legacyKind2 = [], deckXyz, noStreet = false, signal = true} = {}) {
+  const xyz = [], rgb = [], surfaceKinds = [], alongVals = [], roadTriOffsets = []
+  if (!noStreet) {
+    pushQuadTris(xyz, roadTriOffsets, 96.8, 4, 103.2, 250)
+    pushQuadTris(xyz, roadTriOffsets, 60, 235, 140, 245)
+  }
+  const start = xyz.length
+  const zs = [4, ...cuts, 240]
+  const nodes = zs.map((z, i) => ({id: i + 1, x: 100, z}))
+  const last = nodes.length
+  nodes.push({id: 90, x: 60, z: 240}, {id: 91, x: 140, z: 240})
+  const graphLanes = zs.slice(1).map((_, i) => ({from: i + 1, to: i + 2, kind: 'motor', cls: 'primary', offset: 0, oneway: true, ...lanes}))
+  if (signal) graphLanes.push({from: 90, to: last, kind: 'motor', cls: 'primary', offset: 0, oneway: false}, {from: last, to: 91, kind: 'motor', cls: 'primary', offset: 0, oneway: false})
+  for (let i = 0; i < start / 3; i++) { surfaceKinds.push(0); alongVals.push(0); rgb.push(0, 0, 0) }
+  buildRoadMarkings({
+    origin: [0, 0], xyz, rgb, surfaceKinds, alongVals, roadTriOffsets, cycleTriOffsets: [],
+    legacyKind2, decor: [], deckXyz, roadGraph: {nodes, lanes: graphLanes, signals: signal ? [{node: last}] : []},
+  })
+  return emittedTriangles(xyz, rgb, surfaceKinds, start)
+}
+
+test('lane dividers are 2 m / 4 m dashes mid-block and solid for the last 30 m before the stop line', () => {
+  const tris = oneWay()
+  const mid = paintedZ(tris, 100, 40, 160)
+  assert.ok(mid.length >= 18, `expected a run of dashes, got ${mid.length}`)
+  const ratio = coverage(mid) / 120
+  assert.ok(ratio > 0.28 && ratio < 0.38, `expected ~1/3 painted, got ${ratio}`)
+  for (const [a, b] of mid.slice(1, -1)) assert.ok(b - a > 1.6 && b - a < 2.6, `dash ${b - a}`)
+  const all = paintedZ(tris, 100, 0, 235)
+  const solid = all.filter(([a, b]) => b - a > 8)
+  assert.equal(solid.length, 1, JSON.stringify(solid))
+  assert.ok(solid[0][1] - solid[0][0] > 29, `solid approach is ${solid[0][1] - solid[0][0]} m`)
+})
+
+test('splitting the road into short pieces keeps both the dash rhythm and the solid approach', () => {
+  const whole = oneWay(), split = oneWay({cuts: [31, 44, 97, 150, 203, 214]})
+  const gaps = paintedZ(split, 100, 20, 160).map(([a], i, list) => i ? a - list[i - 1][1] : 4).slice(1)
+  for (const gap of gaps) assert.ok(gap > 2.4 && gap < 6, `uneven gap ${gap}`)
+  const solidOf = tris => paintedZ(tris, 100, 160, 235).filter(([a, b]) => b - a > 4).reduce((sum, [a, b]) => sum + b - a, 0)
+  assert.ok(Math.abs(solidOf(whole) - solidOf(split)) < 8, `${solidOf(whole)} vs ${solidOf(split)}`)
+})
+
+test('dividers are solid on both sides of a mid-block crosswalk', () => {
+  const bars = []
+  for (let x = 97.5; x < 103; x += 1) bars.push([2, [[(x - 0.24) * 100, 9800], [(x + 0.24) * 100, 9800], [(x + 0.24) * 100, 10200], [(x - 0.24) * 100, 10200]]])
+  const tris = oneWay({signal: false, legacyKind2: bars})
+  assert.ok(coverage(paintedZ(tris, 100, 78, 94)) > 13, 'solid before the crosswalk')
+  assert.ok(coverage(paintedZ(tris, 100, 106, 122)) > 13, 'solid after the crosswalk')
+  assert.ok(coverage(paintedZ(tris, 100, 150, 220)) < 30, 'dashed again further on')
+})
+
+test('faster roads use 6 m / 9 m dashes', () => {
+  const dashes = paintedZ(oneWay({lanes: {speedKmh: 60}, signal: false}), 100, 20, 220).slice(1, -1)
+  for (const [a, b] of dashes) assert.ok(b - a > 5 && b - a < 7, `dash ${b - a}`)
+})
+
+test('bridge decks carry solid lines on the deck, and leave the street below alone', () => {
+  const deck = [], offsets = []
+  pushQuadTris(deck, offsets, 95, 20, 105, 220, () => 8)
+  const lanes = {gradeSeparated: 'linear'}
+  const tris = oneWay({lanes, signal: false, deckXyz: new Float32Array(deck), noStreet: true})
+  assert.ok(tris.length > 0)
+  for (const t of tris) assert.ok(Math.abs(t.cy - 8.02) < 1e-3, `paint at ${t.cy}`)
+  const widest = Math.max(...[...new Set(tris.map(t => Math.round(t.cx * 10) / 10))].map(x => coverage(paintedZ(tris, x, 30, 210))))
+  assert.ok(widest > 175, `expected an unbroken line, got ${widest}`)
+  const over = oneWay({lanes, signal: false, deckXyz: new Float32Array(deck)})
+  assert.equal(over.filter(t => t.cy < 1 && t.cz > 30 && t.cz < 210).length, 0, 'no bridge paint on the street below')
+})
+
+test('sloped pavement far from the tile diagonal keeps its paint (top-surface test uses local x)', () => {
+  const xyz = [], rgb = [], surfaceKinds = [], alongVals = [], offsets = []
+  // Two coincident-height layers on a 5 % slope: the paint must survive on the higher one everywhere
+  pushQuadTris(xyz, offsets, 196.8, 4, 203.2, 200, (x, z) => 0.05 * z + 0.03 * x)
+  pushQuadTris(xyz, offsets, 196.8, 60, 203.2, 140, (x, z) => 0.05 * z + 0.03 * x + 0.01)
+  const start = xyz.length
+  for (let i = 0; i < start / 3; i++) { surfaceKinds.push(0); alongVals.push(0); rgb.push(0, 0, 0) }
+  buildRoadMarkings({
+    origin: [0, 0], xyz, rgb, surfaceKinds, alongVals, roadTriOffsets: offsets, cycleTriOffsets: [], legacyKind2: [], decor: [],
+    roadGraph: {nodes: [{id: 1, x: 200, z: 4}, {id: 2, x: 200, z: 200}], lanes: [{from: 1, to: 2, kind: 'motor', cls: 'primary', offset: 0, oneway: true}], signals: []},
+  })
+  const tris = emittedTriangles(xyz, rgb, surfaceKinds, start)
+  const edge = paintedZ(tris, 202.6, 10, 190)
+  const other = paintedZ(tris, 197.4, 10, 190)
+  assert.ok(Math.max(coverage(edge), coverage(other)) > 175, `${coverage(edge)} / ${coverage(other)}`)
+})
+
+test('close parallel one-way decks keep their lanes and share a yellow divide', () => {
+  const xyz = [], rgb = [], surfaceKinds = [], alongVals = [], deck = [], offsets = []
+  // Two overlapping 14 m decks whose centrelines are only 5 m apart
+  pushQuadTris(deck, offsets, 93, 20, 107, 220, () => 8)
+  pushQuadTris(deck, offsets, 98, 20, 112, 220, () => 8)
+  const lane = {kind: 'motor', cls: 'primary', offset: 0, oneway: true, gradeSeparated: 'linear'}
+  buildRoadMarkings({
+    origin: [0, 0], xyz, rgb, surfaceKinds, alongVals, roadTriOffsets: [], cycleTriOffsets: [], legacyKind2: [], decor: [],
+    deckXyz: new Float32Array(deck),
+    roadGraph: {
+      // Right-hand traffic: +Z travel keeps x smaller
+      nodes: [{id: 1, x: 100, z: 20}, {id: 2, x: 100, z: 220}, {id: 3, x: 105, z: 220}, {id: 4, x: 105, z: 20}],
+      lanes: [{from: 1, to: 2, ...lane}, {from: 3, to: 4, ...lane}], signals: [],
+    },
+  })
+  const tris = emittedTriangles(xyz, rgb, surfaceKinds, 0)
+  const yellow = tris.filter(t => t.isYellow), white = tris.filter(t => t.isWhite)
+  assert.ok(yellow.some(t => t.cx < 102.5) && yellow.some(t => t.cx > 102.5), 'one yellow line per direction')
+  assert.ok(yellow.every(t => Math.abs(t.cx - 102.5) < 0.5), 'yellow stays at the divide')
+  for (const near of [96.5, 93.5, 108.5, 111.5]) assert.ok(white.some(t => Math.abs(t.cx - near) < 1.8), `white paint near ${near}`)
+})

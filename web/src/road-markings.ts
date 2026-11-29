@@ -20,6 +20,7 @@ export interface RoadMarkingLane {
   width?: number
   oneway: boolean
   gradeSeparated?: 'linear' | 'jiefang'
+  speedKmh?: number
 }
 
 export interface RoadMarkingSignal {
@@ -59,6 +60,8 @@ export interface RoadMarkingBuildInput {
   legacyKind2: readonly [number, ...[number, number][][]][]
   decor: readonly number[][]
   roadGraph?: RoadMarkingGraph | null
+  /** Tile-local bridge deck triangles (9 floats each). */
+  deckXyz?: ArrayLike<number>
   shizijieCheck?: boolean
   shouldSuppressCrosswalk?: (ringMeters: readonly (readonly [number, number])[]) => boolean
   schoolZones?: readonly SchoolMarkingZone[]
@@ -92,6 +95,7 @@ export const PAINT_WAIT_RED: RGB = hexToLinearRGB(0xa6443d)
 export const PAINT_WAIT_YELLOW: RGB = hexToLinearRGB(0xdcb243)
 
 const MARKING_LIFT_M = 0.006
+const DECK_LIFT_M = 0.02
 const SCHOOL_MESH_LIFT_M = 0.0085
 const TILE_SIZE = 256
 const GRID_CELL = 8
@@ -147,7 +151,7 @@ class SpatialTriGrid {
   readonly seen: Int32Array
   private stamp = 0
 
-  constructor(xyz: readonly number[], offsets: readonly number[]) {
+  constructor(xyz: ArrayLike<number>, offsets: readonly number[]) {
     this.bins = Array.from({ length: GRID_COLS * GRID_COLS }, () => [])
     for (let i = 0; i < offsets.length; i++) {
       const o = offsets[i]
@@ -408,6 +412,7 @@ class MarkingEmitter {
   private readonly surfaceKinds: number[]
   private readonly alongVals: number[]
   emittedTriangles = 0
+  deckGrid: SpatialTriGrid | null = null
 
   constructor(
     roadGrid: SpatialTriGrid,
@@ -449,7 +454,7 @@ class MarkingEmitter {
 
     const cr = color[0], cg = color[1], cb = color[2]
     const hasMulti = this.cand.length > 1
-    const hasObs = this.obstacleGrid.count > 0
+    const hasObs = this.obstacleGrid.count > 0 && grid !== this.deckGrid
     for (let k = 0; k < this.cand.length; k++) {
       const tr = grid.tris[this.cand[k]]
       this.bufA.length = 0
@@ -474,7 +479,7 @@ class MarkingEmitter {
 
       const cenX = sumX / n, cenZ = sumZ / n
       const cu = ((cenX - tr.x0) * tr.vz - (cenZ - tr.z0) * tr.vx) / tr.det
-      const cv = (tr.ux * (cenZ - tr.z0) - tr.uz * (cenX - tr.z0)) / tr.det
+      const cv = (tr.ux * (cenZ - tr.z0) - tr.uz * (cenX - tr.x0)) / tr.det
       const yCen = tr.y0 + cu * (tr.y1 - tr.y0) + cv * (tr.y2 - tr.y0)
 
       // Top-surface-only draping: skip lower overlapped road/cycleway layers under a higher k0/k5 patch
@@ -549,11 +554,12 @@ class MarkingEmitter {
 
   drapeQuad(
     p0: Pt, p1: Pt, p2: Pt, p3: Pt,
-    target: 'road' | 'cycle' | 'both',
+    target: 'road' | 'cycle' | 'both' | 'deck',
     color: RGB,
     liftY = MARKING_LIFT_M,
   ): void {
     const pts = [p0, p1, p2, p3]
+    if (target === 'deck') { if (this.deckGrid) this.drapeConvexOnGrid(pts, this.deckGrid, liftY, color); return }
     if (target === 'road' || target === 'both') this.drapeConvexOnGrid(pts, this.roadGrid, liftY, color)
     if (target === 'cycle' || target === 'both') this.drapeConvexOnGrid(pts, this.cycleGrid, liftY, color)
   }
@@ -562,12 +568,12 @@ class MarkingEmitter {
     ax: number, az: number, bx: number, bz: number,
     rx: number, rz: number,
     halfWidth: number,
-    target: 'road' | 'cycle' | 'both',
+    target: 'road' | 'cycle' | 'both' | 'deck',
     color: RGB,
     liftY = MARKING_LIFT_M,
   ): void {
     const ox = rx * halfWidth, oz = rz * halfWidth
-    if (this.obstacleGrid.count > 0) {
+    if (target !== 'deck' && this.obstacleGrid.count > 0) {
       const len = hypot2(bx - ax, bz - az)
       if (len > 1.8) {
         this.obstacleGrid.queryBox(
@@ -634,6 +640,8 @@ interface GraphEdge {
   clsRank: number
   isTwoWay: boolean
   forwardOnly: boolean // true if oneway road
+  gradeSeparated: boolean // OSM bridge / tunnel: no lane changes, so dividers stay solid
+  speedKmh: number
 }
 
 /**
@@ -1015,7 +1023,7 @@ function buildGraphEdges(
   }
 
   // Group directed edges (u,v) collapsing multi-lane records on same node pair
-  const directed = new Map<string, { u: number; v: number; cls: string; clsRank: number; oneway: boolean; gs?: string }>()
+  const directed = new Map<string, { u: number; v: number; cls: string; clsRank: number; oneway: boolean; gs?: string; speedKmh: number }>()
   const allOutByNode = new Map<number, { to: number; ux: number; uz: number; clsRank: number; oneway: boolean }[]>()
   const allInByNode = new Map<number, { from: number; ux: number; uz: number; clsRank: number; oneway: boolean }[]>()
 
@@ -1031,7 +1039,7 @@ function buildGraphEdges(
     const k = `${l.from}_${l.to}`
     const prev = directed.get(k)
     if (!prev || r > prev.clsRank) {
-      directed.set(k, { u: l.from, v: l.to, cls: l.cls, clsRank: r, oneway: l.oneway, gs: l.gradeSeparated })
+      directed.set(k, { u: l.from, v: l.to, cls: l.cls, clsRank: r, oneway: l.oneway, gs: l.gradeSeparated, speedKmh: l.speedKmh ?? 40 })
     }
   }
 
@@ -1080,6 +1088,8 @@ function buildGraphEdges(
       cls, clsRank: Math.max(d.clsRank, rev?.clsRank ?? 0),
       isTwoWay: twoWay,
       forwardOnly: !twoWay,
+      gradeSeparated: !!(d.gs ?? rev?.gs),
+      speedKmh: d.speedKmh,
     })
   }
 
@@ -1671,24 +1681,156 @@ function buildFallbackMarkings(
     // Split thin longitudinal stripes into dashed lines when long
     if (obb.minW <= 0.28 && obb.maxL >= 8.0 && obb.fill > 0.72) {
       const rx = -obb.uz, rz = obb.ux
-      const isNearMedian = hasMedianDecorNear(decor, obb.cx, obb.cz, rx, rz, -5, 5, 12)
-      if (isNearMedian) {
-        for (let s = -obb.maxL * 0.5; s < obb.maxL * 0.5; s += 6.0) {
-          const s1 = Math.min(obb.maxL * 0.5, s + 2.0)
-          if (s1 - s > 0.4) {
-            emitter.drapeStrip(
-              obb.cx + obb.ux * s, obb.cz + obb.uz * s,
-              obb.cx + obb.ux * s1, obb.cz + obb.uz * s1,
-              rx, rz, 0.075, 'road', PAINT_WHITE,
-            )
-          }
-        }
-        continue
+      for (const [s0, s1] of dashSpans(obb.maxL, 2, 4)) {
+        const a = s0 - obb.maxL * 0.5, b = s1 - obb.maxL * 0.5
+        emitter.drapeStrip(obb.cx + obb.ux * a, obb.cz + obb.uz * a, obb.cx + obb.ux * b, obb.cz + obb.uz * b, rx, rz, 0.075, 'road', PAINT_WHITE)
       }
+      continue
     }
     emitter.drapePolygon(ring, 'road', PAINT_WHITE)
   }
   return decor10.length > 0
+}
+
+const CROSSWALK_SOLID_M = 25 // no lane changes on the approach to / just past a mid-block crosswalk
+const JUNCTION_SOLID_M = 30
+const STOP_SETBACK_M = 16 // typical stop line distance from the junction node
+
+/** GB 5768.3 crossable lane divider: 6 m dash / 9 m gap from 60 km/h up, 2 m / 4 m on slower city streets. */
+export function laneDash(cls: string, speedKmh: number): [dash: number, gap: number] {
+  return cls === 'motorway' || speedKmh >= 60 ? [6, 9] : [2, 4]
+}
+
+/**
+ * Dashes over one road-graph edge. A whole number of slightly stretched periods is fitted to the edge and each
+ * period starts and ends with half a gap, so the rhythm stays even across bends, node splits and tile seams.
+ */
+export function dashSpans(len: number, dash: number, gap: number): [number, number][] {
+  const n = Math.max(1, Math.round(len / (dash + gap)))
+  const period = len / n, d = Math.min(period * dash / (dash + gap), dash * 1.25)
+  return Array.from({ length: n }, (_, k) => {
+    const mid = (k + 0.5) * period
+    return [mid - d / 2, mid + d / 2] as [number, number]
+  })
+}
+
+/**
+ * Distance from `nid` onward (same heading, through plain shape nodes only) to the next controlled junction, so the
+ * solid approach zone also covers roads that OSM splits into short pieces just before the stop line.
+ */
+function distanceToControl(
+  nid: number, ux: number, uz: number, rank: number, forward: boolean,
+  nodeMap: Map<number, Pt>,
+  allInByNode: Map<number, { from: number; ux: number; uz: number; clsRank: number; oneway: boolean }[]>,
+  allOutByNode: Map<number, { to: number; ux: number; uz: number; clsRank: number; oneway: boolean }[]>,
+  signalNodes: Set<number>,
+): number {
+  let dist = 0
+  for (let hop = 0; hop < 10 && dist < JUNCTION_SOLID_M + STOP_SETBACK_M; hop++) {
+    if (nodeCrossingInfo(nid, ux, uz, rank, nodeMap, allInByNode, allOutByNode, signalNodes).isControlled) return dist
+    const here = nodeMap.get(nid)
+    if (!here) return Infinity
+    let best: { id: number; ux: number; uz: number; dot: number } | null = null
+    const arms = forward
+      ? (allOutByNode.get(nid) ?? []).map(a => ({ id: a.to, ux: a.ux, uz: a.uz, r: a.clsRank }))
+      : (allInByNode.get(nid) ?? []).map(a => ({ id: a.from, ux: -a.ux, uz: -a.uz, r: a.clsRank }))
+    for (const a of arms) {
+      const dot = a.ux * ux + a.uz * uz
+      if (dot > 0.78 && Math.abs(a.r - rank) <= 2 && (!best || dot > best.dot)) best = { id: a.id, ux: a.ux, uz: a.uz, dot }
+    }
+    const next = best && nodeMap.get(best.id)
+    if (!best || !next) return Infinity
+    dist += hypot2(next[0] - here[0], next[1] - here[1])
+    nid = best.id; ux = best.ux; uz = best.uz
+  }
+  return Infinity
+}
+
+/**
+ * Bridge decks are separate geometry, not street paths. Lanes are fitted to the deck: solid dividers, solid yellow
+ * between directions, solid white edges. Returns true when the deck, not the street below, carries `e`.
+ */
+function paintDeckEdge(
+  e: GraphEdge, edges: readonly GraphEdge[], deck: SpatialTriGrid, road: SpatialTriGrid, emitter: MarkingEmitter, cand: number[],
+): boolean {
+  let inTile = 0, onDeck = 0
+  const steps = Math.max(2, Math.ceil(e.len / 4))
+  const levels: (number | null)[] = []
+  for (let i = 0; i <= steps; i++) {
+    const s = e.len * i / steps, x = e.ax + e.ux * s, z = e.az + e.uz * s
+    if (x < 0 || x > TILE_SIZE || z < 0 || z > TILE_SIZE) { levels.push(null); continue }
+    inTile++
+    const y = deck.maxHeightAt(x, z), street = road.maxHeightAt(x, z)
+    const carried = y !== null && (street === null || y > street - 0.02)
+    levels.push(carried ? y : null)
+    if (carried) onDeck++
+  }
+  if (!onDeck || onDeck * 2 < inTile) return false
+
+  // Deck span around this carriageway, shared half-and-half with any parallel bridge way on the same deck
+  const lefts: number[] = [], rights: number[] = []
+  let dividedLeft = false, sharedLeft = false, sharedRight = false
+  for (let i = 0; i <= steps; i++) {
+    if (levels[i] === null) continue
+    const s = e.len * i / steps, x = e.ax + e.ux * s, z = e.az + e.uz * s
+    const span = deck.scanLineIntervals(x, z, e.rx, e.rz, -16, 16, cand).find(([a, b]) => a <= 0.2 && b >= -0.2)
+    if (!span) continue
+    // An end cut off by the tile border is not the edge of the deck
+    const cut = span.map(t => {
+      const px = x + e.rx * t, pz = z + e.rz * t
+      return Math.min(px, pz, TILE_SIZE - px, TILE_SIZE - pz) < 0.4
+    })
+    let l = span[0] + 0.5, r = span[1] - 0.5
+    for (const o of edges) {
+      if (o.id === e.id || !o.gradeSeparated || Math.abs(o.ux * e.ux + o.uz * e.uz) < 0.9) continue
+      const along = (x - o.ax) * o.ux + (z - o.az) * o.uz
+      if (along < -2 || along > o.len + 2) continue
+      const t = (o.ax + o.ux * along - x) * e.rx + (o.az + o.uz * along - z) * e.rz
+      if (t < -2 && t > -20 && o.forwardOnly && o.ux * e.ux + o.uz * e.uz < 0) dividedLeft = true
+      if (t < -2 && t > -20) { sharedLeft = true; l = Math.max(l, t / 2 + 0.2) }
+      if (t > 2 && t < 20) { sharedRight = true; r = Math.min(r, t / 2 - 0.2) }
+    }
+    if (!cut[0] || l > span[0] + 0.5) lefts.push(l)
+    if (!cut[1] || r < span[1] - 0.5) rights.push(r)
+  }
+  if (!lefts.length && !rights.length) return true
+  if (!lefts.length) for (const r of rights) lefts.push(-r)
+  if (!rights.length) for (const l of lefts) rights.push(-l)
+  const cap = (CLS_MAX_W[e.cls] ?? 13) / (e.isTwoWay ? 2 : 1.6)
+  const rawLeft = Math.max(-cap, lefts.sort((a, b) => a - b)[lefts.length >> 1])
+  const rawRight = Math.min(cap, rights.sort((a, b) => a - b)[rights.length >> 1])
+  // Parallel decks are stitched together in places; a one-way deck is symmetric, so its open side gives the half width
+  const left = sharedLeft && !sharedRight ? Math.max(rawLeft, -rawRight) : rawLeft
+  const right = sharedRight && !sharedLeft ? Math.min(rawRight, -rawLeft) : rawRight
+  const width = right - left
+  if (width < 5 || e.clsRank <= 1) return true
+  const lines: { t: number; half: number; color: RGB }[] = []
+  const divide = (a: number, b: number) => {
+    const n = clamp(Math.round((b - a) / 3.5), 1, 4)
+    for (let i = 1; i < n; i++) lines.push({ t: a + (b - a) * i / n, half: 0.07, color: PAINT_WHITE })
+  }
+  if (e.isTwoWay) {
+    const mid = (left + right) / 2
+    if (width >= 10.6) lines.push({ t: mid - 0.15, half: 0.075, color: PAINT_YELLOW }, { t: mid + 0.15, half: 0.075, color: PAINT_YELLOW })
+    else lines.push({ t: mid, half: 0.075, color: PAINT_YELLOW })
+    divide(left, mid)
+    divide(mid, right)
+  } else divide(left, right)
+  lines.push({ t: left, half: 0.075, color: dividedLeft ? PAINT_YELLOW : PAINT_WHITE }, { t: right, half: 0.075, color: PAINT_WHITE })
+
+  for (let i = 1; i <= steps; i++) {
+    // Outer lanes of a diagonal bridge reach past the tile border before or after its centreline does
+    if (!levels.slice(Math.max(0, i - 5), i + 5).some(y => y !== null)) continue
+    const s0 = e.len * (i - 1) / steps, s1 = e.len * i / steps
+    for (const line of lines) {
+      emitter.drapeStrip(
+        e.ax + e.ux * s0 + e.rx * line.t, e.az + e.uz * s0 + e.rz * line.t,
+        e.ax + e.ux * s1 + e.rx * line.t, e.az + e.uz * s1 + e.rz * line.t,
+        e.rx, e.rz, line.half, 'deck', line.color, DECK_LIFT_M,
+      )
+    }
+  }
+  return true
 }
 
 export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuildResult {
@@ -1701,11 +1843,14 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
   const roadGrid = new SpatialTriGrid(xyz, roadTriOffsets)
   const cycleGrid = new SpatialTriGrid(xyz, cycleTriOffsets)
   const obstacleGrid = new SpatialTriGrid(xyz, obstacleTriOffsets)
-  if (!roadGrid.count && !cycleGrid.count) {
+  const deckXyz = input.deckXyz ?? []
+  const deckGrid = new SpatialTriGrid(deckXyz, Array.from({ length: Math.floor(deckXyz.length / 9) }, (_, i) => i * 9))
+  if (!roadGrid.count && !cycleGrid.count && !deckGrid.count) {
     return { emittedTriangles: 0, replacedDecor10: false }
   }
 
   const emitter = new MarkingEmitter(roadGrid, cycleGrid, obstacleGrid, xyz, rgb, surfaceKinds, alongVals)
+  emitter.deckGrid = deckGrid.count ? deckGrid : null
   if (!roadGraph || !roadGraph.lanes.length || !roadGraph.nodes.length) {
     const replaced = buildFallbackMarkings(origin, legacyKind2, decor, roadGrid, emitter, shouldSuppressCrosswalk)
     return { emittedTriangles: emitter.emittedTriangles, replacedDecor10: replaced }
@@ -1811,6 +1956,7 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
     const midWX = origin[0] + midX
     const midWZ = origin[1] + midZ
     if (isBridgeExcluded(midWX, midWZ)) continue
+    if (e.gradeSeparated && deckGrid.count && paintDeckEdge(e, edges, deckGrid, roadGrid, emitter, candBuf)) continue
 
     // Skip internal links inside multi-node intersections, junction-core chords, or corner slip loops;
     // on divided continuous T-tops where no arm exits to +rx, preserve only the continuous outer right curb line.
@@ -2199,7 +2345,6 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
     }
 
     // 2. Break longitudinal lines on clsRank>=3 roads cleanly around placed school yellow mesh boxes
-    const worldPhaseBase = (origin[0] + e.ax) * e.ux + (origin[1] + e.az) * e.uz
     if (e.clsRank >= 3) {
       for (let pi = 0; pi < placedSchoolBoxes.length; pi++) {
         const psb = placedSchoolBoxes[pi]
@@ -2294,14 +2439,11 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
             }
           }
         } else {
-          const period = dashLen + gapLen
-          const firstK = Math.floor((worldPhaseBase + a0) / period)
-          for (let k = firstK; ; k++) {
-            const dStart = k * period - worldPhaseBase
-            const dEnd = dStart + dashLen
+          for (const [dStart, dEnd] of dashSpans(e.len, dashLen, gapLen)) {
             if (dStart >= b0 - 0.1) break
             const s0 = Math.max(a0, dStart), s1 = Math.min(b0, dEnd)
-            if (s1 - s0 >= 0.45) {
+            // Drop stubs: a cut-off dash reads as a stray tick, not as part of the line
+            if (s1 - s0 >= Math.min(0.45, 0.6 * (dEnd - dStart)) && s1 - s0 >= 0.4 * (dEnd - dStart)) {
               const pa = midP(s0), pb = midP(s1)
               const ta = tFn(interpAt(s0)), tb = tFn(interpAt(s1))
               if (Number.isFinite(ta) && Number.isFinite(tb)) {
@@ -2311,6 +2453,41 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
           }
         }
       }
+    }
+
+    // Where lane changes are not allowed the dividers turn solid: junction approaches (also across short OSM pieces),
+    // both sides of mid-block crosswalks, and bridges / tunnels along their whole length.
+    const approachSpan = (controlled: boolean, nid: number, ux: number, uz: number, forward: boolean): number => {
+      if (controlled) return JUNCTION_SOLID_M
+      const dist = distanceToControl(nid, ux, uz, e.clsRank, forward, nodeMap, allInByNode, allOutByNode, signalNodes)
+      return Math.max(0, JUNCTION_SOLID_M + STOP_SETBACK_M - dist)
+    }
+    const endSolidM = approachSpan(endCtrl.isControlled, e.v, e.ux, e.uz, true)
+    const startSolidM = e.isTwoWay ? approachSpan(startCtrl.isControlled, e.u, -e.ux, -e.uz, true) : 0
+    const crossingSolids: [number, number][] = []
+    for (const cl of legacyClusters) {
+      if (cl.bars.length < 3 || junctionCores.some(c => hypot2(cl.cx - c.cx, cl.cz - c.cz) < c.r + 22.0)) continue
+      const along = (cl.cx - e.ax) * e.ux + (cl.cz - e.az) * e.uz
+      if (Math.abs((cl.cx - e.ax) * e.rx + (cl.cz - e.az) * e.rz) > nomW * 0.78) continue
+      if (along > -CROSSWALK_SOLID_M && along < e.len + CROSSWALK_SOLID_M) crossingSolids.push([along - CROSSWALK_SOLID_M, along + CROSSWALK_SOLID_M])
+    }
+    /** Solid inside no-lane-change zones, dashed elsewhere. `toEnd` / `toStart`: which ends this lane's traffic approaches. */
+    const emitDivider = (
+      tFn: (samp: CrossSectionSample) => number,
+      color: RGB,
+      dashLen: number,
+      gapLen: number,
+      toEnd: boolean,
+      toStart: boolean,
+      extraSkips?: readonly [number, number][],
+    ) => {
+      const solids: [number, number][] = [...crossingSolids]
+      if (e.gradeSeparated) solids.push([sStart, sEnd])
+      if (toEnd && endSolidM > 0) solids.push([sEnd - endSolidM, sEnd])
+      if (toStart && startSolidM > 0) solids.push([sStart, sStart + startSolidM])
+      const dashed = subtractIntervals(sStart, sEnd, solids)
+      for (const [a, b] of dashed) emitLinePass(tFn, 0.07, color, dashLen, gapLen, a, b, 'road', extraSkips)
+      for (const [a, b] of subtractIntervals(sStart, sEnd, dashed)) emitLinePass(tFn, 0.074, color, 0, 0, a, b, 'road', extraSkips)
     }
 
     if (e.isTwoWay) {
@@ -2323,18 +2500,8 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
           emitLinePass(sp => 0.5 * (sp.tL + sp.tR) - 0.15, 0.072, PAINT_YELLOW, 0, 0, sStart, sEnd)
           emitLinePass(sp => 0.5 * (sp.tL + sp.tR) + 0.15, 0.072, PAINT_YELLOW, 0, 0, sStart, sEnd)
         } else {
-          // 2-lane or 3-lane two-way: yellow solid within 28m of controlled ends, yellow dashed mid-block
-          const endApproach = endCtrl.isControlled ? Math.max(sStart, sEnd - 28) : sEnd
-          const startApproach = startCtrl.isControlled ? Math.min(sEnd, sStart + 28) : sStart
-          if (startApproach > sStart) {
-            emitLinePass(sp => 0.5 * (sp.tL + sp.tR), 0.075, PAINT_YELLOW, 0, 0, sStart, startApproach)
-          }
-          if (endApproach < sEnd) {
-            emitLinePass(sp => 0.5 * (sp.tL + sp.tR), 0.075, PAINT_YELLOW, 0, 0, endApproach, sEnd)
-          }
-          if (endApproach - startApproach > 1.0) {
-            emitLinePass(sp => 0.5 * (sp.tL + sp.tR), 0.075, PAINT_YELLOW, 4.0, 6.0, startApproach, endApproach)
-          }
+          // 2-lane or 3-lane two-way: yellow 4/6 dashes, solid in no-overtaking zones
+          emitDivider(sp => 0.5 * (sp.tL + sp.tR), PAINT_YELLOW, 4.0, 6.0, true, true)
         }
 
         // Subdivide each half if >= 5.3m (2+ motor lanes per direction)
@@ -2347,16 +2514,8 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
               const tMid = 0.5 * (sp.tL + sp.tR)
               return side > 0 ? tMid + (sp.tR - tMid) * frac : tMid - (tMid - sp.tL) * frac
             }
-            const approachFrom = side > 0
-              ? (endCtrl.isControlled ? Math.max(sStart, sEnd - 28) : sEnd)
-              : (startCtrl.isControlled ? Math.min(sEnd, sStart + 28) : sStart)
-            if (side > 0) {
-              if (approachFrom > sStart) emitLinePass(tLane, 0.068, PAINT_WHITE, 2.0, 4.0, sStart, approachFrom)
-              if (sEnd > approachFrom) emitLinePass(tLane, 0.072, PAINT_WHITE, 0, 0, approachFrom, sEnd)
-            } else {
-              if (approachFrom > sStart) emitLinePass(tLane, 0.072, PAINT_WHITE, 0, 0, sStart, approachFrom)
-              if (sEnd > approachFrom) emitLinePass(tLane, 0.068, PAINT_WHITE, 2.0, 4.0, approachFrom, sEnd)
-            }
+            const [dash, gap] = laneDash(e.cls, e.speedKmh)
+            emitDivider(tLane, PAINT_WHITE, dash, gap, side > 0, side < 0)
           }
         }
         // Motor/non-motor divider or outer white edge line on wide two-way streets (clear of curb gully grates & hedge overhangs)
@@ -2375,9 +2534,7 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
       const hasMed = profile.some(p => p.hasMedianLeft) && (!inSzjPlaza || e.len >= 32.0)
       const nLanes = nomW < 4.5 ? 1 : clamp(Math.round(nomW / 3.2), 2, 5)
       const finalN = nLanes > 1 && nomW / nLanes < 2.65 ? nLanes - 1 : nLanes
-      const dashLen = e.clsRank >= 8 ? 3.0 : 2.0
-      const gapLen = e.clsRank >= 8 ? 5.0 : 4.0
-      const solidStart = endCtrl.isControlled ? Math.max(sStart, sEnd - 28) : sEnd
+      const [dashLen, gapLen] = laneDash(e.cls, e.speedKmh)
 
       // Left edge line: yellow/white 0.28m beside physical central median (no gullies); 0.60m clear of outer curb otherwise
       const leftEdgeActual = hasMed ? 0.28 : leftEdgeInset
@@ -2393,12 +2550,7 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
         if (isPlanterDivider) continue
         const frac = li / finalN
         const tDiv = (sp: CrossSectionSample) => sp.tL + (sp.tR - sp.tL) * frac
-        if (solidStart > sStart) {
-          emitLinePass(tDiv, 0.068, PAINT_WHITE, dashLen, gapLen, sStart, solidStart, 'road', busBaySkips)
-        }
-        if (sEnd > solidStart) {
-          emitLinePass(tDiv, 0.072, PAINT_WHITE, 0, 0, solidStart, sEnd, 'road', busBaySkips)
-        }
+        emitDivider(tDiv, PAINT_WHITE, dashLen, gapLen, true, false, busBaySkips)
       }
       // Mid-block straight directional arrows on undivided one-way multi-lane streets (Binjiang/Rongyin clarity)
       if (!hasMed && finalN >= 3 && sEnd - sStart >= 45) {

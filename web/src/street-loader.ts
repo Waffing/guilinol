@@ -6,7 +6,7 @@ import type {RoadMarkingBusStop, RoadMarkingGraph, RoadMarkingLane, RoadMarkingN
 
 interface RawRoadCell {
   nodes: {id: number; x: number; z: number}[]
-  lanes: {from: number; to: number; kind?: string; cls?: string; offset?: number; width?: number; oneway?: boolean; gradeSeparated?: 'linear' | 'jiefang'}[]
+  lanes: {from: number; to: number; kind?: string; cls?: string; offset?: number; width?: number; oneway?: boolean; gradeSeparated?: 'linear' | 'jiefang'; speedKmh?: number}[]
   signals?: {node: number; group?: number}[]
 }
 
@@ -97,6 +97,7 @@ async function loadTileRoadGraph(origin?: readonly [number, number]): Promise<Ro
       width: l.width,
       oneway: !!l.oneway,
       gradeSeparated: l.gradeSeparated,
+      speedKmh: l.speedKmh,
     })
   }
   const signals: RoadMarkingSignal[] = []
@@ -129,16 +130,17 @@ function streetWorker(){
   return worker
 }
 
-export async function loadStreetGeometry(paths:Streets,step:number,heights:THREE.BufferAttribute|THREE.InterleavedBufferAttribute,rails?:StreetRequest['rails'],signs?:StreetRequest['signs'],railCuts?:StreetRequest['railCuts'],paving?:StreetRequest['paving'],roadbeds?:number[],origin?:readonly [number,number],deckLine?:StreetRequest['deckLine']){
+export async function loadStreetGeometry(paths:Streets,step:number,heights:THREE.BufferAttribute|THREE.InterleavedBufferAttribute,rails?:StreetRequest['rails'],signs?:StreetRequest['signs'],railCuts?:StreetRequest['railCuts'],paving?:StreetRequest['paving'],roadbeds?:number[],origin?:readonly [number,number],deckLine?:StreetRequest['deckLine'],deck?:Float32Array){
   const [elevations,roadGraph,part]=await Promise.all([
     Promise.resolve(Float32Array.from({length:heights.count},(_,i)=>heights.getY(i))),
     loadTileRoadGraph(origin),
     tilePart(paving),
   ])
   if(part){paving=part.stationPaving;roadbeds=part.roadbeds}
+  const deckXyz=deck?.length?deck:undefined
   const target=streetWorker(), id=nextId++
   const data=await new Promise<StreetData>((resolve,reject)=>{
-    target.postMessage({id,paths,step,elevations,rails,signs,railCuts,paving,roadbeds,origin,roadGraph,deckLine} satisfies StreetRequest,[elevations.buffer])
+    target.postMessage({id,paths,step,elevations,rails,signs,railCuts,paving,roadbeds,origin,roadGraph,deckLine,deckXyz} satisfies StreetRequest,[elevations.buffer])
     pending.set(id,{resolve,reject})
   })
   const {positions,normals,colors,kinds,along,fencePositions,fenceNormals,fenceColors,fenceAlong,...instances}=data

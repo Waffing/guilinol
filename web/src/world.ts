@@ -516,7 +516,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   paths[0]=aligned.paths
   if(aligned.decor)paths[9]=aligned.decor
   if(paths[9])paths[9]=approachDecor(tile,paths[9])
-  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,tile.roadbeds,[tile.x,tile.z],deckLine)
+  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,tile.roadbeds,[tile.x,tile.z],deckLine,deck)
   if(tunnels)joinPortalRoads(tile,tunnels,[streets.road,streets.sidewalk,...(streets.surface?[streets.surface.getAttribute('position').array as Float32Array]:[])])
   await groundStairwellsReady
   cutStairwellStreets(tile,streets)
