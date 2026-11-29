@@ -817,7 +817,15 @@ export function droneMode(host:Host, deps:{
       photo:() => void snapshot(),
       record:() => void toggleRecord(),
       exit:() => exitRc(),
-      gimbal:deg => { gimbalTarget = deg },
+      // IDOK-658: 真实拖动滑块时角度直接跟手（不缓动）；键盘 Q/E 与程序化设定仍走原来的缓动追靶。
+      gimbal:(deg,live) => {
+        gimbalTarget = deg
+        if (live && flight) flight.gimbal = deg
+      },
+      gimbalEnd:() => {
+        // 松手即停：把目标锁到当前角度，advance() 里的缓动就再也没有差值可追。
+        if (flight) gimbalTarget = flight.gimbal
+      },
       sticks:patch => input.setTouch(patch),
       mount:id => requestMount(id),
       unmount:() => unmount(),

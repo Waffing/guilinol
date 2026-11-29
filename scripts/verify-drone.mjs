@@ -489,6 +489,103 @@ try {
   assert.ok(gimbal.pressed < gimbal.start.target - 1, `KeyQ lowers the gimbal target: ${gimbal.start.target} -> ${gimbal.pressed}`)
   assert.ok(gimbal.immediate > gimbal.pressed + .05, `the gimbal lags the target instead of snapping: ${gimbal.immediate} vs ${gimbal.pressed}`)
   assert.ok(Math.abs(gimbal.settled - gimbal.pressed) < .8, `then catches up: ${gimbal.settled} vs ${gimbal.pressed}`)
+  // IDOK-658: 真实拖动云台要「跟手 + 松手即停」；程序化 input（无指针）仍走原来的缓动追靶。
+  const gimbalDrag = await page.evaluate(() => {
+    const root = document.querySelector('.rc')
+    const input = root.querySelector('.rc-gimbal input')
+    const box = root.querySelector('.rc-gimbal')
+    input.value = '-30'
+    input.dispatchEvent(new Event('input',{bubbles:true}))
+    window.droneStep(0.05, 40)
+    const eased = window.droneDebug().flight.gimbal
+    // 真实拖到水平 0°：角度立刻等于手指位置，不再慢慢追；并提示「已回中」。
+    input.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:1}))
+    input.value = '0'
+    input.dispatchEvent(new Event('input',{bubbles:true}))
+    const during = window.droneDebug().flight.gimbal
+    const centered = box.dataset.centered
+    const cue = (box.querySelector('.rc-gimbal-cue')?.textContent ?? '').trim()
+    const toast = (root.querySelector('.rc-toast')?.textContent ?? '').trim()
+    // 再拖到 -20° 松手，之后不管推进多少帧都必须纹丝不动。
+    input.value = '-20'
+    input.dispatchEvent(new Event('input',{bubbles:true}))
+    window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:1}))
+    const locked = window.droneDebug().flight.gimbal
+    const targetAfter = window.droneDebug().gimbalTarget
+    window.droneStep(0.05, 40)
+    const lockedAfter = window.droneDebug().flight.gimbal
+    return {eased,during,centered,cue,toast,locked,targetAfter,lockedAfter}
+  })
+  console.log('gimbal drag', JSON.stringify(gimbalDrag))
+  assert.ok(Math.abs(gimbalDrag.eased + 30) < 1, `a programmatic input still eases to -30°: ${gimbalDrag.eased}`)
+  assert.equal(gimbalDrag.during, 0, 'dragging the slider snaps the gimbal to the finger (0°)')
+  assert.equal(gimbalDrag.centered, '1', 'the gimbal marks the 0° centre')
+  assert.match(gimbalDrag.cue, /水平/, `the centre cue is shown: ${gimbalDrag.cue}`)
+  assert.match(gimbalDrag.toast, /云台已回中/, `crossing the centre toasts once: ${gimbalDrag.toast}`)
+  assert.equal(gimbalDrag.locked, -20, 'releasing ends the adjustment at -20°')
+  assert.equal(gimbalDrag.targetAfter, -20, 'release locks the target to the current angle')
+  assert.equal(gimbalDrag.lockedAfter, -20, 'the gimbal does not keep easing after the hand stops')
+  // IDOK-658: 中央水平仪 + 左右急停留一点倾角，随后自己回摆归零。
+  const horizon = await page.evaluate(() => {
+    const root = document.querySelector('.rc')
+    const hz = root.querySelector('.rc-horizon')
+    const ball = root.querySelector('.rc-horizon-ball')
+    if (window.droneDebug().flight.phase === 'landed') {
+      root.querySelector('.rc [data-act="takeoff"]').click()
+      window.droneStep(0.1, 24)
+    }
+    // 横移测试不想被避障自动收杆干扰，临时关掉，测完恢复。
+    const avoidBtn = root.querySelector('.rc [data-act="avoid"]')
+    const avoidWasOn = window.droneDebug().avoid.on
+    if (avoidWasOn) avoidBtn.click()
+    const move = (code, frames) => {
+      window.dispatchEvent(new KeyboardEvent('keydown',{code,bubbles:true}))
+      window.droneStep(0.08, frames)
+      const banked = window.droneDebug().flight.roll
+      const transform = ball.style.transform
+      const tag = (root.querySelector('.rc-horizon-tag')?.textContent ?? '').trim()
+      const side = hz.dataset.side
+      window.dispatchEvent(new KeyboardEvent('keyup',{code,bubbles:true}))
+      window.droneStep(0.08, 1)                       // 急停后的第一帧
+      const justStopped = window.droneDebug().flight.roll
+      window.droneStep(0.08, 45)                     // 惯性摆完，回正
+      const settled = window.droneDebug().flight.roll
+      return {banked,justStopped,settled,transform,tag,side}
+    }
+    const right = move('KeyD', 14)
+    const left = move('KeyA', 14)
+    const levelTag = (root.querySelector('.rc-horizon-tag')?.textContent ?? '').trim()
+    const centered = hz.dataset.centered
+    if (avoidWasOn && !window.droneDebug().avoid.on) avoidBtn.click()
+    // 收回地面，别影响后面的返航 / 机库流程。
+    if (window.droneDebug().flight.phase !== 'landed') {
+      root.querySelector('.rc [data-act="takeoff"]').click()
+      window.droneStep(0.1, 140)
+    }
+    return {has:!!hz, ball:!!ball, glass:!!root.querySelector('.rc-horizon-glass'),
+      right, left, levelTag, centered, phase:window.droneDebug().flight.phase}
+  })
+  console.log('horizon', JSON.stringify(horizon))
+  assert.equal(horizon.has, true, 'the RC screen carries an artificial horizon in the centre')
+  assert.equal(horizon.ball, true, 'the horizon has a rotating sky/ground ball')
+  assert.equal(horizon.glass, true, 'the horizon is clipped to a round glass')
+  assert.ok(horizon.right.banked > 5, `moving right banks the aircraft right: ${horizon.right.banked}`)
+  assert.ok(horizon.left.banked < -5, `moving left banks the aircraft left: ${horizon.left.banked}`)
+  assert.ok(Math.abs(horizon.right.justStopped) > 1, `an emergency stop keeps a little bank: ${horizon.right.justStopped}`)
+  assert.ok(Math.abs(horizon.left.justStopped) > 1, `an emergency stop keeps a little bank (left): ${horizon.left.justStopped}`)
+  assert.ok(Math.abs(horizon.right.settled) < 1.5, `the bank settles back to level: ${horizon.right.settled}`)
+  assert.ok(Math.abs(horizon.left.settled) < 1.5, `the bank settles back to level (left): ${horizon.left.settled}`)
+  assert.match(horizon.right.transform, /rotate\(-\d/, `the horizon ball rotates with the bank: ${horizon.right.transform}`)
+  assert.equal(horizon.right.side, 'right', 'the horizon names the right bank')
+  assert.equal(horizon.left.side, 'left', 'the horizon names the left bank')
+  assert.match(horizon.right.tag, /右倾/, `the readout shows the right bank: ${horizon.right.tag}`)
+  assert.match(horizon.left.tag, /左倾/, `the readout shows the left bank: ${horizon.left.tag}`)
+  assert.equal(horizon.levelTag, '水平', 'the readout returns to 水平')
+  assert.equal(horizon.centered, '1', 'the horizon marks dead centre when level')
+  assert.equal(horizon.phase, 'landed', 'the probe leaves the aircraft back on the ground')
+  try { await page.screenshot({path: 'captures/drone-rc-horizon.png', timeout: 120000}) } catch (error) {
+    console.log('horizon screenshot skipped:', String(error).slice(0, 90))
+  }
   // IDOK-530: 完整度读数与四面障碍距离都进了遥控状态，近楼时画面那一侧会泛红。
   const hull = await page.evaluate(() => {
     const state = window.droneDebug()

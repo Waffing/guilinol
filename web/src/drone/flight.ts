@@ -24,6 +24,11 @@ export interface Flight {
   /** Seconds the link has been below 4%, for the "lost link" auto-return. */
   lostFor:number
   elapsed:number
+  /** 视觉姿态：横滚 / 俯仰（度）与各自的弹簧角速度，遥控画面的人工水平仪读它们。 */
+  bank:number
+  bankVel:number
+  tilt:number
+  tiltVel:number
   /** Metres above the ground under the aircraft; fed in by the rig each frame. */
   agl:number
   maxAgl:number
@@ -33,10 +38,45 @@ export interface Flight {
 /** DJI caps manual flight at 500 m above the takeoff point; so do we. */
 export const MAX_AGL = 500
 
+/**
+ * IDOK-658: 遥控画面里那枚人工水平仪要看得见「机身在倾」。
+ * 横滚 / 俯仰各用一根欠阻尼弹簧追目标角度：打左右杆时慢慢倾过去，急停（松杆/反打）时
+ * 不会瞬间弹平，而是带着一点余倾摆两下再归零 —— 就是真机刹车时那一下甩尾。
+ * 目标角度里掺了机体侧向 / 前向速度，所以横移越快倾得越明显，速度掉下去倾角才跟着收。
+ */
+const BANK_MAX = 26       // 最大横滚（度）
+const TILT_MAX = 16       // 最大俯仰（度）
+const ATT_K = 38          // 弹簧刚度
+const ATT_D = 9.2         // 阻尼（小于 2√k，故为欠阻尼 → 有回摆）
+
+function stepAttitude(flight:Flight, dt:number, ctrl:Sticks) {
+  const step = Math.min(Math.max(dt,0),.1)
+  if (step === 0) return
+  const yaw = flight.yaw
+  const rightX = Math.cos(yaw), rightZ = -Math.sin(yaw)
+  const fwdX = -Math.sin(yaw), fwdZ = -Math.cos(yaw)
+  const lateral = flight.vel.x * rightX + flight.vel.z * rightZ
+  const forward = flight.vel.x * fwdX + flight.vel.z * fwdZ
+  const bankTarget = THREE.MathUtils.clamp(ctrl.roll * 20 + lateral * .34,-BANK_MAX,BANK_MAX)
+  const tiltTarget = THREE.MathUtils.clamp(-ctrl.pitch * 13 - forward * .1,-TILT_MAX,TILT_MAX)
+  flight.bankVel += ((bankTarget - flight.bank) * ATT_K - flight.bankVel * ATT_D) * step
+  flight.bank += flight.bankVel * step
+  flight.tiltVel += ((tiltTarget - flight.tilt) * ATT_K - flight.tiltVel * ATT_D) * step
+  flight.tilt += flight.tiltVel * step
+  // 落地别留着残余摇摆；数值上收紧到 0，免得下次起飞一上来就是歪的。
+  if (flight.phase === 'landed') {
+    flight.bank *= .8; flight.tilt *= .8
+    flight.bankVel *= .7; flight.tiltVel *= .7
+    if (Math.abs(flight.bank) < .05) { flight.bank = 0; flight.bankVel = 0 }
+    if (Math.abs(flight.tilt) < .05) { flight.tilt = 0; flight.tiltVel = 0 }
+  }
+}
+
 export function createFlight(spec:DroneSpec, at:THREE.Vector3, yaw = 0):Flight {
   return {
     spec, pos:at.clone(), vel:new THREE.Vector3(), home:at.clone(), yaw,
     gimbal:-12, battery:100, phase:'landed', load:0, signal:1, lostFor:0, elapsed:0, agl:0, maxAgl:0, landing:0,
+    bank:0, bankVel:0, tilt:0, tiltVel:0,
   }
 }
 
@@ -90,6 +130,7 @@ export function stepFlight(flight:Flight, dt:number, sticks:Sticks, groundAt:(x:
     flight.agl = 0
     flight.yaw -= THREE.MathUtils.degToRad(40) * sticks.yaw * dt
     flight.gimbal = THREE.MathUtils.clamp(flight.gimbal + sticks.pitch * -10 * dt, spec.gimbal.tiltMin, spec.gimbal.tiltMax)
+    stepAttitude(flight,dt,sticks)
     return flight
   }
 
@@ -100,6 +141,7 @@ export function stepFlight(flight:Flight, dt:number, sticks:Sticks, groundAt:(x:
     flight.agl = flight.pos.y - half - groundY
     if (flight.agl > 1.4) { flight.phase = 'flying'; flight.velocityBoost = undefined }
     else if (flight.agl > .2) flight.velocityBoost = 2
+    stepAttitude(flight,dt,CENTER)
     return flight
   }
 
@@ -160,6 +202,7 @@ export function stepFlight(flight:Flight, dt:number, sticks:Sticks, groundAt:(x:
 
   // Auto-return on low battery, like DJI's smart return.
   if (flight.phase === 'flying' && flight.battery < 18) flight.phase = 'returning'
+  stepAttitude(flight,dt,ctrl)
   return flight
 }
 
@@ -230,6 +273,9 @@ export function telemetry(flight:Flight) {
     speedKmh:+(speed * 3.6).toFixed(0),
     vs:+flight.vel.y.toFixed(1),
     gimbal:+flight.gimbal.toFixed(0),
+    /** IDOK-658: 机身姿态，遥控画面的人工水平仪用（度）。 */
+    roll:+flight.bank.toFixed(1),
+    attitudePitch:+flight.tilt.toFixed(1),
     yaw:+THREE.MathUtils.radToDeg(flight.yaw).toFixed(0),
     battery:+flight.battery.toFixed(1),
     signal:+(flight.signal * 100).toFixed(0),

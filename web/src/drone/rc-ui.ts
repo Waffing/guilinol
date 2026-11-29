@@ -35,7 +35,10 @@ export interface RcHandlers {
   photo():void
   record():void
   exit():void
-  gimbal(deg:number):void
+  /** IDOK-658: live=true 表示手指/鼠标正在拖滑块 —— 角度要直接跟手，别再缓动追靶。 */
+  gimbal(deg:number, live?:boolean):void
+  /** IDOK-658: 松开滑块，立刻把角度锁在当前值，停止一切继续调节。 */
+  gimbalEnd():void
   sticks(patch:Partial<Sticks>):void
   /** IDOK-613: 点「附近可挂载」里的一项。 */
   mount(id:string):void
@@ -85,9 +88,19 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
   const status = q<HTMLElement>('.rc-status')
   const tele = q<HTMLElement>('.rc-tele')
   const gimbalValue = q<HTMLElement>('.rc-gimbalval')
+  const gimbalBox = q<HTMLElement>('.rc-gimbal')
+  const gimbalCue = q<HTMLElement>('.rc-gimbal-cue')
+  const gimbalZero = q<HTMLElement>('.rc-gimbal-zero')
+  // IDOK-658: 画面正中的人工水平仪 —— 天地球随横滚转、随俯仰上下移。
+  const horizon = q<HTMLElement>('.rc-horizon')
+  const horizonBall = q<HTMLElement>('.rc-horizon-ball')
+  const horizonTag = q<HTMLElement>('.rc-horizon-tag')
   const rcBars = root.querySelector<HTMLElement>('.rc-bars[data-kind="rc"]')
   const hdBars = root.querySelector<HTMLElement>('.rc-bars[data-kind="hd"]')
   const gimbalInput = root.querySelector<HTMLInputElement>('.rc-gimbal input')
+  /** IDOK-658: 中位刻线要贴着滑杆的实际几何位置；面板刚创建时还没进文档，等首帧再量。 */
+  let paintZero = () => {}
+  let zeroPainted = false
   const takeoff = q<HTMLElement>('[data-act="takeoff"]')
   const record = q<HTMLElement>('[data-act="record"]')
   const shutter = q<HTMLElement>('.rc-shutter')
@@ -295,10 +308,55 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
   syncMode()
   if (shutter) shutter.onclick = () => (mode === 'video' ? handlers.record() : handlers.photo())
 
+  // IDOK-658: 云台拖动改成「跟手 + 松手即停」。以前滑块只推一个目标角度，
+  // 云台在 advance() 里以 18°/s 慢慢追，手指松开后它还要自己走一会儿 —— 现在拖动期间
+  // 角度直接等于滑块值，一松手就把目标锁死在当前角度，不会有任何残留的自动调节。
+  // 只有真实的指针拖动走这条路；Q/E 键盘和程序化的 input 事件仍走原来的缓动追靶。
   if (gimbalInput) {
-    gimbalInput.min = String(spec.gimbal.tiltMin)
-    gimbalInput.max = String(spec.gimbal.tiltMax)
-    gimbalInput.addEventListener('input',() => handlers.gimbal(Number(gimbalInput.value)))
+    const {tiltMin,tiltMax} = spec.gimbal
+    gimbalInput.min = String(tiltMin)
+    gimbalInput.max = String(tiltMax)
+    const zeroPct = Math.max(0,Math.min(1,(0 - tiltMin) / Math.max(1,tiltMax - tiltMin)))
+    if (gimbalBox) gimbalBox.style.setProperty('--rc-gimbal-zero',`${(zeroPct * 100).toFixed(1)}%`)
+    paintZero = () => {
+      if (gimbalZero) gimbalZero.style.top = `${(gimbalInput.offsetTop + zeroPct * gimbalInput.offsetHeight).toFixed(1)}px`
+    }
+    // 矮屏 / 竖屏会改滑杆高度，尺寸变了就重画刻线。
+    window.addEventListener('resize',() => { if (root.isConnected) paintZero() })
+    let dragging = false
+    let wasCentered = false
+    let centerToastAt = 0
+    /** 拖到水平 0°（滑杆正中的那道刻线）时提示一下，离开再回来才会重新提示。 */
+    const showCenter = (deg:number, announce:boolean) => {
+      const near = Number.isFinite(deg) && Math.abs(deg) <= .75
+      if (gimbalBox) gimbalBox.dataset.centered = near ? '1' : '0'
+      if (gimbalCue) gimbalCue.textContent = near ? '水平 · 已回中' : '水平 0°'
+      if (near && !wasCentered && announce && performance.now() - centerToastAt > 2200) {
+        centerToastAt = performance.now()
+        toast('云台已回中 · 水平 0°')
+      }
+      wasCentered = near
+    }
+    const endDrag = () => {
+      if (!dragging) return
+      dragging = false
+      // 遥控面板已经被摘掉就别再回调业务层（监听挂在 window 上，可能晚一拍才来）。
+      if (!root.isConnected) return
+      handlers.gimbalEnd()
+      showCenter(Number(gimbalInput.value),true)
+    }
+    gimbalInput.addEventListener('pointerdown',() => { dragging = true })
+    gimbalInput.addEventListener('pointercancel',endDrag)
+    // 手指滑出滑杆后 pointerup 落在 window 上，所以松手监听也挂 window；
+    // 不挂 lostpointercapture —— 原生 range 会在按下时就捕获指针，时序不稳反而会提前结束拖动。
+    window.addEventListener('pointerup',endDrag)
+    window.addEventListener('pointercancel',endDrag)
+    gimbalInput.addEventListener('input',() => {
+      const deg = Number(gimbalInput.value)
+      handlers.gimbal(deg,dragging)
+      showCenter(deg,dragging)
+    })
+    showCenter(Number(gimbalInput.value),false)
   }
 
   // --- Touch sticks: drag inside the ring, release springs back to centre.
@@ -371,7 +429,28 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
     root.classList.add('kbd')
   }, true)
 
+  /** IDOK-658: 每帧把飞行姿态画进中央水平仪；回到水平（正中间）时轻轻提示一下。 */
+  function paintHorizon(roll:number, pitch:number) {
+    if (!horizon || !horizonBall) return
+    const r = Number.isFinite(roll) ? clamp(roll,-60,60) : 0
+    const p = Number.isFinite(pitch) ? clamp(pitch,-45,45) : 0
+    // 人工地平仪的惯例：机身符号固定，天地球反向转；抬头时地平线下移。
+    horizonBall.style.transform = `translateY(${(p * 1.6).toFixed(1)}px) rotate(${(-r).toFixed(1)}deg)`
+    const level = Math.abs(r) < 1.2 && Math.abs(p) < 1.2
+    const was = horizon.dataset.centered === '1'
+    horizon.dataset.centered = level ? '1' : '0'
+    horizon.dataset.side = r > 1.2 ? 'right' : r < -1.2 ? 'left' : 'flat'
+    if (horizonTag) horizonTag.textContent = level ? '水平' : `${r > 0 ? '右倾' : '左倾'} ${Math.abs(r).toFixed(0)}°`
+    if (level && !was) {
+      horizon.classList.remove('settle')
+      void horizon.offsetWidth   // 重启动画：每次从倾斜回到水平都提示一下
+      horizon.classList.add('settle')
+    }
+  }
+
   function update(state:Telemetry, recording:boolean) {
+    // 面板挂进文档后的第一帧才能量到滑杆几何，此刻把 0° 刻线放到位。
+    if (!zeroPainted) { zeroPainted = true; paintZero() }
     if (batteryBar) {
       batteryBar.style.width = `${Math.max(0,Math.min(100,state.battery))}%`
       batteryBar.style.background = state.battery < 20 ? '#e0553f' : state.battery < 40 ? '#e0a63f' : '#5fd07a'
@@ -398,6 +477,7 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
     if (tele) tele.textContent = simple ? '' : telemetryLine(state)
     if (status) status.textContent = simple ? '' : statusLine(state)
     if (gimbalValue) gimbalValue.textContent = `${state.gimbal > 0 ? '+' : ''}${state.gimbal}°`
+    paintHorizon(state.roll,state.attitudePitch)
     const level = Math.max(1,Math.min(4,Math.round(state.signal / 25)))
     if (rcBars) rcBars.dataset.level = String(level)
     if (hdBars) hdBars.dataset.level = String(state.signal < 12 ? 1 : level)
@@ -431,6 +511,7 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
 }
 
 function round(value:number) { return Math.round(value * 100) / 100 }
+function clamp(value:number, min:number, max:number) { return Math.max(min,Math.min(max,value)) }
 const LOOK_GAIN = .0032
 
 function clock(minutes:number) {
@@ -452,6 +533,26 @@ function statusLine(state:Telemetry) {
   if (state.phase === 'returning') return `自动返航中 · 请勿操作摇杆${load}`;
   if (state.phase === 'landing') return `降落中${load}`;
   return `悬停 · GNSS 18 · 图传 ${state.signal}%${load}`;
+}
+
+/** IDOK-658: 画面正中那枚人工水平仪，两种遥控皮肤共用。天地球随姿态转，准星是固定机身符号。 */
+function horizonMarkup() {
+  return `
+    <div class="rc-horizon" data-centered="1" data-side="flat" aria-label="姿态水平仪">
+      <div class="rc-horizon-glass">
+        <div class="rc-horizon-ball">
+          <div class="rc-horizon-sky"></div>
+          <div class="rc-horizon-ground"></div>
+          <div class="rc-horizon-line"></div>
+          <div class="rc-horizon-scale">
+            <i style="--t:-54px;--w:22px"></i><i style="--t:-36px;--w:13px"></i><i style="--t:-18px;--w:9px"></i>
+            <i style="--t:18px;--w:9px"></i><i style="--t:36px;--w:13px"></i><i style="--t:54px;--w:22px"></i>
+          </div>
+        </div>
+      </div>
+      <div class="rc-horizon-pointer"></div>
+      <span class="rc-horizon-tag">水平</span>
+    </div>`
 }
 
 function proMarkup(spec:DroneSpec) {
@@ -485,7 +586,7 @@ function proMarkup(spec:DroneSpec) {
       <button class="rc-side" data-act="record" title="录像">录像</button>
       <button class="rc-side" data-act="exit" title="退出遥控">退出</button>
     </div>
-    <div class="rc-center"><div class="rc-reticle"></div></div>
+    <div class="rc-center">${horizonMarkup()}<div class="rc-reticle"></div></div>
     <div class="rc-obstacle" hidden><b>前方</b><span>—</span></div>
     <div class="rc-mounts" hidden>
       <div class="rc-mounts-head"><span class="rc-mounts-scan" aria-hidden="true"></span><b>附近可挂载</b><span class="rc-mounts-radius"></span><span class="rc-mounts-count"></span></div>
@@ -496,6 +597,8 @@ function proMarkup(spec:DroneSpec) {
       <b class="rc-gimbalval"></b>
       <input type="range" step=".5" aria-label="云台俯仰">
       <span>云台</span>
+      <i class="rc-gimbal-zero" aria-hidden="true"></i>
+      <em class="rc-gimbal-cue">水平 0°</em>
     </div>
     <div class="rc-hint">WASD 平移 · ↑↓ 升降 · ←→ 偏航 · Q/E 云台 · 空格 起降 · R 返航 · X 取消返航 · P 拍照 · V 录像 · T 目标 · B 自动飞</div>
     <div class="rc-bottom">
@@ -524,7 +627,7 @@ function simpleMarkup(spec:DroneSpec) {
       <span class="rc-hull" title="机身完整度">完整度 100%</span>
       <span class="rc-wet" hidden title="机内进水">进水 0%</span>
     </div>
-    <div class="rc-center"><div class="rc-reticle"></div></div>
+    <div class="rc-center">${horizonMarkup()}<div class="rc-reticle"></div></div>
     <div class="rc-rth-banner" hidden><span class="rc-rth-dash"></span><b>返航中</b><span class="rc-rth-dist"></span><span class="rc-rth-dash"></span><button class="rc-rth-cancel" data-act="cancel" type="button">取消返航</button></div>
     <div class="rc-look" aria-hidden="true"></div>
     <div class="rc-readout"></div>
