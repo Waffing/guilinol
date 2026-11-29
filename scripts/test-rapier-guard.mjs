@@ -1,13 +1,23 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import R from '@dimforge/rapier3d-compat'
 import {
+  createOomBurstTracker,
+  createRapierReportBudget,
   createSafeHeightfieldCollider,
   createSafeTrimeshCollider,
+  getRapierWasmBytes,
+  initRapierWithMemoryProbe,
   isFiniteVec3,
   isPositiveFinite,
+  isRapierOomError,
+  isRapierWorldLockedError,
   safeWorldStep,
   sanitizeTrimesh,
+  tryRapierLockAutoReload,
 } from '../web/src/walk/rapier-guard.ts'
 
 test('sanitizeTrimesh filters NaN/Inf, out-of-bounds, and degenerate triangles and scrubs vertices', () => {
@@ -71,14 +81,17 @@ test('createSafeTrimeshCollider builds valid Rapier trimesh and falls back witho
       },
     },
   }
+  let fallbackSuccessCalls = 0
   const recovered = createSafeTrimeshCollider(mockWorld, mockRapier, verts, idx, {
     flags: R.TriMeshFlags.FIX_INTERNAL_EDGES,
     label: 'oom-retry',
     onFallback() { fallbackCalls++ },
+    onFallbackSuccess() { fallbackSuccessCalls++ },
     onFailure() { failureCalls++ },
   })
   assert.equal(recovered?.handle, 42)
   assert.equal(fallbackCalls, 1)
+  assert.equal(fallbackSuccessCalls, 1)
   assert.equal(failureCalls, 0)
   assert.deepEqual(seenFlags, [R.TriMeshFlags.FIX_INTERNAL_EDGES, undefined])
 
@@ -181,4 +194,197 @@ test('createSafeHeightfieldCollider scrubs NaN heights, falls back without FIX_I
   })
   assert.equal(skipped, null)
   assert.equal(failures, 1)
+})
+
+test('initRapierWithMemoryProbe captures WebAssembly.Memory without patching rapier source and restores globals', async () => {
+  const origInst = WebAssembly.instantiate
+  const origStream = WebAssembly.instantiateStreaming
+  await initRapierWithMemoryProbe(() => R.init())
+  assert.equal(WebAssembly.instantiate, origInst)
+  assert.equal(WebAssembly.instantiateStreaming, origStream)
+  // Note: R.init() may have already run in an earlier test in this process; test fresh instantiate capture explicitly too.
+  let freshBytes = getRapierWasmBytes()
+  if (freshBytes === null) {
+    // Verify probe wrapper against a minimal valid WASM module exporting 1 page (64 KiB) of memory.
+    const minimalWasm = new Uint8Array([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      0x05, 0x03, 0x01, 0x00, 0x01,
+      0x07, 0x0a, 0x01, 0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00,
+    ])
+    await initRapierWithMemoryProbe(async () => {
+      await WebAssembly.instantiate(minimalWasm)
+    })
+    freshBytes = getRapierWasmBytes()
+  }
+  assert.ok(typeof freshBytes === 'number' && freshBytes >= 65_536, `expected wasmBytes >= 64KiB, got ${freshBytes}`)
+  assert.equal(WebAssembly.instantiate, origInst)
+})
+
+test('safeWorldStep updates cached pose ONLY after world.step() succeeds and surfaces recursive-use lock errors', () => {
+  const cached = { x: 10, y: 150, z: -20 }
+  let pose = { x: 11, y: 150, z: -21 }
+
+  // If world.step() throws, cached pose must remain at the previously verified safe pose (10, 150, -20).
+  const body = {
+    translation: () => pose,
+    setTranslation() {},
+    setNextKinematicTranslation() {},
+  }
+  let caughtErr = null
+  const failed = safeWorldStep(
+    { step() { throw new WebAssembly.RuntimeError('unreachable') } },
+    body,
+    cached,
+    'step-fail',
+    (_ctx, err) => { caughtErr = err },
+  )
+  assert.equal(failed, false)
+  assert.ok(caughtErr instanceof WebAssembly.RuntimeError)
+  assert.deepEqual(cached, { x: 10, y: 150, z: -20 })
+
+  // When world.step() succeeds, cached pose refreshes from post-step body.translation().
+  pose = { x: 12.5, y: 150.2, z: -22.5 }
+  const ok = safeWorldStep({ step() {} }, body, cached, 'step-ok')
+  assert.equal(ok, true)
+  assert.deepEqual(cached, { x: 12.5, y: 150.2, z: -22.5 })
+
+  // If body.translation() throws recursive-use lock error, safeWorldStep surfaces it instead of swallowing.
+  let lockErr = null
+  const lockBody = {
+    translation() { throw new Error('recursive use of an object detected which would lead to unsafe aliasing in rust') },
+    setTranslation() {},
+    setNextKinematicTranslation() {},
+  }
+  const locked = safeWorldStep({ step() {} }, lockBody, cached, 'lock-check', (_ctx, err) => { lockErr = err })
+  assert.equal(locked, false)
+  assert.equal(isRapierWorldLockedError(lockErr), true)
+  assert.equal(isRapierWorldLockedError(new WebAssembly.RuntimeError('unreachable')), false)
+  assert.equal(isRapierOomError(new WebAssembly.RuntimeError('unreachable')), true)
+})
+
+test('OOM burst tracker triggers manual pill only at 3 distinct labels in 30s; lock reload debounces 1x/10min; report budget caps at 5', () => {
+  let now = 50_000
+  const burst = createOomBurstTracker(30_000, 3, () => now)
+  // Same label repeated does not reach threshold 3.
+  assert.equal(burst.record('road:a.glc'), false)
+  assert.equal(burst.record('road:a.glc'), false)
+  assert.equal(burst.record('houses:b.glc'), false)
+  assert.equal(burst.distinctCount, 2)
+  // 3rd distinct label within 30s triggers once.
+  assert.equal(burst.record('road:c.glc'), true)
+  assert.equal(burst.notified, true)
+  // Subsequent OOMs do not re-trigger.
+  assert.equal(burst.record('road:d.glc'), false)
+
+  // Shared 10-minute reload debounce allows exactly 1 auto-reload, then stays manual.
+  const store = new Map()
+  const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => { store.set(k, String(v)) } }
+  assert.equal(tryRapierLockAutoReload(storage, now), true)
+  assert.equal(tryRapierLockAutoReload(storage, now + 60_000), false)
+  assert.equal(tryRapierLockAutoReload(storage, now + 10 * 60_000 + 1), true)
+
+  // Report budget caps Sentry reports at 5 per session.
+  const budget = createRapierReportBudget(5)
+  for (let i = 0; i < 5; i++) assert.equal(budget.take(), true)
+  assert.equal(budget.take(), false)
+  assert.equal(budget.used, 5)
+})
+
+test('real Rapier 0.21 OOM in isolated process: filling linear memory triggers unreachable yet same World still steps; lock triggers 1x reload without writing bad pose', () => {
+  const guardPath = fileURLToPath(new URL('../web/src/walk/rapier-guard.ts', import.meta.url))
+  const script = `
+    import assert from 'node:assert/strict'
+    import R from '@dimforge/rapier3d-compat'
+    import {
+      _getCapturedRapierMemory,
+      createSafeTrimeshCollider,
+      getRapierWasmBytes,
+      initRapierWithMemoryProbe,
+      isRapierOomError,
+      isRapierWorldLockedError,
+      safeWorldStep,
+      tryRapierLockAutoReload,
+    } from ${JSON.stringify(guardPath)}
+
+    await initRapierWithMemoryProbe(() => R.init())
+    const initialBytes = getRapierWasmBytes()
+    assert.ok(typeof initialBytes === 'number' && initialBytes > 0, 'wasmBytes must be captured during R.init()')
+    const mem = _getCapturedRapierMemory()
+    assert.ok(mem instanceof WebAssembly.Memory)
+
+    const world = new R.World({ x: 0, y: -9.81, z: 0 })
+    const body = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(7, 152, -9))
+    const cachedPose = { x: 7, y: 152, z: -9 }
+
+    // Fill Rapier's 4 GiB linear address space using virtual pages so trimesh construction hits genuine WASM OOM.
+    for (const step of [4096, 512, 64, 8, 1]) {
+      while (true) { try { mem.grow(step) } catch { break } }
+    }
+    assert.ok(getRapierWasmBytes() >= 4_000_000_000)
+
+    const verts = new Float32Array(300_000)
+    for (let i = 0; i < 100_000; i++) { verts[i * 3] = i % 500; verts[i * 3 + 1] = 0; verts[i * 3 + 2] = Math.floor(i / 500) }
+    const idx = new Uint32Array(300_000)
+    for (let i = 0; i < 100_000; i++) { idx[i * 3] = 0; idx[i * 3 + 1] = (i % 99_998) + 1; idx[i * 3 + 2] = (i % 99_998) + 2 }
+
+    let capturedOom = null
+    const dropped = createSafeTrimeshCollider(world, R, verts, idx, {
+      flags: R.TriMeshFlags.FIX_INTERNAL_EDGES,
+      label: 'oom-road:test.glc',
+      onFailure(_diag, err) { capturedOom = err },
+    })
+    assert.equal(dropped, null)
+    assert.equal(isRapierOomError(capturedOom), true)
+    assert.equal(isRapierWorldLockedError(capturedOom), false)
+
+    // Same World MUST remain usable and step cleanly after construction OOM!
+    const stepped = safeWorldStep(world, body, cachedPose, 'post-oom-step')
+    assert.equal(stepped, true)
+    assert.deepEqual(cachedPose, { x: 7, y: 152, z: -9 })
+
+    // Simulate permanent World lock (recursive use...) -> fires reload exactly once, blocks writes.
+    const store = new Map()
+    const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => { store.set(k, String(v)) } }
+    let reloads = 0, pillShown = 0, persistedBadPose = 0, locked = false
+    const onLocked = () => {
+      if (locked) return
+      locked = true
+      if (tryRapierLockAutoReload(storage, 1_000_000)) reloads++
+      else pillShown++
+    }
+    const lockedBody = {
+      translation() { throw new Error('recursive use of an object detected which would lead to unsafe aliasing in rust') },
+      setTranslation() {},
+      setNextKinematicTranslation() {},
+    }
+    for (let tick = 0; tick < 5; tick++) {
+      if (!locked) {
+        safeWorldStep(world, lockedBody, cachedPose, 'tick', (_ctx, err) => {
+          if (isRapierWorldLockedError(err)) onLocked()
+        })
+      }
+      if (!locked) persistedBadPose++
+    }
+    assert.equal(locked, true)
+    assert.equal(reloads, 1)
+    assert.equal(pillShown, 0)
+    assert.equal(persistedBadPose, 0)
+    // Repeat lock within 10 min window stays on manual refresh pill (no reload loop).
+    assert.equal(tryRapierLockAutoReload(storage, 1_005_000), false)
+    world.free()
+    console.log('REAL_RAPIER_OOM_OK')
+  `
+  const out = execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  })
+  assert.ok(out.includes('REAL_RAPIER_OOM_OK'), `unexpected subprocess output: ${out}`)
+
+  // Structural guard: ensure no WASM instance rebuild / vite rapier transform / recovery controller exists in PR2.
+  const viteSrc = readFileSync(new URL('../web/vite.config.ts', import.meta.url), 'utf8')
+  assert.equal(viteSrc.includes('rapier-compat-transform'), false)
+  const guardSrc = readFileSync(new URL('../web/src/walk/rapier-guard.ts', import.meta.url), 'utf8')
+  assert.equal(guardSrc.includes('createRapierRecoveryController'), false)
+  const physicsSrc = readFileSync(new URL('../web/src/walk/physics.ts', import.meta.url), 'utf8')
+  assert.equal(physicsSrc.includes('guardQuery'), false)
 })
