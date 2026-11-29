@@ -1,5 +1,6 @@
 import * as THREE from 'three'
-import {MAX_ACTORS,MOBILE_ACTORS,Traffic,type Graph} from './sim'
+import {FLOW_DESKTOP_ACTORS,FLOW_MOBILE_ACTORS,MAX_ACTORS,MOBILE_ACTORS,Traffic,type CityFlowOptions,type Graph} from './sim'
+import {env} from '../look/time'
 import {curbside,staticSolids,useTrafficSolids,type Solid,contactSamples,sampleContacts} from './contact'
 import {trafficModels,trafficMaterial,loadCarMeshes,resolveTwoWheelSpec,type TrafficViolation,type TwoWheelSubtype,type Variant} from './models'
 import {crowd,getCrowdThinningZones} from './crowd'
@@ -21,7 +22,7 @@ import {LANDMARK_SIGNAL_GROUPS,signalHeads} from './signal-heads'
 import {touchUi} from '../ui/input-mode'
 import {npcDefaults,validNpc} from '../../../lib/npc'
 
-async function loadGraph(key:string,rules:typeof npcDefaults,surfaceAt?:Traffic['surfaceAt']){
+async function loadGraph(key:string,rules:typeof npcDefaults,surfaceAt?:Traffic['surfaceAt'],actorCap?:number,flowOptions?:CityFlowOptions){
   const start=performance.now()
   const response=await fetch(`/world/roads/${key}.json.gz`)
   if(!response.ok||!response.body)throw Error(`traffic graph: ${response.status}`)
@@ -33,12 +34,19 @@ async function loadGraph(key:string,rules:typeof npcDefaults,surfaceAt?:Traffic[
   const graph:Graph=JSON.parse(new TextDecoder().decode(decoded))
   citySignals.add(graph.signals)
   const approaches=signalApproaches(graph,LANDMARK_SIGNAL_GROUPS)
-  const sim=new Traffic(graph,Math.random,touchUi()?MOBILE_ACTORS:MAX_ACTORS,rules,surfaceAt)
+  const cap=actorCap??(touchUi()?MOBILE_ACTORS:MAX_ACTORS)
+  const sim=new Traffic(graph,Math.random,cap,rules,surfaceAt,flowOptions)
   const timing=performance.getEntriesByName(response.url).at(-1) as PerformanceResourceTiming|undefined
   return {sim,approaches,graph,sample:{key,encodedBytes:timing?.encodedBodySize||bytes.byteLength,decodedBytes:decoded.byteLength,downloadMs:downloaded-start,parseAndIndexMs:performance.now()-downloaded}}
 }
 
 export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boolean,sampleGround?:Traffic['sampleGround'],warm?:(root:THREE.Object3D)=>Promise<void>,surfaceAt?:Traffic['surfaceAt']){
+  const cityFlowEnabled=typeof location==='undefined'||new URLSearchParams(location.search).get('cityflow')!=='0'
+  const mobile=touchUi()
+  const actorCap=cityFlowEnabled?(mobile?FLOW_MOBILE_ACTORS:FLOW_DESKTOP_ACTORS):(mobile?MOBILE_ACTORS:MAX_ACTORS)
+  const flowOptions:CityFlowOptions=cityFlowEnabled
+    ?{enabled:true,walkGraph:false,initialHour:env.hour,initialWeather:env.weather}
+    :{enabled:false}
   const index=await fetch('/world/roads/cells.json')
   if(!index.ok)throw Error(`traffic cells: ${index.status}`)
   const cells=new Set<string>(await index.json())
@@ -47,7 +55,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const rules=validNpc(settings)?settings:npcDefaults
   const effects=interactions(scene,camera,rules)
   let sim:Traffic|undefined,key=''
-  const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshLambertMaterial({color:0x999999}),MAX_ACTORS)
+  const STATIC=cityFlowEnabled?FLOW_DESKTOP_ACTORS:MAX_ACTORS
+  const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshLambertMaterial({color:0x999999}),STATIC)
   const frustum=new THREE.Frustum(),projection=new THREE.Matrix4(),point=new THREE.Vector3()
   const visible=(actor:{x:number,y:number,z:number})=>frustum.containsPoint(point.set(actor.x,actor.y+.7,actor.z))
   mesh.userData.loads=[]
@@ -57,7 +66,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   if(verify)mesh.userData.motorIds=[]
   mesh.name='G2 traffic';mesh.count=0;mesh.visible=false;mesh.frustumCulled=false;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(mesh)
   const parkingIndex:Record<string,number>=await fetch('/world/roads/parking/index.json').then(r=>r.ok?r.json():{}).catch(()=>({}))
-  const models=trafficModels(await carMeshes),STATIC=MAX_ACTORS,SLOTS=STATIC+9*Math.max(0,...Object.values(parkingIndex))
+  const models=trafficModels(await carMeshes),SLOTS=STATIC+9*Math.max(0,...Object.values(parkingIndex))
   const batch=new THREE.BatchedMesh(SLOTS,models.geometries.reduce((sum,g)=>sum+g.attributes.position.count,0),0,trafficMaterial())
   batch.name='G2 traffic visuals';batch.frustumCulled=false;batch.perObjectFrustumCulled=true;scene.add(batch)
   const geometryIds=models.geometries.map(g=>batch.addGeometry(g))
@@ -202,7 +211,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     const target=`${Math.floor(center.x/512)}_${Math.floor(center.z/512)}`
     if(target!==key){
       key=target
-      if(cells.has(key))void loadGraph(key,rules,surfaceAt).then(({sim:next,approaches,graph,sample})=>{
+      if(cells.has(key))void loadGraph(key,rules,surfaceAt,actorCap,cityFlowEnabled?{...flowOptions,initialHour:env.hour,initialWeather:env.weather}:flowOptions).then(({sim:next,approaches,graph,sample})=>{
         if(key!==target)return
         if(verify){mesh.userData.loads.push(sample);if(mesh.userData.loads.length>64)mesh.userData.loads.shift()}
         next.sampleGround=sampleGround
@@ -221,6 +230,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     if(accumulator<.05){people.animate(dt,accumulator);riders.animate(dt,accumulator,syncRiddenVehicle);return}
     camera.updateMatrixWorld()
     frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+    if(cityFlowEnabled)sim.setCityClock(env.hour,env.weather)
     sim.setExternalExclusion(getDutyTrafficExclusionZone())
     sim.setPedestrianExclusions(getCrowdThinningZones(scene))
     const elapsed=accumulator
@@ -299,6 +309,12 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     if(verify){
       Object.assign(mesh.userData,{
         motors,pedestrians,queued,redStops,
+        cityFlow:{
+          ...sim.getCityFlowDiagnostics(),
+          crowdCount:people.count,
+          crowdVisible:people.visibleCount,
+          crowdPooled:people.pooledCount,
+        },
         ruleStats:{
           totalNpc,compliantNpc,
           laneComplianceRate:totalNpc?+(compliantNpc/totalNpc).toFixed(4):1,

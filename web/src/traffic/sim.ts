@@ -5,6 +5,12 @@ import {CAR_SCALE} from '../drive/scale.ts'
 import {bayBehind,canRoute,clearance,engaged,passage,retreatTrack,type Corridor,type Profile} from './narrow.ts'
 import {clampOutsideShizijieNoPedZone,isInShizijieNoPedZone,isNearShizijiePrecinct,segmentHitsShizijieNoPedZone} from '../shizijie-zone.ts'
 import {QUIET_ZONES,QUIET_ZONE_BUFFER_M,isPointInQuietZone,normalizeQuietZones,segmentHitsQuietZone,type QuietZonePolygon} from '../game/quiet-zones.ts'
+import {
+  computeStreetQuota,
+  sampleCityTide,
+  stepSmoothedValue,
+  type CityWeather,
+} from './city-flow-profile.ts'
 export type Node = {id:number,x:number,y:number,z:number}
 type Crossing={osm:[string,number],bars:number,points:[number,number][],width:number}
 export type Lane = {id:number,from:number,to:number,offset:number,width?:number,kind:'motor'|'bus'|'nonmotor',speedKmh:number,cls?:string,street?:string,npcWalks?:number[][],pedProfiles?:Profile[],pedCrossings?:Crossing[],heights?:number[],floor?:string,gradeSeparated?:string,oneway?:boolean}
@@ -307,10 +313,38 @@ export type Actor = {
   ghostPassUntil?:number,
   pendingRecycle?:boolean,recycleHeadingX?:number,recycleHeadingZ?:number,recycleSpeed?:number,
   spawnStreet?:string,
+  softRetiring?:boolean,
 }
 export type Position = {x:number,z:number,y:number}
 export const MAX_ACTORS=100
 export const MOBILE_ACTORS=80
+export const FLOW_DESKTOP_ACTORS=168
+export const FLOW_MOBILE_ACTORS=96
+export interface CityFlowOptions {
+  /** Enables spatial urban heat + 24h diurnal/weather tide + length-weighted street quotas. Default false. */
+  enabled?:boolean
+  /** Enables graph.walks pedestrian network activation (Step 1-B). Default false. */
+  walkGraph?:boolean
+  /** Initial world hour (0..24). */
+  initialHour?:number
+  /** Initial weather ('clear' | 'mist' | 'rain'). */
+  initialWeather?:CityWeather
+}
+export interface CityFlowDiagnostics {
+  enabled:boolean
+  walkGraphEnabled:boolean
+  hour:number
+  weather:CityWeather
+  motorTide:number
+  pedTide:number
+  scooterShare:number
+  pedSpeedFactor:number
+  actorLimit:number
+  walkGraphAccepted:number
+  walkGraphRejected:number
+  walkGraphPending:number
+  softRetiredCount:number
+}
 export const MAX_PLAYER_HIT_SPEED_KMH=25
 export const WHISTLE_FLEE_SURRENDER_PROB=0.4
 export const CITY_LANE_COMPLIANCE_RATE=0.95
@@ -1075,9 +1109,24 @@ export class Traffic {
   private warmUntil=-1
   private hasLastCamera=false
   private lastCamera:Position={x:0,y:0,z:0}
-  private streets=new Map<string,{walk:Track[],motor:Track[],virtualNonmotor:Track[]}>()
+  private streets=new Map<string,{walk:Track[],motor:Track[],virtualNonmotor:Track[],primaryCls?:string,motorLen:number,walkLen:number,sumX:number,sumZ:number,sampleCount:number,isWalkGraphOnly?:boolean}>()
   private nearbyRealNonmotor:Track[]=[]
   private cellKey=''
+  private cityFlowEnabled=false
+  private walkGraphEnabled=false
+  private cityHour=10
+  private cityWeather:CityWeather='clear'
+  private cityClockInitialized=false
+  private smoothedMotorTide=1
+  private smoothedPedTide=1
+  private smoothedScooterShare=.36
+  private smoothedPedSpeedFactor=1
+  private clockJumpBoostUntil=-1
+  private nextSoftRetireAt=0
+  private softRetiredCount=0
+  private walkGraphAccepted=0
+  private walkGraphRejected=0
+  private walkGraphPending=0
   private dutyConfig:DutyTrafficConfig={active:false}
   private dutyTracksCache=new Map<string,{nonmotor:Track[],motor:Track[]}>()
   private lastDutyCx=NaN
@@ -1213,6 +1262,43 @@ export class Traffic {
       }
     }
     return true
+  }
+  setCityClock(hour:number,weather:CityWeather='clear'):void{
+    const normHour=Number.isFinite(hour)?((hour%24)+24)%24:10
+    const prevHour=this.cityHour
+    this.cityHour=normHour
+    this.cityWeather=weather
+    const target=sampleCityTide(normHour,weather,'commercial')
+    if(!this.cityClockInitialized){
+      this.cityClockInitialized=true
+      this.smoothedMotorTide=target.motorFactor
+      this.smoothedPedTide=target.pedFactor
+      this.smoothedScooterShare=target.scooterShare
+      this.smoothedPedSpeedFactor=target.pedSpeedFactor
+      return
+    }
+    const delta=Math.min(Math.abs(normHour-prevHour),24-Math.abs(normHour-prevHour))
+    if(delta>1.0){
+      // User switched time-of-day mood manually (晨/午/昏/夜); respond briskly while still avoiding harsh pops.
+      this.clockJumpBoostUntil=this.time+6
+    }
+  }
+  getCityFlowDiagnostics():CityFlowDiagnostics{
+    return {
+      enabled:this.cityFlowEnabled,
+      walkGraphEnabled:this.walkGraphEnabled,
+      hour:this.cityHour,
+      weather:this.cityWeather,
+      motorTide:+this.smoothedMotorTide.toFixed(3),
+      pedTide:+this.smoothedPedTide.toFixed(3),
+      scooterShare:+this.smoothedScooterShare.toFixed(3),
+      pedSpeedFactor:+this.smoothedPedSpeedFactor.toFixed(3),
+      actorLimit:this.actorLimit,
+      walkGraphAccepted:this.walkGraphAccepted,
+      walkGraphRejected:this.walkGraphRejected,
+      walkGraphPending:this.walkGraphPending,
+      softRetiredCount:this.softRetiredCount,
+    }
   }
   setExternalExclusion(zone:{center:{x:number,z:number},radius:number}|null|undefined){
     this.externalExclusion=zone??undefined
@@ -1512,26 +1598,35 @@ export class Traffic {
     if(key===this.cellKey)return this.streets
     this.cellKey=key;this.streets.clear();this.nearbyRealNonmotor.length=0
     const seen=new Set<Track>()
+    const clsRank=(cls?:string)=>{const c=(cls??'').replace(/_link$/,'');return c==='trunk'?4:c==='primary'?3:c==='secondary'?2:c==='pedestrian'?2:1}
     for(let east=col-2;east<=col+2;east++)for(let south=row-2;south<=row+2;south++)for(const track of this.cells.get(`${east},${south}`)??[]){
       if(seen.has(track))continue
       seen.add(track)
       if(!track.walk&&track.kind==='nonmotor'&&!track.virtual)this.nearbyRealNonmotor.push(track)
       if(!track.street||track.link)continue
       let group=this.streets.get(track.street)
-      if(!group){group={walk:[],motor:[],virtualNonmotor:[]};this.streets.set(track.street,group)}
-      if(track.walk)group.walk.push(track)
+      if(!group){group={walk:[],motor:[],virtualNonmotor:[],primaryCls:track.cls,motorLen:0,walkLen:0,sumX:0,sumZ:0,sampleCount:0,isWalkGraphOnly:track.street.startsWith('@walk:')};this.streets.set(track.street,group)}
+      if(clsRank(track.cls)>clsRank(group.primaryCls))group.primaryCls=track.cls
+      const mx=(track.start.x+track.end.x)*.5,mz=(track.start.z+track.end.z)*.5
+      group.sumX+=mx;group.sumZ+=mz;group.sampleCount++
+      if(track.walk){group.walk.push(track);group.walkLen+=track.length}
       else if(track.kind==='nonmotor'){if(track.virtual)group.virtualNonmotor.push(track)}
-      else group.motor.push(track)
+      else{group.motor.push(track);group.motorLen+=track.length}
     }
     return this.streets
   }
   private rules:{classes:string[],carMin:number,carMax:number,personMin:number,personMax:number}
   private actorLimit:number
-  constructor(graph:Graph,random=Math.random,actorLimit=MAX_ACTORS,rules={classes:['trunk','primary','secondary'],carMin:1,carMax:2,personMin:3,personMax:6},surfaceAt?:SurfaceLookup){
+  constructor(graph:Graph,random=Math.random,actorLimit=MAX_ACTORS,rules={classes:['trunk','primary','secondary'],carMin:1,carMax:2,personMin:3,personMax:6},surfaceAt?:SurfaceLookup,flowOptions?:CityFlowOptions){
     this.rules=rules
     this.actorLimit=actorLimit
     this.random=random
     this.surfaceAt=surfaceAt
+    this.cityFlowEnabled=Boolean(flowOptions?.enabled)
+    this.walkGraphEnabled=Boolean(flowOptions?.enabled&&flowOptions?.walkGraph)
+    if(this.cityFlowEnabled){
+      this.setCityClock(flowOptions?.initialHour??10,flowOptions?.initialWeather??'clear')
+    }
     this.quietZones=Array.isArray(graph.quiet)?normalizeQuietZones(graph.quiet):QUIET_ZONES
     for(const zone of this.quietZones){
       const [minX,minZ,maxX,maxZ]=zone.bbox
@@ -1852,6 +1947,16 @@ export class Traffic {
       ...(previous.rulePolicy.secondaryWeights?{secondaryWeights:{...previous.rulePolicy.secondaryWeights}}:{}),
     }
     this.dutyConfig={...previous.dutyConfig};this.dutyTracksCache.clear();this.lastDutyTracks=undefined
+    if(this.cityFlowEnabled&&previous.cityClockInitialized){
+      this.cityHour=previous.cityHour
+      this.cityWeather=previous.cityWeather
+      this.cityClockInitialized=true
+      this.smoothedMotorTide=previous.smoothedMotorTide
+      this.smoothedPedTide=previous.smoothedPedTide
+      this.smoothedScooterShare=previous.smoothedScooterShare
+      this.smoothedPedSpeedFactor=previous.smoothedPedSpeedFactor
+      this.clockJumpBoostUntil=previous.clockJumpBoostUntil
+    }
     for(const actor of previous.actors){
       const track=this.exits.get(actor.track.from)?.find(candidate=>candidate.id===actor.track.id&&candidate.kind===actor.track.kind&&!!candidate.virtual===!!actor.track.virtual)
       if(track&&(actor.kind==='person'||!track.inQuietZone)){actor.track=track;this.actors.push(actor);actorOwners.set(actor,this)}
@@ -2259,6 +2364,14 @@ export class Traffic {
     else if(!currentRef)latestTrafficRef=new WeakRef(this)
     const start=profile?performance.now():0
     this.time+=dt
+    if(this.cityFlowEnabled){
+      const tideNow=sampleCityTide(this.cityHour,this.cityWeather,'commercial')
+      const tau=this.time<this.clockJumpBoostUntil?2.2:10
+      this.smoothedMotorTide=stepSmoothedValue(this.smoothedMotorTide,tideNow.motorFactor,dt,tau)
+      this.smoothedPedTide=stepSmoothedValue(this.smoothedPedTide,tideNow.pedFactor,dt,tau)
+      this.smoothedScooterShare=stepSmoothedValue(this.smoothedScooterShare,tideNow.scooterShare,dt,tau)
+      this.smoothedPedSpeedFactor=stepSmoothedValue(this.smoothedPedSpeedFactor,tideNow.pedSpeedFactor,dt,tau)
+    }
     this.syncCitedViolatorCooldown()
     if(this.dutyOfficer?.active){
       const op=this.dutyOfficer.pos
@@ -2326,16 +2439,53 @@ export class Traffic {
         counts.set(key,(counts.get(key)??0)+1)
         if(actor.kind!=='person'){motorCount++;if(actor.kind==='scooter')scooterCount++}
       }
-      const scooterShare=this.dutyConfig.active?(this.dutyConfig.twoWheelShare??.52):.36
+      const scooterShare=this.dutyConfig.active
+        ?(this.dutyConfig.twoWheelShare??.52)
+        :(this.cityFlowEnabled?this.smoothedScooterShare:.36)
       let sharedRealNmPool:ReturnType<Traffic['collectCandidates']>|undefined
       const pref:{attempt:number,otherMotor?:Actor}={attempt:0,otherMotor:undefined}
-      spawnStreets:for(const [street,group] of this.sites(camera)){
+      const mobileCap=this.actorLimit===MOBILE_ACTORS||this.actorLimit===FLOW_MOBILE_ACTORS
+      const siteMap=this.sites(camera)
+      type StreetEntry={street:string,group:typeof siteMap extends Map<string,infer G>?G:never,motorDesired:number,pedDesired:number,priority:number}
+      let orderedStreets:StreetEntry[]|undefined
+      if(this.cityFlowEnabled){
+        orderedStreets=[]
+        for(const [street,group] of siteMap){
+          const midX=group.sampleCount?group.sumX/group.sampleCount:camera.x
+          const midZ=group.sampleCount?group.sumZ/group.sampleCount:camera.z
+          const q=computeStreetQuota({
+            street,
+            primaryCls:group.primaryCls??'secondary',
+            motorLenM:group.motorLen,
+            walkLenM:group.walkLen,
+            midX,
+            midZ,
+            isWalkGraphOnly:Boolean(group.isWalkGraphOnly),
+            mobile:mobileCap,
+            rules:this.rules,
+            hour:this.cityHour,
+            weather:this.cityWeather,
+            smoothedMotorTide:this.smoothedMotorTide,
+            smoothedPedTide:this.smoothedPedTide,
+          })
+          orderedStreets.push({street,group,motorDesired:q.motorTarget,pedDesired:q.pedTarget,priority:q.priority})
+        }
+        orderedStreets.sort((a,b)=>b.priority-a.priority)
+      }
+      const iterateStreets=orderedStreets??[...siteMap.entries()].map(([street,group])=>({
+        street,
+        group,
+        motorDesired:this.actorLimit===MOBILE_ACTORS?this.rules.carMin:Math.ceil((this.rules.carMin+this.rules.carMax)/2),
+        pedDesired:this.actorLimit===MOBILE_ACTORS?this.rules.personMin:Math.ceil((this.rules.personMin+this.rules.personMax)/2),
+        priority:1,
+      }))
+      spawnStreets:for(const entry of iterateStreets){
+        const {street,group}=entry
         for(let w=0;w<2;w++){
           if(budget<=0||this.actors.length>=this.actorLimit)break spawnStreets
           const walk=w===1
           const key=street+':'+walk,existing=counts.get(key)??0
-          const low=walk?this.rules.personMin:this.rules.carMin,high=walk?this.rules.personMax:this.rules.carMax
-          const desired=this.actorLimit===MOBILE_ACTORS?low:Math.ceil((low+high)/2)
+          const desired=walk?entry.pedDesired:entry.motorDesired
           if(existing>=desired)continue
           if(walk){
             if(!group.walk.length)continue
@@ -2375,6 +2525,36 @@ export class Traffic {
             if(virtualPool.candidates.length&&this.trySpawnFromPool(virtualPool,'scooter',camera,hiddenSpawn,street,false,undefined,false,visible,pref)){count++;budget--;motorCount++;scooterCount++;continue}
             if(!sharedRealNmPool?.candidates.length&&!virtualPool.candidates.length&&this.trySpawnFromPool(motorPool,'scooter',camera,hiddenSpawn,street,false,undefined,false,visible,pref)){count++;budget--;motorCount++;scooterCount++}
           }
+        }
+      }
+      // Gentle ebb-tide retirement: rate-limited to at most 1 off-screen / far actor every 1.5s, never popping on screen.
+      if(this.cityFlowEnabled&&orderedStreets&&this.time>=this.nextSoftRetireAt&&!warm){
+        this.nextSoftRetireAt=this.time+1.5
+        const targetByKey=new Map<string,number>()
+        for(const entry of orderedStreets){
+          targetByKey.set(entry.street+':false',entry.motorDesired)
+          targetByKey.set(entry.street+':true',entry.pedDesired)
+        }
+        let bestCandidate:Actor|undefined,bestDistSq=-1
+        for(let i=0;i<this.actors.length;i++){
+          const actor=this.actors[i]
+          if(actor.leaving||actor.pendingRecycle||actor.haltedByDuty||actor.dutyState==='pulled_over'||actor.dutyState==='pulling_over')continue
+          const stKey=(actor.spawnStreet??actor.track.street)+':'+actor.track.walk
+          const tgt=targetByKey.get(stKey)
+          if(tgt===undefined)continue
+          const cur=counts.get(stKey)??0
+          if(cur<=tgt+1)continue
+          const dSq=(actor.x-camera.x)**2+(actor.z-camera.z)**2
+          const offScreenFar=Boolean(visible&&!visible(actor)&&dSq>40**2)
+          const veryFar=dSq>VISIBLE_SPAWN_MIN**2
+          if((offScreenFar||veryFar)&&dSq>bestDistSq){
+            bestDistSq=dSq;bestCandidate=actor
+          }
+        }
+        if(bestCandidate){
+          bestCandidate.softRetiring=true
+          bestCandidate.leaving=true
+          this.softRetiredCount++
         }
       }
     }
@@ -2501,7 +2681,14 @@ export class Traffic {
         actor.scale=1
         return
       }
-      if(actor.leaving){actor.scale=Math.max(0,actor.scale-dt/.4);return}
+      if(actor.leaving){
+        if(actor.softRetiring&&visible?.(actor)&&(actor.x-camera.x)**2+(actor.z-camera.z)**2<VISIBLE_SPAWN_MIN**2){
+          actor.leaving=false
+          actor.softRetiring=false
+        }else{
+          actor.scale=Math.max(0,actor.scale-dt/.4);return
+        }
+      }
       if(person&&this.isPedestrianExcluded(actor.x,actor.z,actor)){actor.leaving=true;actor.scale=Math.max(0,actor.scale-dt/.4);return}
       if(person&&track.surfaceState==='pending'&&this.surfaceAt){
         if(!this.resolveWalkSurface(track)){actor.leaving=true;return}
@@ -2582,7 +2769,7 @@ export class Traffic {
       }
       const reverse=Boolean(actor.wrongWay)
       let dirX=reverse?-track.dx:track.dx,dirZ=reverse?-track.dz:track.dz
-      let maxSpeed=(person?(actor.pace??=(actor.encroachmentKind==='pedestrian_jaywalk'?1.28:1.1)+.6*this.random()):Math.min(track.speedKmh/3.6,actor.kind==='car'?12:7))
+      let maxSpeed=(person?((actor.pace??=(actor.encroachmentKind==='pedestrian_jaywalk'?1.28:1.1)+.6*this.random())*(this.cityFlowEnabled?this.smoothedPedSpeedFactor:1)):Math.min(track.speedKmh/3.6,actor.kind==='car'?12:7))
       if(person&&track.painted&&track.pedSignal&&this.pedestrianPhase(track)!=='green')maxSpeed=Math.max(maxSpeed,1.65)
       let accelRate=2
       actor.brakingForOfficer=false
