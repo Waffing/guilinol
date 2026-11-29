@@ -1113,11 +1113,13 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         ? {
             shopId: drinksCand.shopId,
             brandName: drinksCand.brandName,
-            displayName: drinksCand.hasReadyOrder
-              ? `取杯 · ${drinksCand.brandName}`
-              : drinksCand.insideShop
-                ? `点单 · ${drinksCand.brandName}`
-                : drinksCand.brandName,
+            displayName: drinksCand.actionLabel
+              ? drinksCand.actionLabel
+              : drinksCand.hasReadyOrder
+                ? `取杯 · ${drinksCand.brandName}`
+                : drinksCand.insideShop
+                  ? `点单 · ${drinksCand.brandName}`
+                  : drinksCand.brandName,
             distance: drinksCand.distanceM,
           }
         : null

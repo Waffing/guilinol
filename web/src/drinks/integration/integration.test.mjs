@@ -473,8 +473,8 @@ test('重复挂载与 dispose 完整释放：无场景节点/DOM/事件监听器
         assert.equal(slot.position.z, 0)
         assert.equal(slot.rotation.y, 0)
       }
-      // 4 个挂载节点：orderPanel + pickupHud + pickupHud aria-live 播报区 + holdHud
-      assert.equal(dom.body.children.length, baseDomChildren + 4)
+      // 5 个挂载节点：orderPanel + pickupHud + pickupHud aria-live 播报区 + holdHud + staffHud
+      assert.equal(dom.body.children.length, baseDomChildren + 5)
 
       handle.orderPanel.open()
       assert.equal(dom.body.dataset.drinksUiOpen, '1')
@@ -491,6 +491,9 @@ test('重复挂载与 dispose 完整释放：无场景节点/DOM/事件监听器
       assert.equal(dom.win.listenerCount('drinks:stow'), 0)
       assert.equal(dom.body.dataset.drinksUiOpen, undefined)
       assert.equal(dom.body.dataset.drinksHold, undefined)
+      assert.equal(dom.body.dataset.drinksStaff, undefined)
+      assert.equal(dom.body.dataset.drinksCraft, undefined)
+      assert.equal(dom.body.dataset.drinksSettling, undefined)
     }
   } finally {
     dom.cleanup()
@@ -815,6 +818,30 @@ test('Stage 1 单一父节点锚点契约、进店自动第一人称/出门恢�
     assert.equal(handle.isPlayerStaffMode(), false, 'setPlayerStaffMode(false) must clear presence.onDuty synchronously')
     handle.step(0.05)
     assert.equal(handle.isPlayerStaffMode(), false)
+
+    // 4c. IDOK-316 员工 [F] 应聘 -> 进吧台 [F] 做茶 -> 收台 -> [F] 继续做茶 -> 完杯结算闭环
+    const wz = handle.getProbe().getWorkZones()
+    const standeeW = shopLocalToWorld(SITE, wz.recruitStandee.x + 0.1, wz.recruitStandee.z + 1.0)
+    playerPos.set(standeeW.x, contract.floorY, standeeW.z)
+    handle.step(0.05)
+    assert.equal(handle.getInteractCandidate()?.actionLabel, '应聘 · 蜜雪冰城')
+    assert.equal(handle.interact(), true)
+    assert.equal(handle.getProbe().getState().staff.onDuty, true)
+    assert.equal(handle.getProbe().getState().pickupHudVisible, false)
+
+    const barW = shopLocalToWorld(SITE, wz.teaMilkStation.x, wz.teaMilkStation.z)
+    playerPos.set(barW.x, contract.floorY, barW.z)
+    handle.step(0.05)
+    assert.equal(handle.getInteractCandidate()?.actionLabel, '做茶')
+    assert.equal(handle.interact(), true)
+    assert.equal(handle.getProbe().getState().staff.craftingOpen, true)
+    assert.equal(handle.getInteractCandidate(), null)
+    handle.getProbe().staff.closeCraft()
+    handle.step(0.05)
+    assert.equal(handle.getInteractCandidate()?.actionLabel, '继续做茶')
+    handle.getProbe().staff.clockOut()
+    handle.step(0.05)
+    assert.equal(handle.getProbe().getState().staff.onDuty, false)
 
     // 5. dispose 期间自动退出室内第一人称并清理降密区
     handle.dispose()

@@ -710,6 +710,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         },
         walkTo,
         wallet: pay.mainGameDrinkWallet,
+        staffCreditor: pay.mainGameStaffCreditor,
       })
       drinks = mounted
       walker?.setDrinksBridge?.({

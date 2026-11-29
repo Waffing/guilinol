@@ -2340,14 +2340,92 @@ export function createDrinksSim(options: CreateDrinksSimOptions = {}): DrinksSim
 
     setPlayerStaffMode(onDuty: boolean): void {
       playerStaffMode = Boolean(onDuty)
-      if (!playerStaffMode && playerPresence) {
-        playerPresence.onDuty = false
-        if (playerPresence.role === 'staff') playerPresence.role = 'customer'
+      if (!playerStaffMode) {
+        if (playerPresence) {
+          playerPresence.onDuty = false
+          if (playerPresence.role === 'staff') playerPresence.role = 'customer'
+        }
+        // 玩家下班时归还所有尚未叫号的认领单，避免顾客无限等待
+        for (const ord of orders) {
+          if (ord.clerkId === 'player_staff' && ord.status === 'preparing') {
+            ord.clerkId = null
+            ord.status = 'queued'
+            ord.prepStartedAtSec = null
+            ord.prepElapsedSec = 0
+            ord.activeStepLabel = null
+          }
+        }
       }
     },
 
     isPlayerStaffMode(): boolean {
       return isPlayerOnDuty()
+    },
+
+    claimOrderForStaff(orderId?: string): OrderSnapshot | null {
+      const target = orderId
+        ? ordersById.get(orderId)
+        : orders.find(o => o.source === 'npc' && o.status === 'queued' && !o.clerkId)
+      if (!target || target.source !== 'npc' || target.status !== 'queued' || target.clerkId) {
+        return null
+      }
+      target.clerkId = 'player_staff'
+      target.status = 'preparing'
+      target.prepStartedAtSec = simTimeSec
+      target.prepElapsedSec = target.prepDurationSec * 0.05
+      target.activeStepLabel = '玩家制作中'
+      emitEvent({
+        type: 'order_preparing',
+        timeSec: simTimeSec,
+        orderId: target.id,
+        ticketNo: target.ticketNo,
+        customerId: target.customerId,
+        clerkId: 'player_staff',
+        itemName: target.item.name,
+      })
+      return toOrderSnapshot(target, computeQueuePositionMap())
+    },
+
+    releaseStaffOrder(orderId: string): boolean {
+      const target = ordersById.get(orderId)
+      if (!target || target.clerkId !== 'player_staff' || target.status !== 'preparing') {
+        return false
+      }
+      target.clerkId = null
+      target.status = 'queued'
+      target.prepStartedAtSec = null
+      target.prepElapsedSec = 0
+      target.activeStepLabel = null
+      return true
+    },
+
+    completeStaffOrder(orderId: string): OrderSnapshot | null {
+      const target = ordersById.get(orderId)
+      if (!target || target.clerkId !== 'player_staff' || target.status !== 'preparing') {
+        return null
+      }
+      const slotIdx = pickPickupSlot()
+      occupiedPickupSlots.add(slotIdx)
+      target.pickupSlotIndex = slotIdx
+      target.status = 'ready_for_pickup'
+      target.readyAtSec = simTimeSec
+      target.prepElapsedSec = target.prepDurationSec
+      target.activeStepLabel = null
+      emitEvent({
+        type: 'order_called',
+        timeSec: simTimeSec,
+        orderId: target.id,
+        ticketNo: target.ticketNo,
+        customerId: target.customerId,
+        clerkId: 'player_staff',
+        itemName: target.item.name,
+      })
+      const waitCust = customers.find(c => c.waitingOrderId === target.id)
+      if (waitCust && waitCust.phase === 'waiting_pickup') {
+        waitCust.yaw = yawBetween(waitCust.x, waitCust.z, layout.pickupClerkPos.x, layout.pickupClerkPos.z)
+        setCustomerInteraction(waitCust, 'look_up_called', 'look_up', 0.9)
+      }
+      return toOrderSnapshot(target, computeQueuePositionMap())
     },
 
     placePlayerOrder(req: PlacePlayerOrderRequest): PlacePlayerOrderResult {
