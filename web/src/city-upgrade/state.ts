@@ -11,6 +11,8 @@ export interface BuildingOverride {
   s: number
   r: number
   c: number
+  // [edge of the outer ring, street level per bay in dm above the base] where the street is not level with the base
+  g?: [number, ...number[]][]
 }
 
 export interface StreetSignDef {
