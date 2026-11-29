@@ -20,11 +20,18 @@ from shapely.geometry import LineString, Point, Polygon, box
 from check_peak_roads import footprint
 from common import CHUNK, GRID, OUT, RAW, ll2xz, load_osm
 from features import area, building_mesh, overture_geometry, polygons
-from karst import imprint, mesh
+from karst import imprint, mesh, ring_faces, vertex_data
+from peak_road_geometry import road_buffers
 from scatter import CONFIG, SPECIES_IDS
 
 # Peaks whose outline is the OSM natural=wood way that contains the summit.
 OUTLINES = {'鹦鹉山': 679230823}
+# Peaks set back to a park edge only where they reach these roads: the rest of
+# the hill (and the 明月峰 wind cave and stair baked onto it) keeps its shape.
+SETBACKS = {'明月峰': (188580617, (679689350, 1430620583, 1430620585)),
+            '于越山': (188580617, (1430620583,))}
+CROWN = 9  # rings from here up carry the summit stair and only shrink if they must
+LEVELS = {False: 12, True: 6}
 ANGLES = np.arange(128)*2*np.pi/128
 TREE = struct.Struct('<HHhBBBBbb')
 
@@ -36,6 +43,43 @@ def outline_radii(center, region):
     reach = np.array([min(center.distance(p) for p in shapely.get_parts(ray.intersection(region.exterior)))
                       for ray in rays])
     return np.minimum(gaussian_filter1d(reach, 1, mode='wrap'), reach)
+
+
+def setback_ratios(center, radii, park, roads):
+    """Per-column scale that pulls a hill to the park edge beside the listed roads."""
+    park = min(shapely.get_parts(park), key=center.distance)
+    if not park.contains(center):
+        raise ValueError('Park does not contain the summit')
+    rays = [LineString([center, (center.x+r*math.cos(a), center.y+r*math.sin(a))]) for a, r in zip(ANGLES, radii)]
+    hit = np.array([ray.intersects(roads) for ray in rays])
+    near = np.any([np.roll(hit, k) for k in range(-3, 4)], axis=0)
+    edge = np.array([min([r]+[center.distance(ray.intersection(g)) for g in (park.exterior, roads) if ray.intersects(g)])
+                     for ray, r in zip(rays, radii)])
+    edge = np.minimum.reduce([edge, np.roll(edge, 1), np.roll(edge, -1)])
+    ratios = np.where(near, edge/radii, 1.)
+    eased = np.minimum(gaussian_filter1d(ratios, 1, mode='wrap'), ratios)
+    return np.where(eased > .995, 1., eased)
+
+
+def set_back(vertices, center, floor, summit, ratios, far):
+    """Scale the listed columns of a karst mesh towards its leaning axis."""
+    levels = LEVELS[far]
+    if far:  # A coarse chord must clear everything the fine columns beside it clear.
+        ratios = np.min([np.roll(ratios, k) for k in range(-3, 4)], axis=0)[::4]
+    rings = vertices[:-1].reshape(levels, -1, 3).copy()
+    lean = vertices[-1, [0, 2]]-center
+    crown = 5 if far else CROWN
+    touched = ratios < 1
+    inner = None
+    for k, ring in enumerate(rings):
+        rise = np.clip((ring[:, 1]-floor)/(summit-floor), 0, 1)
+        axis = center+lean*rise[:, None]**2
+        offset = ring[:, [0, 2]]-axis
+        reach = np.hypot(*offset.T)
+        want = reach*ratios if k < crown else np.minimum(reach, .95*inner)
+        inner = np.where(touched, want, reach)
+        ring[:, [0, 2]] = np.where(touched[:, None], axis+offset*(inner/reach)[:, None], ring[:, [0, 2]])
+    return np.vstack((rings.reshape(-1, 3), vertices[-1:])), touched
 
 
 class Tile:
@@ -208,6 +252,125 @@ def trim(output, manifest):
     return changed
 
 
+def lod_positions(entry, lod, data):
+    return (np.frombuffer(data, '<i2', lod['vertices']*3, lod['offset']).reshape(-1, 3)/100
+            + np.array(entry['center']))
+
+
+def lod_faces(lod, data):
+    return np.frombuffer(data, '<u2', lod['indices'], lod['indexOffset']).reshape(-1, 3)
+
+
+def set_back_peaks(output, manifest):
+    """Pull SETBACKS peaks off their roads in place, leaving the other flanks untouched."""
+    peaks = manifest['peaks']
+    blob = output/peaks['file']
+    data = bytearray(gzip.decompress(blob.read_bytes()))
+    catalog = {p['name']: p for p in json.loads(Path(__file__).with_name('peaks.json').read_text())}
+    ways = {e['id']: e for e in load_osm() if e['type'] == 'way'}
+    changed = {}
+    for entry in peaks['entries']:
+        if entry['name'] not in SETBACKS:
+            continue
+        park, listed = SETBACKS[entry['name']]
+        peak, frozen = catalog[entry['name']], bytes(data)
+        center = np.array(ll2xz(peak['lat'], peak['lon']))
+        before = footprint(entry, frozen)
+        envelopes, tree = road_buffers(box(*before.buffer(64).bounds))
+        roads = shapely.union_all([tree.geometries[i] for i, e in enumerate(envelopes) if e['id'] in listed])
+        old = lod_positions(entry, entry['lods'][0], frozen)
+        radii = np.hypot(*(old[:128, [0, 2]]-center).T)
+        ratios = setback_ratios(Point(center), radii, area(ways[park]), roads)
+        phases = np.random.default_rng(peak['osm']).uniform(0, 2*np.pi, 3)
+        for far, lod in zip((False, True), entry['lods']):
+            base = lod_positions(entry, lod, frozen)
+            count = (len(base)-1)//LEVELS[far]
+            moved, touched = set_back(base, center, entry['baseHeight'], peak['target'], ratios, far)
+            shaded = vertex_data(moved, ring_faces(count, LEVELS[far]), peak['target'], phases)
+            cm = np.rint((moved-entry['center'])*100)
+            if np.abs(cm).max() > 32767:
+                raise ValueError(f"{entry['name']}: peak outside int16 range")
+            n, at = len(base), lod['offset']
+            xyz = cm.astype('<i2').tobytes()
+            normals = np.rint(shaded[:, 3:6]*127).astype('i1').tobytes()
+            rock = np.rint(shaded[:, 6:]*255).astype('u1').tobytes()
+            # Neighbouring columns share faces with moved ones, so their shading changes too.
+            shade = touched | np.roll(touched, 1) | np.roll(touched, -1)
+            for v in np.flatnonzero(np.append(np.tile(shade, LEVELS[far]), False)):
+                data[at+v*6:at+v*6+6] = xyz[v*6:v*6+6]
+                data[at+n*6+v*3:at+n*6+v*3+3] = normals[v*3:v*3+3]
+                data[at+n*9+v*2:at+n*9+v*2+2] = rock[v*2:v*2+2]
+            if not far:
+                faces, near, columns = lod_faces(lod, frozen), shaded, shade
+        after = footprint(entry, bytes(data))
+        if after.intersection(roads).area > .01:
+            raise ValueError(f"{entry['name']}: still covers a listed road")
+        others = [e for e in peaks['entries'] if e is not entry and 'model' not in e
+                  and math.dist(e['center'][::2], center) < 600]
+        touched_tiles(output, manifest, entry['name'], peak, before, after, others, bytes(data),
+                      old[faces], near[faces], columns[faces % 128].any(axis=1), changed)
+    packed = gzip.compress(bytes(data), compresslevel=6, mtime=0)
+    blob.write_bytes(packed)
+    peaks['bytes'] = len(packed)
+    return changed
+
+
+def touched_tiles(output, manifest, name, peak, before, after, others, data, was, now, moved, changed):
+    reach = before.buffer(96)
+    tiles = [Tile(output, c) for c in manifest['chunks']
+             if reach.intersects(box(c['x'], c['z'], c['x']+CHUNK, c['z']+CHUNK))]
+    left, top = min(t.origin[0] for t in tiles), min(t.origin[1] for t in tiles)
+    cols = (max(t.origin[0] for t in tiles)-left+CHUNK)//GRID+1
+    rows = (max(t.origin[1] for t in tiles)-top+CHUNK)//GRID+1
+    ground, terrain = np.zeros((rows, cols), '<i2'), np.zeros((rows, cols), '<i2')
+    for t in tiles:
+        t.window = np.s_[(t.origin[1]-top)//GRID:(t.origin[1]-top)//GRID+65,
+                         (t.origin[0]-left)//GRID:(t.origin[0]-left)//GRID+65]
+        ground[t.window], terrain[t.window] = t.ground, t.terrain
+    def ground_at(x, z):
+        return map_coordinates(ground, [np.atleast_1d((z-top)/GRID), np.atleast_1d((x-left)/GRID)],
+                               order=1, mode='nearest')/10
+    xs, zs = left+GRID*np.arange(cols), top+GRID*np.arange(rows)
+    old, new = ground.copy(), ground.copy()
+    imprint(old, left, top, was)
+    imprint(new, left, top, now[:, :, :3])
+    lowered = old > new
+    for other in others:
+        lod = other['lods'][0]
+        imprint(new, left, top, lod_positions(other, lod, data)[lod_faces(lod, data)])
+    # Trails and the wind cave are carved below the hill surface; keep those cells.
+    terrain[lowered] = np.minimum(terrain, new)[lowered]
+    for t in tiles:
+        wet = t.water != -32768
+        t.terrain = np.where(wet, t.terrain, terrain[t.window]).astype('<i2')
+    streets = shapely.union_all([t.streets() for t in tiles])
+    built = [Polygon(np.array(row[2][0])/100+t.origin).buffer(0) for t in tiles for row in t.collision[0]]
+    built = shapely.union_all(built)
+    hills = shapely.union_all([after]+[footprint(o, data) for o in others])
+    blocks = restored_buildings(before.difference(hills.buffer(1)), hills.buffer(1), streets, built,
+                                lambda x, z: ground_at(x, z)[0])
+    solid = shapely.union_all([p for p, _ in blocks]).buffer(1.5)
+    grown = hill_trees(now[moved], peak, streets.buffer(.45))
+    sunk = lambda x, z: lowered[round((z-top)/GRID), round((x-left)/GRID)]
+    for t in tiles:
+        kept = []
+        for tree in t.trees:
+            x, z, y = t.origin[0]+tree[0]/100, t.origin[1]+tree[1]/100, tree[2]/10
+            if solid.covers(Point(x, z)) or (sunk(x, z) and y > terrain[round((z-top)/GRID), round((x-left)/GRID)]/10+1):
+                continue
+            kept.append(tree)
+        kept.extend((round((x-t.origin[0])*100), round((z-t.origin[1])*100), *rest) for x, z, *rest in grown
+                    if sunk(x, z) and t.origin[0] <= x < t.origin[0]+CHUNK and t.origin[1] <= z < t.origin[1]+CHUNK)
+        t.trees = kept
+        parts = [(piece, attrs) for poly, attrs in blocks for piece in polygons(poly.intersection(t.box))
+                 if piece.area >= .01]
+        if parts:
+            t.add_buildings(parts)
+        t.write()
+    set_overview(output, manifest, {(int(xs[i]), int(zs[j])): terrain[j, i] for j, i in np.argwhere(lowered)})
+    changed[name] = before, after, blocks, ground_at
+
+
 def hill_trees(triangles, peak, streets):
     """karst.generate's planting density and scatter's peak species, on the new faces."""
     rng = np.random.default_rng(peak['osm'])
@@ -250,10 +413,13 @@ if __name__ == '__main__':
 
     parser = argparse.ArgumentParser(description='Trim listed peaks in a finished world.')
     parser.add_argument('world', type=Path, nargs='?', default=Path(OUT))
-    world = parser.parse_args().world
+    parser.add_argument('--setbacks', action='store_true', help='only SETBACKS, for a world already trimmed')
+    args = parser.parse_args()
+    world = args.world
     file = world/'manifest.json'
     manifest = json.loads(file.read_bytes())
-    for name, (before, after, blocks, _) in trim(world, manifest).items():
+    results = set_back_peaks(world, manifest) if args.setbacks else trim(world, manifest) | set_back_peaks(world, manifest)
+    for name, (before, after, blocks, _) in results.items():
         print(f'{name}: {before.area:.0f} -> {after.area:.0f} m2, {len(blocks)} buildings restored')
     write_peak_sectors(world, manifest['peaks'])
     manifest['distantBuildings'] = write_distant_buildings(world, manifest['chunks'])
