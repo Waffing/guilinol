@@ -17,6 +17,7 @@ import { hits } from '../input/keymap.ts'
 import { busStops } from '../traffic/bus-stops.ts'
 import { citySignalColor } from '../traffic/signals.ts'
 import { isGlobalHotkeyBlocked } from '../walk/input-guard.ts'
+import { createBusAnnouncer } from './announcer.ts'
 import { placeBusCabinCamera } from './cabin-camera.ts'
 import {
   clearBusSolids,
@@ -89,7 +90,6 @@ export interface BusUnit {
   visible: boolean
   fareFlash: number
   prevDoorOpen: boolean
-  lastAnnouncedStop: number
 }
 
 const DATASET = routesJson as unknown as BakedBusDataset
@@ -120,6 +120,7 @@ export function createCityBusSystem(options: CityBusOptions) {
   scene.add(busGroup)
 
   const sound = createBusAudio()
+  const announcer = createBusAnnouncer()
   const polylines = new Map<BusRouteId, BusRoutePolyline>()
   const fleets = new Map<BusRouteId, BusAgentState[]>()
   const units: BusUnit[] = []
@@ -144,7 +145,6 @@ export function createCityBusSystem(options: CityBusOptions) {
         visible: false,
         fareFlash: 0,
         prevDoorOpen: false,
-        lastAnnouncedStop: agent.nextStopIndex,
       }
       units.push(unit)
       unitByBusId.set(agent.id, unit)
@@ -210,6 +210,10 @@ export function createCityBusSystem(options: CityBusOptions) {
   let fareNoticeTimer = 0
   let exemptReleaseTimer = 0
   let lastAlightBusId: string | null = null
+  let rideLastNextStop = -1
+  let rideLastArriveStop = -1
+  let rideDepartedStop = -1
+  let rideStopsRidden = 0
   let verifyYawOverride: number | undefined
   let verifyPitchOverride: number | undefined
 
@@ -380,7 +384,12 @@ export function createCityBusSystem(options: CityBusOptions) {
     // Reset neutral look toward window
     player.heli.resetView?.(0, 0.34)
     setPhase('boarding')
+    rideLastNextStop = -1
+    rideLastArriveStop = agent.atStopIndex
+    rideDepartedStop = agent.atStopIndex
+    rideStopsRidden = 0
     sound.playFareBeep()
+    announcer.announceBoard(agent.routeId)
     return true
   }
 
@@ -438,6 +447,11 @@ export function createCityBusSystem(options: CityBusOptions) {
       unit.model.anchor('door_rear_exit').getWorldPosition(_exitPos)
     }
     restoreCamNear()
+    announcer.stop()
+    rideLastNextStop = -1
+    rideLastArriveStop = -1
+    rideDepartedStop = -1
+    rideStopsRidden = 0
     activeUnit = null
     firstPerson = true
     fareNotice = ''
@@ -462,6 +476,11 @@ export function createCityBusSystem(options: CityBusOptions) {
     lastAlightBusId = null
     exemptReleaseTimer = 0
     restoreCamNear()
+    announcer.stop()
+    rideLastNextStop = -1
+    rideLastArriveStop = -1
+    rideDepartedStop = -1
+    rideStopsRidden = 0
     activeUnit = null
     firstPerson = true
     fareNotice = ''
@@ -603,18 +622,42 @@ export function createCityBusSystem(options: CityBusOptions) {
         if (isActive || distSq < 28 * 28) {
           sound.playDoorHiss(doorsNowOpen)
         }
-        if (isActive && doorsNowOpen) {
-          sound.playStopChime()
-        }
       }
 
-      // Approaching stop chime for active rider (< 70m before stop)
-      if (isActive && agent.atStopIndex < 0) {
-        const upcoming = route.stops[agent.nextStopIndex]
-        const distRem = agent.polyline.forwardDist(agent.s, upcoming.s)
-        if (distRem < 70 && u.lastAnnouncedStop !== agent.nextStopIndex) {
-          u.lastAnnouncedStop = agent.nextStopIndex
-          sound.playStopChime()
+      // Cabin PA voice announcements for active rider (welcome + Guilin PSA + next-stop + arrival)
+      if (isActive && phase === 'seated') {
+        if (agent.atStopIndex >= 0) {
+          if (rideLastArriveStop !== agent.atStopIndex) {
+            const curStop = route.stops[agent.atStopIndex]
+            rideLastArriveStop = agent.atStopIndex
+            if (!announcer.announceArrival(curStop.stopId, curStop.name)) {
+              sound.playStopChime()
+            }
+          }
+        } else {
+          const upcoming = route.stops[agent.nextStopIndex]
+          const distRem = agent.polyline.forwardDist(agent.s, upcoming.s)
+          const departedIdx = agent.lastDepartedStopIndex >= 0 ? agent.lastDepartedStopIndex : rideDepartedStop
+          const departedDist =
+            departedIdx >= 0 ? agent.polyline.forwardDist(route.stops[departedIdx].s, agent.s) : 999
+
+          if (departedIdx >= 0 && departedIdx !== rideDepartedStop) {
+            rideDepartedStop = departedIdx
+            rideStopsRidden++
+          }
+
+          if (departedDist > 18 && distRem > 75 && rideLastNextStop !== agent.nextStopIndex) {
+            rideLastNextStop = agent.nextStopIndex
+            announcer.announceNextStop(upcoming.stopId, upcoming.name)
+            if (rideStopsRidden >= 2 && rideStopsRidden % 2 === 0) {
+              announcer.announcePsa()
+            }
+          } else if (distRem < 52 && rideLastArriveStop !== agent.nextStopIndex) {
+            rideLastArriveStop = agent.nextStopIndex
+            if (!announcer.announceArrival(upcoming.stopId, upcoming.name)) {
+              sound.playStopChime()
+            }
+          }
         }
       }
 
@@ -956,6 +999,7 @@ export function createCityBusSystem(options: CityBusOptions) {
     window.removeEventListener('keydown', onKeyDown, true)
     restoreCamNear()
     clearBusSolids()
+    announcer.dispose()
     sound.dispose()
     ui.dispose()
     for (const u of units) {
@@ -983,6 +1027,7 @@ export function createCityBusSystem(options: CityBusOptions) {
             : null,
           platformUi: { ..._platformUi },
           rideUi: { ..._rideUi },
+          announcement: announcer.getSnapshot(),
           buses: units.map(u => ({
             id: u.agent.id,
             route: u.route.code,
@@ -1082,6 +1127,8 @@ export function createCityBusSystem(options: CityBusOptions) {
           bus.motion = 'cruising'
         }
         bus.polyline.sample(bus.s, bus.pose)
+        if (rideLastNextStop === stopIndex && leadM > 60) rideLastNextStop = -1
+        if (rideLastArriveStop === stopIndex && leadM > 60) rideLastArriveStop = -1
         return true
       },
       board: () => attemptBoard(),
@@ -1089,6 +1136,7 @@ export function createCityBusSystem(options: CityBusOptions) {
       alight: () => triggerBellOrAlight(),
       selectSeat: (id: BusSeatId) => selectSeat(id),
       toggleView: () => toggleView(),
+      playAnnouncement: (clipId: string, priority?: 'normal' | 'urgent') => announcer.playClip(clipId, priority),
       setLook(yaw?: number, pitch?: number) {
         verifyYawOverride = yaw
         verifyPitchOverride = pitch

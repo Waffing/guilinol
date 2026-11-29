@@ -1371,7 +1371,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     geoTick()
     // Resizing clears the canvas, so a resized frame still renders while paused.
     const resized=viewport.sync()
-    if(getPlayMode()==='solo'&&!walker?.active)return
+    if(getPlayMode()==='solo'&&!walker?.active){if(cityBus.active)cityBus.abort();return}
     if((paused||tour?.map?.active)&&frame>2){previous=0;if(!resized)return}
     const elapsed = previous?now-previous:0;previous=now
     gfx.frame(elapsed)

@@ -14,6 +14,7 @@ import {
 } from './schedule.ts'
 import { chargeBusFareWithWallet } from './payment.ts'
 import { createBusGroundPose, updateBusGrounding } from './grounding.ts'
+import { createBusAnnouncer, resolveStopAudioSlug } from './announcer.ts'
 import { BUS_FARE_YUAN } from './types.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -343,6 +344,87 @@ test('stop bay offsets stay within safe kerb clearance (no bollard clipping at n
         assert.equal(st.bayOffset, 0, `narrow stop ${st.name} must keep bayOffset=0 to avoid bollards`)
       }
     }
+  }
+})
+
+test('Guilin bus voice audio files cover all 20 stops plus route welcomes and Guilin PSA', () => {
+  const audioDir = path.resolve(__dirname, '../../../public/audio/bus')
+  const required = new Set(['welcome-2', 'welcome-11', 'psa-guilin'])
+
+  for (const route of dataset.routes) {
+    for (const st of route.stops) {
+      const slug = resolveStopAudioSlug(st.stopId, st.name)
+      assert.ok(slug, `missing voice slug for route ${route.code} stop ${st.stopId} (${st.name})`)
+      required.add(`next-${slug}`)
+      required.add(`arrive-${slug}`)
+    }
+  }
+
+  assert.equal(required.size, 25, 'expected 25 Guilin bus announcement MP3 clips')
+  for (const clipId of required) {
+    const file = path.join(audioDir, `${clipId}.mp3`)
+    assert.ok(fs.existsSync(file), `missing generated bus audio file: ${clipId}.mp3`)
+    const bytes = fs.statSync(file).size
+    assert.ok(bytes > 10_000, `audio clip ${clipId}.mp3 unexpectedly small (${bytes} bytes)`)
+  }
+})
+
+test('bus announcer queues welcome + Guilin PSA sequentially, deduplicates, and preempts on urgent arrival', () => {
+  const created = []
+  const prevAudio = globalThis.Audio
+  class MockAudio {
+    constructor(src) {
+      this.src = src
+      this.preload = ''
+      this.volume = 1
+      this.currentTime = 0
+      this.paused = true
+      this.onended = null
+      this.onerror = null
+      this.playCalls = 0
+      created.push(this)
+    }
+    play() {
+      this.paused = false
+      this.playCalls++
+      return Promise.resolve()
+    }
+    pause() {
+      this.paused = true
+    }
+  }
+
+  globalThis.Audio = MockAudio
+  try {
+    const announcer = createBusAnnouncer()
+    // 1. Boarding plays route welcome immediately and queues Guilin PSA behind it
+    announcer.announceBoard('2')
+    let snap = announcer.getSnapshot()
+    assert.equal(snap.currentClip, 'welcome-2')
+    assert.equal(snap.queueLength, 1)
+    assert.equal(snap.playedCount, 1)
+
+    // 2. Duplicate enqueue is ignored; next-stop queues cleanly behind PSA
+    assert.equal(announcer.announcePsa(), false)
+    assert.equal(announcer.announceNextStop(125, '象山公园'), true)
+    assert.equal(announcer.getSnapshot().queueLength, 2)
+
+    // 3. Urgent arrival immediately interrupts current playback and clears stale queue
+    assert.equal(announcer.announceArrival(125, '象山公园'), true)
+    snap = announcer.getSnapshot()
+    assert.equal(snap.currentClip, 'arrive-xiangshan')
+    assert.equal(snap.queueLength, 0)
+    assert.equal(snap.playedCount, 2)
+    assert.equal(created[0].paused, true, 'previous audio must pause on urgent preemption')
+
+    // 4. Stopping clears active playback cleanly
+    announcer.stop()
+    assert.equal(announcer.getSnapshot().currentClip, null)
+    assert.equal(announcer.getSnapshot().queueLength, 0)
+    announcer.dispose()
+  } finally {
+    if (prevAudio === undefined) delete globalThis.Audio
+    else globalThis.Audio = prevAudio
   }
 })
 
