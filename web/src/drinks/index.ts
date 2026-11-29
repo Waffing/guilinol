@@ -103,6 +103,19 @@ export {
   createDrinksShopLayoutFromAnchors,
   sampleEntranceLandingLocalY,
   type DrinksExtendedAnchors,
+  // IDOK-314 → IDOK-316 只读契约直通（纯增量）
+  DRINKS_SHOP_WORK_ZONES,
+  DRINKS_SHOP_WORK_ZONE_INPUT_KEYS,
+  DRINKS_BAR_STATION_CONTRACT,
+  DRINKS_BAR_STATION_IDS,
+  DRINKS_CUP_SLOT_SIZE,
+  type DrinksShopWorkZones,
+  type DrinksBarStationContract,
+  type DrinksBarStation,
+  type DrinksBarStationId,
+  type DrinksBarEquipment,
+  type DrinksWorkZone,
+  type DrinksCupSlot,
 } from './shop/anchors.ts'
 
 export {
@@ -269,6 +282,10 @@ export interface DrinksDebugProbe {
   sip(): DrinkSipResult
   discard(): boolean
   fastForward(seconds: number): DrinksProbeState
+  /** IDOK-314：`ShopWorkZonesInput` 兼容工位区（只读，JSON 可序列化）。 */
+  getWorkZones(): DrinksShopBuildResult['workZones']
+  /** IDOK-314：6 工位 + 设备矩阵吧台契约（只读，JSON 可序列化）。 */
+  getBarStationContract(): DrinksShopBuildResult['barStationContract']
 }
 
 export interface DrinksShopHandle {
@@ -431,6 +448,11 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     },
   })
   shop.group.name = DRINKS_VOLUME_ID
+  // [F] 交互提示与门头字标 1:1 对齐：王城点位未传自定义皮肤时取门头品牌单点源，否则沿用皮肤短名
+  const interactBrandName =
+    site.id === 'wangcheng_mall' && !ctx.skin && shop.brand.displayName
+      ? shop.brand.displayName
+      : skin.shortName || skin.displayName
   shop.group.userData.colliders = shop.colliders
   shop.group.userData.site = site
   shop.group.position.set(0, 0, 0)
@@ -804,7 +826,7 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     const ready = findReadyPlayerOrder()
     return {
       shopId: DRINKS_VOLUME_ID,
-      brandName: skin.shortName || skin.displayName,
+      brandName: interactBrandName,
       distanceM: lastDistanceM,
       hasReadyOrder: Boolean(ready),
       readyOrderId: ready?.id ?? null,
@@ -1092,6 +1114,8 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     isPlayerStaffMode,
     sip: performSip,
     discard: performDiscard,
+    getWorkZones: () => shop.workZones,
+    getBarStationContract: () => shop.barStationContract,
     fastForward(seconds: number) {
       fastForward(seconds)
       return getProbeState()

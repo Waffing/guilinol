@@ -626,7 +626,7 @@ test('drinks [F]仲裁接口、#294 物理碰撞同步与 PR #317 烟饮右手�
     dom.win.dispatchEvent({ type: 'keydown', code: 'KeyE', key: 'e', preventDefault() {} })
     assert.equal(handle.orderPanel.isOpen(), false)
     const cand = handle.getInteractCandidate()
-    assert.ok(cand && cand.brandName === '蜜雪林城' && !cand.hasReadyOrder)
+    assert.ok(cand && cand.brandName === '蜜雪冰城' && !cand.hasReadyOrder, `[F] 提示须与门头字标一致，实际：${cand?.brandName}`)
     assert.equal(handle.interact(), true)
     assert.equal(handle.orderPanel.isOpen(), true)
 
