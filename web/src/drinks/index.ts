@@ -36,7 +36,13 @@ import {
 } from './integration/runtime.ts'
 import { DEFAULT_DRINKS_SKIN, DRINKS_MENU, type DrinksShopSkinConfig } from './menu/menu.ts'
 import { DEFAULT_MASTER_DRINKS_SKIN } from './menu/skin.ts'
-import { createDrinksNpcRenderer, type DrinksNpcMetrics, type DrinksNpcRenderer } from './npc/index.ts'
+import {
+  createDrinksNpcRenderer,
+  type BubbleVisibleInfo,
+  type DrinksNpcFacingProbe,
+  type DrinksNpcMetrics,
+  type DrinksNpcRenderer,
+} from './npc/index.ts'
 import {
   buildDrinksShopMesh,
   DRINKS_CROWD_THINNING_DEFAULTS,
@@ -51,6 +57,7 @@ import {
 } from './shop/index.ts'
 import {
   createDrinksSim,
+  MAX_CONCURRENT_CUSTOMERS,
   type CollectPlayerOrderResult,
   type DrinksSim,
   type DrinksSimMetrics,
@@ -225,6 +232,7 @@ export interface DrinksProbeState {
   hour: number
   phase: string
   isOpen: boolean
+  playerOnDuty: boolean
   metrics: DrinksSimMetrics
   activeOrdersCount: number
   playerOrders: OrderSnapshot[]
@@ -253,7 +261,11 @@ export interface DrinksDebugProbe {
   interact(): boolean
   stowHeldDrink(): boolean
   getObstacleVolumeSpec(): ObstacleVolumeSpec
+  getNpcFacingProbes(): DrinksNpcFacingProbe[]
+  getVisibleNpcBubbles(): BubbleVisibleInfo[]
   collectReady(): CollectPlayerOrderResult | null
+  setPlayerStaffMode(onDuty: boolean): void
+  isPlayerStaffMode(): boolean
   sip(): DrinkSipResult
   discard(): boolean
   fastForward(seconds: number): DrinksProbeState
@@ -283,6 +295,8 @@ export interface DrinksShopHandle {
   getInteractCandidate(): DrinksInteractCandidate | null
   interact(): boolean
   stowHeldDrink(): boolean
+  setPlayerStaffMode(onDuty: boolean): void
+  isPlayerStaffMode(): boolean
   getObstacleVolumeSpec(): ObstacleVolumeSpec
   getProbe(): DrinksDebugProbe
   dispose(): void
@@ -385,6 +399,12 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
   })
   ctx.scene.add(rootGroup)
 
+  const clampedClerkCount = Math.max(1, Math.min(5, Math.floor(ctx.clerkCount ?? 5)))
+  const clampedMaxCustomers = Math.max(
+    1,
+    Math.min(MAX_CONCURRENT_CUSTOMERS, Math.floor(ctx.maxCustomers ?? MAX_CONCURRENT_CUSTOMERS)),
+  )
+
   const sim = createDrinksSim({
     menu: DRINKS_MENU,
     anchors: DRINKS_SHOP_ANCHORS,
@@ -392,8 +412,8 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     now: 0,
     hourOf: () => readHour(),
     open24h: ctx.open24h ?? false,
-    clerkCount: ctx.clerkCount ?? 5,
-    maxCustomers: ctx.maxCustomers ?? 26,
+    clerkCount: clampedClerkCount,
+    maxCustomers: clampedMaxCustomers,
   })
 
   const candidateId = site.id === 'zhengyang_208' ? 'poi_zhengyang208' : 'wangcheng_mall'
@@ -466,8 +486,10 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     worldOrigin: [0, 0, 0],
     worldYaw: 0,
     sampleGroundY: (lx, lz) => sampleLocalGroundY(lx, lz),
-    maxNpcs: Math.max(40, (ctx.clerkCount ?? 5) + (ctx.maxCustomers ?? 26) + 8),
+    maxNpcs: Math.min(13, clampedClerkCount + clampedMaxCustomers),
+    maxVisibleBadges: 4,
     showBadges: ctx.showNpcBadges ?? true,
+    camera: ctx.camera,
   })
   npc.group.name = 'wangcheng_drinks_npcs'
   npc.group.visible = false
@@ -504,6 +526,7 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
 
   let firstSipPending = false
   let stowedForRide = false
+  let playerStaffMode = false
   let lastDistanceM = Infinity
   let lastNearInteract = false
   let lastSyncedObstacleKey = ''
@@ -869,6 +892,8 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
       audio.play('cup_drop')
     }
 
+    syncPlayerPresence(playerPos, distM, walker)
+
     const canShowHud = Boolean(playerPos) && !photoOn && !shopOpen && !homeOpen && !stowedForRide
     const lodState = lod.update(distM, hasActivePlayerOrder(), canShowHud)
     lastNearInteract = lodState.nearInteract
@@ -970,6 +995,7 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
       hour: Math.round(snap.hour * 100) / 100,
       phase: snap.phase,
       isOpen: snap.isOpen,
+      playerOnDuty: snap.playerOnDuty,
       metrics: snap.metrics,
       activeOrdersCount,
       playerOrders,
@@ -1002,6 +1028,43 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
   trySnapGroundY()
   updateVisualAndUi(0, true)
 
+  function syncPlayerPresence(
+    playerPos: THREE.Vector3 | null,
+    distM: number,
+    walker: DrinksWalkerLike | null,
+  ): void {
+    const doc = typeof document !== 'undefined' ? document : null
+    const onDutyNow = playerStaffMode || doc?.body?.dataset.drinksStaff === '1'
+    sim.setPlayerStaffMode(onDutyNow)
+    if (playerPos && distM <= 18 && (!walker || walker.active)) {
+      const localP = worldToShopLocal(site, playerPos.x, playerPos.z)
+      const worldYaw = walker?.figure?.rotation.y ?? 0
+      sim.setPlayerPresence({
+        active: true,
+        x: localP.x,
+        z: localP.z,
+        yaw: worldYaw - site.worldYaw,
+        onDuty: onDutyNow,
+      })
+    } else {
+      sim.setPlayerPresence(null)
+    }
+  }
+
+  function setPlayerStaffMode(onDuty: boolean): void {
+    if (disposed) return
+    playerStaffMode = Boolean(onDuty)
+    const playerPos = ctx.getPlayerPos()
+    const focusX = playerPos ? playerPos.x : ctx.camera.position.x
+    const focusZ = playerPos ? playerPos.z : ctx.camera.position.z
+    const distM = computeDistanceXZ(focusX, focusZ, site.worldX, site.worldZ)
+    syncPlayerPresence(playerPos, distM, ctx.getWalker?.() ?? null)
+  }
+
+  function isPlayerStaffMode(): boolean {
+    return sim.isPlayerStaffMode()
+  }
+
   const probe: DrinksDebugProbe = {
     site,
     sim,
@@ -1022,7 +1085,11 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     interact,
     stowHeldDrink: performDiscard,
     getObstacleVolumeSpec,
+    getNpcFacingProbes: () => npc.getFacingProbes(),
+    getVisibleNpcBubbles: () => npc.getVisibleBubbles(),
     collectReady,
+    setPlayerStaffMode,
+    isPlayerStaffMode,
     sip: performSip,
     discard: performDiscard,
     fastForward(seconds: number) {
@@ -1055,6 +1122,8 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     getInteractCandidate,
     interact,
     stowHeldDrink: performDiscard,
+    setPlayerStaffMode,
+    isPlayerStaffMode,
     getObstacleVolumeSpec,
     getProbe: () => probe,
     dispose() {
@@ -1064,6 +1133,9 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
         window.removeEventListener('smoke:slot', onSmokeConflict)
         window.removeEventListener('drinks:stow', onSmokeConflict)
       }
+      playerStaffMode = false
+      sim.setPlayerStaffMode(false)
+      sim.setPlayerPresence(null)
       indoorView.dispose()
       setCrowdThinningZone(ctx.scene, DRINKS_VOLUME_ID, null)
       if (lastSyncedObstacleKey) {

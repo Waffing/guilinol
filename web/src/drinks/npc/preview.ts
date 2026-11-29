@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { buildDrinksShopMesh } from '../shop/mesh.ts'
 import { createDrinksSim, type DrinksSim, type DrinksSimSnapshot } from '../sim/index.ts'
-import { createDrinksNpcRenderer } from './renderer.ts'
+import { createDrinksNpcRenderer, DRINKS_NPC_MAX_TOTAL } from './renderer.ts'
 import { DEFAULT_DRINKS_NPC_SKIN } from './palette.ts'
 import type { DrinksNpcMetrics, DrinksNpcRenderer, DrinksNpcSkinConfig } from './types.ts'
 
@@ -46,6 +46,8 @@ export interface DrinksNpcPreviewHandle {
     clerksCount: number
     customersCount: number
   }>
+  /** figure_m / figure_f 模板加载完成（每次重建 sim 后对新渲染器生效） */
+  whenFiguresReady(): Promise<boolean>
   dispose(): void
 }
 
@@ -73,7 +75,7 @@ function createPlayerTagSprite(): THREE.Sprite {
   ctx.fillText('玩家', 56, 33)
   const tex = new THREE.CanvasTexture(canvas)
   tex.colorSpace = THREE.SRGBColorSpace
-  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: true, depthWrite: false })
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: true, depthWrite: false, fog: false })
   const sprite = new THREE.Sprite(mat)
   sprite.scale.set(0.9, 0.3, 1)
   sprite.position.set(0, 2.02, 0)
@@ -164,33 +166,37 @@ export function mountDrinksNpcPreview(
     now: 0,
     hourOf: t => 19.5 + t / 3600,
     clerkCount: 5,
-    maxCustomers: 26,
+    maxCustomers: 8,
   })
 
   let npcRenderer: DrinksNpcRenderer = createDrinksNpcRenderer({
     scene,
     sim,
     skin,
-    maxNpcs: 48,
-    maxVisibleBadges: 8,
+    camera,
+    viewportHeightPx: () => height,
+    maxNpcs: DRINKS_NPC_MAX_TOTAL,
+    maxVisibleBadges: 4,
     showBadges: true,
   })
 
-  function rebuildSim(seed: string, hour = 19.5, maxCustomers = 26): void {
+  function rebuildSim(seed: string, hour = 19.5, maxCustomers = 8, clerkCount = 5): void {
     npcRenderer.dispose()
     sim = createDrinksSim({
       seed,
       now: 0,
       hourOf: () => hour,
-      clerkCount: 5,
+      clerkCount,
       maxCustomers,
     })
     npcRenderer = createDrinksNpcRenderer({
       scene,
       sim,
       skin,
-      maxNpcs: 48,
-      maxVisibleBadges: 8,
+      camera,
+      viewportHeightPx: () => height,
+      maxNpcs: DRINKS_NPC_MAX_TOTAL,
+      maxVisibleBadges: 4,
       showBadges: true,
     })
     playerMarker.visible = false
@@ -199,7 +205,7 @@ export function mountDrinksNpcPreview(
   function advanceToPeak30(maxSimSec = 240): DrinksSimSnapshot {
     let snap = sim.getSnapshot()
     let elapsed = 0
-    while (elapsed < maxSimSec && snap.clerks.length + snap.customers.length < 30) {
+    while (elapsed < maxSimSec && snap.clerks.length + snap.customers.length < DRINKS_NPC_MAX_TOTAL) {
       sim.fastForward(2)
       elapsed += 2
       snap = sim.getSnapshot()
@@ -228,7 +234,7 @@ export function mountDrinksNpcPreview(
 
   function runScenario(id: InteractionScenarioId) {
     if (id === 'peak_30') {
-      rebuildSim('wangcheng-peak-30-preview', 19.5, 26)
+      rebuildSim('wangcheng-peak-30-preview', 19.5, 8)
       const snap = advanceToPeak30(240)
       const kinds = [
         ...snap.clerks.map(c => c.interactionKind).filter(Boolean),
@@ -376,7 +382,11 @@ export function mountDrinksNpcPreview(
         camera.lookAt(2.05, 1.26, 0.15)
       }
     } else if (id === 'complain') {
-      rebuildSim('scenario-complain-v1', 19.5, 26)
+      rebuildSim('scenario-complain-v1', 19.5, 8, 2)
+      // 降密上限 <= 8 后常规出杯很快，用预置玩家大单占住吧台以稳定复现等餐超时抱怨
+      for (let i = 0; i < 40; i++) {
+        sim.placePlayerOrder({ menuItemId: 'mango_pomelo_sago', orderKey: `preview-complain-pad-${i}` })
+      }
       let found: { fx: number; fz: number; id: string; snap: DrinksSimSnapshot } | null = null
       stepUntilInteraction(
         s => {
@@ -619,6 +629,7 @@ export function mountDrinksNpcPreview(
     runScenario,
     getMetrics,
     measureFrames,
+    whenFiguresReady: () => npcRenderer.whenFiguresReady(),
     dispose() {
       npcRenderer.dispose()
       shopMesh.dispose()

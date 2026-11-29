@@ -396,15 +396,58 @@ try {
       }
 
       let drinksError = null
+      let drinksReadyMetrics = null
       if (drinks) {
         try {
           await page.waitForFunction(() => Boolean(window.viewer?.drinks), null, {timeout: 30000})
           await page.evaluate(() => window.viewer.drinks.teleportToShop())
           await page.waitForFunction(() => !document.querySelector('.ld-veil'), null, {timeout: 20000}).catch(() => {})
+          await page
+            .waitForFunction(
+              () => {
+                const el = document.querySelector('.ld-corner')
+                return !el || el.hidden || getComputedStyle(el).display === 'none'
+              },
+              null,
+              {timeout: 12000},
+            )
+            .catch(() => {})
+          // 先测「单已做好、还没取杯」态：放 2 张我的单（1 可取 + 1 制作中），核验叫号台零重叠且内部零裁切
+          const readyCheck = await page.evaluate(() => {
+            const probe = window.viewer.drinks
+            probe.sim.placePlayerOrder({menuItemId: 'ice_lemon_water', orderKey: `hud-layout-ready-${Date.now()}`})
+            probe.fastForward(90)
+            probe.sim.placePlayerOrder({menuItemId: 'pearl_milk_tea', orderKey: `hud-layout-prep-${Date.now()}`})
+            probe.fastForward(4)
+            return probe.getState().playerOrders.map(o => o.status)
+          })
+          await page.waitForSelector('.drinks-pickup-hud:not([hidden]) [data-drinks-collect]', {timeout: 5000})
+          await page.waitForTimeout(300)
+          const clipInfo = await page.evaluate(() => {
+            const hud = document.querySelector('.drinks-pickup-hud')
+            if (!hud) return {missing: true, overflowY: 0, overflowX: 0}
+            return {
+              missing: false,
+              overflowY: Math.max(0, hud.scrollHeight - hud.clientHeight),
+              overflowX: Math.max(0, hud.scrollWidth - hud.clientWidth),
+              right: Math.round(hud.getBoundingClientRect().right),
+              height: Math.round(hud.getBoundingClientRect().height),
+            }
+          })
+          const readyLayout = await page.evaluate(measureHudLayout)
+          drinksReadyMetrics = {readyCheck, clipInfo, overlaps: readyLayout.overlaps, offscreen: readyLayout.offscreen}
+          const readyShot = path.join(outDir, `${label}-${vp.name}${suffix}-ready.png`)
+          await page.screenshot({path: readyShot, fullPage: false})
+          if (clipInfo.missing || clipInfo.overflowY > 2 || clipInfo.overflowX > 2) {
+            throw new Error(`pickup hud clipped in ready state: ${JSON.stringify(clipInfo)}`)
+          }
+          if (readyLayout.overlaps.length > 0 || readyLayout.offscreen.length > 0) {
+            throw new Error(`pickup hud ready state overlaps=${readyLayout.overlaps.length} offscreen=${readyLayout.offscreen.length}`)
+          }
+
+          // 再取杯进入手捧饮品态，验证饮品条 + 叫号台 + [F] 零重叠
           const held = await page.evaluate(() => {
             const probe = window.viewer.drinks
-            probe.sim.placePlayerOrder({menuItemId: 'ice_lemon_water', orderKey: `hud-layout-${Date.now()}`})
-            probe.fastForward(90)
             probe.collectReady()
             return probe.getState().hold?.state
           })
@@ -434,6 +477,7 @@ try {
         drinks,
         dutyError,
         drinksError,
+        drinksReadyMetrics,
         ...metrics,
         consoleErrors,
         failedRequests,
