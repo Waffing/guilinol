@@ -1,6 +1,7 @@
 /**
  * 成就面板（IDOK-643）：分类列表、进度条、隐藏成就「？？？」、称号/装饰装备。
  * 面板右上角有称号签（HUD 钱数下方），点击直达成就页。
+ * 视觉沿用「山水印」体系：宣纸面 + 内衬印框 + 朱砂印 + 衬线字，数字走 tabular。
  */
 import './achievements.css'
 import {ACHIEVEMENTS, ACHIEVEMENT_COUNT, ACHIEVEMENT_POINTS_TOTAL, CATEGORY_LABEL, CATEGORY_ORDER, decorOf, titleOf, type AchievementCategory, type AchievementDef} from './catalog'
@@ -16,6 +17,12 @@ let statusFilter: 'all' | 'todo' | 'done' | 'hidden' | 'pending' = 'all'
 let sortBy: 'default' | 'near' | 'points' = 'default'
 let off: (() => void) | null = null
 
+/** 每类一枚印文：列表印章与分类页签共用，避免满屏都是「寻」。 */
+const CATEGORY_GLYPH: Record<AchievementCategory, string> = {
+  start: '初', travel: '行', flight: '飞', life: '渔', wealth: '富', explore: '览',
+  photo: '影', social: '友', quest: '务', style: '装', city: '市', hidden: '秘',
+}
+
 /** 成就点段位：给「攒点数」一个可见的成长目标。 */
 const RANKS: Array<[number, string]> = [
   [0, '初入桂林'], [200, '小有名气'], [600, '桂林熟客'],
@@ -29,6 +36,10 @@ function rankOf(points: number): {name: string; next: number | null} {
   }
   return {name, next}
 }
+
+/** 点数分档：印章/侧边条的颜色层次，让 128 条不再是一整片同色卡。 */
+const tierOf = (points: number): 'common' | 'fine' | 'rare' =>
+  points >= 50 ? 'rare' : points >= 25 ? 'fine' : 'common'
 
 const fmtValue = (def: AchievementDef, value: number): string => {
   if (def.unit === '公里') return `${value.toFixed(value >= 10 ? 0 : 1)} / ${def.goal.toLocaleString('zh-CN')} 公里`
@@ -85,17 +96,19 @@ function renderList() {
     const pct = Math.max(0, Math.min(100, (prog.value / Math.max(1, prog.goal)) * 100))
     const name = hidden ? '？？？' : def.name
     const desc = hidden ? (def.hint ? `线索：${def.hint}` : '') : def.desc
+    // 奖励拆成三色小签，但仍全部收在 em 里（验证/读屏都按一段奖励文本读）。
     const reward: string[] = []
-    reward.push(`+${def.points} 成就点`)
-    if (def.title && !hidden) reward.push(`称号「${def.title}」`)
-    if (def.decor && !hidden) reward.push(`装饰「${def.decor}」`)
+    reward.push(`<span class="ach-rw ach-rw-pts">+${def.points} 成就点</span>`)
+    if (def.title && !hidden) reward.push(`<span class="ach-rw ach-rw-title">称号「${def.title}」</span>`)
+    if (def.decor && !hidden) reward.push(`<span class="ach-rw ach-rw-decor">装饰「${def.decor}」</span>`)
     const state = def.pending && !unlocked ? '<span class="ach-pending">待开放</span>' : unlocked ? '<span class="ach-done-tag">已达成</span>' : ''
     const progress = hidden || def.pending || unlocked ? '' : `<div class="ach-bar"><i style="width:${pct.toFixed(1)}%"></i></div><span class="ach-progress">${fmtValue(def, prog.value)}</span>`
     const titleBtn = unlocked && def.title ? `<button type="button" class="ach-equip" data-title="${def.id}">${achievementsState().title === def.id ? '已装备' : '装备称号'}</button>` : ''
-    return `<li class="ach-item${unlocked ? ' done' : ''}${hidden ? ' hidden-ach' : ''}" data-id="${def.id}">
-      <span class="ach-seal">${hidden ? '？' : unlocked ? '印' : def.category === 'hidden' ? '藏' : '寻'}</span>
+    const seal = hidden ? '？' : unlocked ? '印' : CATEGORY_GLYPH[def.category]
+    return `<li class="ach-item${unlocked ? ' done' : ''}${hidden ? ' hidden-ach' : ''}" data-id="${def.id}" data-cat="${def.category}" data-tier="${tierOf(def.points)}">
+      <span class="ach-seal">${seal}</span>
       <div class="ach-body">
-        <div class="ach-row"><b>${name}</b><em>${reward.join(' · ')}</em>${state}</div>
+        <div class="ach-row"><b>${name}</b><em>${reward.join('')}</em>${state}</div>
         <p>${desc}</p>
         ${progress}
       </div>
@@ -116,6 +129,13 @@ function renderHead() {
   const unlocked = Object.keys(save.unlocked).length
   const title = titleOf(save.title)
   panel.querySelector<HTMLElement>('.ach-points b')!.textContent = `${save.points}`
+  const ring = panel.querySelector<HTMLElement>('.ach-ring')
+  if (ring) ring.style.setProperty('--p', `${Math.min(100, (save.points / ACHIEVEMENT_POINTS_TOTAL) * 100).toFixed(2)}%`)
+  const overallPct = (unlocked / ACHIEVEMENT_COUNT) * 100
+  const overallBar = panel.querySelector<HTMLElement>('.ach-overall-track i')
+  if (overallBar) overallBar.style.width = `${overallPct.toFixed(2)}%`
+  const overallTxt = panel.querySelector<HTMLElement>('.ach-overall-txt')
+  if (overallTxt) overallTxt.textContent = `${overallPct.toFixed(1)}%`
   panel.querySelector<HTMLElement>('.ach-total')!.textContent = `已达成 ${unlocked} / ${ACHIEVEMENT_COUNT}`
   panel.querySelector<HTMLElement>('.ach-title-now')!.textContent = title ? `称号「${title}」` : '未装备称号'
   const rank = rankOf(save.points)
@@ -126,7 +146,7 @@ function renderHead() {
   const frames = panel.querySelector<HTMLElement>('.ach-frames')!
   if (save.frames.length) {
     frames.hidden = false
-    frames.innerHTML = `装饰：${save.frames.map(id => `<button type="button" class="ach-frame${save.frame === id ? ' on' : ''}" data-frame="${id}">${decorOf(id) ?? id}</button>`).join('')}`
+    frames.innerHTML = `<span class="ach-frames-label">装饰</span>${save.frames.map(id => `<button type="button" class="ach-frame${save.frame === id ? ' on' : ''}" data-frame="${id}">${decorOf(id) ?? id}</button>`).join('')}`
     frames.querySelectorAll<HTMLButtonElement>('button').forEach(button => {
       button.onclick = () => equipFrame(achievementsState().frame === button.dataset.frame ? null : button.dataset.frame!)
     })
@@ -165,6 +185,7 @@ export function openAchievements(category?: AchievementCategory) {
   if (!panel) mountAchievements()
   if (category) activeCategory = category
   renderHead()
+  root?.classList.add('open')
   if (panel!.hidden) {
     panel!.hidden = false
     requestAnimationFrame(() => panel!.classList.add('show'))
@@ -173,6 +194,7 @@ export function openAchievements(category?: AchievementCategory) {
 
 export function closeAchievements() {
   if (!panel || panel.hidden) return
+  root?.classList.remove('open')
   panel.classList.remove('show')
   setTimeout(() => { if (panel && !panel.classList.contains('show')) panel.hidden = true }, 220)
 }
@@ -181,6 +203,8 @@ export function mountAchievements() {
   if (root) return
   root = document.createElement('div')
   root.className = 'ach-root'
+  // 纯视觉遮罩：把 3D 场景压暗，让宣纸册页成为唯一焦点；不吃任何点击。
+  root.innerHTML = '<div class="ach-scrim" aria-hidden="true"></div>'
   document.body.append(root)
 
   chip = document.createElement('button')
@@ -199,18 +223,26 @@ export function mountAchievements() {
   panel.setAttribute('aria-label', '成就')
   panel.innerHTML = `
     <header class="ach-head">
+      <span class="ach-head-seal" aria-hidden="true">勋</span>
       <div class="ach-head-main">
-        <h2>成就</h2>
+        <h2>成就<small>ACHIEVEMENTS</small></h2>
         <p class="ach-total"></p>
         <p class="ach-rank"></p>
         <p class="ach-title-now"></p>
       </div>
-      <div class="ach-points"><small>成就点</small><b>0</b><span>/ ${ACHIEVEMENT_POINTS_TOTAL}</span></div>
+      <div class="ach-points">
+        <div class="ach-ring"><div class="ach-ring-in"><b>0</b><small>成就点</small></div></div>
+        <span>/ ${ACHIEVEMENT_POINTS_TOTAL}</span>
+      </div>
       <button type="button" class="ach-close" aria-label="关闭">×</button>
     </header>
-    <p class="ach-frames" hidden></p>
+    <div class="ach-overall"><div class="ach-overall-track"><i></i></div><span class="ach-overall-txt"></span></div>
+    <div class="ach-frames" hidden></div>
     <div class="ach-tools">
-      <input type="search" class="ach-search" placeholder="搜索成就 / 称号 / 线索" aria-label="搜索成就">
+      <label class="ach-search-wrap">
+        <span class="ach-search-ico" aria-hidden="true"></span>
+        <input type="search" class="ach-search" placeholder="搜索成就 / 称号 / 线索" aria-label="搜索成就">
+      </label>
       <select class="ach-status" aria-label="状态筛选">
         <option value="all">全部状态</option>
         <option value="todo">未达成</option>
@@ -226,8 +258,8 @@ export function mountAchievements() {
       <span class="ach-count"></span>
     </div>
     <nav class="ach-tabs" aria-label="成就分类">
-      <button type="button" class="ach-tab on" data-cat="all">全部</button>
-      ${CATEGORY_ORDER.map(cat => `<button type="button" class="ach-tab" data-cat="${cat}">${CATEGORY_LABEL[cat]}</button>`).join('')}
+      <button type="button" class="ach-tab on" data-cat="all" data-ico="全">全部</button>
+      ${CATEGORY_ORDER.map(cat => `<button type="button" class="ach-tab" data-cat="${cat}" data-ico="${CATEGORY_GLYPH[cat]}">${CATEGORY_LABEL[cat]}</button>`).join('')}
     </nav>
     <ol class="ach-list"></ol>`
   root.append(panel)
@@ -261,7 +293,7 @@ export function mountAchievements() {
       if (!more) {
         more = document.createElement('div')
         more.className = 'ach-toast ach-toast-more'
-        more.innerHTML = '<span class="ach-seal">印</span><div><b>成就连达成</b><span class="ach-toast-more-count"></span></div>'
+        more.innerHTML = '<span class="ach-toast-seal">印</span><div><b>成就连达成</b><span class="ach-toast-more-count"></span></div>'
         toastBox.append(more)
         requestAnimationFrame(() => more!.classList.add('show'))
         setTimeout(() => { more!.classList.remove('show'); setTimeout(() => more!.remove(), 400) }, 5200)
@@ -274,7 +306,7 @@ export function mountAchievements() {
     }
     const card = document.createElement('div')
     card.className = 'ach-toast'
-    card.innerHTML = `<span class="ach-seal">印</span><div><b>成就达成 · ${detail.name}</b><span>+${detail.points} 成就点${detail.title ? ` · 称号「${detail.title}」` : ''}${detail.decor ? ` · 装饰「${detail.decor}」` : ''}</span></div>`
+    card.innerHTML = `<span class="ach-toast-seal">印</span><div><b>成就达成 · ${detail.name}</b><span>+${detail.points} 成就点${detail.title ? ` · 称号「${detail.title}」` : ''}${detail.decor ? ` · 装饰「${detail.decor}」` : ''}</span></div>`
     toastBox.append(card)
     requestAnimationFrame(() => card.classList.add('show'))
     setTimeout(() => { card.classList.remove('show'); setTimeout(() => card.remove(), 400) }, 4200)

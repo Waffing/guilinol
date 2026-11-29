@@ -80,7 +80,8 @@ try {
     return !!hit && entry.contains(hit)
   }, null, {timeout: 180000, polling: 250})
   await page.evaluate(() => document.querySelector('.dock-ach')?.click())
-  await page.waitForFunction(() => { const p = document.querySelector('.ach-panel'); return !!p && !p.hidden && p.classList.contains('show') }, null, {timeout: 30000, polling: 150})
+  // 面板靠 rAF 加 .show；SwiftShader 冷启动偶尔把首帧饿死几十秒，放宽等待而不是绕过入口。
+  await page.waitForFunction(() => { const p = document.querySelector('.ach-panel'); return !!p && !p.hidden && p.classList.contains('show') }, null, {timeout: 90000, polling: 150})
   const panel = await page.evaluate(() => ({
     items: document.querySelectorAll('.ach-list .ach-item').length,
     tabs: document.querySelectorAll('.ach-tab').length,
@@ -94,6 +95,14 @@ try {
     rank: (document.querySelector('.ach-rank')?.textContent ?? '').trim(),
     tools: !!document.querySelector('.ach-tools'),
     count: (document.querySelector('.ach-count')?.textContent ?? '').trim(),
+    // 视觉层：环形点数、总完成度、模态遮罩、分类印文、稀有度分档、搜索图标。
+    ring: (() => { const r = document.querySelector('.ach-ring'); return r ? r.style.getPropertyValue('--p') : null })(),
+    overall: (document.querySelector('.ach-overall-txt')?.textContent ?? '').trim(),
+    scrim: !!document.querySelector('.ach-scrim'),
+    searchIco: !!document.querySelector('.ach-search-ico'),
+    glyphTabs: document.querySelectorAll('.ach-tab[data-ico]').length,
+    tiers: [...new Set([...document.querySelectorAll('.ach-item[data-tier]')].map(n => n.dataset.tier))].sort(),
+    sealGlyphs: [...new Set([...document.querySelectorAll('.ach-item .ach-seal')].map(n => n.textContent.trim()))].length,
   }))
   console.log('panel', JSON.stringify({items: panel.items, tabs: panel.tabs, total: panel.total, points: panel.points, reward: panel.reward}))
   assert.equal(panel.items, 128, 'panel renders all 128 achievements')
@@ -107,6 +116,14 @@ try {
   assert.ok(panel.tools, 'search/filter/sort toolbar is present')
   assert.match(panel.rank, /成就等级/, 'achievement rank shown')
   assert.match(panel.count, /显示 \d+ \/ 128/, 'result count shown')
+  assert.ok(panel.ring && panel.ring.endsWith('%'), 'points ring has a conic-gradient percentage')
+  assert.match(panel.overall, /^\d+\.\d%$/, 'overall completion percent is rendered')
+  assert.ok(panel.scrim && panel.searchIco, 'modal scrim + search icon present')
+  assert.equal(panel.glyphTabs, 13, 'every category tab carries a seal glyph')
+  assert.deepEqual(panel.tiers, ['common', 'fine', 'rare'], 'rarity tiers are applied to cards')
+  assert.ok(panel.sealGlyphs >= 8, 'per-category seal glyphs vary across the list')
+  // 面板有 .32s 进场动画，等它落定再截图，避免拍到半透明状态。
+  await page.waitForTimeout(500)
   await page.screenshot({path: 'captures/achievements-panel.png'})
 
   // 增量：修好的目标值单位（百公里 = 100 公里、两小时 = 2 小时）。
