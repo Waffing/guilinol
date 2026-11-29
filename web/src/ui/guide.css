@@ -4,6 +4,8 @@
 .keys-card kbd,.guide-sheet kbd,.coach kbd{display:inline-grid;place-items:center;box-sizing:border-box;min-width:21px;height:21px;padding:0 6px;margin:0 1px;
   font:600 11px/1 var(--ui-serif);letter-spacing:0;color:var(--ui-ink);background:var(--ui-paper);border-radius:var(--ui-r-xs);
   box-shadow:inset 0 -2px 0 var(--ui-paper-line);vertical-align:1px}
+/* IDOK-637：指南里键帽太多，白纸键会把整页点花——改成墨底刻线键，只有按键卡 / 新手引导保留宣纸键 */
+.guide-sheet kbd{background:var(--ui-surface-2);color:var(--ui-text);border:1px solid var(--ui-line-strong);box-shadow:inset 0 -2px 0 var(--ui-ink-950)}
 
 /* --- 按键卡：电脑端左下，读数条上方 -------------------------------------------------------------- */
 /* IDOK-542：一块墨青匾（同 .hud-me / 时辰栏 / 读数条）：实色墨青、内衬 3px 印框、方角，无投影；边框留 1px 透明，盒子与定位不动。
@@ -51,41 +53,123 @@ html[data-touch] .keys-card{display:none}
 body[data-home] .btn-guide{visibility:hidden}
 
 /* --- 玩法指南 ----------------------------------------------------------------------------------- */
-/* S1：墨青纸对话框；标签是刻本式下划线；玩法条目用墨线印（朱砂不做装饰）；标题只用灰阶 */
-.about-mask>.guide-sheet{display:flex;flex-direction:column;width:min(760px,100%);max-height:min(88dvh,780px);overflow:hidden}
+/* IDOK-637：墨青纸对话框。标签是带刻线小像的纸签托盘（同设置的分段键）；玩法是一张张小卡——38px 墨底像徽 + 一两行短句；
+   按键表按场景分组成卡、多列均衡；触屏每一行一枚和屏幕上同款的小像。朱砂不做装饰，只留给「正在等你按键」这类状态。 */
+.about-mask>.guide-sheet{display:flex;flex-direction:column;width:min(760px,100%);max-height:min(92dvh,780px);overflow:hidden}
 .guide-sheet>header{flex-wrap:nowrap}
-.guide-tabs{display:flex;gap:var(--ui-s-5);margin-right:auto;margin-left:var(--ui-s-5);align-self:stretch}
-.guide-tabs button{position:relative;min-height:36px;padding:0 2px;border:0;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent;
-  color:var(--ui-text-3);font:500 var(--ui-fs-sm)/1 var(--ui-serif);letter-spacing:.14em;transition:color var(--ui-fast)}
-.guide-tabs button:hover{color:var(--ui-text-2)}
-.guide-tabs button[aria-selected=true]{color:var(--ui-text)}
-.guide-tabs button[aria-selected=true]::after{content:"";position:absolute;left:0;right:.14em;bottom:2px;height:2px;background:currentColor}
-.guide-tabs button:focus-visible{outline:2px solid var(--ui-focus);outline-offset:-2px}
-.guide-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:10px 12px 8px;scrollbar-width:thin;scrollbar-color:var(--ui-line-strong) transparent}
-.guide-features{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:20px 28px}
-.guide-features li{display:flex;gap:14px;align-items:flex-start}
-.guide-features .ui-seal{font-size:16px;margin-top:2px;color:var(--ui-text-2);background:none;box-shadow:inset 0 0 0 1px var(--ui-line-strong)}
-.guide-features b{display:block;font-size:var(--ui-fs-md);font-weight:600;letter-spacing:.12em;margin-bottom:4px}
-.guide-features p{margin:0;font-size:13px;line-height:1.75;color:var(--ui-text-2)}
-.guide-features p b{display:inline;font-size:inherit;font-weight:600;letter-spacing:0;margin:0;color:var(--ui-text)}
-.guide-keygrid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px 24px}
-.guide-keygrid h3{margin:0 0 10px;padding-bottom:6px;font-size:var(--ui-fs-xs);font-weight:600;letter-spacing:var(--ui-track-title);color:var(--ui-text);border-bottom:1px solid var(--ui-line)}
-.guide-keygrid ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-.guide-keygrid li{white-space:normal;color:var(--ui-text-2)}
-.guide-touch{display:grid;grid-template-columns:auto 1fr;gap:12px 20px;margin:0;font-size:var(--ui-fs-sm);line-height:1.5}
-.guide-touch dt{font-weight:600;letter-spacing:.08em;color:var(--ui-text);white-space:nowrap}
-.guide-touch dd{margin:0;color:var(--ui-text-2)}
-.guide-note{margin:16px 0 0;font-size:var(--ui-fs-xs);letter-spacing:.06em;color:var(--ui-text-3)}
-.guide-foot{flex:none;display:flex;justify-content:flex-end;padding:8px 2px 0;border-top:1px solid var(--ui-line)}
-.guide-foot .ui-btn{background:none}
-@media (max-width:720px){.guide-keygrid{grid-template-columns:1fr 1fr}}
-@media (max-width:560px),(pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
-  .guide-features{grid-template-columns:1fr;gap:14px}
-  .guide-sheet>header{padding:0 0 4px 4px}.guide-body{padding:6px 4px 6px}.guide-foot{padding:6px 0 0}
-  .guide-sheet h2{font-size:var(--ui-fs-md);letter-spacing:.12em}.guide-tabs{margin-left:var(--ui-s-4);gap:var(--ui-s-4)}}
-@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){.guide-features{grid-template-columns:1fr 1fr}}
-@media (pointer:coarse) and (not (any-pointer:fine)){.guide-tabs button{min-height:var(--ui-h)}}
-@media (max-width:420px){.guide-keygrid{grid-template-columns:1fr}.guide-sheet h2{display:none}.guide-tabs{margin-left:4px}}
+.about-panel.guide-sheet>header .about-close{width:max(40px,var(--ui-h));height:max(40px,var(--ui-h))}
+
+/* 标签：墨底托盘里两张签，选中的是宣纸签（下沿一道纸影），不只靠颜色区分 */
+.guide-tabs{display:flex;gap:4px;box-sizing:border-box;max-width:100%;margin-right:auto;margin-left:var(--ui-s-5);padding:3px;
+  background:var(--ui-ink-950);border:1px solid var(--ui-line);border-radius:var(--ui-r-ctl)}
+.guide-tabs button{display:inline-flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;min-width:72px;min-height:max(40px,var(--ui-h));
+  padding:0 12px;border:0;border-radius:var(--ui-r-xs);background:none;cursor:pointer;-webkit-tap-highlight-color:transparent;white-space:nowrap;
+  color:var(--ui-text-2);font:500 var(--ui-fs-sm)/1 var(--ui-serif);letter-spacing:.1em;
+  transition:color var(--ui-fast),background-color var(--ui-fast),transform var(--ui-press-t) var(--ui-ease-press)}
+.guide-tabs button:hover{color:var(--ui-text);background:var(--ui-fill)}
+.guide-tabs button:active{transform:scale(var(--ui-press))}
+.guide-tabs button[aria-selected=true]{color:var(--ui-ink);background:var(--ui-paper);box-shadow:inset 0 -2px 0 var(--ui-paper-line)}
+.guide-tabs button:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:1px}
+.guide-tabs .ui-ico{width:var(--ui-ico-sm);height:var(--ui-ico-sm)}
+.guide-tabs [data-tab=play] .ui-ico{--ico:url("./ico-book.svg")}
+.guide-tabs [data-tab=keys] .ui-ico,.guide-tabs [data-kind=keys] .ui-ico{--ico:url("./ico-keys.svg")}
+.guide-tabs [data-kind=touch] .ui-ico{--ico:url("./ico-touch.svg")}
+
+.guide-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding-block:10px;padding:10px 10px 18px;scrollbar-width:thin;scrollbar-color:var(--ui-line-strong) transparent;
+  -webkit-mask-image:linear-gradient(to bottom,transparent,black 8px,black calc(100% - 18px),transparent);
+  mask-image:linear-gradient(to bottom,transparent,black 8px,black calc(100% - 18px),transparent)}
+
+/* 玩法小卡 */
+.guide-features{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:9px}
+.guide-features li{display:flex;gap:12px;align-items:flex-start;min-width:0;padding:10px 13px;background:var(--ui-fill);border:1px solid var(--ui-line);border-radius:var(--ui-r-md)}
+.guide-feat-ico,.guide-features [data-duty-feature="1"] .ui-seal{flex:none;display:grid;place-items:center;box-sizing:border-box;width:38px;height:38px;border-radius:var(--ui-r-sm);
+  color:var(--ui-jade-300);background:var(--ui-surface-2);border:1px solid var(--ui-line-strong);box-shadow:inset 0 -2px 0 var(--ui-ink-950);transform:none}
+.guide-feat-ico .ui-ico{width:20px;height:20px}
+.guide-features [data-duty-feature="1"] .ui-seal{font-size:0;letter-spacing:0}
+.guide-features [data-duty-feature="1"] .ui-seal::before{content:"";width:20px;height:20px;background:currentColor;
+  -webkit-mask:url("./ico-duty.svg") center/contain no-repeat;mask:url("./ico-duty.svg") center/contain no-repeat}
+.guide-features .ui-seal{flex:none;font-size:16px;color:var(--ui-text-2);background:none;box-shadow:inset 0 0 0 1px var(--ui-line-strong)}
+.guide-features li>div{min-width:0}
+.guide-features b{display:block;font-size:var(--ui-fs-md);font-weight:600;line-height:1.3;letter-spacing:.08em;margin:1px 0 3px;color:var(--ui-text)}
+.guide-features p{margin:0;font-size:13px;line-height:1.65;color:var(--ui-text-2)}
+.guide-features p b{display:inline;font-size:inherit;font-weight:600;letter-spacing:0;margin:0}
+.guide-feat-ico[data-feat=walk]{--ico:url("./ico-walk.svg")}
+.guide-feat-ico[data-feat=emote]{--ico:url("./thumb-emote.svg")}
+.guide-feat-ico[data-feat=ride]{--ico:url("./ico-scooter.svg")}
+.guide-feat-ico[data-feat=job]{--ico:url("./hud-coin.svg")}
+.guide-feat-ico[data-feat=wardrobe]{--ico:url("./ico-robe.svg")}
+.guide-feat-ico[data-feat=fly]{--ico:url("./hud-fly.svg")}
+.guide-feat-ico[data-feat=map]{--ico:url("./ico-map.svg")}
+.guide-feat-ico[data-feat=stamp]{--ico:url("./ico-seal.svg")}
+.guide-feat-ico[data-feat=photo]{--ico:url("./ico-photo.svg")}
+.guide-feat-ico[data-feat=item]{--ico:url("./ico-pack.svg")}
+.guide-feat-ico[data-feat=sky]{--ico:url("./ico-sky-dawn.svg")}
+.guide-feat-ico[data-feat=duty]{--ico:url("./ico-duty.svg")}
+.guide-feat-ico[data-feat=settings]{--ico:url("./ico-settings.svg")}
+
+/* 全部按键：每个场景一张卡，多列自动均衡（卡不拆开） */
+.guide-keygrid{columns:3 200px;column-gap:10px}
+.guide-keygrid>section{break-inside:avoid;margin:0 0 10px;padding:10px 12px 12px;background:var(--ui-fill);border:1px solid var(--ui-line);border-radius:var(--ui-r-md)}
+.guide-keygrid h3{display:flex;align-items:center;gap:8px;margin:0 0 8px;padding-bottom:7px;font:600 var(--ui-fs-sm)/1.2 var(--ui-serif);
+  letter-spacing:var(--ui-track-title);color:var(--ui-text);border-bottom:1px solid var(--ui-line)}
+.guide-keygrid h3::before{content:"";flex:none;width:var(--ui-ico-sm);height:var(--ui-ico-sm);background:var(--ui-jade-300);
+  -webkit-mask:var(--ico,url("./ico-keys.svg")) center/contain no-repeat;mask:var(--ico,url("./ico-keys.svg")) center/contain no-repeat}
+.guide-keygrid ul{list-style:none;margin:0;padding:0;display:grid;gap:7px}
+.guide-keygrid li{white-space:normal;font-size:13px;line-height:1.35;color:var(--ui-text-2)}
+.guide-keygrid .keys-caps{min-width:44px;gap:2px;flex-wrap:wrap}
+.guide-keygrid [data-group=walk]{--ico:url("./ico-walk.svg")}
+.guide-keygrid [data-group=fly]{--ico:url("./hud-fly.svg")}
+.guide-keygrid [data-group=bike]{--ico:url("./ico-scooter.svg")}
+.guide-keygrid [data-group=bicycle]{--ico:url("./ico-bicycle.svg")}
+.guide-keygrid [data-group=car]{--ico:url("./ico-car.svg")}
+.guide-keygrid [data-group=boat]{--ico:url("./ico-boat.svg")}
+.guide-keygrid [data-group=duty],.guide-keygrid [data-duty-keys-group]{--ico:url("./ico-duty.svg")}
+.guide-keygrid [data-group=ui]{--ico:url("./ico-ui.svg")}
+
+/* 触屏操作：一行一枚小像，说明缩进对齐在名字下面 */
+.guide-touch{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:8px;margin:0;font-size:var(--ui-fs-sm);line-height:1.45}
+.guide-touch-row{display:grid;align-content:center;gap:3px;min-width:0;min-height:44px;box-sizing:border-box;padding:9px 12px;
+  background:var(--ui-fill);border:1px solid var(--ui-line);border-radius:var(--ui-r-md)}
+.guide-touch dt{display:flex;align-items:center;gap:10px;min-width:0;font-weight:600;letter-spacing:.06em;color:var(--ui-text)}
+.guide-touch dt .ui-ico{width:20px;height:20px;color:var(--ui-jade-300)}
+.guide-touch dd{margin:0 0 0 30px;font-size:13px;color:var(--ui-text-2)}
+.guide-touch-row[data-touch=stick]{--ico:url("./ico-stick.svg")}
+.guide-touch-row[data-touch=swipe]{--ico:url("./ico-swipe.svg")}
+.guide-touch-row[data-touch=pinch]{--ico:url("./ico-pinch.svg")}
+.guide-touch-row[data-touch=jump]{--ico:url("./thumb-jump.svg")}
+.guide-touch-row[data-touch=crouch]{--ico:url("./thumb-crouch.svg")}
+.guide-touch-row[data-touch=view]{--ico:url("./thumb-view.svg")}
+.guide-touch-row[data-touch=hail]{--ico:url("./thumb-hail.svg")}
+.guide-touch-row[data-touch=board]{--ico:url("./ico-exit.svg")}
+.guide-touch-row[data-touch=emote]{--ico:url("./thumb-emote.svg")}
+.guide-touch-row[data-touch=map]{--ico:url("./ico-map.svg")}
+.guide-touch-row[data-touch=tools]{--ico:url("./hud-tools.svg")}
+.guide-touch-row[data-touch=vista]{--ico:url("./ico-vista.svg")}
+
+.guide-note{margin:12px 2px 0;font-size:var(--ui-fs-xs);line-height:1.5;letter-spacing:.06em;color:var(--ui-text-3)}
+.guide-foot{flex:none;display:flex;justify-content:flex-end;margin-top:6px;padding:8px 2px 0;border-top:1px solid var(--ui-line)}
+.guide-foot .ui-btn{background:none;min-height:max(40px,var(--ui-h))}
+
+/* 窄屏：标题和 × 一行，标签托盘独占第二行、两签对半——标题从不隐藏 */
+@media (max-width:560px){
+  .guide-sheet>header{flex-wrap:wrap;row-gap:6px;padding:0 0 6px 4px}
+  .guide-sheet h2{flex:1 1 auto;min-width:0;font-size:var(--ui-fs-md);letter-spacing:.12em}
+  .guide-sheet>header .about-close{order:1}
+  .guide-tabs{order:2;flex:1 0 100%;width:100%;min-width:0;margin:0}
+  .guide-tabs button{flex:1 1 0;min-width:0;padding:0 8px}
+  .guide-body{padding:8px 4px 8px}
+  .guide-foot{padding:6px 0 0}
+}
+/* 横屏矮屏：整张单不超过 360px 高，玩法 / 触屏都排两列，页脚和正文留一道缝 */
+@media (max-height:500px){
+  .about-mask.guide-mask{padding-top:max(8px,env(safe-area-inset-top));padding-bottom:max(8px,env(safe-area-inset-bottom))}
+  .about-mask>.about-panel.guide-sheet{max-height:min(92dvh,360px)}
+  .guide-sheet>header{padding:0 0 6px 4px}
+  .guide-sheet h2{font-size:var(--ui-fs-md);letter-spacing:.12em}
+  .guide-body{padding:8px 4px 6px}
+  .guide-features li{padding:10px 12px}
+  .guide-foot{margin-top:4px;padding:6px 0 0}
+}
 
 /* --- 新手引导：挖空的聚光 + 宣纸小卡（浮在 3D 画面上，所以这张纸带投影） ---------------------------- */
 .coach{position:fixed;inset:0;z-index:60;opacity:0;transition:opacity .22s var(--ui-ease)}
