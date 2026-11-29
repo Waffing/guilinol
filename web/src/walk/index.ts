@@ -52,6 +52,7 @@ import {bikeConfig, carConfig, EBIKE_SHARED_MAX_KMH, walkConfig as cfg, type Car
 import {createStaminaController, type StaminaSnapshot} from './stamina'
 import {createPhysics} from './physics'
 import {playerSupport} from './support'
+import {BICYCLE_AXLES, EBIKE_AXLES, createTwoWheelGround} from './two-wheel-ground'
 import {
   buildTianyuanObstacleVolume,
   createDefaultCityObstacleVolumes,
@@ -2518,6 +2519,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   let viewBlend:number|null=null
   const blendFrom=new THREE.Vector3(),blendTurn=new THREE.Quaternion(),blendEye=new THREE.Quaternion()
+  const bikeGround=createTwoWheelGround(),bikeHeightAt=(x:number,z:number,refY:number)=>supportAt(x,z,refY)?.y
+  let bikeGroundMesh:THREE.Object3D|null=null
   let carStepMesh:THREE.Object3D|null=null,carStepX=0,carStepBase=0,carStepZ=0,carStepLift=0
   function follow(dt=0,snap=false){if(sim.locked)return;const rawPos=sim.body.translation(),rawHeading=(rides?.car||rides?.bike)?rides.heading:undefined
     const alpha=(snap||document.body.dataset.drone==='rc')?1:accumulator*60
@@ -2611,7 +2614,12 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         const bSup=supportAt(pos.x-fx*.55,pos.z-fz*.55,groundY)
         rides.setPitch(fSup?.y,bSup?.y,dt)
       }
-      rides.park(figure.position)
+      // Each tyre rests on its own ground; the climb/hull physics above keeps its damped pitch.
+      if(bikeGroundMesh!==rides.bike||snap){bikeGroundMesh=rides.bike;bikeGround.reset()}
+      const bikePose=bikeGround.update(bikeHeightAt,pos.x,pos.z,visHeading,groundY,dt,rides.rideKind==='bicycle'?BICYCLE_AXLES:EBIKE_AXLES)
+      const ridePitch=bikePose.pitch
+      figure.position.y=bikePose.y
+      rides.park(figure.position,ridePitch)
       if(mountedStaticBike!==rides.bike){
         if(mountedStaticBike)mountedStaticBike.visible=true
         mountedStaticBike=rides.bike
@@ -2633,7 +2641,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         rigObj.update({
           pos:_rigPosTmp.set(bx,by,bz),
           heading:c.heading+c.side*.18*fallT,
-          groundPitch:rides.pitch*(1-fallT),
+          groundPitch:ridePitch*(1-fallT),
           lean:0,wheelie:0,steerInput:0,speed:0,braking:false,
           crashRoll:bikeRoll,crashLift:bikeLift,
           kickstandDown:false,
@@ -2680,7 +2688,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           rig:ebikeRig,
           basePos:figure.position,
           heading:visHeading,
-          groundPitch:rides.pitch,
+          groundPitch:ridePitch,
           snapMountBlend:mountBlend,
           mountStartPos:ebikeMountStartPos,
           mountStartYaw:ebikeMountStartYaw,
@@ -2707,7 +2715,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         bicycleRig.update({
           pos:figure.position,
           heading:visHeading,
-          groundPitch:rides.pitch,
+          groundPitch:ridePitch,
           lean:totalLean,
           wheelie:totalWheelie,
           steerInput:rides.steerInput,
@@ -2729,7 +2737,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           figure.rotation.set(0,ebikeMountStartYaw+shortestAngle(ebikeMountStartYaw,visHeading)*mountBlend,-swing*.10,'YXZ')
         }else{
           figure.position.copy(_seatTmp)
-          figure.rotation.set(rides.pitch*.45+totalWheelie*.78,visHeading,totalLean*.92,'YXZ')
+          figure.rotation.set(ridePitch*.45+totalWheelie*.78,visHeading,totalLean*.92,'YXZ')
         }
         const idleRaw=(.35-Math.abs(rides.speed))/.35
         const idleT=bcTel?.kickstandDown?1:THREE.MathUtils.clamp(idleRaw,0,1)

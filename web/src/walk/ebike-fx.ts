@@ -645,7 +645,8 @@ export function applyEbikeVisualAndRider(params: {
 
   const bikeX = basePos.x + crash.bikeOffset.x
   const bikeZ = basePos.z + crash.bikeOffset.z
-  const bikeY = supportY ? supportY(bikeX, bikeZ, basePos.y) : basePos.y
+  // Upright, the caller has already rested both tyres on their own ground (two-wheel-ground.ts).
+  const bikeY = supportY && state.crashPhase !== 'none' ? supportY(bikeX, bikeZ, basePos.y) : basePos.y
 
   rig.update({
     pos: _gripL.set(bikeX, bikeY, bikeZ),

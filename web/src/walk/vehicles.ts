@@ -29,6 +29,7 @@ import {
   type RideKind,
 } from './ride'
 import {setStaticBikeKickstand, vehicleModel} from './vehicle-model'
+import {EBIKE_AXLES, fitTwoWheelPose} from './two-wheel-ground'
 import {createBoatLanternRig, type BoatLanternProbe} from './vehicle-lights'
 import {resolveDismountSupport, resolveKickstandStrict} from './kickstand'
 import {KICKSTAND_REST_ROLL_RAD} from './ebike-state-coupling'
@@ -828,7 +829,8 @@ export async function vehicles(
         bike.userData.downed = false
         bike.userData.tipping = false
         if (isEbike) setStaticBikeKickstand(bike, true)
-        bike.rotation.set(bikeCtrl.pitch, bikeCtrl.heading, isEbike ? KICKSTAND_REST_ROLL_RAD : 0, 'YXZ')
+        bike.rotation.set(bike.rotation.x, bikeCtrl.heading, isEbike ? KICKSTAND_REST_ROLL_RAD : 0, 'YXZ')
+        bike.userData.nextGroundProbe = 0
         if (bike.userData.decorId) bike.userData.parkedModel = 'bike:1:true'
         attachMeshToCell(bike)
       }
@@ -907,6 +909,7 @@ export async function vehicles(
     mesh.rotation.set(0, yaw, roll, 'YXZ')
     mesh.userData.downed = false
     mesh.userData.tipping = false
+    mesh.userData.nextGroundProbe = 0
     if (mesh.name === 'bike') {
       setStaticBikeKickstand(mesh, parkState?.kickstandDown ?? true)
       const prev = bikeStates.get(mesh)
@@ -1233,16 +1236,19 @@ export async function vehicles(
           const damaged = !!mesh.userData.damaged
           const reach = downed || damaged ? 4.4 : isCar ? 4.6 : 4.2
           const visible = rolling ? false : distance < 110
-          if (visible && mesh.name === 'bike' && mesh.userData.parkedModel) {
-            const farModel = distance >= 40 ? 'bike:far' : ''
+          if (visible && mesh.name === 'bike') {
+            const farModel = mesh.userData.parkedModel && distance >= 40 ? 'bike:far' : ''
             if (farModel && !models.has(farModel)) models.set(farModel,parkedParts(vehicleModel('bike',0,{distant:true,shared:true})))
-            if (farModel !== mesh.userData.farModel) { mesh.userData.farModel=farModel; visibilityChanged=true }
-            if (distance < 18 && !downed && !damaged && env?.supportYAt && now >= (mesh.userData.nextGroundProbe ?? 0)) {
-              mesh.userData.nextGroundProbe = now + 1000
-              const ground = env.supportYAt(mesh.position.x,mesh.position.z,mesh.position.y)
-              if (Number.isFinite(ground) && Math.abs(mesh.position.y-ground)>.015) {
-                mesh.position.y=ground; mesh.updateMatrix()
-                parkedCells.get(cell)!.invalidate(mesh.userData.parkedModel); visibilityChanged=true
+            if (mesh.userData.parkedModel && farModel !== mesh.userData.farModel) { mesh.userData.farModel=farModel; visibilityChanged=true }
+            if (distance < 18 && !downed && !tipping && !damaged && env?.supportYAt && now >= (mesh.userData.nextGroundProbe ?? 0)) {
+              const centre = env.supportYAt(mesh.position.x,mesh.position.z,mesh.position.y)
+              const fit = fitTwoWheelPose(env.supportYAt,mesh.position.x,mesh.position.z,mesh.rotation.y,centre,EBIKE_AXLES)
+              const moved = Number.isFinite(fit.y) && (Math.abs(mesh.position.y-fit.y)>.012 || Math.abs(mesh.rotation.x-fit.pitch)>.012)
+              // Spread the rechecks so a full rack does not probe in one frame.
+              mesh.userData.nextGroundProbe = now + (moved ? 1000 : 2000) + Math.random()*500
+              if (moved) {
+                mesh.position.y=fit.y; mesh.rotation.x=fit.pitch; mesh.updateMatrix()
+                if (mesh.userData.parkedModel) { parkedCells.get(cell)!.invalidate(mesh.userData.parkedModel); visibilityChanged=true }
               }
             }
           } else if (visible && isCar && mesh.userData.parkedModel && distance < 75 && !rolling && !damaged && env?.carSupportYAt && now >= (mesh.userData.nextGroundProbe ?? 0)) {
@@ -1944,14 +1950,14 @@ export async function vehicles(
       }
       return out
     },
-    park(pos: T.Vector3) {
+    park(pos: T.Vector3, bikePosePitch = bikeCtrl.pitch) {
       if (car) {
         car.position.copy(pos)
         car.rotation.set(carCtrl.pitch, carCtrl.heading, carCtrl.roll, 'YXZ')
       }
       if (bike) {
         bike.position.copy(pos)
-        bike.rotation.set(bikeCtrl.pitch, bikeCtrl.heading, bikeCtrl.lean, 'YXZ')
+        bike.rotation.set(bikePosePitch, bikeCtrl.heading, bikeCtrl.lean, 'YXZ')
       }
     },
     pavement,
