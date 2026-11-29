@@ -147,6 +147,12 @@ export function stepFlight(flight:Flight, dt:number, sticks:Sticks, groundAt:(x:
 
   const ctrl = flight.phase === 'returning' ? homeSticks(flight,groundY) : sticks
   const speed = Math.min(limit, Math.hypot(ctrl.pitch,ctrl.roll) * limit)
+  // 载重比：0 空载、1 满载。运载机按它把加速度和升降一起压下去，挂重货起步/爬升都更肉。
+  const massRatio = Math.min(1,Math.max(0,flight.load) / Math.max(1,spec.payloadG ?? spec.weightG))
+  // 定点悬停：手动飞行且完全没有杆量时 GNSS 锁位，风不再把机身推着慢慢画圈。
+  // 起降 / 返航是自动阶段，不能套这把锁 —— 降落要靠下降速度触发落地判定。
+  const still = Math.hypot(ctrl.pitch,ctrl.roll) < 1e-3
+  const hold = flight.phase === 'flying' && still && ctrl.throttle === 0
 
   // Horizontal: velocity chases the stick vector in the aircraft's own frame.
   const fwd = new THREE.Vector3(-Math.sin(flight.yaw),0,-Math.cos(flight.yaw))
@@ -156,24 +162,28 @@ export function stepFlight(flight:Flight, dt:number, sticks:Sticks, groundAt:(x:
   want.addScaledVector(right,ctrl.roll * limit)
   if (flight.phase === 'landing' || flight.phase === 'returning') want.multiplyScalar(flight.phase === 'landing' ? .25 : .8)
   if (speed === 0) want.set(0,0,0)
-  // IDOK-613: 穿越机的推重比高，杆量响应要跟得上 75 m/s 的极速；运载机仍然慢吞吞。
-  const accel = spec.payloadG ? 3.2 : 10
-  flight.vel.x += (want.x - flight.vel.x) * Math.min(1, accel * dt)
-  flight.vel.z += (want.z - flight.vel.z) * Math.min(1, accel * dt)
+  // IDOK-613: 穿越机推重比高；运载机本来慢，满载再把加速度砍一半，重货起步明显更钝。
+  const accel = (spec.payloadG ? 3.2 : 10) * (1 - .55 * massRatio)
+  const gain = Math.min(1,(hold ? 12 : accel) * dt)
+  flight.vel.x += (want.x - flight.vel.x) * gain
+  flight.vel.z += (want.z - flight.vel.z) * gain
+  // 悬停锁：把速度收干净，别让浮点尾巴每帧推着位置走。
+  if (hold && Math.hypot(flight.vel.x,flight.vel.z) < .02) { flight.vel.x = 0; flight.vel.z = 0 }
 
   // Vertical: left stick. Braking/landing overrides it.
-  let climbTarget = ctrl.throttle > 0 ? ctrl.throttle * spec.ascent : ctrl.throttle * spec.descent
+  const climbScale = 1 - .45 * massRatio
+  let climbTarget = (ctrl.throttle > 0 ? ctrl.throttle * spec.ascent : ctrl.throttle * spec.descent) * climbScale
   if (flight.phase === 'landing') climbTarget = -Math.min(spec.descent, 1.6)
-  flight.vel.y += (climbTarget - flight.vel.y) * Math.min(1, 4 * dt)
+  flight.vel.y += (climbTarget - flight.vel.y) * Math.min(1,(hold ? 12 : 4) * dt)
+  if (hold && Math.abs(flight.vel.y) < .02) flight.vel.y = 0
 
   // Stick right (+1) turns clockwise seen from above, i.e. towards decreasing yaw.
   flight.yaw -= THREE.MathUtils.degToRad(90) * ctrl.yaw * dt
 
-  // Wind: published resistance is the point where the aircraft holds position, so drift is gentle.
-  // IDOK-589: 原来的风只沿 x 轴推，而且 0.78 m/s 在这个尺度上肉眼就是「悬停时自己往一边滑」。
-  // 现在两轴各吹一点点、幅度压到 0.2 m/s 以内，看起来是微微晃而不是自己跑。
-  const gust = Math.sin(flight.elapsed * .21) * spec.wind * .015
-  const gustZ = Math.cos(flight.elapsed * .17) * spec.wind * .015
+  // 风只在主动飞行时给一点侧风手感；松杆悬停时 drift = 0，机身钉在原地不再自己乱动。
+  const drift = still ? 0 : Math.min(1,Math.hypot(flight.vel.x,flight.vel.z) / Math.max(1,limit))
+  const gust = Math.sin(flight.elapsed * .21) * spec.wind * .015 * drift
+  const gustZ = Math.cos(flight.elapsed * .17) * spec.wind * .015 * drift
   flight.pos.x += gust * dt
   flight.pos.z += gustZ * dt
   flight.pos.addScaledVector(flight.vel,dt)
@@ -271,6 +281,8 @@ export function telemetry(flight:Flight) {
     distance:+Math.hypot(flight.pos.x-flight.home.x,flight.pos.z-flight.home.z).toFixed(1),
     speed:+speed.toFixed(1),
     speedKmh:+(speed * 3.6).toFixed(0),
+    /** 当前载重下的水平限速，m/s；挂得越重越低。 */
+    speedLimit:+speedLimit(flight.spec,flight.load).toFixed(1),
     vs:+flight.vel.y.toFixed(1),
     gimbal:+flight.gimbal.toFixed(0),
     /** IDOK-658: 机身姿态，遥控画面的人工水平仪用（度）。 */

@@ -214,13 +214,18 @@ try {
   assert.equal(climb.phase, 'flying', 'aircraft reaches the flying phase')
   assert.ok(climb.agl > 1.4, 'aircraft climbs after 起飞')
 
-  // 4b) IDOK-589: 松手就得悬停 —— 以前风只沿 x 推、避障贴脸时还会自己倒车/转向，
-  //     用户看到的就是「起飞后自己乱动」。4 秒无输入里位置和朝向都必须稳住。
+  // 4b) 定点悬停 —— 以前风直接累加到位置，松杆后机身还会慢慢画圈，看着就是「自己乱动」。
+  //     现在无杆量时速度收干净、风位移归零，4 秒里 x/y/z 与朝向都必须一动不动。
   const hoverStart = await page.evaluate(() => window.droneDebug().flight)
-  const hoverEnd = await step(0.1, 40)
-  console.log('hover', JSON.stringify({distance: [hoverStart.distance, hoverEnd.distance], yaw: [hoverStart.yaw, hoverEnd.yaw], agl: hoverEnd.agl}))
-  assert.ok(Math.abs(hoverEnd.distance - hoverStart.distance) < 1.5, 'no stick input = no self-motion (distance within 1.5 m)')
-  assert.ok(Math.abs(hoverEnd.yaw - hoverStart.yaw) < 1, 'no stick input = no self-yaw')
+  await step(0.1, 40)
+  const hoverEnd = await page.evaluate(() => window.droneDebug().flight)
+  const hoverDrift = Math.hypot(hoverEnd.x - hoverStart.x,hoverEnd.y - hoverStart.y,hoverEnd.z - hoverStart.z)
+  console.log('hover', JSON.stringify({distance: [hoverStart.distance, hoverEnd.distance], yaw: [hoverStart.yaw, hoverEnd.yaw], agl: hoverEnd.agl, drift: hoverDrift}))
+  assert.ok(hoverDrift < .01, `no stick input = the aircraft is pinned in place: ${hoverDrift} m`)
+  assert.ok(Math.abs(hoverEnd.distance - hoverStart.distance) < .01, 'no stick input = no self-motion')
+  assert.ok(Math.abs(hoverEnd.yaw - hoverStart.yaw) < .1, 'no stick input = no self-yaw')
+  assert.ok(Math.abs(hoverEnd.agl - hoverStart.agl) < .01, 'no stick input = no vertical drift')
+  assert.equal(hoverEnd.speed, 0, 'hover speed settles to exactly zero')
 
   // 5) keyboard sticks move the aircraft — climb clear of the eaves first: IDOK-529's avoidance
   //    refuses to fly into a facade, and the street's shop roofs sit only a few metres up.
@@ -800,6 +805,54 @@ try {
   // IDOK-613: 维修收 10 元，修好不会自动充电。
   assert.equal(repair.after.money, repair.moneyBefore - 10, `repair costs ¥10: ${repair.moneyBefore} -> ${repair.after.money}`)
   assert.equal(repair.after.health.fpv.charging, false, 'a repaired airframe still waits for the 充电 click')
+  // 载重按重量减速 + 满载也要定点悬停：独立开一局 FlyCart 放最后跑，不干扰前面的断言。
+  const loadProbe = await page.evaluate(async () => {
+    await window.droneStart('flycart200')
+    const root = document.querySelector('.rc')
+    if (!root) return {error:'droneStart did not open the RC view'}
+    const dbg = () => window.droneDebug().flight
+    const step = (dt,n) => window.droneStep(dt,n)
+    const key = (code,down) => window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup',{code,bubbles:true}))
+    const avoidBtn = root.querySelector('[data-act="avoid"]')
+    // enterRc() 进场就自动起飞了，再点「起飞」反而会触发降落。
+    step(0.1, 24)
+    window.droneSetLoad(0) // 上一趟挂载的载荷会带进新一局，空载测速前先清干净
+    if (window.droneDebug().avoid.on && avoidBtn) avoidBtn.click()
+    // 先爬到屋顶上方，别让测速撞上沿街建筑。
+    key('ArrowUp',true); step(0.1, 90); key('ArrowUp',false)
+    step(0.1, 6)
+    const emptyLimit = dbg().speedLimit
+    key('KeyW',true); step(0.1, 12)
+    const emptySpeed = dbg().speed
+    key('KeyW',false); step(0.1, 20)
+    window.droneSetLoad(100000)
+    const halfLimit = dbg().speedLimit
+    window.droneSetLoad(200000)
+    const fullLimit = dbg().speedLimit
+    key('KeyW',true); step(0.1, 12)
+    const fullSpeed = dbg().speed
+    key('KeyW',false); step(0.1, 20)
+    const a = window.droneDebug().flight
+    step(0.1, 40)
+    const b = window.droneDebug().flight
+    const drift = Math.hypot(b.x - a.x,b.y - a.y,b.z - a.z)
+    window.droneSetLoad(0)
+    if (!window.droneDebug().avoid.on && avoidBtn) avoidBtn.click()
+    return {emptyLimit,halfLimit,fullLimit,emptySpeed,fullSpeed,drift,
+      hoverSpeed:b.speed,hoverVs:b.vs,phase:b.phase}
+  })
+  console.log('load probe', JSON.stringify(loadProbe))
+  assert.ok(!loadProbe.error, `load probe setup: ${loadProbe.error ?? ''}`)
+  assert.equal(loadProbe.phase, 'flying', 'the load probe actually flies the lifter')
+  assert.equal(loadProbe.emptyLimit, 25, 'an unloaded FlyCart keeps its 25 m/s spec speed')
+  assert.ok(loadProbe.halfLimit < loadProbe.emptyLimit - 4 && loadProbe.halfLimit > loadProbe.fullLimit,
+    `the speed limit falls with weight: 0kg ${loadProbe.emptyLimit} / 100kg ${loadProbe.halfLimit} / 200kg ${loadProbe.fullLimit}`)
+  assert.ok(loadProbe.fullLimit <= 9, `a full 200 kg load drops the limit to ~8 m/s: ${loadProbe.fullLimit}`)
+  assert.ok(loadProbe.fullSpeed < loadProbe.emptySpeed * .6,
+    `a full load really flies slower: ${loadProbe.emptySpeed} -> ${loadProbe.fullSpeed} m/s`)
+  assert.ok(loadProbe.drift < .01, `a loaded aircraft still hovers pinned in place: ${loadProbe.drift} m`)
+  assert.equal(loadProbe.hoverSpeed, 0, 'loaded hover speed is exactly zero')
+  assert.equal(loadProbe.hoverVs, 0, 'loaded hover vertical speed is exactly zero')
   assert.deepEqual(errors, [], 'no page errors')
   console.log(`drone suite passed in ${((performance.now() - start) / 1000).toFixed(1)}s`)
 } finally {

@@ -78,6 +78,8 @@ export interface DroneMode {
   debugMount?(kind:Exclude<LoadKind,'none'>):boolean
   /** IDOK-613: 测试钩子 —— 往「附近可挂载」里塞一项，验证面板按钮。 */
   debugAddMount?(kind:Exclude<LoadKind,'none'>):boolean
+  /** 测试钩子 —— 直接设载重（克），用来比较空载 / 半载 / 满载的限速与实飞速度。 */
+  debugSetLoad?(grams:number):number
   /** IDOK-653: 测试钩子 —— 在任意世界坐标跑一次真实扫描，验证数据源接线。 */
   debugScanAt?(x:number,y:number,z:number):Record<string,unknown>[]
   debugCrash?(cause?:DamageCause):boolean
@@ -735,7 +737,9 @@ export function droneMode(host:Host, deps:{
     const drop = THREE.MathUtils.clamp(hookAgl - payload.below,.15,payload.maxDrop)
     payload.cable.scale.y = drop
     payload.rig.position.y = -drop
-    const sway = flight.phase === 'landed' ? 0 : Math.min(1,hookAgl / 4)
+    // 悬停停住时载荷也别自己晃：只有机身在移动才带一点摆动。
+    const motion = Math.min(1,Math.hypot(flight.vel.x,flight.vel.z) / 4)
+    const sway = flight.phase === 'landed' ? 0 : Math.min(1,hookAgl / 4) * motion
     payload.rig.rotation.z = Math.sin(flight.elapsed * 1.1) * .03 * sway
   }
 
@@ -1513,7 +1517,7 @@ export function droneMode(host:Host, deps:{
     const throttle = flight.phase === 'landed' ? .06 : .5 + Math.min(.5,Math.hypot(flight.vel.x,flight.vel.y,flight.vel.z) / Math.max(1,flight.spec.speed))
     spinProps(mesh,dt,throttle)
     mesh.gimbal.rotation.x = THREE.MathUtils.degToRad(flight.gimbal) * .35
-    if (loadMesh) loadMesh.rotation.y = Math.sin(flight.elapsed * .7) * .04
+    if (loadMesh) loadMesh.rotation.y = Math.sin(flight.elapsed * .7) * .04 * Math.min(1,Math.hypot(flight.vel.x,flight.vel.z) / 4)
     stepPayload()
 
     // IDOK-529: 返航路线 —— 绿色弧线 + 沿弧线流动的亮点，只在返航时出现。
@@ -1645,6 +1649,8 @@ export function droneMode(host:Host, deps:{
       refreshMountUI()
       return true
     },
+    // 测试钩子：直接设载重（克），让回归能精确比较空载 / 半载 / 满载的限速与实飞速度。
+    debugSetLoad: (grams:number) => { if (flight) flight.load = Math.max(0,grams); return flight ? flight.load : 0 },
     // IDOK-653: 不挪飞机，在任意世界坐标跑一次真实扫描，验证交通/停放/外卖箱数据源都接上了。
     debugScanAt: (x:number,y:number,z:number) => scanMountablesAt(new THREE.Vector3(x,y,z)).map(item => ({
       id:item.id,kind:item.kind,label:item.label,weightG:item.weightG,distance:item.distance,
@@ -1695,6 +1701,7 @@ export function droneMode(host:Host, deps:{
     window.droneFlow = api.debugFlow
     window.droneMount = api.debugMount
     window.droneAddMount = api.debugAddMount
+    window.droneSetLoad = api.debugSetLoad
     window.droneScanAt = api.debugScanAt
     window.droneWrecks = api.wrecks
     window.droneCrash = api.debugCrash
@@ -1726,6 +1733,7 @@ declare global {
     droneFlow?:(on:boolean) => boolean
     droneMount?:(kind:Exclude<LoadKind,'none'>) => boolean
     droneAddMount?:(kind:Exclude<LoadKind,'none'>) => boolean
+    droneSetLoad?:(grams:number) => number
     droneScanAt?:(x:number,y:number,z:number) => Record<string,unknown>[]
     droneWrecks?:() => DroneWreck[]
     droneCrash?:(cause?:DamageCause) => boolean

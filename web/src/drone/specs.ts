@@ -57,7 +57,7 @@ export const DRONES:Record<DroneId,DroneSpec> = {
     video:{res:'4K', fps:30}, rc:'pro', span:3.33, height:1.05, props:8,
     color:{shell:'#3a3f3a', accent:'#e08a2e', dark:'#20241f', metal:'#8a9187'},
     battery:{label:'DB2000 ×4', wh:1960},
-    notes:'空载 25 m/s / 满载 20 m/s、升降 5 m/s、6000 m、O4 40 km；满载 10 km、空载 36 km。',
+    notes:'空载 25 m/s / 满载 8 m/s（按载重折减）、升降 5 m/s、6000 m、O4 40 km；满载 10 km、空载 36 km。',
   },
 }
 
@@ -74,11 +74,15 @@ export function drainPerSecond(spec:DroneSpec, loadG = 0) {
   return hover * 1.18
 }
 
-/** Ground speed limit for the current load, m/s. */
+/**
+ * 载重限速：越接近额定载荷越慢。空载按铭牌极速，满载只剩约三分之一；
+ * `ratio^.8` 让前半段也有明显掉速，不会挂了 80 kg 还跟空载一样窜。
+ */
 export function speedLimit(spec:DroneSpec, loadG = 0) {
-  if(!spec.payloadG) return spec.speed
+  if (!spec.payloadG) return spec.speed
   const ratio = Math.min(1, Math.max(0, loadG) / spec.payloadG)
-  return spec.speed - (spec.speed - 20) * ratio
+  const fullLoad = spec.speed * .32
+  return spec.speed - (spec.speed - fullLoad) * Math.pow(ratio, .8)
 }
 
 export const RC_LABEL:RcUi[] = ['simple','pro']

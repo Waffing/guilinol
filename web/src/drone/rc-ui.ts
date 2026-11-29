@@ -528,7 +528,7 @@ function telemetryLine(state:Telemetry) {
 }
 
 function statusLine(state:Telemetry) {
-  const load = state.load > 0 ? ` · 载重 ${state.load.toFixed(0)} kg` : '';
+  const load = state.load > 0 ? ` · 载重 ${state.load.toFixed(0)} kg · 限速 ${state.speedLimit.toFixed(0)} m/s` : '';
   if (state.phase === 'landed') return `准备起飞 · 定位正常${load}`;
   if (state.phase === 'takeoff') return `起飞中 · 自动爬升${load}`;
   if (state.phase === 'returning') return `自动返航中 · 请勿操作摇杆${load}`;
