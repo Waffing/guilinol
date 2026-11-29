@@ -44,6 +44,11 @@ function showRefresh(label = '网上桂林有新版本') {
   requestAnimationFrame(() => bar.classList.add('show'))
 }
 
+/** Shared refresh pill banner (reused by Rapier lock/OOM fallback without duplicating DOM). */
+export function showRefreshPill(label = '网上桂林有新版本') {
+  showRefresh(label)
+}
+
 export async function recoverFromChunkError(error: unknown, options: ChunkRecoveryOptions = {}): Promise<boolean> {
   return runChunkRecovery(
     error,
