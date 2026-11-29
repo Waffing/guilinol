@@ -25,6 +25,7 @@ export type {ActiveTrafficViolation, TrafficViolation}
 export type TwoWheelSubtype = 'ebike' | 'bicycle'
 
 export interface TwoWheelActorLike {
+  knock?: import('./knock.ts').Knock
   id?: string
   kind: 'car' | 'scooter' | 'person'
   x: number

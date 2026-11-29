@@ -319,6 +319,8 @@ export function createCarControl() {
       vx = vz = vLong = vLat = yawRate = 0
       driftIntensity = slipAngle = 0
     },
+    /** Keeps `share` of the speed after running into something light. */
+    slow(share: number) { vx *= share; vz *= share; vLong *= share; vLat *= share },
     reset,
     steer(forward: number, right: number, dt: number, mounted = true, control?: CarStepControl) {
       const cdt = Math.min(.12, Math.max(0, dt))

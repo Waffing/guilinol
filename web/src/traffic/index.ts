@@ -1,11 +1,13 @@
 import * as THREE from 'three'
-import {MAX_ACTORS,MOBILE_ACTORS,Traffic,type Graph} from './sim'
-import {curbside,staticSolids,useTrafficSolids,type Solid,contactSamples,sampleContacts} from './contact'
+import {MAX_ACTORS,MOBILE_ACTORS,Traffic,type Actor,type Graph} from './sim'
+import {curbside,staticSolids,useTrafficSolids,useKnockableRiders,type Solid,contactSamples,sampleContacts} from './contact'
 import {releaseSourceGeometry,trafficModels,trafficMaterial,loadCarMeshes,resolveTwoWheelSpec,type TrafficViolation,type TwoWheelSubtype,type Variant} from './models'
 import {crowd,getCrowdThinningZones} from './crowd'
 import {getActiveDutyTraffic, getDutyTrafficExclusionZone} from './duty-traffic'
 import {riderPool} from './rider-pool'
 import {alignWheels} from './wheel-pose'
+import {BIKE_PIVOT,stepKnock} from './knock'
+import type {Blocker} from './overtake'
 import {interactions} from './interactions'
 import {SIGNAL_DRIVER_RANK,citySignalClock,citySignalColor,citySignalState,citySignals} from './signals'
 import {signalApproaches} from './signal-approach'
@@ -181,15 +183,31 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const riders=riderPool(scene,camera,sampleGround);mesh.userData.riders=riders
   let walking=new Set<object>(),ridden=new Set<object>()
   const riddenSlots=new Map<object,{slot:number,variant:Variant,pitch:number,roll:number}>()
+  const thrown=new Map<Actor,{slot:number,variant:Variant}>()
+  const knockEuler=new THREE.Euler(0,0,0,'YXZ')
+  // A thrown two-wheeler turns about its middle, not about the ground under its wheels.
+  const showThrown=(dt:number)=>{
+    for(const [actor,{slot,variant}] of thrown){
+      const knock=actor.knock
+      if(!knock){thrown.delete(actor);continue}
+      const over=stepKnock(knock,dt,sampleGround&&((x,z,y)=>sampleGround(x,z,y,false)),()=>sim!.rejoin(actor))
+      const {bike}=knock
+      if(knock.phase!=='up'){actor.x=bike.x;actor.z=bike.z;actor.y=bike.ground}
+      if(over){actor.knock=undefined;thrown.delete(actor)}
+      knockEuler.set(bike.pitch,bike.yaw,bike.roll,'YXZ');point.set(0,-BIKE_PIVOT,0).applyEuler(knockEuler)
+      show(slot,variant,bike.x+point.x,bike.y+point.y,bike.z+point.z,bike.yaw,actor.scale,false,bike.pitch,bike.roll)
+    }
+  }
   const syncRiddenVehicle=(actor:object,x:number,y:number,z:number,yaw:number,scale:number)=>{
-    const item=riddenSlots.get(actor);if(!item)return
+    const item=riddenSlots.get(actor);if(!item||thrown.has(actor as Actor))return
     show(item.slot,item.variant,x,y,z,yaw,scale,false,item.pitch,item.roll,'scooter')
   }
-  return (dt:number,vehicle?:THREE.Vector3,player?:THREE.Vector3,_solo=false,enabled=true)=>{
+  return (dt:number,vehicle?:Blocker,player?:THREE.Vector3,_solo=false,enabled=true)=>{
     const dutyActive=Boolean(getActiveDutyTraffic())
+    useKnockableRiders(enabled&&sim?(x,z,visit)=>sim?.nearSolids(x,z,visit):undefined)
     if(enabled)useTrafficSolids(near)
     else if(!dutyActive)useTrafficSolids(undefined)
-    if(!enabled){effects.clear();people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();mesh.count=0;hide(0,SLOTS);parkKey='';parkCount=0;parked.clear();curbside.clear();heads?.hide();bays?.hide();covers?.hide();posts?.hide();stops?.hide();return}
+    if(!enabled){effects.clear();people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,SLOTS);parkKey='';parkCount=0;parked.clear();curbside.clear();heads?.hide();bays?.hide();covers?.hide();posts?.hide();stops?.hide();return}
     updateParking(camera.position.x,camera.position.z)
     parked.update(dt,player??camera.position)
     parkLodAt-=dt;if(parkLodAt<=0){parkLodAt=.5;parked.refreshLod()}
@@ -212,14 +230,14 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
         // A failure here must not take the street traffic with it.
         try{covers?.setGraph(target,graph)}catch(error){console.warn('Manhole covers unavailable',error)}
       }).catch(error=>console.warn('Traffic cell unavailable',error))
-      else {sim=undefined;heads?.setApproaches([]);people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();mesh.count=0;hide(0,STATIC)}
+      else {sim=undefined;heads?.setApproaches([]);people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,STATIC)}
     }
     if(!sim){effects.clear();heads?.update(dt,center);return}
     accumulator+=Math.min(dt,.2)
     // Lights follow the one city clock: this sim's signal time is `citySignalClock.now` minus the unstepped remainder.
     signalDriver.advance(Math.min(dt,.2));sim.signalShift=citySignalClock.now-accumulator-sim.time
     heads?.update(dt,center)
-    if(accumulator<.05){people.animate(dt,accumulator);riders.animate(dt,accumulator,syncRiddenVehicle);return}
+    if(accumulator<.05){people.animate(dt,accumulator);showThrown(dt);riders.animate(dt,accumulator,syncRiddenVehicle);return}
     camera.updateMatrixWorld()
     frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
     sim.setExternalExclusion(getDutyTrafficExclusionZone())
@@ -232,7 +250,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     mesh.count=sim.actors.length
     walking=people.select(sim.actors)
     ridden=riders.select(sim.actors)
-    riddenSlots.clear()
+    riddenSlots.clear();thrown.clear()
     let motors=0,pedestrians=0,queued=0,redStops=0
     if(verify){mesh.userData.simTime=sim.time;mesh.userData.motorIds.length=0;mesh.userData.approaches=[];mesh.userData.allMotors=[];mesh.userData.motorLanes=[];mesh.userData.pedestriansDetail=[]}
     let totalNpc=0,compliantNpc=0,totalScooters=0,violatorScooters=0,noHelmetScooters=0,multiViolScooters=0,helmetVisualMismatch=0
@@ -291,9 +309,11 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       const isRidden=ridden.has(actor)&&!!entry.bare
       const activeVariant=isRidden?entry.bare!:entry.full
       if(isRidden)riddenSlots.set(actor,{slot:index,variant:activeVariant,pitch:actor.pitch??0,roll:actor.roll??0})
+      if(actor.knock){thrown.set(actor,{slot:index,variant:activeVariant});return}
       show(index,activeVariant,actor.x,actor.y,actor.z,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind)
     })
     people.animate(dt,accumulator)
+    showThrown(dt)
     riders.animate(dt,accumulator,syncRiddenVehicle)
     effects.tick(sim.actors,sim.time,elapsed,player,!!vehicle,actor=>variants.get(actor)?.full.geometry??0)
     hide(sim.actors.length,STATIC)

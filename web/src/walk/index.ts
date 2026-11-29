@@ -57,7 +57,7 @@ import {
   type ObstacleBox,
   type ObstacleVolumeSpec,
 } from './obstacle-volumes'
-import {resolveContact,staticSolids,type Solid} from '../traffic/contact'
+import {knockRiders,resolveContact,staticSolids,type Solid} from '../traffic/contact'
 import {createCameraRig,placeFirstPersonCamera} from './camera'
 import {isFirstPerson} from './view-mode'
 import {createEbikeGripPose} from './ebike-grip'
@@ -405,6 +405,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let trafficCountMesh:THREE.InstancedMesh|undefined
   let trafficVisualsMesh:THREE.BatchedMesh|undefined
   const trafficTracker=createTrafficMotionTracker()
+  const blockerOut={x:0,y:0,z:0,yaw:0,halfWidth:.4,halfLength:.85}
   const trafficSamples:TrafficSlotSample[]=[]
   const trafficGeomCache=new Map<number,{hw:number;hl:number;h:number}>()
   const trafficGeomBoxTmp=new THREE.Box3()
@@ -3658,6 +3659,20 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         const preContactX=next.x,preContactZ=next.z
         const preContactSpeed=rides?.bike?Math.abs(bikeSpeed):0
         const contactFootY=next.y-cfg.height/2
+        // IDOK-649: a moving car throws the two-wheelers it runs into and drives on, a little slower.
+        if(rides?.car&&(!trafficDutyRef||trafficDutyRef.getSnapshot().phase!=='active')){
+          const hard=knockRiders(next,contactFootY,rides.heading,.86*CAR_SCALE,2.12*CAR_SCALE,vx,vz,(x,z,ux,uz,y)=>{
+            for(let far=2;far<=14;far+=2)if(sim.pathBlocked(x,z,x+ux*far,z+uz*far,y+.6))return far-2
+            return 14
+          })
+          if(hard>0){
+            const share=Math.max(.62,.9-hard*.012)
+            rides.slowCar(share);bikeSpeed*=share;vx*=share;vz*=share
+            carRig.triggerImpact(Math.min(1.1,.3+hard*.05))
+            carShake=Math.max(carShake,Math.min(.9,.25+hard*.04))
+            ebikeAudio.playCrashImpact(hard)
+          }
+        }
         if(resolveContact(next,contactFootY,rides?.heading??0,rides?.car?.86*CAR_SCALE:rides?.bike?.32:cfg.radius,rides?.car?2.12*CAR_SCALE:rides?.bike?.85:0,undefined,sim.canTrafficPush)){
           const pushX=next.x-preContactX,pushZ=next.z-preContactZ
           const hitSlot=findMovingTrafficHitAt(preContactX,preContactZ,next.x,contactFootY,next.z,pushX,pushZ)
@@ -4426,6 +4441,13 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         blocked,
         inUnderground,
       })
+    },
+    /** The vehicle being ridden, as street traffic has to get around it. */
+    get roadBlocker(){
+      const {x,y,z}=rides?.boat?.position??sim.getCachedBodyPose(),car=!!rides?.car
+      blockerOut.x=x;blockerOut.y=y;blockerOut.z=z;blockerOut.yaw=rides?.heading??0
+      blockerOut.halfWidth=car?.86*CAR_SCALE:.4;blockerOut.halfLength=car?2.12*CAR_SCALE:.85
+      return blockerOut
     },
     get position(){const pos=rides?.boat?.position??sim.getCachedBodyPose();return posOut.set(pos.x,pos.y,pos.z)},
     get footPosition(){const pos=rides?.boat?.position??sim.getCachedBodyPose();return footOut.set(pos.x,rides?.boat?pos.y:pos.y-cfg.height/2,pos.z)}}

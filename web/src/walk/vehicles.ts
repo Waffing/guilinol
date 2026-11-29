@@ -1691,6 +1691,7 @@ export async function vehicles(
     dampSpeed(stepDt: number) { return bikeCtrl.dampSpeed(stepDt) },
     capSpeed(stepDt: number, limit: number) { return bikeCtrl.capSpeed(stepDt, limit) },
     setPitch(frontY: number | undefined, backY: number | undefined, dt: number) { bikeCtrl.setPitch(frontY, backY, dt) },
+    slowCar(share: number) { carCtrl.slow(share) },
     setCarPitch(frontY: number | undefined, backY: number | undefined, dt: number) { carCtrl.setPitch(frontY, backY, dt) },
     setCarMode(mode: CarDriveMode) { return carCtrl.setMode(mode) },
     setCarModeByIndex(idx: number) { return carCtrl.setModeByIndex(idx) },
