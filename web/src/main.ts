@@ -24,6 +24,8 @@ import {helicopter} from './helicopter/runtime'
 import {isDeepLink} from './deeplink'
 import {readLastView, saveLastView, consumeRestore, applyLastView} from './lastview'
 import {readMpSpot, saveMpSpot} from './mp-spot'
+import {pushSpot, SOLO_SPOT_KEY} from './spot-sync'
+import {safeStore} from './lib/compat'
 import {mpEnabled} from './ui/mp-pref'
 import {walkConfig} from './walk/config'
 import {atmo, env, evaluate, setFogMetrics} from './look/time'
@@ -216,7 +218,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const soloStart = getPlayMode() === 'solo'
   const opening = soloStart ? null : forcedSlot !== null
     ? spawnPool.find(slot => slot.id === forcedSlot) ?? spawnPool[0]
-    : isDeepLink(openParams) ? null : consumeRestore() ? readLastView() ?? pickSpawn() : pickSpawn()
+    : isDeepLink(openParams) ? null : consumeRestore() ? readLastView(safeStore) ?? pickSpawn() : pickSpawn()
   const hasDowntown = left<=-2304 && top<=-2560 && left+width>=1280 && top+depth>=3328
   const framing = hasDowntown ? [-2304,-2560,3584,5888] : bounds.extent
   const [viewX,viewZ,viewWidth,viewDepth] = framing
@@ -514,7 +516,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const gate = walkConfig.gate
     const fresh = initial && !isDeepLink(openParams)
     // IDOK-566: 联机模式回到上次站的位置；落不下去再走广场 → 出生门。
-    const resume = !mpEnabled()&&(!initial||fresh)?readMpSpot(localStorage,Date.now(),'glol.soloSpot'):null
+    const resume = !mpEnabled()&&(!initial||fresh)?readMpSpot(safeStore,Date.now(),SOLO_SPOT_KEY):null
     if(resume&&await walkTo(resume.x,resume.z,resume.yaw,'solo-resume'))return
     titleTransition?.signal.throwIfAborted()
     const point = !initial||fresh||mpEnabled() ? plazaSpawn : gate
@@ -649,9 +651,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
   }
   const tourCamera=camera.clone()
-  function saveSolo(){if(!mpEnabled()&&walker?.active&&!switching&&!heli.active&&!szj.isIndoor()&&!xxg.isIndoor())saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},localStorage,Date.now(),'glol.soloSpot')}
+  function saveSolo(exit=false){if(!mpEnabled()&&walker?.active&&!switching&&!heli.active&&!szj.isIndoor()&&!xxg.isIndoor()){saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY);pushSpot('solo',exit)}}
   leaveLocation=(remember=true)=>{
-    if(remember){if(getPlayMode()==='tour')tourCamera.copy(camera);else saveSolo()}
+    if(remember){if(getPlayMode()==='tour')tourCamera.copy(camera);else saveSolo(true)}
     if(walker?.active)walker.leave()
   }
   enterLocation=async()=>{if(getPlayMode()==='solo')await landSolo(false);else {camera.position.copy(tourCamera.position);camera.quaternion.copy(tourCamera.quaternion);camera.fov=tourCamera.fov;camera.updateProjectionMatrix()}}
@@ -1041,8 +1043,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const write = (force = false) => {
       if (!force && Date.now() - lastWrite < 15000) return
       lastWrite = Date.now()
-      if(getPlayMode()==='tour')void host.lastView().then(view=>{if(getPlayMode()==='tour')saveLastView(view)}).catch(()=>{})
-      else saveSolo()
+      if(getPlayMode()==='tour')void host.lastView().then(view=>{if(getPlayMode()==='tour'){saveLastView(view,safeStore);pushSpot('tour',force)}}).catch(()=>{})
+      else saveSolo(force)
     }
     addEventListener('pagehide', () => write(true))
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') write(true) })

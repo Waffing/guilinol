@@ -83,6 +83,17 @@ try {
     assert.deepEqual(await api('walk/fog',{add:[5]}).then(r=>[r.count,r.added]),[1,1]);assert.equal((await sql(`SELECT version FROM walk_fog WHERE user_id='${me.id}'`))[0].results[0].version,2)
     await api('walk/fog',{add:[-1]},400,'invalid_input');await api('walk/fog',{add:[1.5]},400,'invalid_input');await api('walk/fog',{add:Array.from({length:601},(_,i)=>i)},400,'invalid_input')
     await api('walk/fog',{add:[11]},403,'origin',{headers:{Origin:'https://example.test'}})
+    // IDOK-620：并发补报不丢格子；换账号的迟到上报被拒。
+    await Promise.all([[101],[102],[103],[104]].map(add=>api('walk/fog',{owner:me.id,add})));assert.deepEqual((await api('walk/fog')).cells.sort((a,b)=>a-b),[5,101,102,103,104])
+    await api('walk/fog',{owner:'someone-else',add:[12]},409,'account_changed')
+    // IDOK-620 上次退出的位置：空 → 写入 → 旧的不盖新的 → 非法/跨站/换号拒绝。
+    assert.deepEqual((await api('walk/spot')).spots,{})
+    const spot={x:-812.3,z:190.1,yaw:1.2,t:Date.now()-1000},post=(value,...rest)=>api('walk/spot',{owner:me.id,mode:'solo',spot:value},...rest)
+    await post(spot);assert.deepEqual((await api('walk/spot')).spots,{solo:spot})
+    await post({...spot,x:1,t:spot.t-5000});assert.deepEqual((await api('walk/spot')).spots,{solo:spot})
+    await post({...spot,x:5,t:spot.t+500});assert.equal((await api('walk/spot')).spots.solo.x,5)
+    await post({...spot,x:1e9},400,'invalid_input');await api('walk/spot',{owner:me.id,mode:'online',spot},400,'invalid_input')
+    await post(spot,403,'origin',{headers:{Origin:'https://example.test'}});await api('walk/spot',{owner:'someone-else',mode:'solo',spot},409,'account_changed')
     console.log('Verification requires the latest registration password: missing and stale passwords rejected; current password accepted')
     assert.equal((await api('me',{nickname:'江岸' },200,null,{method:'PATCH'})).nickname,'江岸');const sessionRows=(await sql('SELECT digest FROM sessions'))[0].results;assert.equal(sessionRows.length,1);assert.notEqual(sessionRows[0].digest,cookie.split('=')[1]);assert.notEqual((await sql('SELECT digest FROM users'))[0].results[0].digest,password)
     await api('auth/logout',{});await api('me',null,401,'unauthorized');await api('auth/login',login)

@@ -17,3 +17,27 @@ test('expires after 30 days and rejects junk', () => {
   saveMpSpot({x:NaN, z:0, yaw:0}, s); assert.equal(s.getItem(MP_SPOT_KEY), '{"x":1e9,"z":2,"yaw":0,"t":1}')
   clearMpSpot(s); assert.equal(readMpSpot(s), null)
 })
+
+// IDOK-620：位置存服务端。隐私模式（localStorage 抛错）+ 没有 AbortSignal.timeout 的老浏览器也要能用。
+test('server spot sync: newest wins, account switch clears, exit uses beacon', async () => {
+  const realTimeout = AbortSignal.timeout
+  AbortSignal.timeout = undefined
+  const beacons = [], posts = []
+  let remote = {solo:{x:10,z:20,yaw:1,t:Date.now()-5000}}
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,get(){throw new Error('SecurityError')}})
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{sendBeacon:(url,blob)=>{beacons.push([url,blob]);return true}}})
+  globalThis.fetch = async (url,init) => { if(init?.method==='POST'){posts.push(JSON.parse(init.body));return Response.json({ok:true})} return Response.json({spots:remote}) }
+  const {pullSpots,pushSpot,SOLO_SPOT_KEY} = await import('../web/src/spot-sync.ts')
+  const {safeStore} = await import('../web/src/lib/compat.ts')
+  try {
+    await pullSpots('a')
+    assert.deepEqual(readMpSpot(safeStore,Date.now(),SOLO_SPOT_KEY),{x:10,z:20,yaw:1})
+    saveMpSpot({x:50,z:60,yaw:0},safeStore,Date.now(),SOLO_SPOT_KEY)
+    pushSpot('solo'); assert.equal(posts.length,1); assert.equal(posts[0].owner,'a'); assert.equal(posts[0].spot.x,50)
+    saveMpSpot({x:51,z:60,yaw:0},safeStore,Date.now(),SOLO_SPOT_KEY)
+    pushSpot('solo'); assert.equal(posts.length,1,'throttled')
+    pushSpot('solo',true); assert.equal(beacons.length,1); assert.equal(JSON.parse(await beacons[0][1].text()).spot.x,51)
+    remote = {}
+    await pullSpots('b'); assert.equal(readMpSpot(safeStore,Date.now(),SOLO_SPOT_KEY),null)
+  } finally { AbortSignal.timeout = realTimeout }
+})
