@@ -419,9 +419,23 @@ function buildSurfaceLookup(tile:Tile,paths:Streets){
   }
 }
 
+async function evictCorruptWorldAsset(file:string){
+  if(typeof caches==='undefined')return
+  try{
+    const cache=await caches.open('glol-world-v1')
+    const url=new URL(`./world/${file}`,document.baseURI)
+    await cache.delete(url.origin+url.pathname)
+  }catch{/**/}
+}
+
 async function readDetailBuffer(tile:Tile,signal:AbortSignal){
   const compressed = await fetchAsset(tile.file,signal)
-  return new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+  try{
+    return await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+  }catch(error){
+    await evictCorruptWorldAsset(tile.file)
+    throw error
+  }
 }
 
 const shoulderGrades=new WeakMap<Tile,ReturnType<typeof gradeRenminShoulder>>()
@@ -462,7 +476,14 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   const buffer=await readDetailBuffer(tile,signal)
   if(parseSlot) await parseSlot()
   signal.throwIfAborted()
-  const {vertices,terrain,underlay,water,paths,rings,thin,deck,deckLine,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}=unpackDetail(tile,buffer)
+  let parsed:ReturnType<typeof unpackDetail>
+  try{
+    parsed=unpackDetail(tile,buffer)
+  }catch(error){
+    await evictCorruptWorldAsset(tile.file)
+    throw error
+  }
+  const {vertices,terrain,underlay,water,paths,rings,thin,deck,deckLine,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}=parsed
   const sample = (col:number,row:number)=>{
     const index = row*65+col
     return underlay[index]/10

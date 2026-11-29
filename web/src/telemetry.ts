@@ -45,18 +45,30 @@ export function operation(kind: string, start: number, completed=true) {
   record(kind, {ms: Math.round(performance.now() - start)})
 }
 
+const LOADING_FUNNEL_STEPS = new Set(['manifestReady', 'landmarkReady', 'firstChunk'])
+const isLoadingFunnel = (event: Fields) =>
+  event.kind === 'funnel' && typeof event.step === 'string' && LOADING_FUNNEL_STEPS.has(event.step)
+
 function flush() {
-  while (queue.length) {
-    const rows: Fields[] = []
-    let blob = new Blob()
-    for (const event of queue) {
-      const next = new Blob([JSON.stringify({sid, context, rows:[...rows,event]})], {type:'application/json'})
-      if (next.size > 3900) break
-      rows.push(event)
-      blob = next
+  // 灰度兼容：新增进城阶段 funnel（manifestReady/landmarkReady/firstChunk）独立分批上报，
+  // 避免前端先于旧版后端灰度时 rows.every(...) 拒收整批而丢失 playable / vitals / session。
+  for (const loadingBatch of [false, true]) {
+    while (true) {
+      const indices: number[] = []
+      const rows: Fields[] = []
+      let blob = new Blob()
+      for (let i = 0; i < queue.length; i++) {
+        const event = queue[i]
+        if (isLoadingFunnel(event) !== loadingBatch) continue
+        const next = new Blob([JSON.stringify({sid, context, rows:[...rows, event]})], {type:'application/json'})
+        if (next.size > 3900) break
+        indices.push(i)
+        rows.push(event)
+        blob = next
+      }
+      if (!rows.length || !sendTelemetryPayload('/api/t', blob)) break
+      for (let k = indices.length - 1; k >= 0; k--) queue.splice(indices[k], 1)
     }
-    if (!rows.length || !sendTelemetryPayload('/api/t', blob)) break
-    queue.splice(0, rows.length)
   }
 }
 
