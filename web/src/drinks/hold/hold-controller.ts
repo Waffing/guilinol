@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { Walker } from '../../play/host.ts'
+import { cameraAnchorLocalPose } from '../../walk/camera-hold.ts'
 import { getDrinkById, type DrinkCatalogItem, type DrinkCustomization } from '../menu/menu.ts'
 import { DEFAULT_MASTER_DRINKS_SKIN, type DrinksMasterSkin } from '../menu/skin.ts'
 import { createDrinkCupModel, type DrinkCupDimensions, type DrinkCupVisual } from './cup-model.ts'
@@ -936,22 +937,54 @@ export type DrinkCupGripDimensions = Pick<
 >
 
 const PALM_SURFACE_REF_X = 0.0215
-const GRIP_PALM_CLEARANCE_M = 0.005
-const GRIP_Z_BASE_M = -0.006
+const GRIP_PALM_CLEARANCE_M = 0.0032
+const GRIP_Z_BASE_M = -0.001
+const GRIP_Z_RADIUS_GAIN = 0.22
 const GRIP_REF_RADIUS_M = 0.0365
+const GRIP_PIVOT_HEIGHT_FRAC = 0.41
+const GRIP_PIVOT_MAX_DROP_M = 0.06
+
+/**
+ * 四指 C 形环握配方（杯体柱坐标）：
+ * - `pitch`：指根先把自身屈曲轴（骨骼局部 X）对齐杯轴，再绕指根径向微倾成食指略高、尾指略低的轻扇形，四指水平平行环抱；
+ * - `pads`：近/中/远节末端关节（PIP / DIP / 指尖）中线到杯外壁的目标净距，逐节递减成向内收拢的单调凸弧，
+ *   弦中点只需不擦壁（容差 `CHORD_SAG_ALLOW_M`），从而避免“末端压到底、下一节绷直再急勾”的鹅颈折角。
+ */
 const GRIP_FINGER_SPECS: readonly {
   readonly finger: 'index' | 'middle' | 'ring' | 'pinky'
-  readonly yOffsetFromPalm: number
-  readonly baseBends: readonly [number, number, number]
-  readonly radiusGain: number
-  readonly splay: number
+  readonly pitch: number
+  readonly pads: readonly [number, number, number]
 }[] = [
-  // 自然 C 形环握杯壁：近节(_01)顺杯侧切线展开，中/远节(_02/_03)沿杯套前弧弯曲 73°–99°，全 10 款零穿模
-  { finger: 'index', yOffsetFromPalm: 0.03, baseBends: [0.136, 0.527, 0.612], radiusGain: 14, splay: -0.02 },
-  { finger: 'middle', yOffsetFromPalm: 0.013, baseBends: [0.184, 0.713, 0.828], radiusGain: 14, splay: 0 },
-  { finger: 'ring', yOffsetFromPalm: -0.005, baseBends: [0.184, 0.713, 0.828], radiusGain: 22, splay: 0.015 },
-  { finger: 'pinky', yOffsetFromPalm: -0.023, baseBends: [0.152, 0.589, 0.684], radiusGain: 22, splay: 0.03 },
+  { finger: 'index', pitch: 0.035, pads: [0.0118, 0.0104, 0.0096] },
+  { finger: 'middle', pitch: 0.01, pads: [0.0122, 0.0106, 0.0098] },
+  { finger: 'ring', pitch: -0.02, pads: [0.0116, 0.0102, 0.0094] },
+  { finger: 'pinky', pitch: -0.05, pads: [0.0092, 0.0088, 0.0084] },
 ]
+/** 逐节纯铰链（绕局部 X）屈曲角上下限（rad）：MCP / PIP / DIP */
+const GRIP_FINGER_BEND_BOUNDS: readonly (readonly [number, number])[] = [
+  [0.1, 0.9],
+  [0.15, 1.1],
+  [0.08, 0.8],
+]
+/** 骨段弦中点相对末端目标净距允许的内凹量（弦垂度） */
+const CHORD_SAG_ALLOW_M = 0.0015
+
+/**
+ * 拇指圆弧对掌配方（杯体柱坐标）：
+ * - `thumb_01` 第一掌骨只做 ≤ 30° 摆动下沉 + 余量内的旋前微扭，总偏角 ≤ 33°（IDOK-601 红线 35°），大鱼际不塌；
+ * - `thumb_01..03` 末端关节逐节落在杯背圆弧（方位角递增）`rCup(y) + pad` 上，半径单调收拢、无外弹折角，并做受限轴向滚转让指腹朝杯轴；
+ * - 高度全程封顶 `yCap`，矮圣代杯也远离杯沿。
+ */
+const THUMB_01_SWING_MAX_RAD = THREE.MathUtils.degToRad(30)
+const THUMB_01_TOTAL_MAX_RAD = THREE.MathUtils.degToRad(33)
+const THUMB_TWIST_MAX_RAD: readonly [number, number] = [THREE.MathUtils.degToRad(18), THREE.MathUtils.degToRad(10)]
+const THUMB_ROLL_SEARCH_STEPS = 24
+const THUMB_PAD_01_WEIGHT = 0.4
+const THUMB_PAD_02_WEIGHT = 0.6
+const THUMB_RISES_M: readonly [number, number, number] = [0.015, 0.006, 0.001]
+const THUMB_PADS_M: readonly [number, number, number] = [0.0165, 0.0125, 0.01]
+const THUMB_CAP_BELOW_RIM_M = 0.028
+const THUMB_CAP_ABOVE_PALM_M = 0.027
 
 /** 含杯套外径的杯体任意高度截面半径（m） */
 export function sampleCupOuterRadiusAtY(dim: DrinkCupGripDimensions, y: number): number {
@@ -965,14 +998,14 @@ export function sampleCupOuterRadiusAtY(dim: DrinkCupGripDimensions, y: number):
 
 /**
  * 面向 IDOK-601 16.53 cm 统一平滑手模的圆锥杯自适应挂点（位于 `attach_hand_r` 局部坐标系）：
- * 将杯身稳落入掌心与虎口窝，使四指中/远节沿杯套前弧自然 C 形包覆，兼顾 280ml 圣代碗至 700ml 高杯零穿模。
+ * 杯身落入掌心（掌面净距 3.2 mm）并向虎口回坐，四指中/远节沿杯套前弧 C 形包覆、拇指横扣杯背，兼顾 280ml 圣代碗至 700ml 高杯零穿模。
  */
 export function computeDrinkCupGripOffset(dim: DrinkCupGripDimensions): { x: number; y: number; z: number } {
-  const pivotY = -Math.min(0.06, dim.heightM * 0.43) + dim.gripYOffsetM * 0.35
+  const pivotY = -Math.min(GRIP_PIVOT_MAX_DROP_M, dim.heightM * GRIP_PIVOT_HEIGHT_FRAC) + dim.gripYOffsetM * 0.35
   const palmY = -pivotY
   const rPalm = sampleCupOuterRadiusAtY(dim, palmY)
   const x = -(rPalm - PALM_SURFACE_REF_X + GRIP_PALM_CLEARANCE_M)
-  const z = GRIP_Z_BASE_M - (rPalm - GRIP_REF_RADIUS_M) * 0.25
+  const z = GRIP_Z_BASE_M - (rPalm - GRIP_REF_RADIUS_M) * GRIP_Z_RADIUS_GAIN
   return { x, y: pivotY, z }
 }
 
@@ -1017,29 +1050,145 @@ function extractHandBindCache(figure: THREE.Object3D): HandBindCache {
 }
 
 /**
- * 烘焙期工具：基于 IDOK-601 绑定空间生成右手 15 根指骨的绝对本地握杯目标四元数。
- * - 遵守 IDOK-601 红线 #1：`thumb_01_r` 相对绑定段偏角约 12.9°（严格 <= 35°），绝不拧塌大鱼际
- * - 遵守 IDOK-601 红线 #2：四指总卷曲约 73°–116.9°（严格 <= 240°），按锥形杯壁各高度半径自适应 C 形环抱
- * - 彻底替换旧的局部叠乘逻辑，避免与 `cameraHoldLayer` 叠加造成手指穿杯
+ * 绑定空间 → 杯体（`drinks-cup-pivot`）空间的恒定刚体变换。
+ * 直接复用 `cameraAnchorLocalPose`：`attach_hand_r` 随 `hand_r` 刚性运动，故该变换与手臂 IK、吸饮仰腕均无关，可在烘焙期一次求定。
+ */
+interface CupFrame {
+  readonly toCup: THREE.Quaternion
+  readonly toBind: THREE.Quaternion
+  readonly origin: THREE.Vector3
+  readonly grip: THREE.Vector3
+}
+
+function buildCupFrame(bind: HandBindCache, grip: { x: number; y: number; z: number }): CupFrame | null {
+  const handB = bind.bindRot.get('hand_r')
+  const handP = bind.bindPos.get('hand_r')
+  if (!handB || !handP) return null
+  const anchor = cameraAnchorLocalPose(handB)
+  const toCup = anchor.quaternion.clone().invert().multiply(handB.clone().invert())
+  return {
+    toCup,
+    toBind: toCup.clone().invert(),
+    origin: handP.clone().add(anchor.position.applyQuaternion(handB)),
+    grip: new THREE.Vector3(grip.x, grip.y, grip.z),
+  }
+}
+
+const AXIS_X = new THREE.Vector3(1, 0, 0)
+const AXIS_Y = new THREE.Vector3(0, 1, 0)
+const AXIS_Z = new THREE.Vector3(0, 0, 1)
+
+/** 单调递减函数 f 在 [lo, hi] 内找 f = 0（越界取端点）；仅烘焙期调用 */
+function solveDecreasing(f: (x: number) => number, lo: number, hi: number, steps = 18): number {
+  if (f(lo) <= 0) return lo
+  if (f(hi) >= 0) return hi
+  for (let i = 0; i < steps; i++) {
+    const mid = (lo + hi) * 0.5
+    if (f(mid) > 0) lo = mid
+    else hi = mid
+  }
+  return (lo + hi) * 0.5
+}
+
+/** 骨段贴壁余量（m）：末端净距 − endGap 与弦中点净距 −（endGap − 弦垂度容差）取小；0 即恰好贴合 */
+function segmentFit(dim: DrinkCupGripDimensions, start: THREE.Vector3, seg: THREE.Vector3, endGap: number): number {
+  const ex = start.x + seg.x
+  const ey = start.y + seg.y
+  const ez = start.z + seg.z
+  const mx = start.x + seg.x * 0.5
+  const my = start.y + seg.y * 0.5
+  const mz = start.z + seg.z * 0.5
+  const endFit = Math.hypot(ex, ez) - sampleCupOuterRadiusAtY(dim, ey) - endGap
+  const midFit = Math.hypot(mx, mz) - sampleCupOuterRadiusAtY(dim, my) - (endGap - CHORD_SAG_ALLOW_M)
+  return Math.min(endFit, midFit)
+}
+
+/** 指腹（骨骼局部 +Z）绕骨轴转向杯轴所需的有符号滚转角 */
+function padRollToCupAxis(rot: THREE.Quaternion, padLocal: THREE.Vector3, dir: THREE.Vector3, mid: THREE.Vector3): number {
+  const pad = padLocal.clone().applyQuaternion(rot)
+  pad.addScaledVector(dir, -pad.dot(dir))
+  const inward = new THREE.Vector3(-mid.x, 0, -mid.z)
+  inward.addScaledVector(dir, -inward.dot(dir))
+  if (pad.lengthSq() < 1e-10 || inward.lengthSq() < 1e-10) return 0
+  return Math.atan2(dir.dot(pad.clone().cross(inward)), pad.dot(inward))
+}
+
+/** 指腹法线与杯轴内向（均投影到骨轴法平面）夹角（deg） */
+function padAngleToCupAxisDeg(rot: THREE.Quaternion, padLocal: THREE.Vector3, dir: THREE.Vector3, mid: THREE.Vector3): number {
+  return Math.abs(THREE.MathUtils.radToDeg(padRollToCupAxis(rot, padLocal, dir, mid)))
+}
+
+/**
+ * 拇指下一节末端：落在高度 yT、方位角递增一侧的杯背圆弧上，使末端贴壁净距 = endGap（弦中点不擦壁）。
+ * 半径搜索区间从“最内可达点”起步，`segmentFit` 在区间内随半径单调递增，求根不会跳到外侧分支。
+ */
+function solveThumbArcEnd(
+  dim: DrinkCupGripDimensions,
+  start: THREE.Vector3,
+  len: number,
+  yTarget: number,
+  endGap: number,
+): THREE.Vector3 {
+  const dy = THREE.MathUtils.clamp(yTarget - start.y, -0.85 * len, 0.85 * len)
+  const dh = Math.sqrt(len * len - dy * dy)
+  const rhoS = Math.max(Math.hypot(start.x, start.z), 1e-4)
+  const azS = Math.atan2(start.z, start.x)
+  const end = new THREE.Vector3()
+  const seg = new THREE.Vector3()
+  const place = (rho: number) => {
+    const c = THREE.MathUtils.clamp((rhoS * rhoS + rho * rho - dh * dh) / (2 * rhoS * rho), -1, 1)
+    const az = azS + Math.acos(c)
+    end.set(rho * Math.cos(az), start.y + dy, rho * Math.sin(az))
+    return seg.subVectors(end, start)
+  }
+  const rho = solveDecreasing(
+    r => -segmentFit(dim, start, place(r), endGap),
+    Math.max(Math.abs(rhoS - dh), 1e-3) + 1e-5,
+    rhoS + dh - 1e-5,
+  )
+  place(rho)
+  return end.clone()
+}
+
+/**
+ * 烘焙期工具：基于 IDOK-601 绑定空间生成右手 15 根指骨的绝对本地握杯目标四元数（60fps 运行时只做 copy，零分配）。
+ * - 全部求解在杯体柱坐标 `(y, az, r)` 完成，经 `cameraAnchorLocalPose` 推得的恒定变换回投绑定空间
+ * - 四指：屈曲轴对齐杯轴 + 逐节纯铰链二分贴壁，水平平行 C 形环握（总卷曲 ≤ 240°）
+ * - 拇指：`thumb_01` 总偏角 ≤ 33°（红线 35°），`thumb_02/03` 杯背水平圆弧横扣 + 指腹朝杯轴受限滚转
  */
 export function bakeDrinkHandFingerPose(
   figure: THREE.Object3D,
   dim: DrinkCupGripDimensions,
   cache?: HandBindCache,
-): { entries: BakedFingerPose[]; maxThumb01Deg: number; maxFingerCurlDeg: number } {
+): {
+  entries: BakedFingerPose[]
+  maxThumb01Deg: number
+  maxFingerCurlDeg: number
+  thumbPadDeg: readonly [number, number, number]
+} {
   const bind = cache ?? extractHandBindCache(figure)
   const entries: BakedFingerPose[] = []
   let maxThumb01Deg = 0
   let maxFingerCurlDeg = 0
-  if (!bind.bindRot.get('hand_r')) {
-    return { entries, maxThumb01Deg, maxFingerCurlDeg }
+  const thumbPadDeg: [number, number, number] = [0, 0, 0]
+  const grip = computeDrinkCupGripOffset(dim)
+  const frame = buildCupFrame(bind, grip)
+  if (!frame) {
+    return { entries, maxThumb01Deg, maxFingerCurlDeg, thumbPadDeg }
   }
 
-  const grip = computeDrinkCupGripOffset(dim)
   const palmY = -grip.y
   const identity = new THREE.Quaternion()
-  const axisZ = new THREE.Vector3(0, 0, 1)
-  const axisY = new THREE.Vector3(0, 1, 0)
+  const toCupPoint = (name: string) => {
+    const p = bind.bindPos.get(name)
+    return p ? p.clone().sub(frame.origin).applyQuaternion(frame.toCup).sub(frame.grip) : null
+  }
+  const toCupAxis = (name: string, axis: THREE.Vector3) => {
+    const r = bind.bindRot.get(name)
+    return r ? axis.clone().applyQuaternion(r).applyQuaternion(frame.toCup).normalize() : null
+  }
+  /** 杯体空间旋转 → 绑定空间 delta（D = toBind · C · toCup） */
+  const toBindDelta = (c: THREE.Quaternion) => frame.toBind.clone().multiply(c).multiply(frame.toCup)
 
   const pushJoint = (name: string, parentName: string, delta: THREE.Quaternion, parentDelta: THREE.Quaternion) => {
     const bone = figure.getObjectByName(name)
@@ -1055,22 +1204,48 @@ export function bakeDrinkHandFingerPose(
     entries.push({ bone, target, saved: bone.quaternion.clone(), hasSaved: false })
   }
 
-  for (const fSpec of GRIP_FINGER_SPECS) {
-    const yEst = Math.min(dim.heightM, Math.max(0.01, palmY + fSpec.yOffsetFromPalm))
-    const rDelta = GRIP_REF_RADIUS_M - sampleCupOuterRadiusAtY(dim, yEst)
-    let parentDelta = identity.clone()
+  /** 读取一根手指 01→04_leaf 的杯体空间关节点、节向量与骨骼局部轴 */
+  const readChain = (finger: string, local: THREE.Vector3) => {
+    const joints = [1, 2, 3, 4].map(i => toCupPoint(`${finger}_0${i}${i === 4 ? '_leaf' : ''}_r`))
+    const axes = [1, 2, 3].map(i => toCupAxis(`${finger}_0${i}_r`, local))
+    if (joints.some(p => !p) || axes.some(a => !a)) return null
+    const pts = joints as THREE.Vector3[]
+    return {
+      start: pts[0]!.clone(),
+      segs: [0, 1, 2].map(i => pts[i + 1]!.clone().sub(pts[i]!)),
+      axes: axes as THREE.Vector3[],
+    }
+  }
+
+  for (const spec of GRIP_FINGER_SPECS) {
+    const chain = readChain(spec.finger, AXIS_X)
+    if (!chain) continue
+    const p = chain.start
+    // 指根：屈曲轴（局部 X）对齐杯轴，再绕指根径向 pitch 形成轻微扇形分层
+    const radial = new THREE.Vector3(p.x, 0, p.z)
+    if (radial.lengthSq() > 1e-8) radial.normalize()
+    else radial.copy(AXIS_X)
+    const hingeAxis = AXIS_Y.clone().applyAxisAngle(radial, spec.pitch)
+    let cur = new THREE.Quaternion().setFromUnitVectors(chain.axes[0]!, hingeAxis)
+    let parentDelta = identity
     let parentName = 'hand_r'
     let totalRad = 0
-    for (let i = 1; i <= 3; i++) {
-      const name = `${fSpec.finger}_0${i}_r`
-      const g = i === 1 ? fSpec.radiusGain * 0.35 : fSpec.radiusGain
-      const bend = THREE.MathUtils.clamp(fSpec.baseBends[i - 1]! + rDelta * g, 0.02, 1.25)
+    for (let k = 0; k < 3; k++) {
+      const axis = chain.axes[k]!.clone().applyQuaternion(cur).normalize()
+      const base = chain.segs[k]!.clone().applyQuaternion(cur)
+      const pad = spec.pads[k]!
+      const seg = new THREE.Vector3()
+      const [lo, hi] = GRIP_FINGER_BEND_BOUNDS[k]!
+      const bend = solveDecreasing(
+        phi => segmentFit(dim, p, seg.copy(base).applyAxisAngle(axis, phi), pad),
+        lo,
+        hi,
+      )
+      cur = new THREE.Quaternion().setFromAxisAngle(axis, bend).multiply(cur)
+      p.add(base.applyAxisAngle(axis, bend))
       totalRad += bend
-      const turn = new THREE.Quaternion().setFromAxisAngle(axisZ, bend)
-      if (i === 1 && fSpec.splay !== 0) {
-        turn.premultiply(new THREE.Quaternion().setFromAxisAngle(axisY, fSpec.splay))
-      }
-      const delta = parentDelta.clone().multiply(turn)
+      const name = `${spec.finger}_0${k + 1}_r`
+      const delta = toBindDelta(cur)
       pushJoint(name, parentName, delta, parentDelta)
       parentDelta = delta
       parentName = name
@@ -1078,31 +1253,88 @@ export function bakeDrinkHandFingerPose(
     maxFingerCurlDeg = Math.max(maxFingerCurlDeg, THREE.MathUtils.radToDeg(totalRad))
   }
 
-  const t1 = bind.bindPos.get('thumb_01_r')
-  const t2 = bind.bindPos.get('thumb_02_r')
-  const t3 = bind.bindPos.get('thumb_03_r')
-  const t4 = bind.bindPos.get('thumb_04_leaf_r')
-  if (t1 && t2 && t3 && t4) {
-    const rThumb = sampleCupOuterRadiusAtY(dim, Math.min(dim.heightM * 0.88, palmY + 0.032))
-    const wide = rThumb - 0.0375
-    const seg1 = t2.clone().sub(t1).normalize()
-    const goal1 = new THREE.Vector3(-0.62, -0.32, 0.78 + wide * 5).normalize()
-    const d1 = new THREE.Quaternion().setFromUnitVectors(seg1, goal1)
-    maxThumb01Deg = THREE.MathUtils.radToDeg(seg1.angleTo(goal1))
-    pushJoint('thumb_01_r', 'hand_r', d1, identity)
+  const thumb = readChain('thumb', AXIS_Z)
+  if (thumb) {
+    const yCap = Math.min(dim.heightM - THUMB_CAP_BELOW_RIM_M, palmY + THUMB_CAP_ABOVE_PALM_M)
+    const root = thumb.start
+    const len = thumb.segs.map(s => s.length())
 
-    const seg2 = t3.clone().sub(t2).applyQuaternion(d1).normalize()
-    const goal2 = new THREE.Vector3(-0.74, -0.52, 1.38 + wide * 10).normalize()
-    const d2 = new THREE.Quaternion().setFromUnitVectors(seg2, goal2).multiply(d1)
-    pushJoint('thumb_02_r', 'thumb_01_r', d2, d1)
+    // thumb_01（第一掌骨）摆动：MCP 落到杯背圆弧上的可达点（切向斜入、不径向直扎），摆动 ≤ 30°
+    const y1 = Math.min(yCap - 0.004, root.y + THUMB_RISES_M[0])
+    const want = solveThumbArcEnd(dim, root, len[0]!, y1, THUMB_PADS_M[0])
+    const seg1 = thumb.segs[0]!.clone().normalize()
+    const swing = new THREE.Quaternion().setFromUnitVectors(seg1, want.sub(root).normalize())
+    const swingAngle = swing.angleTo(identity)
+    if (swingAngle > THUMB_01_SWING_MAX_RAD) swing.slerp(identity, 1 - THUMB_01_SWING_MAX_RAD / swingAngle)
+    const dir1 = seg1.clone().applyQuaternion(swing)
 
-    const seg3 = t4.clone().sub(t3).applyQuaternion(d2).normalize()
-    const goal3 = new THREE.Vector3(-0.68, -0.46, 1.2 + wide * 11).normalize()
-    const d3 = new THREE.Quaternion().setFromUnitVectors(seg3, goal3).multiply(d2)
-    pushJoint('thumb_03_r', 'thumb_02_r', d3, d2)
+    /** 给定 thumb_01 旋前滚转角，解出整条拇指链（杯体空间旋转、关节点与各节指腹夹角） */
+    const solveChain = (roll01: number) => {
+      const rots: THREE.Quaternion[] = []
+      const pads: number[] = []
+      let cur = new THREE.Quaternion().setFromAxisAngle(dir1, roll01).multiply(swing)
+      const p = root.clone()
+      const end = p.clone().addScaledVector(dir1, len[0]!)
+      const mid = p.clone().lerp(end, 0.5)
+      rots.push(cur)
+      pads.push(padAngleToCupAxisDeg(cur, thumb.axes[0]!, dir1, mid))
+      p.copy(end)
+      const dir = new THREE.Vector3()
+      for (let k = 1; k < 3; k++) {
+        const yT = Math.min(yCap + (k - 1) * 0.002, p.y + THUMB_RISES_M[k]!)
+        const next = solveThumbArcEnd(dim, p, len[k]!, yT, THUMB_PADS_M[k]!)
+        dir.subVectors(next, p).normalize()
+        const from = thumb.segs[k]!.clone().applyQuaternion(cur).normalize()
+        cur = new THREE.Quaternion().setFromUnitVectors(from, dir).multiply(cur)
+        mid.addVectors(p, next).multiplyScalar(0.5)
+        const maxRoll = THUMB_TWIST_MAX_RAD[k - 1]!
+        const roll = THREE.MathUtils.clamp(padRollToCupAxis(cur, thumb.axes[k]!, dir, mid), -maxRoll, maxRoll)
+        cur = new THREE.Quaternion().setFromAxisAngle(dir, roll).multiply(cur)
+        rots.push(cur)
+        pads.push(padAngleToCupAxisDeg(cur, thumb.axes[k]!, dir, mid))
+        p.copy(next)
+      }
+      return { rots, pads }
+    }
+
+    // 旋前预算：thumb_01 总偏角 ≤ 33°，在预算内搜索使三节指腹（远节优先）最正对杯轴的滚转角
+    const twisted = new THREE.Quaternion()
+    const rollLimit = (sign: number) =>
+      sign *
+      solveDecreasing(
+        a => THUMB_01_TOTAL_MAX_RAD - twisted.setFromAxisAngle(dir1, sign * a).multiply(swing).angleTo(identity),
+        0,
+        Math.PI / 2,
+        16,
+      )
+    const rollLo = rollLimit(-1)
+    const rollHi = rollLimit(1)
+    let best = solveChain(0)
+    const padCost = (pads: readonly number[]) => pads[2]! + THUMB_PAD_02_WEIGHT * pads[1]! + THUMB_PAD_01_WEIGHT * pads[0]!
+    let bestCost = padCost(best.pads)
+    for (let i = 0; i <= THUMB_ROLL_SEARCH_STEPS; i++) {
+      const cand = solveChain(lerp(rollLo, rollHi, i / THUMB_ROLL_SEARCH_STEPS))
+      const cost = padCost(cand.pads)
+      if (cost < bestCost - 1e-6) {
+        best = cand
+        bestCost = cost
+      }
+    }
+
+    maxThumb01Deg = THREE.MathUtils.radToDeg(best.rots[0]!.angleTo(identity))
+    let parentDelta = identity
+    let parentName = 'hand_r'
+    for (let k = 0; k < 3; k++) {
+      thumbPadDeg[k] = best.pads[k]!
+      const name = `thumb_0${k + 1}_r`
+      const delta = toBindDelta(best.rots[k]!)
+      pushJoint(name, parentName, delta, parentDelta)
+      parentDelta = delta
+      parentName = name
+    }
   }
 
-  return { entries, maxThumb01Deg, maxFingerCurlDeg }
+  return { entries, maxThumb01Deg, maxFingerCurlDeg, thumbPadDeg }
 }
 
 /**
