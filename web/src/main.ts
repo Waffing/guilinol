@@ -20,6 +20,7 @@ import {presets,setPreset,pickSpawn,spawnPool} from './presets'
 import {enterLanding} from './mp-travel'
 import {plazaSpawn} from './helicopter/site'
 import {helicopter} from './helicopter/runtime'
+import {createCityBusSystem} from './bus'
 import {isDeepLink} from './deeplink'
 import {readLastView, saveLastView, consumeRestore, applyLastView} from './lastview'
 import {readMpSpot, saveMpSpot} from './mp-spot'
@@ -353,6 +354,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   scene.add(base.mesh,peaks)
   const stream = openingStream??new Stream(scene,manifest,base,rangeStore,camera)
   const heli=helicopter(scene,camera,()=>walker,params.has('verify'))
+  const cityBus=createCityBusSystem({
+    scene,camera,walker:()=>walker,
+    sampleGround:(x,z,hintY)=>walker?.carSupportAt(x,z,hintY)?.y??walker?.supportAt(x,z,hintY)?.y??stream.groundAt(x,z),
+    walkTo:(x,z,yaw,reason,name)=>walkTo(x,z,yaw,reason,name),
+    verify:params.has('verify'),
+  })
   if(!openingStream){
     openingStream=stream
     try{
@@ -412,6 +419,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let landingQueue=Promise.resolve()
   function walkTo(x:number,z:number,yaw:number,reason:string,name?:string,request?:AbortSignal,targetY?:number){
     if(heli.active){showToast('直升机飞行中无法传送');return Promise.resolve(false)}
+    if(cityBus.active){showToast('乘公交中无法传送，请先到站下车');return Promise.resolve(false)}
     const parent=titleTransition
     const result=landingQueue.then(()=>request?.aborted?false:land(x,z,yaw,reason,name,parent,request,targetY))
     landingQueue=result.then(()=>{},()=>{})
@@ -518,13 +526,13 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     throw Error('单人模式未找到可落脚的位置')
   }
   function takeFlight() {
-    if(getPlayMode()==='solo'||heli.active)return {ok:false,code:'FLIGHT_DISABLED_IN_SOLO'} as const
+    if(getPlayMode()==='solo'||heli.active||cityBus.active)return {ok:false,code:'FLIGHT_DISABLED_IN_SOLO'} as const
     walker?.leave()
     showMode()
     return {ok:true} as const
   }
   async function toggle(initial=false){
-    if(getPlayMode()==='solo')return
+    if(getPlayMode()==='solo'||cityBus.active)return
     if(switching)return
     const start=performance.now()
     if(walker?.active){walker.leave();operation('switch',start);return}
@@ -640,9 +648,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
   }
   const tourCamera=camera.clone()
-  function saveSolo(){if(!mpEnabled()&&walker?.active&&!switching&&!heli.active&&!szj.isIndoor()&&!xxg.isIndoor())saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},localStorage,Date.now(),'glol.soloSpot')}
+  function saveSolo(){if(!mpEnabled()&&walker?.active&&!switching&&!heli.active&&!cityBus.active&&!szj.isIndoor()&&!xxg.isIndoor())saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},localStorage,Date.now(),'glol.soloSpot')}
   leaveLocation=(remember=true)=>{
     if(remember){if(getPlayMode()==='tour')tourCamera.copy(camera);else saveSolo()}
+    cityBus.abort()
     if(walker?.active)walker.leave()
   }
   enterLocation=async()=>{if(getPlayMode()==='solo')await landSolo(false);else {camera.position.copy(tourCamera.position);camera.quaternion.copy(tourCamera.quaternion);camera.fov=tourCamera.fov;camera.updateProjectionMatrix()}}
@@ -963,7 +972,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         targetHour:snap.hour,targetWeather:snap.weather,remainingMs:snap.remainingMs}},
     /** IDOK-502: force a calibration now (used by scripts/verify-world-time.mjs). */
     calibrateWorldClock:()=>calibrateWorldClock({force:true}),
-    get tour(){return tour},get walk(){return walker},...(params.has('verify')?{heli}:{}),
+    get tour(){return tour},get walk(){return walker},...(params.has('verify')?{heli}:{}),...(cityBus.probe?{bus:cityBus.probe}:{}),
     flight: takeFlight,
     setPreset(name:string){if(getPlayMode()==='solo')return {ok:false,code:'FLIGHT_DISABLED_IN_SOLO'}
       setPreset(camera,name,manifest.bbox);camera.updateMatrixWorld();return stats.frame},
@@ -1072,7 +1081,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const elapsed = previous?now-previous:0;previous=now
     gfx.frame(elapsed)
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()
-    if(!switching&&!anyIndoor){if(walker?.active&&!heli.active)walker.tick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000)}
+    if(!switching&&!anyIndoor){if(walker?.active&&!heli.active&&!cityBus.active)walker.tick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000);cityBus.tick(elapsed/1000)}
     cabinCruise=heli.first&&heli.phase==='cruise'
     if(frame===1) {
       if(!first)markFirstFrame()
@@ -1095,7 +1104,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       }
       trafficTick?.(elapsed/1000,walker?.active&&walker.vehicle!=='foot'?walker.position:undefined,
         walker?.active?walker.position:undefined,getPlayMode()==='solo',showTraffic)
-      const target=heli.lookAhead??walker?.destination??(walker?.active?walker.position:camera.position)
+      const target=heli.lookAhead??cityBus.lookAhead??walker?.destination??(walker?.active?walker.position:camera.position)
       const ahead=target===camera.position?flightFocus(camera,stream.groundAt(camera.position.x,camera.position.z),stream.radius,flightAhead):undefined
       const streamStart=profiling?performance.now():0
       stream.tick(target,heli.phase==='cruise',ahead)
