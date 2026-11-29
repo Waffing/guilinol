@@ -57,6 +57,8 @@ export interface CreateSzjIndoorSceneOptions {
 }
 
 export interface SzjExtendedIndoorScene extends SzjIndoorScene {
+  /** Leave at once without moving the street walker: it has already been taken somewhere else. */
+  abandon(): void
   renderFrame(): boolean
   getPlayerSnapshot(): SzjPlayerSnapshot
   getCrowdMetrics(): SzjCrowdMetrics | null

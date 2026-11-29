@@ -20,6 +20,7 @@ export interface LazyShizijieHandle {
   isIndoor(): boolean
   enter(stairId: SzjStairId): Promise<boolean>
   exit(): Promise<boolean>
+  abandon(): void
   getProbe(): {
     getState(): {
       state: SzjState
@@ -125,6 +126,7 @@ export function mountLazyShizijie(
     isIndoor,
     enter: async (stairId: SzjStairId) => (disposed ? false : (await ensureMounted()).enter(stairId)),
     exit: async () => (disposed || !instance ? false : instance.exit()),
+    abandon: () => instance?.abandon(),
     getProbe: () => probe,
     dispose(): void {
       if (disposed) return

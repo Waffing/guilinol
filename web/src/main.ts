@@ -620,6 +620,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   async function unstuck(){
     const player=walker
     if(!player?.active||switching)return
+    // 地下街里复位 = 直接送回楼梯口（IDOK-610）。
+    if(szj.isIndoor()||xxg.isIndoor()){await (szj.isIndoor()?szj:xxg).exit();return}
     if(document.body.hasAttribute('data-aboard')&&performance.now()>unstuckArmedUntil){
       const what=document.body.dataset.ride==='boat'?'船':'车'
       unstuckArmedUntil=performance.now()+3000;unstuckButton.classList.add('armed');unstuckText.textContent=`再点一次 · 弃${what}复位`
@@ -886,6 +888,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   })
   walker?.setTrafficDuty?.(trafficDuty)
   // 小香港、十字街共用一份宿主桥：楼梯井里按深度渐入第一人称，换场同帧 resumeAt 原姿态，不跳。
+  let indoorPose: { x: number; z: number } | null = null
   const indoorHost = (tag: 'xxg' | 'szj', onWalk?: () => void) => {
     let prev: { x: number; z: number } | null = null
     return {
@@ -905,6 +908,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         return { async done() { el.remove() } }
       },
       suspendWorld: () => {
+        indoorPose = walker ? { x: walker.position.x, z: walker.position.z } : null
         walker?.hold(true)
         walker?.showFigure(false)
       },
@@ -932,6 +936,16 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       })
   }
   const szj = mountLazyShizijie({ ...indoorHost('szj', ensureSzjStairs), bodyFlag: 'szjActive' }, { eager: params.has('szj') })
+  // 人在地下街时被地图传送、上车或起飞带走：室内画面必须让位并放开行人，否则困在室内画面里动不了（IDOK-610）。
+  const leaveIndoorIfMoved = () => {
+    if (switching || !(xxg.isIndoor() || szj.isIndoor())) return
+    if (walker?.active && walker.vehicle === 'foot' && indoorPose && Math.hypot(walker.position.x - indoorPose.x, walker.position.z - indoorPose.z) < 3) return
+    xxg.abandon()
+    szj.abandon()
+    if (xxg.isIndoor() || szj.isIndoor()) return
+    walker?.hold(false)
+    walker?.showFigure(true)
+  }
   prepareLandingContent=async()=>{
     mifen.step(0)
     const probe=mifen.getProbe() as ReturnType<typeof mifen.getProbe>&{ensureLoaded?:()=>Promise<unknown>}
@@ -1099,6 +1113,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if((paused||tour?.map?.active)&&frame>2){previous=0;if(!resized)return}
     const elapsed = previous?now-previous:0;previous=now
     gfx.frame(elapsed)
+    leaveIndoorIfMoved()
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()
     if(!switching&&!anyIndoor){if(walker?.active&&!heli.active)walker.tick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000)}
     cabinCruise=heli.first&&heli.phase==='cruise'

@@ -115,6 +115,8 @@ export interface XxgPlayerSnapshot {
 }
 
 export interface XxgExtendedIndoorScene extends XxgIndoorScene {
+  /** Leave at once without moving the street walker: it has already been taken somewhere else. */
+  abandon(): void
   /** Renders indoor.scene with indoor.camera via host renderer when state is inside or exiting. */
   renderFrame(): boolean
   getPlayerSnapshot(): XxgPlayerSnapshot

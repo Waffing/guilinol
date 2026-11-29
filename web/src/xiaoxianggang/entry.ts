@@ -13,6 +13,7 @@ export interface LazyXiaoxianggangHandle {
   isIndoor(): boolean
   enter(portalId: XxgPortalId): Promise<boolean>
   exit(): Promise<boolean>
+  abandon(): void
   getProbe(): {
     getState(): {
       state: XxgState
@@ -100,6 +101,7 @@ export function mountLazyXiaoxianggang(
     isIndoor,
     enter: async (portalId: XxgPortalId) => (disposed ? false : (await ensureMounted()).enter(portalId)),
     exit: async () => (disposed || !instance ? false : instance.exit()),
+    abandon: () => instance?.abandon(),
     getProbe: () => probe,
     dispose(): void {
       if (disposed) return
