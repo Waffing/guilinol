@@ -440,7 +440,7 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
     } else {
       kind = 'lost'; dist = fmtDist(toTarget); what = '没有连通的道路 · 按箭头直线前往'; left = '走动 30 米或 6 秒后重试'
     }
-    const text = kind+dist+what+left+target.name
+    const text = kind+dist+what+left+source+target.name
     if(text===cardText) return
     cardText = text
     card.dataset.kind = kind
@@ -460,7 +460,7 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
   function set(next:NavTarget|null, opt:NavSetOptions={}) {
     if(!next){if(target) end(false); return}
     const pin = opt.mode ?? null, nextSource = opt.source ?? 'map'
-    if(target&&Math.hypot(target.x-next.x,target.z-next.z)<1&&(route||pending)&&pin===forced){source = nextSource; target.name = next.name; return}
+    if(target&&Math.hypot(target.x-next.x,target.z-next.z)<1&&(route||pending)&&pin===forced){source = nextSource; target.name = next.name; quiet = !!opt.quiet; return}
     forced = pin; source = nextSource; quiet = !!opt.quiet
     // keep the scene objects (textures, material program) across targets; only the geometry is replaced
     if(objects){objects.ribbon.visible = false; objects.ribbon.geometry.setDrawRange(0,0)}

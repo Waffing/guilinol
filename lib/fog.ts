@@ -70,8 +70,8 @@ export function fogNear(x:number, z:number, cells:{has(key:number):boolean}, pad
   const cx = Math.floor(fx), cz = Math.floor(fz)
   if (cx >= 0 && cz >= 0 && cx < FOG_AXIS && cz < FOG_AXIS && cells.has(cz * FOG_AXIS + cx)) return true
   if (pad <= 0) return false
-  const minX = Math.max(0, Math.floor((x - pad - FOG_ORIGIN) / FOG_CELL)), maxX = Math.min(FOG_AXIS - 1, Math.floor((x + pad - FOG_ORIGIN) / FOG_CELL))
-  const minZ = Math.max(0, Math.floor((z - pad - FOG_ORIGIN) / FOG_CELL)), maxZ = Math.min(FOG_AXIS - 1, Math.floor((z + pad - FOG_ORIGIN) / FOG_CELL))
+  const minX = Math.max(0, Math.ceil((x - pad - FOG_ORIGIN) / FOG_CELL) - 1), maxX = Math.min(FOG_AXIS - 1, Math.floor((x + pad - FOG_ORIGIN) / FOG_CELL))
+  const minZ = Math.max(0, Math.ceil((z - pad - FOG_ORIGIN) / FOG_CELL) - 1), maxZ = Math.min(FOG_AXIS - 1, Math.floor((z + pad - FOG_ORIGIN) / FOG_CELL))
   const r2 = pad * pad
   for (let iz = minZ; iz <= maxZ; iz += 1) {
     const z0 = FOG_ORIGIN + iz * FOG_CELL, dz = z < z0 ? z0 - z : z > z0 + FOG_CELL ? z - z0 - FOG_CELL : 0
