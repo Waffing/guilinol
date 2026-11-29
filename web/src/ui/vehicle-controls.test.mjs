@@ -223,6 +223,9 @@ test('personal vs shared e-bike: kickstand, headlight lock, 25 km/h cap & zero r
   assert.equal(vc.refs.light.getAttribute('data-locked'), null)
   assert.equal(vc.lightLocked(), false)
   assert.equal(vc.refs.gear.textContent, 'P')
+  assert.equal(vc.refs.park.hidden, false, 'personal e-bike must display P-gear button')
+  assert.equal(vc.refs.park.classList.contains('on'), true)
+  assert.equal(vc.refs.state.textContent, 'P档 · 边撑已放')
   assert.equal(vc.refs.speed.textContent, '20 km/h')
   assert.equal(vc.refs.batPct.textContent, '84%')
 
@@ -237,16 +240,33 @@ test('personal vs shared e-bike: kickstand, headlight lock, 25 km/h cap & zero r
   assert.equal(pulses.kickstandToggle, true)
   assert.equal(events.at(-1)?.detail?.action, 'kickstand')
 
-  // Switch to shared e-bike: tier=shared, headlight locked, 25 km/h lock badge shown
-  const shared = makeEbikeSnap({vehicleType: 'shared', vehicleBadge: '共享', vehicleLabel: '共享电动车', maxKmh: 18, headlight: 'low', kickstandDown: false, parkLocked: false})
+  // Switch to shared e-bike: tier=shared, P-gear button & P-lock hint hidden, headlight locked, 25 km/h lock badge shown
+  const shared = makeEbikeSnap({vehicleType: 'shared', vehicleBadge: '共享', vehicleLabel: '共享电动车', gearLabel: 'D', maxKmh: 25, headlight: 'low', kickstandDown: false, parkLocked: false})
   vc.syncRide(shared, 'bike')
   assert.equal(hud.getAttribute('data-vc-tier'), 'shared')
   assert.equal(panel.getAttribute('data-vc-tier'), 'shared')
   assert.equal(vc.isShared(), true)
   assert.equal(vc.lightLocked(), true)
+  assert.equal(vc.refs.park.hidden, true, 'shared e-bike must hide P-gear button')
+  assert.equal(vc.refs.park.getAttribute('aria-hidden'), 'true')
+  assert.equal(vc.refs.gear.textContent, 'D')
+  assert.equal(vc.refs.keys.textContent.includes('0/P驻车'), false)
   assert.equal(vc.refs.light.getAttribute('data-locked'), '1')
   assert.equal(vc.refs.light.getAttribute('aria-disabled'), 'true')
   assert.equal(vc.refs.cap.textContent, '25 km/h 锁速')
+
+  // Even if stale parkLocked:true arrives on a shared e-bike snapshot, HUD never shows P-gear lock or P status
+  vc.syncRide({...shared, parkLocked: true}, 'bike')
+  assert.equal(vc.refs.park.hidden, true)
+  assert.equal(vc.refs.gear.textContent, 'D')
+  assert.equal(vc.refs.state.textContent.includes('P档'), false)
+
+  // Switching back to personal restores P-gear button cleanly
+  vc.syncRide(personal, 'bike')
+  assert.equal(vc.refs.park.hidden, false)
+  assert.equal(vc.refs.park.getAttribute('aria-hidden'), null)
+  assert.equal(vc.refs.gear.textContent, 'P')
+  vc.syncRide(shared, 'bike')
 
   vc.lockedPress('light', 'click')
   assert.equal(toasts.at(-1)?.text, '共享电单车车灯由平台锁定，不能手动切换')

@@ -41,15 +41,15 @@ export function createInitialTwoWheelOpState(): TwoWheelOperationalState {
 }
 
 export type TwoWheelLifecycleEvent =
-  | {type: 'mount'; kind: TwoWheelVehicleKind; verifyMode: boolean; nightLevel: number; parkStart?: boolean}
-  | {type: 'dismount'; kind: TwoWheelVehicleKind}
+  | {type: 'mount'; kind: TwoWheelVehicleKind; verifyMode: boolean; nightLevel: number; parkStart?: boolean; shared?: boolean}
+  | {type: 'dismount'; kind: TwoWheelVehicleKind; shared?: boolean}
   | {type: 'dismount_unsupported'; kind: TwoWheelVehicleKind}
   | {type: 'crash'; kind: TwoWheelVehicleKind}
   | {type: 'standup'; kind: TwoWheelVehicleKind}
   | {type: 'pickup_start'; kind: TwoWheelVehicleKind}
-  | {type: 'pickup_complete'; kind: TwoWheelVehicleKind}
-  | {type: 'toggle_park'; kind: TwoWheelVehicleKind; speedMs: number; crashLocked: boolean; force?: boolean}
-  | {type: 'toggle_kickstand'; kind: TwoWheelVehicleKind; speedMs: number; crashLocked: boolean; force?: boolean}
+  | {type: 'pickup_complete'; kind: TwoWheelVehicleKind; shared?: boolean}
+  | {type: 'toggle_park'; kind: TwoWheelVehicleKind; speedMs: number; crashLocked: boolean; force?: boolean; shared?: boolean}
+  | {type: 'toggle_kickstand'; kind: TwoWheelVehicleKind; speedMs: number; crashLocked: boolean; force?: boolean; shared?: boolean}
   | {type: 'cycle_headlight'; kind: TwoWheelVehicleKind; crashLocked: boolean; shared?: boolean}
   | {type: 'set_headlight'; kind: TwoWheelVehicleKind; mode: TwoWheelHeadlightMode; manual?: boolean; shared?: boolean}
   | {type: 'night_sync'; kind: TwoWheelVehicleKind; nightLevel: number; crashLocked: boolean}
@@ -86,6 +86,10 @@ export function computePickupRoll(startRoll: number, progress: number, targetKic
   return startRoll + (targetRoll - startRoll) * liftT
 }
 
+function supportsParkGear(kind: TwoWheelVehicleKind, shared?: boolean): boolean {
+  return kind === 'bike' && !shared
+}
+
 export function resolveTwoWheelTransition(
   prev: TwoWheelOperationalState,
   event: TwoWheelLifecycleEvent,
@@ -94,7 +98,7 @@ export function resolveTwoWheelTransition(
 
   switch (event.type) {
     case 'mount': {
-      const startParked = event.kind === 'bike' && !event.verifyMode && !!event.parkStart
+      const startParked = supportsParkGear(event.kind, event.shared) && !event.verifyMode && !!event.parkStart
       next.parkLocked = startParked
       next.kickstandDown = startParked
       next.hazard = false
@@ -104,7 +108,7 @@ export function resolveTwoWheelTransition(
     }
 
     case 'dismount': {
-      next.parkLocked = event.kind === 'bike'
+      next.parkLocked = supportsParkGear(event.kind, event.shared)
       next.kickstandDown = true
       next.hazard = false
       next.headlight = 'off'
@@ -147,7 +151,7 @@ export function resolveTwoWheelTransition(
 
     case 'pickup_complete': {
       // Vehicle is now lifted upright and standing on foot: drop side stand, clear hazards, park safely.
-      next.parkLocked = event.kind === 'bike'
+      next.parkLocked = supportsParkGear(event.kind, event.shared)
       next.kickstandDown = true
       next.hazard = false
       next.headlight = 'off'
@@ -156,7 +160,7 @@ export function resolveTwoWheelTransition(
     }
 
     case 'toggle_park': {
-      if (event.kind !== 'bike') return {state: prev, changed: false, rejectedReason: 'not_supported'}
+      if (!supportsParkGear(event.kind, event.shared)) return {state: prev, changed: false, rejectedReason: 'not_supported'}
       if (event.crashLocked) return {state: prev, changed: false, rejectedReason: 'crash_locked'}
       const target = event.force !== undefined ? event.force : !prev.parkLocked
       if (target && Math.abs(event.speedMs) > PARK_ENGAGE_MAX_SPEED_MS) {
@@ -174,9 +178,11 @@ export function resolveTwoWheelTransition(
         return {state: prev, changed: false, rejectedReason: 'speed_too_high'}
       }
       next.kickstandDown = target
-      if (event.kind === 'bike') {
-        // Real e-bike side-stand cutoff switch: dropping kickstand locks P-gear; raising it unlocks P-gear.
+      if (supportsParkGear(event.kind, event.shared)) {
+        // Real personal e-bike side-stand cutoff switch: dropping kickstand locks P-gear; raising it unlocks P-gear.
         next.parkLocked = target
+      } else {
+        next.parkLocked = false
       }
       return {state: next, changed: next.kickstandDown !== prev.kickstandDown || next.parkLocked !== prev.parkLocked}
     }

@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {pickups,type Solid} from '../traffic/contact'
+import {pickups, resolveContact, type Solid} from '../traffic/contact'
 import type {Stream} from '../stream'
 import type {ParkedBike} from '../batch'
 import {onJiefangJunction} from '../game/car-free'
@@ -10,7 +10,7 @@ import {fetchAsset} from '../world'
 import {createFreeBoats, type MooringSlot} from './boat'
 import type {createPhysics} from './physics'
 import {createCarControl, type CarDynamicTelemetry, type CarStepControl} from './car'
-import type {CarDriveMode, EbikeHeadlightMode, EbikeTurnSignal} from './config'
+import {walkConfig as wcfg, type CarDriveMode, type EbikeHeadlightMode, type EbikeTurnSignal} from './config'
 import {env as skyEnv} from '../look/time'
 import {
   resolveEbikeKind,
@@ -37,6 +37,7 @@ import {getShop} from '../game/shops'
 import {isPointInQuietZone} from '../game/quiet-zones'
 import {emit, getState, setActiveTestRide, setActiveWorldInstanceId, setSummonCooldownUntil,
   type PersistedEbikeVisual, type PersonalEbikeModelId, type VehicleOwnership} from '../game/state'
+import {hasEbikeParkGear} from './shared-ebike-logic'
 import {requestSharedEbikeReturn, requestSharedEbikeUnlock} from './shared-ebike-unlock'
 
 const SUMMON_COOLDOWN_MS = 10_000
@@ -401,12 +402,12 @@ export async function vehicles(
     for (const original of rows) {
       const row = [...original] as Spawn['row']
       const spawnKey = bikeCoordKey(row[0],row[2])
-      if (kind === 'bike' && (!pavement(row[0],row[2]) || motorPavement(row[0],row[2]))) {
+      if (kind === 'bike' && (!maskPavement(row[0],row[2]) || motorPavement(row[0],row[2]))) {
         let best = Infinity
         for (let dc=-9; dc<=9; dc++) for (let dr=-9; dr<=9; dr++) {
           const x = original[0] + dc*step, z = original[2] + dr*step
           const d = dc*dc + dr*dr
-          if (d < best && pavement(x,z) && !motorPavement(x,z) && !occupiedBays.has(bikeCoordKey(x,z))) { row[0]=x; row[2]=z; best=d }
+          if (d < best && maskPavement(x,z) && !motorPavement(x,z) && !occupiedBays.has(bikeCoordKey(x,z))) { row[0]=x; row[2]=z; best=d }
         }
       }
       const [x, y, z, yaw] = row
@@ -607,7 +608,8 @@ export async function vehicles(
     const ownership: VehicleOwnership = (mesh.userData.ownership as VehicleOwnership | undefined) ?? prev?.ownership ?? 'shared'
     const instanceId = (mesh.userData.instanceId as string | undefined) ?? prev?.instanceId
     const modelId = (mesh.userData.modelId as PersonalEbikeModelId | undefined) ?? prev?.modelId
-    const parkLocked = parkOverride?.parkLocked ?? prev?.parkLocked ?? true
+    const supportsPark = hasEbikeParkGear('bike', bikeCtrl.vehicleType)
+    const parkLocked = supportsPark ? (parkOverride?.parkLocked ?? prev?.parkLocked ?? true) : false
     const kickstandDown = parkOverride?.kickstandDown ?? prev?.kickstandDown ?? true
     const durabilityPct = (mesh.userData.durability as number | undefined) ?? prev?.durabilityPct ?? 100
     const damaged = Boolean(mesh.userData.damaged || prev?.damaged)
@@ -798,7 +800,7 @@ export async function vehicles(
           paint: savedPaint,
         }
       } else {
-        saveBikeInstanceState(bike, {parkLocked: isEbike, kickstandDown: true})
+        saveBikeInstanceState(bike, {parkLocked: isEbike && !bikeCtrl.isShared, kickstandDown: true})
         bike.userData.downed = false
         bike.userData.tipping = false
         if (isEbike) setStaticBikeKickstand(bike, true)
@@ -885,8 +887,10 @@ export async function vehicles(
       setStaticBikeKickstand(mesh, parkState?.kickstandDown ?? true)
       const prev = bikeStates.get(mesh)
       const prevOwnership = prev?.ownership ?? ((mesh.userData.ownership as VehicleOwnership | undefined) ?? 'shared')
+      const resolvedType = resolveEffectiveRoadsideType((mesh.userData.paint as number | undefined) ?? 0, prevOwnership, prev?.vehicleType, mesh.userData.vehicleType ?? mesh.userData.ebikeTier)
+      const supportsPark = hasEbikeParkGear('bike', resolvedType)
       const nextState: BikeInstanceState = {
-        vehicleType: resolveEffectiveRoadsideType((mesh.userData.paint as number | undefined) ?? 0, prevOwnership, prev?.vehicleType, mesh.userData.vehicleType ?? mesh.userData.ebikeTier),
+        vehicleType: resolvedType,
         ownership: prevOwnership,
         instanceId: prev?.instanceId ?? (mesh.userData.instanceId as string | undefined),
         modelId: prev?.modelId ?? (mesh.userData.modelId as PersonalEbikeModelId | undefined),
@@ -894,7 +898,7 @@ export async function vehicles(
         durabilityPct: prev?.durabilityPct ?? (mesh.userData.durability as number | undefined) ?? 100,
         mods: prev?.mods ?? null,
         visualMods: prev?.visualMods,
-        parkLocked: parkState?.parkLocked ?? prev?.parkLocked ?? true,
+        parkLocked: supportsPark ? (parkState?.parkLocked ?? prev?.parkLocked ?? true) : false,
         kickstandDown: parkState?.kickstandDown ?? prev?.kickstandDown ?? true,
       }
       bikeStates.set(mesh, nextState)
@@ -1296,11 +1300,16 @@ export async function vehicles(
     syncHud()
   }
 
-  function pavement(x: number, z: number) {
+  function maskPavement(x: number, z: number) {
     const col = Math.round((x - left) / step)
     const row = Math.round((z - top) / step)
     const index = row * width + col
     return col >= 0 && row >= 0 && col < width && row < height && !!(mask[index >> 3] & (128 >> (index & 7)))
+  }
+
+  function pavement(x: number, z: number, refFootY?: number) {
+    if (maskPavement(x, z)) return true
+    return Boolean(env?.sim?.isPavedAt(x, z, refFootY ?? (bike ? bike.position.y : undefined)))
   }
 
   function motorPavement(x: number, z: number) {
@@ -1753,7 +1762,43 @@ export async function vehicles(
       saveBikeInstanceState(bike)
       return next
     },
-    resolveMove(ctx: Parameters<typeof bikeCtrl.resolveMove>[0]) { return bikeCtrl.resolveMove(ctx) },
+    resolveMove(ctx: Parameters<typeof bikeCtrl.resolveMove>[0]) {
+      const sim = env?.sim
+      if (!sim) return bikeCtrl.resolveMove(ctx)
+      const footY = ctx.pos.y - wcfg.height / 2
+      const bikePitch = bikeCtrl.pitch
+      const pavedFn = (x: number, z: number) => ctx.pavement(x, z) || sim.isPavedAt(x, z, footY)
+      const wetAtNext = sim.isWetSurfaceAt(ctx.next.x, ctx.next.z, footY)
+      const probeHull: NonNullable<typeof ctx.probeHull> = (prevX, prevZ, nextX, nextZ, hdg, dirSign, rideKind) => {
+        const staticHit = sim.probeBikeHull({
+          prevX, prevZ, x: nextX, z: nextZ, footY, heading: hdg, pitch: bikePitch, dirSign, kind: rideKind,
+        })
+        if (staticHit.blocked) return staticHit
+        const halfW = rideKind === 'bicycle' ? .30 : .34
+        const halfL = rideKind === 'bicycle' ? .78 : .85
+        const probePt = {x: nextX, y: ctx.pos.y, z: nextZ}
+        if (resolveContact(probePt, footY, hdg, halfW, halfL)) {
+          const px = probePt.x - nextX, pz = probePt.z - nextZ, pLen = Math.hypot(px, pz)
+          const prevPt = {x: prevX, y: ctx.pos.y, z: prevZ}
+          const wasOverlapping = resolveContact(prevPt, footY, hdg, halfW, halfL)
+          if (pLen > 1e-4) {
+            const nx = px / pLen, nz = pz / pLen
+            if (wasOverlapping && (nextX - prevX) * nx + (nextZ - prevZ) * nz > .002) {
+              return {blocked: false, reason: '', normalX: 0, normalZ: 0, wasOverlapping: true}
+            }
+            return {blocked: true, reason: 'collision', normalX: nx, normalZ: nz, wasOverlapping}
+          }
+          return {blocked: true, reason: 'collision', normalX: 0, normalZ: 0, wasOverlapping}
+        }
+        return staticHit
+      }
+      return bikeCtrl.resolveMove({
+        ...ctx,
+        pavement: pavedFn,
+        wetSurface: wetAtNext,
+        probeHull: ctx.probeHull ?? probeHull,
+      })
+    },
     tryBikeImpactCrash(preSpeedMs: number) { return bike ? bikeCtrl.tryImpactCrash(preSpeedMs) : false },
     resolveCarMove(ctx: Parameters<typeof carCtrl.resolveMove>[0]) { return carCtrl.resolveMove(ctx) },
     steer(forward: number, right: number, dt: number, mounted = true, control?: EbikeStepControl) {
