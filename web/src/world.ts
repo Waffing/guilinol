@@ -8,6 +8,7 @@ import {ensureShardForTile,hasShardForTile} from './city-upgrade/state'
 import {loadStreetGeometry} from './street-loader'
 import type {StationPavingStyle,Streets} from './street-worker'
 import {bridgeGeometry} from './look/bridge'
+import {alignCrossings} from './aligned-crossings'
 import {approachDecor,openYangqiaoChannel,yangqiaoDeck} from './yangqiao-deck'
 import {dropRoadFootways,dropStairSlabs,isJiefangStairTile} from './jiefang-stairs'
 import {isLizeMedianTile,lizeMedian} from './lize-median'
@@ -482,6 +483,9 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   })
   for(const [,topLevel] of rings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
   const heights = geometry.getAttribute('position')
+  const aligned=alignCrossings(tile,paths[0],paths[9])
+  paths[0]=aligned.paths
+  if(aligned.decor)paths[9]=aligned.decor
   if(paths[9])paths[9]=approachDecor(tile,paths[9])
   const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,tile.roadbeds,[tile.x,tile.z],deckLine)
   if(tunnels)joinPortalRoads(tile,tunnels,[streets.road,streets.sidewalk,...(streets.surface?[streets.surface.getAttribute('position').array as Float32Array]:[])])
