@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "check:layout": "sh scripts/check-layout.sh",
-    "verify:fishing": "node --import tsx --test scripts/test-fishing-grades.mjs scripts/test-fishing-inventory.mjs && node scripts/verify-fishing.mjs",
+    "verify:fishing": "node --import tsx --test scripts/test-fishing-grades.mjs scripts/test-fishing-inventory.mjs scripts/test-fishing-shore.mjs && node scripts/verify-fishing.mjs",
     "world:dev": "node scripts/world-dev.mjs",
     "refpack": "uv run --locked python pipeline/fetch_city_ref.py",
     "verify:mp": "node scripts/verify-mp.mjs",

@@ -12,7 +12,7 @@ import {HIGH_FALL_THRESHOLDS,createTrafficMotionTracker,evaluateHighFallImpact,e
 import {takeCigaretteIntent, smokeEnabled} from '../citizen/use-item'
 import {selectSlot,hotbarSlot,showSmokeDiscard,showFishingSlot} from '../ui/hotbar'
 import {nearestFishingShore} from '../fishing/zones'
-import {openWater} from '../fishing/surface'
+import {openWater,standsClear} from '../fishing/surface'
 import {fishingMarks} from '../fishing/marks'
 import '../fishing/report'
 import {createSteles} from '../fishing/steles'
@@ -1537,6 +1537,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     position:()=>sim.body.translation(),heading:()=>facing-avatar.yaw-Math.PI,
     onLand:(x,z)=>{const tile=sim.tileAt(x,z),data=tile&&stream.loaded.get(tile)
       return !!tile&&!!data&&data.water[Math.round((z-tile.z)/4)*65+Math.round((x-tile.x)/4)]===-32768},
+    // 水面按 4 m 网格记录，比实际岸线粗：脚底高出水面就是站在岸上（IDOK-487）。
+    ashore:()=>{const p=sim.body.translation(),tile=sim.tileAt(p.x,p.z),data=tile&&stream.loaded.get(tile)
+      if(!tile||!data)return false
+      return standsClear(p.y-cfg.height/2,data.water[Math.round((p.z-tile.z)/4)*65+Math.round((p.x-tile.x)/4)])},
     waterAt:(x,z)=>openWater(x,z,(west,north)=>{
       const tile=sim.tileAt(west,north),data=tile&&stream.loaded.get(tile)
       if(!tile||!data?.batch.pond)return

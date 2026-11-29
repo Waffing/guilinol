@@ -46,7 +46,9 @@ export const weightScale=[.1,.7,3,16,70]
 export function fishForce(row:Species){return 4+5*sizes.indexOf(row.size)+6*['low','medium','high','legendary'].indexOf(row.grade)}
 
 export const dailyIncomeLimit=800
-export const castRules={chargeSeconds:1.2,minRange:6,maxRange:30,minWetRange:4,hitSeconds:.7}
+export const castRules={chargeSeconds:1.2,minRange:6,maxRange:30,minWetRange:4,hitSeconds:.7,
+  // 离开钓区多久才收竿（秒）、抛竿后走出多远断线（米）（IDOK-487）
+  leaveSeconds:1.5,roam:4}
 export function chargePower(seconds:number){
   const elapsed=seconds-castRules.chargeSeconds
   return elapsed<=0?Math.max(0,seconds/castRules.chargeSeconds):1-.05*(1-Math.abs(elapsed%1*2-1))

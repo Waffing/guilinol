@@ -19,3 +19,6 @@ export function openWater(x:number,z:number,cellAt:CellAt,covered:(x:number,z:nu
   }
   return height!==null&&!covered(x,z,lowest)?height:null
 }
+
+/** 脚底（世界高度，米）是否高出水面（分米）：岸沿的铺装常落在「有水」网格里，但人并没有下水。 */
+export function standsClear(feet:number,level:number){const gap=feet-level/10;return gap>=.15&&gap<=4}
