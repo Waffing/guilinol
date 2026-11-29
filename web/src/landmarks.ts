@@ -171,7 +171,17 @@ function batchRepeatedMeshes(root:THREE.Group){
     for(const meshes of batches.values()){
       if(meshes.length<2)continue
       const batch=new THREE.InstancedMesh(meshes[0].geometry,meshes[0].material,meshes.length)
-      meshes.forEach((mesh,index)=>{batch.setMatrixAt(index,new THREE.Matrix4().multiplyMatrices(inverse,mesh.matrixWorld));mesh.removeFromParent()})
+      meshes.forEach((mesh,index)=>{
+        batch.setMatrixAt(index,new THREE.Matrix4().multiplyMatrices(inverse,mesh.matrixWorld))
+        let ancestor=mesh.parent
+        mesh.removeFromParent()
+        // IDOK-672: prune wrapper groups emptied by instancing so Three.js projectObject does not walk thousands of empty nodes.
+        while(ancestor&&ancestor!==layer&&ancestor.children.length===0){
+          const next=ancestor.parent
+          ancestor.removeFromParent()
+          ancestor=next
+        }
+      })
       layer.add(batch)
     }
   }

@@ -68,6 +68,10 @@ type RiderView = {
   blinkerCoreMat: THREE.MeshBasicMaterial
   blinkerHaloMat: THREE.MeshBasicMaterial
   blinkerClock: number
+  lastGx: number
+  lastGz: number
+  lastGy: number
+  groundAcc: number
   /** Thrown by the player's car: rebuilt from the template once it rides again. */
   thrown?: boolean
 }
@@ -721,6 +725,10 @@ export function riderPool(
       blinkerCoreMat,
       blinkerHaloMat,
       blinkerClock: 0,
+      lastGx: NaN,
+      lastGz: NaN,
+      lastGy: actor.y,
+      groundAcc: 0,
     }
     active.set(actor, view)
     return view
@@ -773,7 +781,16 @@ export function riderPool(
         }
         const px = actor.x + Math.sin(actor.yaw) * actor.speed * lag
         const pz = actor.z + Math.cos(actor.yaw) * actor.speed * lag
-        const py = groundAt?.(px, pz, actor.y, false) ?? actor.y
+        // IDOK-672: throttle Rapier grounding raycast to 5 Hz / >0.35m travel (matches crowd.ts)
+        const dgx = px - view.lastGx, dgz = pz - view.lastGz
+        view.groundAcc += dt
+        if (Number.isNaN(view.lastGx) || dgx * dgx + dgz * dgz > 0.1225 || (actor.speed > 0.15 && view.groundAcc >= 0.2)) {
+          view.lastGx = px
+          view.lastGz = pz
+          view.groundAcc = 0
+          view.lastGy = groundAt?.(px, pz, actor.y, false) ?? actor.y
+        }
+        const py = view.lastGy
         const scale = Math.max(0.001, actor.scale)
         view.root.position.set(px, py, pz)
         view.root.rotation.set(0, actor.yaw, 0)

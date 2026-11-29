@@ -923,6 +923,8 @@ export function createTrafficDutyController(
     const termOpenNow = isTerminalFlowActive()
     const kdNow = isKnockdownActive()
     const storyOpenNow = isStoryOrOffDutyActive()
+    const officerDistanceM = distanceToJiefangOfficer(pos, op)
+    const needOfficerScreen = !storyOpenNow && !kdNow && officerDistanceM !== null && officerDistanceM <= 180
     return {
       phase,
       durationSec,
@@ -954,8 +956,8 @@ export function createTrafficDutyController(
       knockdownActive: kdNow,
       hasPendingCitation: Boolean(phase === 'active' && resolveActivePendingViolator(pos)),
       gear: {...gear},
-      officerDistanceM: distanceToJiefangOfficer(pos, op),
-      officerScreen: !storyOpenNow && !kdNow ? buildOfficerScreenMarker() : null,
+      officerDistanceM,
+      officerScreen: needOfficerScreen ? buildOfficerScreenMarker() : null,
       outOfBoundsWarning,
       reportTitle,
       lastRecordRank,

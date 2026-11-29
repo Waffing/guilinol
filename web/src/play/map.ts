@@ -532,19 +532,41 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   const fine = ()=>matchMedia('(hover:hover) and (pointer:fine)').matches
   mini.classList.toggle('gta',fine())
   let lastRoad = ''
-  function drawMini() {
-    const size = mini.clientWidth; if(!size) return
-    const dpr = Math.min(2,devicePixelRatio)
-    if(miniCanvas.width!==Math.round(size*dpr)){miniCanvas.width = miniCanvas.height = Math.round(size*dpr)}
+  let cachedMiniSize = 0
+  const miniCamDir = new THREE.Vector3()
+  let lastMiniX = Infinity, lastMiniZ = Infinity, lastMiniTheta = NaN, lastMiniScale = -1, lastMiniSize = 0, lastMiniAt = -Infinity
+  let lastNorthAngle = '', lastNorthR = ''
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(entries => {
+      const w = entries[0]?.contentRect?.width
+      if (w && w > 0) cachedMiniSize = Math.round(w)
+    })
+    ro.observe(mini)
+  }
+  addEventListener('resize', () => { cachedMiniSize = 0 })
+  function drawMini(force = false) {
+    const size = cachedMiniSize || (cachedMiniSize = mini.clientWidth)
+    if(!size) return
     const p = here(), altitude = host.walker()?.active?0:Math.max(0,p.y-200)
     const scale = altitude>150?.1:altitude>40?.22:.42
-    const g = miniCanvas.getContext('2d')!
     const walker = host.walker()
     // 屏幕上的朝向向量（x 向右、y 向下，世界 z 就是屏幕 y）。
     let fx:number, fz:number
     if(walker?.active) { fx = -Math.sin(walker.yaw); fz = -Math.cos(walker.yaw) }
-    else { const d = host.camera.getWorldDirection(new THREE.Vector3()); fx = d.x; fz = d.z }
+    else { host.camera.getWorldDirection(miniCamDir); fx = miniCamDir.x; fz = miniCamDir.z }
     const theta = -Math.PI/2 - Math.atan2(fz,fx)
+    const now = performance.now()
+    const hasLivePeers = roster().players.length > 0
+    if(!force && !hasLivePeers && size === lastMiniSize && scale === lastMiniScale &&
+       (p.x - lastMiniX) ** 2 + (p.z - lastMiniZ) ** 2 < 0.0225 &&
+       Math.abs(Math.atan2(Math.sin(theta - lastMiniTheta), Math.cos(theta - lastMiniTheta))) < 0.006 &&
+       now - lastMiniAt < 2000) {
+      return
+    }
+    lastMiniX = p.x; lastMiniZ = p.z; lastMiniTheta = theta; lastMiniScale = scale; lastMiniSize = size; lastMiniAt = now
+    const dpr = Math.min(2,devicePixelRatio)
+    if(miniCanvas.width!==Math.round(size*dpr)){miniCanvas.width = miniCanvas.height = Math.round(size*dpr)}
+    const g = miniCanvas.getContext('2d')!
     if(mini.classList.contains('gta')) {
       // 整张地图按「朝哪儿、哪边朝上」转，玩家箭头永远指屏幕正上方 —— GTA 的手感。
       const side = Math.round(size*dpr*1.45)
@@ -557,8 +579,10 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     } else {
       paint(g,size,size,dpr,p.x,p.z,scale,true)
     }
-    mini.style.setProperty('--north-angle',`${theta}rad`)
-    mini.style.setProperty('--north-r',`${Math.max(10,size/2-11)}px`)
+    const nextAngle = `${theta.toFixed(4)}rad`
+    if(nextAngle !== lastNorthAngle){ lastNorthAngle = nextAngle; mini.style.setProperty('--north-angle', nextAngle) }
+    const nextR = `${Math.max(10,size/2-11)}px`
+    if(nextR !== lastNorthR){ lastNorthR = nextR; mini.style.setProperty('--north-r', nextR) }
     const found = atlas.roadAt(p.x,p.z,host.walker()?.active?18:0)?.name ?? ''
     if(found!==lastRoad){lastRoad = found; road.textContent = found; registerPageUI(road,true); road.hidden = !found}
   }
@@ -708,7 +732,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   })
 
   let clock = 0
-  return {paint, contains:built.contains, extent:atlas.extent, roadAt:atlas.roadAt.bind(atlas), open, close, get active(){return !sheet.hidden}, get navTarget(){return navTarget}, setNavTarget:(next:typeof navTarget,notify=true)=>{navTarget=next;if(notify)ui.onNav?.(navTarget);drawMini();redraw()}, roadName:()=>lastRoad, search:(q:string)=>{input.value = q; input.oninput?.(new Event('input'))},
+  return {paint, contains:built.contains, extent:atlas.extent, roadAt:atlas.roadAt.bind(atlas), open, close, get active(){return !sheet.hidden}, get navTarget(){return navTarget}, setNavTarget:(next:typeof navTarget,notify=true)=>{navTarget=next;if(notify)ui.onNav?.(navTarget);drawMini(true);redraw()}, roadName:()=>lastRoad, search:(q:string)=>{input.value = q; input.oninput?.(new Event('input'))},
     tick(dt:number){clock += dt; if(clock<.2) return; clock = 0; if(pin?.peer){const live = roster().players.find(p=>p.id===pin!.peer!.id); if(live){pin.x = live.x; pin.z = live.z}} if(document.body.dataset.photo!=='on') drawMini(); if(!sheet.hidden&&!pointers.size) redraw()}}
 }
 import {markSurface} from '../session-mark'

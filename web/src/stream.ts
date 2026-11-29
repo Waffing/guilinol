@@ -64,6 +64,16 @@ export class Stream {
   get queuedTiles(){return this.queue.length}
   private queueIsInner=false
   private innerPending = new Set<Tile>()
+  private mirrorEnabled = true
+  private lastQueuePos = new THREE.Vector3(Infinity,0,0)
+  private lastQueueRadius = -1
+  private lastQueueRevision = -1
+
+  setMirrorEnabled(on:boolean){
+    if(this.mirrorEnabled===on)return
+    this.mirrorEnabled=on
+    if(Number.isFinite(this.lastPosition.x))this.updateBatches(this.lastPosition)
+  }
 
   constructor(
     private scene:THREE.Scene,
@@ -309,13 +319,31 @@ export class Stream {
     this.queueIsInner=innerBusy
     if(innerBusy){
       this.queue=innerTiles.sort((a,b)=>tileEdgeDistance(b,focus.x,focus.z)-tileEdgeDistance(a,focus.x,focus.z))
+      this.lastQueueRevision=-1
     }else{
-      const wanted=new Set<Tile>()
-      for(const tile of this.grid.near(position.x,position.z,metrics.radius))if(tileCenterDistance(tile,position)<=metrics.radius)wanted.add(tile)
-      if(ahead)for(const tile of this.grid.near(ahead.x,ahead.z,metrics.radius))if(tileCenterDistance(tile,ahead)<=metrics.radius)wanted.add(tile)
-      this.queue=Array.from(wanted)
-        .filter(tile=>!this.loaded.has(tile)&&!this.pending.has(tile)&&(this.failures.get(tile)??0)<=now)
-        .sort((a,b)=>tileCenterDistance(b,position)-tileCenterDistance(a,position))
+      const canReuseEmpty =
+        !ahead &&
+        this.queue.length===0 &&
+        this.pending.size===0 &&
+        this.failures.size===0 &&
+        this.lastQueueRevision===this.revision &&
+        this.lastQueueRadius===metrics.radius &&
+        position.distanceToSquared(this.lastQueuePos)<256
+      if(!canReuseEmpty){
+        const wanted=new Set<Tile>()
+        for(const tile of this.grid.near(position.x,position.z,metrics.radius))if(tileCenterDistance(tile,position)<=metrics.radius)wanted.add(tile)
+        if(ahead)for(const tile of this.grid.near(ahead.x,ahead.z,metrics.radius))if(tileCenterDistance(tile,ahead)<=metrics.radius)wanted.add(tile)
+        this.queue=Array.from(wanted)
+          .filter(tile=>!this.loaded.has(tile)&&!this.pending.has(tile)&&(this.failures.get(tile)??0)<=now)
+          .sort((a,b)=>tileCenterDistance(b,position)-tileCenterDistance(a,position))
+        if(!ahead){
+          this.lastQueuePos.copy(position)
+          this.lastQueueRadius=metrics.radius
+          this.lastQueueRevision=this.revision
+        }else{
+          this.lastQueueRevision=-1
+        }
+      }
     }
     this.fillRequests()
     const hold=this.holdBackground?.()??false
@@ -324,7 +352,8 @@ export class Stream {
   }
 
   updateBatches(position:THREE.Vector3,metrics=this.metrics){
-    this.batches.update(position,this.camera,isWaterInView(this.camera)?currentMirrorLevel(this.camera):-Infinity,{
+    const mirrorLevel=this.mirrorEnabled&&isWaterInView(this.camera)?currentMirrorLevel(this.camera):-Infinity
+    this.batches.update(position,this.camera,mirrorLevel,{
       cullHorizon:metrics.cullHorizon,
       buildingFarLod:metrics.buildingFarLod,
       streetRadius:metrics.streetRadius,

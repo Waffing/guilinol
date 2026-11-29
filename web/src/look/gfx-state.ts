@@ -1,4 +1,5 @@
 import {gfxDefaults,validGfx,type GfxConfig} from './gfx-config'
+import {isStrictMobileDevice} from '../render-config'
 
 export type Tier='low'|'mid'|'high'
 export type Options=Omit<GfxConfig,'presets'>
@@ -9,8 +10,9 @@ export function gfxState(params:URLSearchParams){
   const pinned=params.get('gfx')
   let stored:string|null=null
   try{stored=localStorage.getItem('glol.gfx')}catch{}
-  let quality:Tier=tier(pinned)?pinned:tier(stored)?stored:matchMedia('(pointer: coarse)').matches?'low':'mid'
-  let config=structuredClone(gfxDefaults), slow=0, notified=false, direct=false
+  const mobileDefault=!tier(pinned)&&!tier(stored)&&isStrictMobileDevice()
+  let quality:Tier=tier(pinned)?pinned:tier(stored)?stored:isStrictMobileDevice()?'low':'mid'
+  let config=structuredClone(gfxDefaults), slow=0, notified=false, direct=mobileDefault
   const listeners=new Set<(q:Tier)=>void>()
   function select(next:Tier){if(!tier(next))return;const changed=quality!==next;quality=next;direct=false;slow=0;try{localStorage.setItem('glol.gfx',next)}catch{};if(changed)for(const fn of listeners)fn(next)}
   function subscribe(fn:(q:Tier)=>void){listeners.add(fn);return()=>{listeners.delete(fn)}}

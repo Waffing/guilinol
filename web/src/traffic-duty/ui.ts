@@ -550,12 +550,14 @@ export function mountTrafficDutyUi(opts: TrafficDutyUiOptions): TrafficDutyUiHan
       snapshot.officerDistanceM !== null &&
       snapshot.officerDistanceM > DEFAULT_OFFICER_TALK_RANGE_M &&
       snapshot.officerDistanceM <= 180
-    officerMarker.hidden = !showMarker
+    if (officerMarker.hidden !== !showMarker) officerMarker.hidden = !showMarker
     if (showMarker && snapshot.officerScreen && snapshot.officerDistanceM !== null) {
       const label = `解放桥交警 · ${Math.round(snapshot.officerDistanceM)}m`
       if (officerMarker.textContent !== label) officerMarker.textContent = label
-      officerMarker.style.left = `${snapshot.officerScreen.x.toFixed(1)}px`
-      officerMarker.style.top = `${snapshot.officerScreen.y.toFixed(1)}px`
+      const leftPx = `${snapshot.officerScreen.x.toFixed(1)}px`
+      const topPx = `${snapshot.officerScreen.y.toFixed(1)}px`
+      if (officerMarker.style.left !== leftPx) officerMarker.style.left = leftPx
+      if (officerMarker.style.top !== topPx) officerMarker.style.top = topPx
     }
 
     const barVisible = snapshot.phase === 'active' && !snapshot.storyActive

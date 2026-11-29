@@ -331,18 +331,23 @@ export function startOverview(manifest:Manifest) {
       tiles[(tile.z-top)/size*tileCols+(tile.x-left)/size] = tile
     }
     const box = new THREE.Box3()
-    const frustum=new THREE.Frustum(), projection=new THREE.Matrix4(), lastView=new THREE.Matrix4()
+    const frustum=new THREE.Frustum(), projection=new THREE.Matrix4(), lastProj=new THREE.Matrix4()
+    const lastPos=new THREE.Vector3(Infinity,0,0), lastQuat=new THREE.Quaternion()
     let dirty=true
-    let lastFineRadius=0
+    let lastFineRadius=0, lastFar=-1
     function update(camera:THREE.PerspectiveCamera,aerial=false){
       lake.update(camera)
       const {position,far}=camera
       const ax=Math.floor(position.x/size), az=Math.floor(position.z/size)
-      projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
       const fineRadius=aerial?2:7
-      if(!dirty && lastView.equals(projection)&&lastFineRadius===fineRadius)return
-      lastFineRadius=fineRadius
-      lastView.copy(projection);dirty=false
+      const moved=dirty || lastFineRadius!==fineRadius || lastFar!==far ||
+        !lastProj.equals(camera.projectionMatrix) ||
+        position.distanceToSquared(lastPos)>=.0625 ||
+        lastQuat.angleTo(camera.quaternion)>=.002
+      if(!moved)return
+      projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+      lastFineRadius=fineRadius; lastFar=far
+      lastProj.copy(camera.projectionMatrix); lastPos.copy(position); lastQuat.copy(camera.quaternion); dirty=false
       frustum.setFromProjectionMatrix(projection)
       // The entire fine-detail streaming radius fits inside this square.
       const high=(x:number,z:number)=>Math.max(Math.abs(x-ax),Math.abs(z-az))<=fineRadius

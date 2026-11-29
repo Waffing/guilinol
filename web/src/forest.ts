@@ -8,6 +8,7 @@ import {groundStairwellsReady,treeBlocked} from './tunnels'
 import {isOuterOsmanthus} from './outer-osmanthus'
 import {onOldSouthSlope,slopeStart,slopeRatio,yueyaShoulderHeight} from './yueya-slope'
 import {freezeStatic} from './static-freeze'
+import {isStrictMobileDevice} from './render-config'
 import treeSpecs from '../../pipeline/tree-specs.json'
 
 const crowns=treeSpecs.species.map(spec=>{
@@ -111,7 +112,7 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
 //   TREE_SPECIES_COUNT + 4..7   : LOD2 far  (4 organic low-poly 3D silhouette archetypes, lodMid <= d < 1500)
 // Max active batches <= 4 + 4 + 4 = 12 (<= baseline 12).
 const TOTAL_SLOTS=TREE_SPECIES_COUNT+8
-const MAX_NEAR_BATCHES=4
+const MAX_NEAR_BATCHES=isStrictMobileDevice()?3:4
 // Keep the approved street view's species priority even though the detailed
 // mesh now stops sooner. Otherwise a rare foreground tree can lose its slot.
 const SPECIES_PRIORITY_RADIUS=140

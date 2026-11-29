@@ -7,6 +7,7 @@ import type {PeakColliderData, PeaksGroup} from '../peaks'
 import type {Stream} from '../stream'
 import {fetchAsset,type Manifest,type Tile} from '../world'
 import {look} from '../look/config'
+import {isStrictMobileDevice} from '../render-config'
 import {bikeConfig, walkConfig as cfg} from './config'
 import {probeCarDismount, probeCarMount} from './car'
 import {trafficPushGuard} from './traffic-push'
@@ -104,15 +105,23 @@ function fineField(data:Awaited<ReturnType<typeof import('../world').detail>>){
     return Math.max(visible,(data.water[at]===-32768?data.terrain[at]:data.water[at])/10)
   })
 }
+function vertexWeldKey(x:number,y:number,z:number):number|string{
+  const ix=Math.round(x*100), iy=Math.round(y*100), iz=Math.round(z*100)
+  // Fast safe-integer 52-bit key for tile-local / near-origin coordinates (17 + 18 + 17 bits), zero string GC.
+  if(ix>=-65536&&ix<65536&&iy>=-65536&&iy<196608&&iz>=-65536&&iz<65536){
+    return ((ix+65536)*34359738368)+((iy+65536)*131072)+(iz+65536)
+  }
+  return `${ix},${iy},${iz}`
+}
 function weldedIndexed(vertices:Float32Array, rawIndices:number[]):TrimeshData|null{
-  const verts:number[]=[],idxList:number[]=[],seen=new Map<string,number>()
+  const verts:number[]=[],idxList:number[]=[],seen=new Map<number|string,number>()
   const vertexCount=Math.floor(vertices.length/3)
   const addVertex=(corner:number)=>{
     if(!Number.isInteger(corner)||corner<0||corner>=vertexCount)return -1
     const i=3*corner
     const x=vertices[i],y=vertices[i+1],z=vertices[i+2]
     if(!isFiniteVec3(x,y,z))return -1
-    const key=`${Math.round(x*100)},${Math.round(y*100)},${Math.round(z*100)}`
+    const key=vertexWeldKey(x,y,z)
     let idx=seen.get(key)
     if(idx===undefined){idx=verts.length/3;seen.set(key,idx);verts.push(x,y,z)}
     return idx
@@ -180,10 +189,10 @@ function filterBridgeOverRoad(road: Float32Array, deck: Float32Array) {
 }
 
 function* weldedSurface(raw:Float32Array, corners:number[]|null, data:Detail, maxGap:number, minRun:number, maxRun:number, runScale:number){
-  const verts:number[]=[],idxList:number[]=[],seen=new Map<string,number>()
+  const verts:number[]=[],idxList:number[]=[],seen=new Map<number|string,number>()
   const addVertex=(corner:number)=>{
     const i=3*corner
-    const key=`${Math.round(raw[i]*100)},${Math.round(raw[i+1]*100)},${Math.round(raw[i+2]*100)}`
+    const key=vertexWeldKey(raw[i],raw[i+1],raw[i+2])
     let idx=seen.get(key)
     if(idx===undefined){idx=verts.length/3;seen.set(key,idx);verts.push(raw[i],raw[i+1],raw[i+2])}
     return idx
@@ -562,8 +571,24 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       for(const [thin,faces] of indices.entries())if(faces.length)yield* install(data.deck,faces,'deck',[.80,1.2,2.8,5],!!thin)
     }
   }
+  const deferredBudgetMs=isStrictMobileDevice()?1.2:2
+  let lastTreeScanX=Infinity,lastTreeScanZ=Infinity,lastForestLoaded=-1
+  let lastSyncX=Infinity,lastSyncZ=Infinity,lastSyncTileRev=-1,lastSyncLmCount=-1,lastSyncRadius=-1,lastSyncPeaks=-1,lastSyncModels=-1,hasDeferredSurfaces=false,hasPendingRegionUpgrade=false
   function sync(east:number,south:number,frame=false){
     if(worldLocked)return
+    if(
+      frame &&
+      !hasDeferredSurfaces &&
+      !hasPendingRegionUpgrade &&
+      obstacleColliders.size===obstacleVolumeSpecs.size &&
+      lastSyncTileRev===stream.tileRevision &&
+      lastSyncLmCount===stream.collisionLandmarks.size &&
+      lastSyncRadius===stream.radius &&
+      lastSyncPeaks===peaks.colliders.length &&
+      lastSyncModels===peaks.modelPeaks.length &&
+      lastForestLoaded===stream.forest.loaded.size &&
+      (east-lastSyncX)**2+(south-lastSyncZ)**2<.25
+    )return
     let changed=false
     let landmarksChanged=false
     const dirtyLandmarkBoxes:{minX:number,maxX:number,minZ:number,maxZ:number}[]=[]
@@ -671,10 +696,15 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
         }
       }
     }
-    for(const [tree,collider] of trunks)if(Math.hypot(east-tree.x,south-tree.z)>48){remove(collider);trunks.delete(tree);changed=true}
+    const rescanTrees=!frame || lastForestLoaded!==stream.forest.loaded.size || (east-lastTreeScanX)**2+(south-lastTreeScanZ)**2>=4
+    if(rescanTrees){
+      lastTreeScanX=east;lastTreeScanZ=south;lastForestLoaded=stream.forest.loaded.size
+      for(const [tree,collider] of trunks)if(Math.hypot(east-tree.x,south-tree.z)>48){remove(collider);trunks.delete(tree);changed=true}
+    }
     const distance=(tile:Tile)=>Math.hypot(Math.max(0,Math.abs(east-tile.x-128)-128),Math.max(0,Math.abs(south-tile.z-128)-128))
     const inRange=(tile:Tile)=>distance(tile)<=collisionRadius
     let deferred:Region|undefined,nearest=Infinity,started=false
+    hasPendingRegionUpgrade=false
     for(const [tile,region] of regions){
       if(inRange(tile))continue
       region.colliders.forEach(remove);region.barrierColliders.forEach(remove);regions.delete(tile);clearScopedFailures(tile);changed=true
@@ -683,13 +713,15 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       const range=distance(tile),near=range<=collisionRadius,urgent=range<=(frame?12:cfg.search)
       let data=stream.loaded.get(tile)
       const region=regions.get(tile)
-      const trees=stream.forest.loaded.get(tile)
-      if(trees&&Math.max(Math.abs(east-tile.x-128),Math.abs(south-tile.z-128))<168)for(const tree of trees){
-        const trunkR=.42*tree.scale
-        if(tree.kind!==5&&!trunks.has(tree)&&Math.hypot(east-tree.x,south-tree.z)<40&&isPositiveFinite(trunkR)&&isFiniteVec3(tree.x,tree.y,tree.z)){
-          trunks.set(tree,add(R.ColliderDesc.cylinder(1.8,trunkR).setTranslation(tree.x,tree.y+1.8,tree.z),'tree'));changed=true
-        }}
-      if(data&&data!==region?.data&&!urgent&&(!frame||started))continue
+      if(rescanTrees){
+        const trees=stream.forest.loaded.get(tile)
+        if(trees&&Math.max(Math.abs(east-tile.x-128),Math.abs(south-tile.z-128))<168)for(const tree of trees){
+          const trunkR=.42*tree.scale
+          if(tree.kind!==5&&!trunks.has(tree)&&Math.hypot(east-tree.x,south-tree.z)<40&&isPositiveFinite(trunkR)&&isFiniteVec3(tree.x,tree.y,tree.z)){
+            trunks.set(tree,add(R.ColliderDesc.cylinder(1.8,trunkR).setTranslation(tree.x,tree.y+1.8,tree.z),'tree'));changed=true
+          }}
+      }
+      if(data&&data!==region?.data&&!urgent&&(!frame||started)){if(near)hasPendingRegionUpgrade=true;continue}
       if(region&&region.data!==data){region.colliders.forEach(remove);region.barrierColliders.forEach(remove);regions.delete(tile);clearScopedFailures(tile);changed=true}
       if(near&&region?.data===data&&region?.surfaces){
         if(urgent){while(!region.surfaces.next().done){};region.surfaces=undefined;changed=true}
@@ -751,7 +783,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       regions.set(tile,{colliders,barrierColliders,rings,data,surfaces:urgent?undefined:pending});changed=true
     }
     if(frame&&!started&&deferred?.surfaces){
-      const deadline=performance.now()+2, count=deferred.colliders.length
+      const deadline=performance.now()+deferredBudgetMs, count=deferred.colliders.length
       do{
         const step=deferred.surfaces.next()
         if(step.done){deferred.surfaces=undefined;break}
@@ -803,6 +835,14 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       }
     }
     if(changed)safeStep('sync')
+    hasDeferredSurfaces=false
+    for(const region of regions.values()){if(region.surfaces){hasDeferredSurfaces=true;break}}
+    lastSyncX=east;lastSyncZ=south
+    lastSyncTileRev=stream.tileRevision
+    lastSyncLmCount=stream.collisionLandmarks.size
+    lastSyncRadius=stream.radius
+    lastSyncPeaks=peaks.colliders.length
+    lastSyncModels=peaks.modelPeaks.length
   }
   const tiles=new Map(manifest.chunks.map(tile=>[`${tile.x},${tile.z}`,tile]))
   const tileAt=(east:number,south:number)=>tiles.get(`${Math.floor(east/256)*256},${Math.floor(south/256)*256}`)
@@ -1085,7 +1125,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   }
   function hasDeck(east:number,south:number){const tile=tileAt(east,south);return !!(tile&&stream.loaded.get(tile)?.deck.length)}
   function overlaps(kind:Kind){if(worldLocked)return false;return !!world.intersectionWithShape(body.translation(),identity,shape,undefined,undefined,capsule,undefined,kind==='deck'?deckFilter:coll=>kinds.get(coll.handle)===kind)}
-  function clear(){if(worldLocked)return;for(const region of regions.values()){region.colliders.forEach(remove);region.barrierColliders.forEach(remove)}regions.clear();mountains.forEach(remove);mountains.clear();failedPeaks.clear();modelMountains.forEach(list=>list.forEach(remove));modelMountains.clear();trunks.forEach(remove);trunks.clear();landmarks.forEach(colliders=>colliders.forEach(remove));landmarks.clear();landmarkBounds.clear();for(const colliders of obstacleColliders.values())colliders.forEach(remove);obstacleColliders.clear();for(const spec of obstacleVolumeSpecs.values())materializeObstacleVolume(spec);if(obstacleVolumeSpecs.size)safeStep('clear')}
+  function clear(){if(worldLocked)return;lastTreeScanX=Infinity;lastTreeScanZ=Infinity;lastForestLoaded=-1;lastSyncX=Infinity;lastSyncZ=Infinity;lastSyncTileRev=-1;lastSyncLmCount=-1;lastSyncRadius=-1;lastSyncPeaks=-1;lastSyncModels=-1;hasDeferredSurfaces=false;hasPendingRegionUpgrade=false;for(const region of regions.values()){region.colliders.forEach(remove);region.barrierColliders.forEach(remove)}regions.clear();mountains.forEach(remove);mountains.clear();failedPeaks.clear();modelMountains.forEach(list=>list.forEach(remove));modelMountains.clear();trunks.forEach(remove);trunks.clear();landmarks.forEach(colliders=>colliders.forEach(remove));landmarks.clear();landmarkBounds.clear();for(const colliders of obstacleColliders.values())colliders.forEach(remove);obstacleColliders.clear();for(const spec of obstacleVolumeSpecs.values())materializeObstacleVolume(spec);if(obstacleVolumeSpecs.size)safeStep('clear')}
   function findLocalDismount(cx:number,cz:number,heading:number,bikeY:number){
     if(worldLocked)return null
     const local=probeLocalDismount({world,capsule,shape,kinds,stream,tileAt,surface,wet,insideHouse},cx,cz,heading,bikeY)

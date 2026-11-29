@@ -61,7 +61,8 @@ import {
 import {mountCityUpgradeProps} from './city-upgrade/props'
 import {flags} from './debug'
 import {tapFrame} from './gear/frame-tap'
-import {deriveRangeMetrics, loadRenderConfig, RenderRangeStore, type RenderRangeConfig} from './render-range'
+import {deriveRangeMetrics, isStrictMobileDevice, loadRenderConfig, RenderRangeStore, type RenderRangeConfig} from './render-range'
+import {AdaptiveDprController, initialAdaptiveDpr} from './lib/adaptive-dpr'
 import {renderRangeControl} from './ui/render-range'
 import type {FeedbackView} from '../../lib/feedback-contract'
 import {getPlayMode, onPlayMode, soloServices, trafficEnabled} from './game/play-mode'
@@ -344,16 +345,18 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     ? Math.min(Math.max(forcedDprParam, 0.5), 2)
     : null
   const adaptiveDprEnabled = forcedDpr === null && (dprQuery === 'auto' || !params.has('verify'))
+  const mobilePerfProfile = isStrictMobileDevice()
+  const isMobileLowNoMirror = () => mobilePerfProfile && gfx.quality === 'low'
   let webglDprPenalty = readWebGLDprPenalty(typeof sessionStorage !== 'undefined' ? sessionStorage : null)
   function dprBounds() {
     const native = Math.max(0.5, devicePixelRatio || 1)
     if (forcedDpr !== null) return {min: forcedDpr, max: forcedDpr}
-    const baseMax = Math.min(native, touchUi() ? 1.25 : 1.5)
+    const baseMax = Math.min(native, mobilePerfProfile ? 1.1 : touchUi() ? 1.25 : 1.5)
     const max = Math.max(0.5, baseMax - webglDprPenalty)
     return {min: Math.min(0.75, max), max}
   }
-  let currentDpr = dprBounds().max
-  let dprWinSum = 0, dprWinCount = 0, dprLastAdjust = 0
+  let currentDpr = initialAdaptiveDpr(dprBounds(), mobilePerfProfile)
+  const dprController = new AdaptiveDprController({mobile: mobilePerfProfile})
   function applyDpr(next: number) {
     const rounded = Math.round(next * 20) / 20
     if (Math.abs(rounded - currentDpr) < 0.01) return
@@ -380,17 +383,21 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       const lowered = Math.min(max, Math.max(min, Math.round((currentDpr - 0.25) * 20) / 20))
       if (lowered < currentDpr - 0.01) {
         applyDpr(lowered)
+        dprController.noteExternalChange(performance.now())
         changed = true
       }
     }
     return changed
   }
   const viewportSize=new THREE.Vector2()
+  let cachedViewW = Math.max(1, innerWidth), cachedViewH = Math.max(1, innerHeight)
   function resize() {
+    cachedViewW = Math.max(1, innerWidth)
+    cachedViewH = Math.max(1, innerHeight)
     const {min, max} = dprBounds()
     currentDpr = Math.min(max, Math.max(min, currentDpr))
-    renderer.setPixelRatio(currentDpr); renderer.setSize(innerWidth,innerHeight)
-    camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix()
+    renderer.setPixelRatio(currentDpr); renderer.setSize(cachedViewW,cachedViewH)
+    camera.aspect=cachedViewW/cachedViewH; camera.updateProjectionMatrix()
   }
   onResizeReady=resize
   // IDOK-480: iOS Safari can resume or rotate with a stale innerWidth/innerHeight on the resize
@@ -1145,8 +1152,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     projectToScreen: worldPos => {
       dutyProjVec.set(worldPos.x, worldPos.y, worldPos.z).project(camera)
       return {
-        x: (1 + dutyProjVec.x) * 0.5 * window.innerWidth,
-        y: (1 - dutyProjVec.y) * 0.5 * window.innerHeight,
+        x: (1 + dutyProjVec.x) * 0.5 * cachedViewW,
+        y: (1 - dutyProjVec.y) * 0.5 * cachedViewH,
         visible: dutyProjVec.z >= -1 && dutyProjVec.z <= 1 && Math.abs(dutyProjVec.x) <= 1 && Math.abs(dutyProjVec.y) <= 1,
       }
     },
@@ -1323,9 +1330,22 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   }
   mountChat()
   const cityUpgradeProps = mountCityUpgradeProps(scene)
+  let cachedUpgradeShards = new Set<string>()
+  let lastUpgradeRevision = -1
+  let lastUpgradePending = -1
+  let cityUpgradeNeedsCatchup = true
   const syncCityUpgradeProps = (force = false) => {
-    const activeShards = stream.pruneCityUpgradeShards()
-    cityUpgradeProps.update(camera, activeShards, stream.metrics.streetRadius, force)
+    const rev = stream.tileRevision
+    const pend = stream.pending.size
+    if (force || rev !== lastUpgradeRevision || pend !== lastUpgradePending) {
+      cachedUpgradeShards = stream.pruneCityUpgradeShards()
+      lastUpgradeRevision = rev
+      lastUpgradePending = pend
+      cityUpgradeNeedsCatchup = true
+    }
+    if (force || cityUpgradeNeedsCatchup || cachedUpgradeShards.size > 0) {
+      cityUpgradeNeedsCatchup = cityUpgradeProps.update(camera, cachedUpgradeShards, stream.metrics.streetRadius, force)
+    }
   }
   const applyCityUpgradeState = () => {
     if (isCityUpgradeEnabled()) {
@@ -1339,7 +1359,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       syncCityUpgradeProps(true)
     }
   }
+  stream.setMirrorEnabled(!flags.noMirror && !isMobileLowNoMirror())
   gfx.subscribe(tier => {
+    stream.setMirrorEnabled(!flags.noMirror && !(mobilePerfProfile && tier === 'low'))
     if (syncCityUpgradeQuality(tier)) applyCityUpgradeState()
   })
   const tourProbe = {getState, missions: {start: () => ({ok:false, code:'SOLO_MODE_REQUIRED'})}}
@@ -1455,7 +1477,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       base.update(camera,heli.phase==='cruise')
       const metrics=stream.metrics
       const ground=!!walker?.active && !cinema
-      const mirror=prepareMirror(camera,flags.noMirror||frame<2,ground?walker?.waterSightBlocked:undefined)
+      const skipMirror=flags.noMirror||frame<2||isMobileLowNoMirror()
+      const mirror=prepareMirror(camera,skipMirror,ground?walker?.waterSightBlocked:undefined)
       cullLandmarks?.update(stream.landmarks.values(),camera,mirror,metrics.cullHorizon)
       peaks.update(camera,mirror,metrics,!stream.isInnerBusy())
       if(Number.isFinite(mirror))cullLandmarks?.pass(true)
@@ -1523,7 +1546,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const trafficOverride=params.get('traffic')
   function animate(now:number){
     if(glGuard.lost)return
-    const start=profiling?performance.now():0
+    const start=performance.now()
     let streamMs=0
     geoTick()
     // Resizing clears the canvas, so a resized frame still renders while paused.
@@ -1605,17 +1628,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     // the whole render radius — with an 8 s post-boot safety bound so a broken edge tile never holds weakHold forever.
     tryMarkPlayable(now)
     frame++; sum+=elapsed;samples++
-    if(adaptiveDprEnabled && frame>=45 && !switching && elapsed>0 && elapsed<150){
-      dprWinSum+=elapsed; dprWinCount++
-      if(dprWinCount>=30){
-        const avgMs=dprWinSum/dprWinCount
-        dprWinSum=0; dprWinCount=0
-        const {min,max}=dprBounds()
-        if(now-dprLastAdjust>=2500){
-          if(avgMs>22 && currentDpr>min+0.01){applyDpr(Math.max(min,currentDpr-0.15)); dprLastAdjust=now}
-          else if(avgMs<13.5 && currentDpr<max-0.01){applyDpr(Math.min(max,currentDpr+0.1)); dprLastAdjust=now}
-        }
-      }
+    const frameMainMs=performance.now()-start
+    if(adaptiveDprEnabled && frame>=45 && !switching){
+      const nextDpr=dprController.sample({elapsedMs:elapsed,mainMs:frameMainMs,nowMs:now,currentDpr,bounds:dprBounds()})
+      if(nextDpr!==null)applyDpr(nextDpr)
     }
     Object.assign(stats,{ms:elapsed,calls:renderer.info.render.calls,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,frame,loaded:stream.loaded.size,pending:stream.pending.size,
       visited:stream.visited.size,failures:stream.failures.size,dpr:currentDpr})
@@ -1625,8 +1641,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       sum=0;samples=0
     }
     if(profiling){
-      const mainMs=performance.now()-start
-      Object.assign(stats,{mainMs,renderMs,streamMs,simulationMs:renderStart-start-streamMs,uploads,triangles:renderer.info.render.triangles})
+      Object.assign(stats,{mainMs:frameMainMs,renderMs,streamMs,simulationMs:renderStart-start-streamMs,uploads,triangles:renderer.info.render.triangles})
       uploads=0
     }
   }
