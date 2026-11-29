@@ -12,6 +12,7 @@ import {buildRoadBarriers} from './road-barriers'
 import {emitRoadDividers,jiefangBridgeheadBaseLevel} from './road-divider-profiles'
 import {isShizijieCrosswalkRing,isShizijieDecorSuppressed,isShizijieSignalSuppressed,touchesShizijieTile} from './shizijie-zone.ts'
 import {curbEdgeKeyCm,isWangchengTerrainTile,repairStreetPaths} from './ground-repair'
+import {findCornerPits} from './corner-pits'
 import {isOuterOsmanthusBed} from './outer-osmanthus'
 import * as THREE from 'three'
 import {look} from './look/config'
@@ -241,8 +242,10 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   }
   const checkShizijie=origin?touchesShizijieTile(origin[0],origin[1]):false
   const repaired=repairStreetPaths(paths,origin)
-  const activePaths=repaired.paths
+  const cornerPits=findCornerPits(repaired.paths,lower?.[0])
+  const activePaths=cornerPits.length?[...repaired.paths,...cornerPits.flatMap(pit=>[pit.asphalt,pit.sidewalk])]:repaired.paths
   const skipCurbEdges=repaired.skipCurbEdges
+  for(const pit of cornerPits)for(const [a,b] of pit.seams)skipCurbEdges.add(curbEdgeKeyCm(a[0],a[1],b[0],b[1]))
   for(const [index,[kind,...rings]] of activePaths.entries()){
     platformPath=!!platform && index>=platform[0] && index<platform[1]
     lowerPath=!!lower && index>=lower[0] && index<paths.length

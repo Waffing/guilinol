@@ -1,3 +1,4 @@
+import {campusReturn} from './campus-return'
 import {DRONE_IDS, type DroneId} from './specs'
 
 // IDOK-529: the hangar remembers what happened to each airframe — how much battery is left and
@@ -58,9 +59,11 @@ function load() {
       state.charging = entry.charging !== false
       const damage = entry.damage
       if (damage && typeof damage.cause === 'string' && Number.isFinite(damage.x)) {
+        // IDOK-618: wrecks saved before this rule may still sit inside a closed campus.
+        const back = campusReturn(damage.x as number,damage.z as number)
         state.damage = {
           cause:damage.cause as DamageCause,
-          x:damage.x as number,y:damage.y as number,z:damage.z as number,
+          x:back?.x ?? damage.x as number,y:damage.y as number,z:back?.z ?? damage.z as number,
           since:Number.isFinite(damage.since) ? damage.since as number : Date.now(),
         }
         // 坏机身不能挂着「充电中」的旧状态。
@@ -136,7 +139,8 @@ export function setBattery(id:DroneId, battery:number, charging:boolean) {
 export function raiseDamage(id:DroneId, cause:DamageCause, at:{x:number;y:number;z:number}) {
   const state = stateOf(id)
   if (state.damage) return state.damage
-  state.damage = {cause,x:at.x,y:at.y,z:at.z,since:Date.now()}
+  const back = campusReturn(at.x,at.z)
+  state.damage = {cause,x:back?.x ?? at.x,y:at.y,z:back?.z ?? at.z,since:Date.now()}
   state.charging = false
   dirty = true
   flush()

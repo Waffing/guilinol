@@ -82,11 +82,19 @@ check(
 )
 
 // ---------------------------------------------------------------------------
-// 2. Physics enforcement: cap, sluggish launch, heavy uphill bog, zero wheelie
+// 2. Physics enforcement: twist-and-go (no P-gear on shared), cap, heavy uphill bog, zero wheelie
 // ---------------------------------------------------------------------------
 const sharedCtrl = createBikeControl()
-sharedCtrl.mount(0, 0, 'bike', {vehicleType: 'shared', drainEnabled: false, parkStart: false, autoCrash: false})
-unlockP(sharedCtrl)
+sharedCtrl.mount(0, 0, 'bike', {vehicleType: 'shared', drainEnabled: false, parkStart: true, autoCrash: false})
+const sharedParkAfterMount = sharedCtrl.parkLocked
+const sharedParkSetRes = sharedCtrl.setPark(true, true)
+sharedCtrl.steer(1, 0, 0.05, true)
+const sharedImmediateLaunch = sharedCtrl.speed
+check(
+  'shared e-bike mounts without P-gear (parkLocked=false), ignores setPark(true), and accelerates immediately on throttle',
+  sharedParkAfterMount === false && sharedParkSetRes === false && sharedCtrl.parkLocked === false && sharedImmediateLaunch > 0,
+  `parkAfterMount=${sharedParkAfterMount} setPark=${sharedParkSetRes} launchSpd=${sharedImmediateLaunch.toFixed(3)}`,
+)
 sharedCtrl.setUpgrades({motorLevel: 3, batteryLevel: 3, controllerLevel: 3})
 sharedCtrl.setGear(4)
 let sharedLaunch2s = 0
@@ -117,8 +125,16 @@ for (let i = 0; i < 120; i++) {
 const sharedUphillKmh = sharedHill.speed * 3.6
 
 const gtCtrl = createBikeControl()
-gtCtrl.mount(0, 0, 'bike', {vehicleType: 'normal', modelId: 'xiangshan_gt', drainEnabled: false, parkStart: false, autoCrash: false})
+gtCtrl.mount(0, 0, 'bike', {vehicleType: 'normal', modelId: 'xiangshan_gt', drainEnabled: false, parkStart: true, autoCrash: false})
+const gtStartsInPark = gtCtrl.parkLocked === true && gtCtrl.telemetry().gearLabel === 'P'
+gtCtrl.steer(1, 0, 0.05, true)
+const gtBlockedInPark = gtCtrl.speed === 0
 unlockP(gtCtrl)
+check(
+  'personal xiangshan_gt keeps P-gear lock on mount & blocks throttle until unlocked',
+  gtStartsInPark && gtBlockedInPark && gtCtrl.parkLocked === false,
+  `startsInPark=${gtStartsInPark} blockedInPark=${gtBlockedInPark}`,
+)
 gtCtrl.setGear(4)
 let gtLaunch2s = 0
 let gtWheeliePeak = 0

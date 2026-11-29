@@ -8,6 +8,8 @@ import {isGlobalHotkeyBlocked, isIndoorSceneActive, isModalOrOverlayOpen, isText
 import {hits, type Action} from '../input/keymap'
 import {shouldSuppressRideGearKey} from '../traffic-duty/duty-keys'
 import {rideSoundMuted, setRideSoundMuted} from '../walk/ride-sound-pref'
+import {isFirstPerson, onViewMode, toggleViewMode} from '../walk/view-mode'
+import {STICK_RUN_MAG, thumbStick} from '../lib/indoor-touch'
 import {touchUi} from './input-mode'
 import {mountThumbLayout} from './thumb-layout'
 import {createVehicleControls, type BoatHudState, type CarGearboxHudSync, type VehicleRideControlInput} from './vehicle-controls'
@@ -41,7 +43,7 @@ function safeCapture(el:Element, pointerId:number) {
 }
 
 export function walkInput(canvas:HTMLCanvasElement,active:()=>boolean,rotate:(dx:number,dy:number)=>void,zoom:(delta:number)=>void,view:()=>void,zoomLevel:()=>number=()=>.5){
-  const keys=new Set<string>(), stick={x:0,y:0,mag:0}, panel=document.createElement('div')
+  const keys=new Set<string>(), stick=thumbStick, panel=document.createElement('div')
 // 键位可改：keys 里存物理 code，判定时问 keymap 这个 code 现在是不是在做该动作。
 const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,action))on=true});return on}
   mountThumbLayout()
@@ -50,11 +52,18 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     +'<button class="btn-crouch" type="button" aria-label="蹲伏" aria-pressed="false">蹲</button>'
     +'<button class="btn-jump" type="button" aria-label="跳">跃</button>'
     +'<button class="btn-view" type="button" aria-label="视距：按住上下拖动调远近，轻点切换"><span>远近</span><i class="view-rail" aria-hidden="true"><b>近</b><s></s><b>远</b></i></button>'
+    +'<button class="btn-fpv" type="button" aria-label="切换第一人称" aria-pressed="false" data-view="third"><span class="fpv-tag" aria-hidden="true">3P</span>第一人称</button>'
     +'<button class="btn-wheelie" type="button" aria-label="翘头或扶车">翘头</button>'
     +'<button class="btn-gear-up" type="button" aria-label="升挡">+挡</button>'
     +'<button class="btn-gear-down" type="button" aria-label="降挡">-挡</button>'
     +'<button class="btn-tuck" type="button" aria-label="深压弯" aria-pressed="false">压弯</button>'
     +'<button class="btn-hail" type="button" aria-label="叫一辆附近的共享电车">叫车</button>'
+    +'<button class="btn-getup" type="button" aria-label="连点爬起来">'
+    +'<svg class="getup-ring" viewBox="0 0 120 120" aria-hidden="true">'
+    +'<circle class="getup-track" cx="60" cy="60" r="50"/>'
+    +'<circle class="getup-fill" cx="60" cy="60" r="50" stroke-dasharray="314.16" stroke-dashoffset="314.16"/>'
+    +'<circle class="getup-timer" cx="60" cy="60" r="56" stroke-dasharray="351.86" stroke-dashoffset="351.86"/>'
+    +'</svg><span class="getup-core"><b class="getup-title">爬起来</b><small class="getup-sub">连点起身</small></span></button>'
   document.body.append(panel);panel.hidden=true
   let shown=false
   addEventListener('glol:input-mode',()=>{panel.hidden=!shown||!touchUi()})
@@ -65,6 +74,13 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
 
   const joystick=panel.querySelector<HTMLElement>('.joystick')!, knob=panel.querySelector<HTMLElement>('.joystick-knob')!
   const btnCrouch=panel.querySelector<HTMLButtonElement>('.btn-crouch')!, btnJump=panel.querySelector<HTMLButtonElement>('.btn-jump')!, btnView=panel.querySelector<HTMLButtonElement>('.btn-view')!
+  const btnFpv=panel.querySelector<HTMLButtonElement>('.btn-fpv')!
+  const btnFpvTag=btnFpv.querySelector<HTMLElement>('.fpv-tag')!
+  const btnGetup=panel.querySelector<HTMLButtonElement>('.btn-getup')!
+  const getupFill=btnGetup.querySelector<SVGCircleElement>('.getup-fill')!
+  const getupTimer=btnGetup.querySelector<SVGCircleElement>('.getup-timer')!
+  const getupTitle=btnGetup.querySelector<HTMLElement>('.getup-title')!
+  const getupSub=btnGetup.querySelector<HTMLElement>('.getup-sub')!
   const btnWheelie=panel.querySelector<HTMLButtonElement>('.btn-wheelie')!
   const btnGearUp=panel.querySelector<HTMLButtonElement>('.btn-gear-up')!
   const btnGearDown=panel.querySelector<HTMLButtonElement>('.btn-gear-down')!
@@ -112,7 +128,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
 
   // 手机端没有跑键（IDOK-256）：摇杆推到底就是跑，桌面仍是 Shift。
   function syncRun(){
-    const running=stick.mag>.9
+    const running=stick.mag>STICK_RUN_MAG
     if(running&&crouch){crouch=false;syncCrouch()}
     joystick.classList.toggle('running',running&&stick.mag>.1&&!document.body.hasAttribute('data-aboard'))
   }
@@ -185,6 +201,69 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
   btnView.onlostpointercapture=event=>{if(event.pointerId===viewPointer)endView()}
   const btnHail=panel.querySelector<HTMLButtonElement>('.btn-hail')!
   btnHail.onpointerdown=event=>{event.preventDefault();event.stopPropagation();window.dispatchEvent(new CustomEvent('walk:hail'))}
+  // IDOK-636：手机端步行一键第一/第三视角切换（仅在触屏 .walk-ui 内显示，桌面端完全不受影响）
+  const syncFpv=()=>{
+    const fp=isFirstPerson()
+    btnFpv.classList.toggle('on',fp)
+    btnFpv.dataset.view=fp?'first':'third'
+    btnFpv.setAttribute('aria-pressed',String(fp))
+    btnFpv.setAttribute('aria-label',fp?'当前第一人称，点击切回第三人称':'当前第三人称，点击切换第一人称')
+    btnFpvTag.textContent=fp?'1P':'3P'
+  }
+  syncFpv()
+  onViewMode(syncFpv)
+  btnFpv.onpointerdown=event=>{
+    event.preventDefault();event.stopPropagation()
+    toggleViewMode()
+    syncFpv()
+  }
+  // IDOK-636：手游摔倒大拇指黄金位「爬起来」连按按钮，实时同步 knockdown 进度环与连击状态
+  const GETUP_C=2*Math.PI*50, GETUP_C2=2*Math.PI*56
+  let getupPressTimer=0, getupBurstTimer=0, getupLastMash=-1, getupLastPhase=''
+  const triggerGetupBurst=()=>{
+    btnGetup.classList.remove('is-burst')
+    void btnGetup.offsetWidth
+    btnGetup.classList.add('is-burst')
+    clearTimeout(getupBurstTimer)
+    getupBurstTimer=window.setTimeout(()=>btnGetup.classList.remove('is-burst'),320)
+  }
+  btnGetup.onpointerdown=event=>{
+    event.preventDefault();event.stopPropagation()
+    btnGetup.classList.add('is-press')
+    clearTimeout(getupPressTimer)
+    getupPressTimer=window.setTimeout(()=>btnGetup.classList.remove('is-press'),95)
+    window.dispatchEvent(new CustomEvent('walk:knockdown-mash'))
+  }
+  window.addEventListener('walk:knockdown-state',event=>{
+    const snap=(event as CustomEvent<{
+      isDown?:boolean;phase?:string;mashCount?:number;mashRequired?:number;
+      mashProgress?:number;mashWindowSec?:number;mashWindowRemainingSec?:number
+    }>).detail
+    if(!snap||!snap.isDown||snap.phase==='idle'){
+      getupLastMash=-1;getupLastPhase=''
+      return
+    }
+    const phase=snap.phase??'mashing'
+    const mash=snap.mashCount??0
+    const req=Math.max(1,snap.mashRequired??5)
+    const frac=phase==='rising'?1:Math.max(0,Math.min(1,snap.mashProgress??mash/req))
+    getupFill.style.strokeDashoffset=(GETUP_C*(1-frac)).toFixed(2)
+    const winSec=Math.max(0.01,snap.mashWindowSec??2.4)
+    const timeFrac=phase==='mashing'&&mash>0?Math.max(0,Math.min(1,(snap.mashWindowRemainingSec??0)/winSec)):0
+    getupTimer.style.strokeDashoffset=(GETUP_C2*(1-timeFrac)).toFixed(2)
+    const wait=phase==='falling'||phase==='stunned'
+    const done=phase==='rising'
+    btnGetup.classList.toggle('is-wait',wait)
+    btnGetup.classList.toggle('is-done',done)
+    btnGetup.disabled=phase==='falling'||done
+    if(phase==='falling'){getupTitle.textContent='摔倒了';getupSub.textContent='稍候…'}
+    else if(phase==='stunned'){getupTitle.textContent='缓一缓';getupSub.textContent='准备起身'}
+    else if(done){getupTitle.textContent='起身中';getupSub.textContent='站稳了'}
+    else{getupTitle.textContent='爬起来';getupSub.textContent=`连点 ${mash}/${req}`}
+    btnGetup.setAttribute('aria-label',done?'正在起身':`连点爬起来 ${mash}/${req}`)
+    if((phase==='mashing'&&getupLastMash>=0&&mash>getupLastMash)||(getupLastPhase==='mashing'&&done))triggerGetupBurst()
+    getupLastMash=mash;getupLastPhase=phase
+  })
   btnGearUp.onpointerdown=event=>{event.preventDefault();event.stopPropagation();gearDelta+=1}
   btnGearDown.onpointerdown=event=>{event.preventDefault();event.stopPropagation();gearDelta-=1}
   btnWheelie.onpointerdown=event=>{
@@ -440,7 +519,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
       const rawForward=Math.max(-1,Math.min(1,+kbFwd-+kbBack-stick.y+vcAxes.forward))
       const forward=aboard?vc.gateForward(rawForward):rawForward
       if(aboard)vc.reflectKeys(kbFwd,kbBack,kbLeft,kbRight)
-      const run=held('run')||stick.mag>.9
+      const run=held('run')||stick.mag>STICK_RUN_MAG
       if(run&&crouch){crouch=false;syncCrouch()}
       const jumped=jump;jump=false
       return {right,forward,run,crouch,jump:jumped}

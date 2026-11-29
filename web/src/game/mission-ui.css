@@ -268,6 +268,55 @@ body[data-szj-indoor="1"] .gl-mission-hud {
   outline: 2px solid var(--ui-focus);
   outline-offset: 1px;
 }
+/* IDOK-619 任务导航开关：与「放弃」同一套字键；开着时漓江青（= 路线色），关着时灰 */
+.mission-nav-btn {
+  position: relative;
+  z-index: 1;
+  border: 0;
+  background: none;
+  color: var(--ui-text-2);
+  font: 600 12px/1 var(--ui-serif);
+  letter-spacing: 0.1em;
+  padding: 5px 7px 5px 17px;
+  border-radius: var(--ui-r-xs);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background var(--ui-fast), color var(--ui-fast);
+}
+.mission-nav-btn::before {
+  content: "";
+  position: absolute;
+  inset: -10px -4px;
+}
+.mission-nav-btn::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .45;
+}
+.mission-nav-btn[aria-pressed="true"] {
+  color: #20d6c1;
+}
+.mission-nav-btn[aria-pressed="true"]::after {
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #20d6c1 26%, transparent);
+}
+.mission-nav-btn:hover {
+  background: var(--ui-fill-2);
+}
+.mission-nav-btn:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 1px;
+}
+.mission-nav-btn[hidden] {
+  display: none;
+}
 .gl-mission-hud .st-meter {
   display: flex;
   align-items: center;
@@ -348,6 +397,7 @@ dialog.mission-board::backdrop {
   font-size: var(--ui-fs-lg);
   font-weight: 600;
   letter-spacing: var(--ui-track-title);
+  white-space: nowrap;
 }
 .mb-wallet {
   display: inline-flex;
@@ -386,6 +436,7 @@ dialog.mission-board::backdrop {
   color: var(--ui-text);
   font: 500 13px/1 var(--ui-serif);
   letter-spacing: var(--ui-track);
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--ui-fast), border-color var(--ui-fast);
 }
@@ -547,6 +598,11 @@ dialog.mission-board::backdrop {
   outline-offset: -6px;
 }
 
+@media (max-width: 420px) {
+  .mb-head { gap: 6px; }
+  .mb-head h2 { font-size: 17px; letter-spacing: .04em; }
+}
+
 /* Portrait phone (390x844) & narrow viewports: park on middle-left below .render-entry and above .joystick */
 @media (max-width: 560px) {
   .gl-mission-entry {
@@ -632,4 +688,20 @@ dialog.mission-board::backdrop {
   .gl-mission-hud .st-mission header{justify-content:flex-end;padding:6px 7px;gap:6px}
   .gl-mission-hud .st-step{font-size:12px}
   .gl-mission-hud .st-sub{display:none}
+}
+
+/* IDOK-619 任务导航时导航卡（play/nav.css .nav-card）占了顶部正中 / 手机左侧那一格：任务条让到卡片下方 */
+body[data-nav-card] .gl-mission-hud {
+  top: calc(96px + env(safe-area-inset-top));
+}
+@media (max-width: 560px) {
+  body[data-nav-card] .gl-mission-hud {
+    top: calc(316px + env(safe-area-inset-top));
+  }
+}
+/* 横屏手机：任务条在右上、导航卡在左侧，本来就不相交，保持原位 */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height: 500px) {
+  body[data-nav-card] .gl-mission-hud {
+    top: calc(46px + env(safe-area-inset-top));
+  }
 }

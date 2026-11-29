@@ -3,12 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import {
   EXPECTED_ABORT_MESSAGE_RE,
+  THIRD_PARTY_WEBVIEW_ERROR_RE,
   createExpectedAbort,
   describeRejectionReason,
   installExpectedAbortGuard,
   isAbortError,
   isCrossOriginScriptError,
   isExpectedAbort,
+  isThirdPartyWebViewError,
   sendTelemetryPayload,
 } from '../web/src/lib/error-normalize.ts'
 import { validate } from '../server/telemetry.mjs'
@@ -110,4 +112,12 @@ test('installExpectedAbortGuard runs before downstream Sentry/MXANA listeners at
   target.dispatchEvent(evReal)
   assert.equal(evReal.defaultPrevented, false)
   assert.deepEqual(seen, [realErr])
+})
+
+test('FRONTEND-D: isThirdPartyWebViewError filters injected window.android.unLoad errors without masking app errors', () => {
+  assert.equal(isThirdPartyWebViewError(new TypeError('window.android.unLoad is not a function')), true)
+  assert.equal(isThirdPartyWebViewError(null, 'TypeError: window.android.unLoad is not a function'), true)
+  assert.equal(THIRD_PARTY_WEBVIEW_ERROR_RE.test('android.unLoad is not a function'), true)
+  assert.equal(isThirdPartyWebViewError(new TypeError("Cannot read properties of undefined (reading 'preloadWalk')")), false)
+  assert.equal(isThirdPartyWebViewError(new Error('normal failure')), false)
 })

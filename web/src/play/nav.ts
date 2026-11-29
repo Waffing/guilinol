@@ -14,9 +14,18 @@ import './nav.css'
 //  - 每帧只做窗口内的投影求进度、箭头定位，全部复用预分配对象。
 
 export interface NavTarget {x:number; z:number; name:string}
+/** IDOK-619: who asked for this route — the map pin (manual) or the mission runner (follows the current step) */
+export type NavSource = 'map'|'mission'
+export interface NavSetOptions {mode?:RouteMode; source?:NavSource; quiet?:boolean}
 
 const JADE = '#20d6c1', LAYER = 2
-const ARRIVE = 10, OFF_ROUTE = 25, RECALC_MS = 3000, STEP = 3
+const ARRIVE = 10, RECALC_MS = 3000, STEP = 3
+// IDOK-619: off-route threshold by way of travel (a car is past the turn long before it is 25 m off); near a
+// manoeuvre the band is tighter still, so a missed turn re-plans before the next block.
+const OFF_ROUTE:Record<string,number> = {foot:18,bicycle:22,bike:25,car:30}
+const NEAR_TURN = 30, NEAR_TURN_K = .7
+/** no road network: try again after this long, or once the player has moved this far, whichever comes first */
+const STRAIGHT_RETRY_MS = 6000, STRAIGHT_RETRY_M = 30
 const WIDTH = [2.6,2.2,1.7,1.2]  // ribbon width (m) by atlas road class 0 arterial … 3 path
 const LIFT = .32
 
@@ -64,8 +73,9 @@ const GLYPH:Record<TurnKind|'straight'|'lost',string> = {
 const fmtDist = (m:number)=>m>=1000?`${(m/1000).toFixed(m>=10000?0:1)} 公里`:`${Math.max(10,Math.round(m/10)*10)} 米`
 const speedOf = (vehicle:string|undefined)=>vehicle==='car'?8.5:vehicle==='bike'?5.5:vehicle==='bicycle'?4.2:1.35
 
-export function navigation(host:Host, opts:{visible():boolean; onEnd():void}) {
+export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavSource):void}) {
   let target:NavTarget|null = null, route:Route|null = null, straight = false
+  let source:NavSource = 'map', quiet = false, requestedAt = {x:0,z:0}, meta = ''
   let worker:Worker|undefined, requestId = 0, pending = false, lastRequestAt = -Infinity, requests = 0, recalcs = 0
   let progress = 0, peak = 0, seg = 0, off = 0, announced = new Set<number>(), lastToast = '', sinceFull = 0, sinceHeights = 0, hudClock = 0
   const plans:number[] = []
@@ -125,6 +135,7 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd():void}) {
     plans.push(Math.round(lastRequestAt)); if(plans.length>12) plans.shift()
     if(reason!=='set') recalcs++
     const p = here(), mode = forced ?? travelMode() ?? lastMode
+    requestedAt = {x:p.x,z:p.z}
     lastMode = mode
     worker ??= createWorker()
     const msg:RouteRequest = {id:++requestId,url:new URL(`./world/${host.manifest.atlas.file}`,location.href).href,fx:p.x,fz:p.z,tx:target.x,tz:target.z,mode}
@@ -140,7 +151,9 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd():void}) {
       stats = {buildMs:reply.buildMs,searchMs:reply.searchMs,error:reply.error}
       const first = !route&&!straight
       if(!reply.route) {
-        if(!straight||first) toast(reply.error?'路线规划失败，先按直线方向指引':'附近没有连通的道路，先按直线方向指引',3200)
+        // a failed re-plan keeps showing the old route rather than blanking it (IDOK-619)
+        if(route&&!first) return
+        if((!straight||first)&&!quiet) toast(reply.error?'路线规划失败，先按直线方向指引':'附近没有连通的道路，先按直线方向指引',3200)
         setRoute(null)
         return
       }
@@ -154,10 +167,10 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd():void}) {
       if(first) {
         const m = nextManeuver()
         if(m&&m.kind!=='arrive'&&m.at-progress<=announceAt()) announce(m)
-        else toast(`路线已规划 · 全程 ${fmtDist(reply.route.length)}`,2400)
+        else if(!quiet) toast(`路线已规划 · 全程 ${fmtDist(reply.route.length)}`,2400)
       }
     }
-    w.onerror = event=>{console.warn('route worker',event); pending = false; setRoute(null)}
+    w.onerror = event=>{console.warn('route worker',event); pending = false; if(!route) setRoute(null)}
     return w
   }
   let stats:{buildMs:number,searchMs:number,error?:string} = {buildMs:0,searchMs:0}
@@ -319,20 +332,23 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd():void}) {
     if(route) {
       sinceFull += dt; locate(sinceFull>1); if(sinceFull>1) sinceFull = 0
       // a teleport / respawn can land outside the search window: confirm with a full scan before calling it off-route
-      if(off>OFF_ROUTE) locate(true)
+      if(off>offLimit()) locate(true)
       peak = Math.max(peak,progress)
     }
-    if(toTarget<ARRIVE||(route&&route.length-progress<6&&off<15&&travelMode())) {
+    // mission routes end when the mission runner moves on (step switch / done), never on their own: otherwise the
+    // player would get "已到达，导航结束" and then the next step's notice for the same arrival (IDOK-619)
+    if(source!=='mission'&&(toTarget<ARRIVE||(route&&route.length-progress<6&&off<15&&travelMode()))) {
       toast(`已到达「${target.name}」，导航结束`,3000); end(); return
     }
     const mode = travelMode()
     const now = performance.now()
     if(mode&&!pending&&now-lastRequestAt>=RECALC_MS) {
-      if(route&&off>OFF_ROUTE){toast('已偏离路线，正在重新规划',1800); request('off')}
+      const atTarget = toTarget<ARRIVE
+      if(route&&!atTarget&&off>offLimit()){toast('已偏离路线，正在重新规划',1800); request('off')}
       // going back along the route (a U-turn) for 30 m also re-plans, like a car navigator does
-      else if(route&&peak-progress>30){toast('方向相反，正在重新规划',1800); request('off')}
+      else if(route&&!atTarget&&peak-progress>30){toast('方向相反，正在重新规划',1800); request('off')}
       else if(route&&!forced&&mode!==route.mode) request('mode')
-      else if(straight&&now-lastRequestAt>=RECALC_MS*4) request('off')
+      else if(straight&&(now-lastRequestAt>=STRAIGHT_RETRY_MS||Math.hypot(p.x-requestedAt.x,p.z-requestedAt.z)>STRAIGHT_RETRY_M)) request('off')
     }
     if(route) {
       const m = nextManeuver()
@@ -368,8 +384,16 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd():void}) {
     if(hudClock>=.2){hudClock = 0; renderCard(show,toTarget)}
   }
 
+  /** off-route distance that triggers a re-plan: by way of travel, tighter within NEAR_TURN m of a manoeuvre */
+  function offLimit() {
+    const base = OFF_ROUTE[vehicle()??'foot'] ?? OFF_ROUTE.foot
+    if(!route) return base
+    for(const m of route.maneuvers) if(m.kind!=='arrive'&&Math.abs(m.at-progress)<NEAR_TURN) return base*NEAR_TURN_K
+    return base
+  }
   function renderCard(show:boolean,toTarget:number) {
     card.hidden = !show||!target
+    document.body.toggleAttribute('data-nav-card',!card.hidden)
     if(card.hidden||!target) return
     let kind:keyof typeof GLYPH = 'lost', dist = '', what = '', left = ''
     if(route) {
@@ -380,12 +404,13 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd():void}) {
       what = gap>400&&m.kind!=='arrive'?`沿当前道路直行${m.road?`，之后${TURN_TEXT[m.kind]}进入 ${m.road}`:''}`:phrase(m)
       const remain = Math.max(0,route.length-progress)
       left = `剩 ${fmtDist(remain)} · 约 ${Math.max(1,Math.round(remain/speedOf(vehicle())/60))} 分钟`
+      if(meta) left += ` · ${meta}`
     } else if(pending) {
       kind = 'straight'; dist = '规划中'; what = '正在沿路网找路线…'; left = `直线 ${fmtDist(toTarget)}`
     } else {
-      kind = 'lost'; dist = fmtDist(toTarget); what = '没有连通的道路 · 按箭头直线前往'; left = '离开路网时每 12 秒重试'
+      kind = 'lost'; dist = fmtDist(toTarget); what = '没有连通的道路 · 按箭头直线前往'; left = '走动 30 米或 6 秒后重试'
     }
-    const text = kind+dist+what+left+target.name
+    const text = kind+dist+what+left+source+target.name
     if(text===cardText) return
     cardText = text
     card.dataset.kind = kind
@@ -393,42 +418,55 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd():void}) {
     $('.nav-dist').textContent = dist
     $('.nav-what').textContent = what
     $('.nav-left').textContent = left
-    $('.nav-dest').textContent = `去 ${target.name}`
+    $('.nav-dest').textContent = `${source==='mission'?'任务 · ':''}去 ${target.name}`
+    card.dataset.source = source
   }
 
-  /** `mode` pins the routing mode (verify only); normally it follows the way of travel. */
-  function set(next:NavTarget|null, opt:{mode?:RouteMode}={}) {
+  /**
+   * `mode` pins the routing mode (verify only); normally it follows the way of travel. `source` = who owns the
+   * route ('mission' routes don't end on arrival); `quiet` skips the "route planned" toast (automatic targets).
+   * The worker and its road graph stay alive across targets, so a new target only runs A* (stats.buildMs = 0).
+   */
+  function set(next:NavTarget|null, opt:NavSetOptions={}) {
     if(!next){if(target) end(false); return}
-    const pin = opt.mode ?? null
-    if(target&&Math.hypot(target.x-next.x,target.z-next.z)<1&&(route||pending)&&pin===forced) return
-    forced = pin
-    disposeScene()
-    target = {...next}; route = null; straight = false; pending = false; requestId++
+    const pin = opt.mode ?? null, nextSource = opt.source ?? 'map'
+    if(target&&Math.hypot(target.x-next.x,target.z-next.z)<1&&(route||pending)&&pin===forced){source = nextSource; target.name = next.name; quiet = !!opt.quiet; return}
+    forced = pin; source = nextSource; quiet = !!opt.quiet
+    // keep the scene objects (textures, material program) across targets; only the geometry is replaced
+    if(objects){objects.ribbon.visible = false; objects.ribbon.geometry.setDrawRange(0,0)}
+    target = {...next}; route = null; straight = false; pending = false; requestId++; count = 0
     lastRequestAt = -Infinity; cardText = ''
     request('set')
     hudClock = 1
   }
   function end(notify=true) {
-    target = null; route = null; straight = false; pending = false; requestId++; forced = null
+    const was = source
+    target = null; route = null; straight = false; pending = false; requestId++; forced = null; meta = ''
     disposeScene()
-    card.hidden = true; cardText = ''
-    if(notify) opts.onEnd()
+    card.hidden = true; cardText = ''; document.body.removeAttribute('data-nav-card')
+    if(notify) opts.onEnd(was)
   }
 
   return {
     set, end, tick,
     get target(){return target},
-    /** route polyline still ahead of the player (x/z interleaved), for the minimap */
-    path():number[]|null {
+    get source(){return source},
+    /** short text appended to the card's meta line (taxi fare etc.; placeholder) */
+    setMeta(text:string){if(text!==meta){meta = text; cardText = ''}},
+    /**
+     * Route still ahead of the player as polyline runs (x/z interleaved), for the minimap and the full map. The whole
+     * route is always shown, fog or not (IDOK-652): a navigator that stops at the edge of explored ground is no use.
+     */
+    path():number[][]|null {
       if(!route) return null
       pointAt(route,progress,a)
       const out = [a.x,a.z]
       for(let i=a.i+1;i<route.dist.length;i++) out.push(route.points[i*2],route.points[i*2+1])
-      return out
+      return [out]
     },
     /** verify/debug snapshot */
     state() {
-      return {target, pending, straight, requests, recalcs, plans:[...plans], progress, off, lastToast, stats,
+      return {target, source, pending, straight, requests, recalcs, plans:[...plans], progress, off, offLimit:offLimit(), lastToast, stats,
         route:route&&{mode:route.mode,length:route.length,points:route.points.length/2,startGap:route.startGap,endGap:route.endGap,
           first:[route.points[0],route.points[1]],classes:[0,1,2,3].map(c=>route!.cls.filter(k=>k===c).length),maneuvers:route.maneuvers.map(m=>({at:m.at,kind:m.kind,road:m.road,x:m.x,z:m.z}))},
         scene:{ribbon:!!objects?.ribbon.parent,arrow:!!objects?.arrow.parent,navObjects:host.scene.children.filter(o=>o.name==='nav-route'||o.name==='nav-arrow').length,

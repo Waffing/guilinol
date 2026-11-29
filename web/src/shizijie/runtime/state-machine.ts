@@ -13,6 +13,7 @@ import {
 export interface SzjRuntimeStateMachine {
   getState(): SzjState
   transitionTo(next: SzjState): boolean
+  resetToIdle(): void
   getActiveStairId(): SzjStairId | null
   setActiveStairId(id: SzjStairId | null): void
   getNearbyStairId(): SzjStairId | null
@@ -47,6 +48,12 @@ export function createSzjRuntimeStateMachine(
         cooldownUntilByStair.clear()
       }
       return true
+    },
+
+    resetToIdle(): void {
+      if (state === 'unmounted' || state === 'disposed') return
+      state = 'idle'
+      activeStairId = null
     },
 
     getActiveStairId: () => activeStairId,

@@ -1,39 +1,52 @@
 .walk-ui{position:fixed;inset:0;z-index:2;pointer-events:none}
 .walk-ui>*{pointer-events:auto}
-/* Thumb layout (IDOK-93 → IDOK-256). Move stick bottom-left, action buttons bottom-right; no two hit boxes intersect
-   (walk-quick asserts it for every preset × size × hand at 320 / 375 / 812 wide).
-   Slots: A primary (跃 / 翘头·手刹), B (叫车 / +挡), C (蹲 / -挡), D (压弯, riding only), E (远近), F (表情).
-   Every slot is x / y (px from the outer edge / bottom, before the safe area) + diameter, all multiplied by --k:
-   --thumb-scale from 设置 → 手机按键 (0.8–1.15), capped on narrow or short screens so the cluster never reaches the stick.
-   body[data-thumb-layout] picks the preset; body[data-thumb-hand=left] mirrors stick ↔ cluster. Defaults = the old arc. */
-body{--k:var(--thumb-scale,1);
-  --j-x:18px;--j-y:28px;--j-d:112px;
-  --a-x:70px;--a-y:152px;--a-d:64px;
-  --b-x:142px;--b-y:98px;--b-d:54px;
-  --c-x:146px;--c-y:40px;--c-d:46px;
-  --d-x:142px;--d-y:162px;--d-d:44px;
-  --e-x:18px;--e-y:162px;--e-d:44px;
-  --f-x:12px;--f-y:224px}
+/* Thumb layout (IDOK-93 → IDOK-256 → IDOK-636).
+   Mainstream mobile ergonomics: move stick bottom-left, primary Jump (Slot A) at right-thumb golden C-spot,
+   Punch/Revive (Slot P) & Crouch (Slot C) in natural inner thumb arc, Zoom (Slot E) & 1P/3P (Slot V) & Emote (Slot F)
+   in upper secondary rim, and Hail Scooter (Slot H) decoupled to outer non-C-spot utility slot.
+   Riding keeps Slot A (翘头/油门/划桨), Slot B (+挡/刹车), Slot C (-挡/手刹), Slot D (压弯).
+   --thumb-edge-x symmetrically shifts left stick and right action cluster inward for curved/punch-hole screens.
+   Per-control custom overrides (--ctl-*-dx / --ctl-*-dy / --ctl-*-s / --ctl-*-o) come from mobile-layout-editor. */
+body{--k:var(--thumb-scale,1);--edge:var(--thumb-edge-x,0px);--thumb-alpha:var(--thumb-opacity,1);
+  --j-x:16px;--j-y:24px;--j-d:106px;
+  --a-x:20px;--a-y:34px;--a-d:64px;
+  --p-x:96px;--p-y:86px;--p-d:50px;
+  --b-x:96px;--b-y:86px;--b-d:48px;
+  --c-x:98px;--c-y:26px;--c-d:46px;
+  --d-x:82px;--d-y:152px;--d-d:42px;
+  --e-x:22px;--e-y:114px;--e-d:44px;
+  --v-x:82px;--v-y:152px;--v-d:42px;
+  --f-x:22px;--f-y:174px;--f-d:42px;
+  --h-x:22px;--h-y:230px;--h-d:42px}
 body[data-thumb-layout=column]{
-  --a-x:18px;--a-y:148px;--a-d:60px;
-  --b-x:18px;--b-y:88px;--b-d:50px;
-  --c-x:18px;--c-y:28px;--c-d:50px;
-  --d-x:90px;--d-y:156px;--d-d:44px;
-  --e-x:26px;--e-y:218px;--e-d:44px;
-  --f-x:86px;--f-y:32px}
+  --a-x:18px;--a-y:28px;--a-d:60px;
+  --c-x:20px;--c-y:100px;--c-d:46px;
+  --b-x:20px;--b-y:158px;--b-d:46px;
+  --e-x:22px;--e-y:216px;--e-d:42px;
+  --p-x:88px;--p-y:32px;--p-d:48px;
+  --v-x:88px;--v-y:96px;--v-d:42px;
+  --d-x:88px;--d-y:158px;--d-d:42px;
+  --f-x:88px;--f-y:216px;--f-d:42px;
+  --h-x:22px;--h-y:270px;--h-d:40px}
 body[data-thumb-layout=corner]{
-  --a-x:14px;--a-y:14px;--a-d:64px;
-  --b-x:14px;--b-y:86px;--b-d:50px;
-  --c-x:86px;--c-y:14px;--c-d:50px;
-  --d-x:144px;--d-y:14px;--d-d:44px;
-  --e-x:86px;--e-y:78px;--e-d:44px;
-  --f-x:12px;--f-y:146px}
+  --a-x:14px;--a-y:16px;--a-d:64px;
+  --c-x:88px;--c-y:16px;--c-d:46px;
+  --b-x:16px;--b-y:92px;--b-d:48px;
+  --p-x:88px;--p-y:74px;--p-d:48px;
+  --d-x:88px;--d-y:136px;--d-d:42px;
+  --e-x:18px;--e-y:152px;--e-d:42px;
+  --v-x:88px;--v-y:136px;--v-d:42px;
+  --f-x:18px;--f-y:206px;--f-d:42px;
+  --h-x:88px;--h-y:192px;--h-d:40px}
 @media (max-width:359px){body{--k:min(var(--thumb-scale,1),.92)}}
 @media (min-width:360px) and (max-width:389px){body{--k:min(var(--thumb-scale,1),1.05)}}
 @media (max-height:400px){body{--k:min(var(--thumb-scale,1),1.05)}}
 .walk-ui{--sr:env(safe-area-inset-right);--sl:env(safe-area-inset-left);--sb:env(safe-area-inset-bottom)}
-.walk-ui .joystick{left:calc(var(--sl) + var(--j-x)*var(--k));right:auto;bottom:calc(var(--sb) + var(--j-y)*var(--k));width:calc(var(--j-d)*var(--k));height:calc(var(--j-d)*var(--k))}
-.walk-ui .joystick-knob{width:calc(var(--j-d)*var(--k)*.41);height:calc(var(--j-d)*var(--k)*.41)}
+.walk-ui .joystick{--j-sz:calc(var(--j-d)*var(--k)*var(--ctl-joystick-s,1));box-sizing:border-box;
+  left:clamp(4px,calc(var(--sl) + var(--edge) + var(--j-x)*var(--k) + var(--ctl-joystick-dx,0px)),calc(100vw - var(--j-sz) - 4px));right:auto;
+  bottom:clamp(4px,calc(var(--sb) + var(--j-y)*var(--k) + var(--ctl-joystick-dy,0px)),calc(100dvh - var(--j-sz) - 4px));
+  width:var(--j-sz);height:var(--j-sz);opacity:var(--ctl-joystick-o,var(--thumb-alpha,1))}
+.walk-ui .joystick-knob{width:calc(var(--j-d)*var(--k)*var(--ctl-joystick-s,1)*.41);height:calc(var(--j-d)*var(--k)*var(--ctl-joystick-s,1)*.41)}
 /* 摇杆 = 青玉罗盘（IDOK-542）：盘面是平的半透墨青（hud.css，不做径向渐变），里面一道青玉细圈 + 四向刻度；
    摇杆头是一枚宣纸圆片、内衬青玉圈。只换材质，盒子和定位不动；街头皮肤（street-hud.css）不套。 */
 body:not([data-hud=street]) .walk-ui .joystick{border-color:var(--ui-line-strong)}
@@ -42,23 +55,31 @@ body:not([data-hud=street]) .walk-ui .joystick::before{content:"";position:absol
   background:linear-gradient(var(--ui-jade-300),var(--ui-jade-300)) 50% 0/1.5px 9% no-repeat,linear-gradient(var(--ui-jade-300),var(--ui-jade-300)) 50% 100%/1.5px 9% no-repeat,
     linear-gradient(var(--ui-jade-300),var(--ui-jade-300)) 0 50%/9% 1.5px no-repeat,linear-gradient(var(--ui-jade-300),var(--ui-jade-300)) 100% 50%/9% 1.5px no-repeat}
 body:not([data-hud=street]) .walk-ui .joystick-knob{background:var(--ui-paper);box-shadow:inset 0 0 0 3px var(--ui-paper),inset 0 0 0 4px var(--ui-jade-500),var(--ui-shadow-1)}
-.walk-ui :is(.btn-crouch,.btn-jump,.btn-view,.btn-wheelie,.btn-gear-up,.btn-gear-down,.btn-tuck,.btn-hail){position:fixed;border-radius:50%;place-items:center;padding:0;box-sizing:border-box;
-  left:auto;right:calc(var(--sr) + var(--x)*var(--k));bottom:calc(var(--sb) + var(--y)*var(--k));width:calc(var(--d)*var(--k));height:calc(var(--d)*var(--k));font-size:calc(var(--fs)*var(--k))}
-.walk-ui :is(.btn-crouch,.btn-jump,.btn-view,.btn-hail){display:grid}
+.walk-ui :is(.btn-crouch,.btn-jump,.btn-view,.btn-fpv,.btn-wheelie,.btn-gear-up,.btn-gear-down,.btn-tuck,.btn-hail){position:fixed;border-radius:50%;place-items:center;padding:0;box-sizing:border-box;
+  --sz:calc(var(--d)*var(--k)*var(--s,1));
+  left:auto;right:clamp(4px,calc(var(--sr) + var(--edge) + var(--x)*var(--k) + var(--dx,0px)),calc(100vw - var(--sz) - 4px));
+  bottom:clamp(4px,calc(var(--sb) + var(--y)*var(--k) + var(--dy,0px)),calc(100dvh - var(--sz) - 4px));
+  width:var(--sz);height:var(--sz);font-size:calc(var(--fs)*var(--k));opacity:var(--o,var(--thumb-alpha,1))}
+.walk-ui :is(.btn-crouch,.btn-jump,.btn-view,.btn-fpv,.btn-hail){display:grid}
 .walk-ui :is(.btn-wheelie,.btn-gear-up,.btn-gear-down,.btn-tuck){display:none}
-.walk-ui :is(.btn-jump,.btn-wheelie){--x:var(--a-x);--y:var(--a-y);--d:var(--a-d)}
+.walk-ui :is(.btn-jump,.btn-wheelie){--x:var(--a-x);--y:var(--a-y);--d:var(--a-d);--dx:var(--ctl-jump-dx,0px);--dy:var(--ctl-jump-dy,0px);--s:var(--ctl-jump-s,1);--o:var(--ctl-jump-o,var(--thumb-alpha,1))}
 .walk-ui .btn-jump{--fs:21px}
 .walk-ui .btn-wheelie{--fs:15px;letter-spacing:.06em;border-color:rgba(214,120,92,.78)}
-.walk-ui :is(.btn-hail,.btn-gear-up){--x:var(--b-x);--y:var(--b-y);--d:var(--b-d);--fs:13px;letter-spacing:.02em}
+.walk-ui .btn-gear-up{--x:var(--b-x);--y:var(--b-y);--d:var(--b-d);--fs:13px;letter-spacing:.02em}
+.walk-ui .btn-hail{--x:var(--h-x);--y:var(--h-y);--d:var(--h-d);--dx:var(--ctl-hail-dx,0px);--dy:var(--ctl-hail-dy,0px);--s:var(--ctl-hail-s,1);--o:var(--ctl-hail-o,var(--thumb-alpha,1));--fs:12px;letter-spacing:.02em}
 .walk-ui :is(.btn-crouch,.btn-gear-down){--x:var(--c-x);--y:var(--c-y);--d:var(--c-d)}
-.walk-ui .btn-crouch{--fs:15px;letter-spacing:.04em}
+.walk-ui .btn-crouch{--fs:15px;letter-spacing:.04em;--dx:var(--ctl-crouch-dx,0px);--dy:var(--ctl-crouch-dy,0px);--s:var(--ctl-crouch-s,1);--o:var(--ctl-crouch-o,var(--thumb-alpha,1))}
 .walk-ui .btn-gear-down{--fs:13px;letter-spacing:.02em}
 .walk-ui .btn-tuck{--x:var(--d-x);--y:var(--d-y);--d:var(--d-d);--fs:12px;letter-spacing:.02em}
-.walk-ui .btn-view{--x:var(--e-x);--y:var(--e-y);--d:var(--e-d);--fs:12px;letter-spacing:.04em;touch-action:none}
-.walk-ui .btn-crouch.on{background:rgba(169,80,60,.68);border-color:rgba(244,239,226,.72);box-shadow:0 0 0 2px rgba(214,120,92,.32)}
-/* 左手模式：摇杆到右下，动作键到左下（同一套 x，从左边量）。 */
-body[data-thumb-hand=left] .walk-ui .joystick{left:auto;right:calc(var(--sr) + var(--j-x)*var(--k))}
-body[data-thumb-hand=left] .walk-ui :is(.btn-crouch,.btn-jump,.btn-view,.btn-wheelie,.btn-gear-up,.btn-gear-down,.btn-tuck,.btn-hail){right:auto;left:calc(var(--sl) + var(--x)*var(--k))}
+.walk-ui .btn-view{--x:var(--e-x);--y:var(--e-y);--d:var(--e-d);--dx:var(--ctl-view-dx,0px);--dy:var(--ctl-view-dy,0px);--s:var(--ctl-view-s,1);--o:var(--ctl-view-o,var(--thumb-alpha,1));--fs:12px;letter-spacing:.04em;touch-action:none}
+.walk-ui .btn-fpv{--x:var(--v-x);--y:var(--v-y);--d:var(--v-d);--dx:var(--ctl-fpv-dx,0px);--dy:var(--ctl-fpv-dy,0px);--s:var(--ctl-fpv-s,1);--o:var(--ctl-fpv-o,var(--thumb-alpha,1));--fs:11px;letter-spacing:.02em;touch-action:manipulation}
+.walk-ui .btn-crouch.on,.walk-ui .btn-fpv.on{background:rgba(169,80,60,.68);border-color:rgba(244,239,226,.72);box-shadow:0 0 0 2px rgba(214,120,92,.32)}
+/* 左手模式：摇杆到右下，动作键到左下（同一套 x + --edge，从左边量；外层 clamp 防窄竖屏旋转越界）。 */
+body[data-thumb-hand=left] .walk-ui .joystick{left:auto;right:clamp(4px,calc(var(--sr) + var(--edge) + var(--j-x)*var(--k) + var(--ctl-joystick-dx,0px)),calc(100vw - var(--j-sz) - 4px))}
+body[data-thumb-hand=left] .walk-ui :is(.btn-crouch,.btn-jump,.btn-view,.btn-fpv,.btn-wheelie,.btn-gear-up,.btn-gear-down,.btn-tuck,.btn-hail){right:auto;left:clamp(4px,calc(var(--sl) + var(--edge) + var(--x)*var(--k) + var(--dx,0px)),calc(100vw - var(--sz) - 4px))}
+/* 载具拇指键同样跟随 --edge 左右水平平移并做视口钳制 */
+body .walk-ui .vc-thumb{right:clamp(4px,calc(var(--sr) + var(--edge) + (var(--x) + var(--d)*var(--ox,0))*var(--k)),calc(100vw - var(--d)*var(--w,1)*var(--k) - 4px))}
+body[data-thumb-hand=left] .walk-ui .vc-thumb{right:auto;left:clamp(4px,calc(var(--sl) + var(--edge) + (var(--x) + var(--d)*var(--ox,0))*var(--k)),calc(100vw - var(--d)*var(--w,1)*var(--k) - 4px))}
 /* 远近（IDOK-256）：按住上下拖动连续变焦。按下时按钮上方展开一条竖向滑轨，圆点 = 当前视距（上近下远）。 */
 .walk-ui .btn-view{overflow:visible}
 .walk-ui .btn-view>span{pointer-events:none}
@@ -77,39 +98,90 @@ body[data-thumb-hand=left] .walk-ui :is(.btn-crouch,.btn-jump,.btn-view,.btn-whe
 body[data-zooming] .emote-toggle{visibility:hidden}
 .walk-ui .btn-view.on{background:rgba(169,80,60,.68);border-color:rgba(244,239,226,.72)}
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
-  body{--j-x:22px;--j-y:16px;--j-d:96px;
-    --a-x:66px;--a-y:122px;--a-d:56px;
-    --b-x:126px;--b-y:74px;--b-d:48px;
-    --c-x:129px;--c-y:22px;--c-d:42px;
-    --d-x:126px;--d-y:130px;--d-d:40px;
-    --e-x:22px;--e-y:130px;--e-d:40px;
-    --f-x:132px;--f-y:150px}
+  /* IDOK-636 横屏默认弧形（主流手游人体工学）：跳跃稳居右下大拇指黄金 C 位，拳击/蹲分列内弧，远近/第一视角/表情在外上弧，叫车退到最外围次要槽 */
+  body{--j-x:24px;--j-y:18px;--j-d:96px;
+    --a-x:26px;--a-y:22px;--a-d:62px;
+    --p-x:106px;--p-y:68px;--p-d:50px;
+    --b-x:106px;--b-y:72px;--b-d:46px;
+    --c-x:108px;--c-y:16px;--c-d:42px;
+    --d-x:106px;--d-y:134px;--d-d:40px;
+    --e-x:34px;--e-y:104px;--e-d:42px;
+    --v-x:92px;--v-y:136px;--v-d:40px;
+    --f-x:156px;--f-y:136px;--f-d:40px;
+    --h-x:170px;--h-y:22px;--h-d:40px}
   .walk-ui .btn-jump{--fs:19px}
   body[data-thumb-layout=column]{
-    --a-x:22px;--a-y:120px;--a-d:52px;
-    --b-x:22px;--b-y:68px;--b-d:44px;
-    --c-x:22px;--c-y:16px;--c-d:44px;
-    --d-x:80px;--d-y:124px;--d-d:40px;
-    --e-x:26px;--e-y:180px;--e-d:40px;
-    --f-x:80px;--f-y:18px}
+    --a-x:18px;--a-y:14px;--a-d:54px;
+    --c-x:22px;--c-y:78px;--c-d:40px;
+    --e-x:22px;--e-y:130px;--e-d:38px;
+    --p-x:82px;--p-y:16px;--p-d:46px;
+    --v-x:82px;--v-y:74px;--v-d:40px;
+    --b-x:82px;--b-y:126px;--b-d:40px;
+    --h-x:138px;--h-y:18px;--h-d:40px;
+    --f-x:138px;--f-y:74px;--f-d:40px;
+    --d-x:138px;--d-y:126px;--d-d:40px}
   body[data-thumb-layout=corner]{
-    --a-x:14px;--a-y:12px;--a-d:56px;
-    --b-x:14px;--b-y:76px;--b-d:46px;
-    --c-x:78px;--c-y:12px;--c-d:46px;
-    --d-x:132px;--d-y:12px;--d-d:40px;
-    --e-x:78px;--e-y:68px;--e-d:40px;
-    --f-x:12px;--f-y:130px}
+    --a-x:16px;--a-y:16px;--a-d:60px;
+    --c-x:88px;--c-y:16px;--c-d:44px;
+    --b-x:16px;--b-y:88px;--b-d:46px;
+    --p-x:88px;--p-y:72px;--p-d:48px;
+    --e-x:18px;--e-y:140px;--e-d:38px;
+    --v-x:78px;--v-y:132px;--v-d:38px;
+    --d-x:146px;--d-y:16px;--d-d:40px;
+    --h-x:146px;--h-y:16px;--h-d:40px;
+    --f-x:146px;--f-y:74px;--f-d:40px}
   .walk-ui .btn-view .view-rail{--rail-h:96px}
 }
-/* 表情键跟着动作键走（F 槽），左手模式一起换边。 */
+/* 表情键跟着动作键走（F 槽），支持左右水平平移、自定义偏移/透明度、视口安全钳制与左手镜像。 */
 @media (pointer:coarse) and (not (any-pointer:fine)){
-  body .emote-toggle{top:auto;margin-right:0;left:auto;right:calc(env(safe-area-inset-right) + var(--f-x)*var(--k));bottom:calc(env(safe-area-inset-bottom) + var(--f-y)*var(--k))}
-  body[data-thumb-hand=left] .emote-toggle{right:auto;left:calc(env(safe-area-inset-left) + var(--f-x)*var(--k))}
+  body .emote-toggle{--e-sz:calc(var(--f-d,42px)*var(--k,1)*var(--ctl-emote-s,1));top:auto;margin-right:0;left:auto;
+    right:clamp(4px,calc(env(safe-area-inset-right) + var(--edge,0px) + var(--f-x)*var(--k) + var(--ctl-emote-dx,0px)),calc(100vw - var(--e-sz) - 4px));
+    bottom:clamp(4px,calc(env(safe-area-inset-bottom) + var(--f-y)*var(--k) + var(--ctl-emote-dy,0px)),calc(100dvh - var(--e-sz) - 4px));
+    opacity:var(--ctl-emote-o,var(--thumb-alpha,1))}
+  body[data-thumb-hand=left] .emote-toggle{right:auto;left:clamp(4px,calc(env(safe-area-inset-left) + var(--edge,0px) + var(--f-x)*var(--k) + var(--ctl-emote-dx,0px)),calc(100vw - var(--e-sz) - 4px))}
 }
+body:is([data-drinks-craft="1"],[data-drinks-settling="1"]) .emote-toggle{display:none!important}
 .walk-ui :is(.btn-wheelie,.btn-tuck).on{background:rgba(169,80,60,.74);border-color:rgba(244,239,226,.78);box-shadow:0 0 0 2px rgba(214,120,92,.34)}
 body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"]) .walk-ui :is(.btn-wheelie,.btn-gear-up,.btn-gear-down,.btn-tuck){display:grid}
 body[data-aboard][data-ride="car"] .walk-ui :is(.btn-wheelie,.btn-gear-up,.btn-gear-down){display:grid}
-body[data-aboard] :is(.btn-jump,.btn-crouch,.btn-hail){display:none}
+body[data-aboard] :is(.btn-jump,.btn-crouch,.btn-hail,.btn-fpv){display:none}
+
+/* IDOK-636 手游摔倒替换：进入倒地态后立即隐藏右侧全部常规动作键，大拇指黄金 C 位替换为大号「爬起来」连按键 */
+.walk-ui .btn-getup{position:fixed;display:none;place-items:center;padding:0;box-sizing:border-box;border-radius:50%;z-index:26;
+  --g-sz:calc(84px*var(--k));
+  left:auto;
+  right:clamp(4px,calc(var(--sr) + var(--edge) + var(--a-x)*var(--k) + var(--ctl-jump-dx,0px) - 8px),calc(100vw - var(--g-sz) - 4px));
+  bottom:clamp(4px,calc(var(--sb) + var(--a-y)*var(--k) + var(--ctl-jump-dy,0px) - 8px),calc(100dvh - var(--g-sz) - 4px));
+  width:var(--g-sz);height:var(--g-sz);
+  border:0;background:transparent;color:var(--ui-paper);touch-action:manipulation;overflow:visible;
+  transition:transform var(--ui-press-t,90ms) var(--ui-ease-press,ease),opacity .18s var(--ui-ease,ease)}
+body[data-thumb-hand=left] .walk-ui .btn-getup{right:auto;left:clamp(4px,calc(var(--sl) + var(--edge) + var(--a-x)*var(--k) + var(--ctl-jump-dx,0px) - 8px),calc(100vw - var(--g-sz) - 4px))}
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
+  .walk-ui .btn-getup{--g-sz:calc(78px*var(--k))}
+}
+.walk-ui .btn-getup .getup-ring{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg);pointer-events:none;overflow:visible}
+.walk-ui .btn-getup .getup-track{fill:rgba(14,22,20,.88);stroke:rgba(244,239,226,.34);stroke-width:8}
+.walk-ui .btn-getup .getup-fill{fill:none;stroke:var(--ui-warn,#e2b878);stroke-width:8;stroke-linecap:round;transition:stroke-dashoffset .14s cubic-bezier(.2,.9,.3,1.2),stroke .18s}
+.walk-ui .btn-getup .getup-timer{fill:none;stroke:var(--ui-seal-light,#d0694c);stroke-width:3;stroke-linecap:round;transition:stroke-dashoffset .08s linear}
+.walk-ui .btn-getup .getup-core{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  width:72%;height:72%;border-radius:50%;background:var(--ui-seal,#a9503c);color:var(--ui-paper,#f4efe2);
+  box-shadow:inset 0 0 0 1.5px rgba(244,239,226,.52),var(--ui-shadow-1);pointer-events:none;
+  transition:background .15s,transform 85ms var(--ui-ease-press,ease)}
+.walk-ui .btn-getup .getup-title{font:700 calc(14px*var(--k))/1.05 var(--ui-serif);letter-spacing:.06em;white-space:nowrap}
+.walk-ui .btn-getup .getup-sub{font:600 calc(9.5px*var(--k))/1 var(--ui-num);font-variant-numeric:tabular-nums;letter-spacing:.02em;opacity:.88;white-space:nowrap}
+.walk-ui .btn-getup.is-wait .getup-core{background:var(--ui-surface-2,#1d2a27);color:var(--ui-text-2);box-shadow:inset 0 0 0 1px var(--ui-line-strong)}
+.walk-ui .btn-getup.is-done .getup-core{background:var(--ui-jade-500,#4f7f7a);color:var(--ui-paper);box-shadow:inset 0 0 0 1.5px var(--ui-jade-300)}
+.walk-ui .btn-getup.is-done .getup-fill{stroke:var(--ui-jade-300,#8fc1b5)}
+.walk-ui .btn-getup.is-press .getup-core,.walk-ui .btn-getup:active .getup-core{background:var(--ui-seal-hi,#bd5e48);transform:scale(.90)}
+.walk-ui .btn-getup.is-burst::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2.5px solid var(--ui-paper,#f4efe2);pointer-events:none;animation:getup-burst .30s ease-out forwards}
+@keyframes getup-burst{from{opacity:.95;transform:scale(.92)}to{opacity:0;transform:scale(1.26)}}
+@media (prefers-reduced-motion:reduce){.walk-ui .btn-getup.is-burst::after{animation:none}}
+@media (pointer:coarse) and (not (any-pointer:fine)){
+  body:is([data-kd-down="1"],[data-td-knockdown="1"]):not([data-layout-editor="1"]) .walk-ui :is(.btn-jump,.btn-crouch,.btn-view,.btn-fpv,.btn-hail,.btn-wheelie,.btn-gear-up,.btn-gear-down,.btn-tuck,.btn-smoke,.vc-thumb),
+  body:is([data-kd-down="1"],[data-td-knockdown="1"]):not([data-layout-editor="1"]) .cb-controls,
+  body:is([data-kd-down="1"],[data-td-knockdown="1"]):not([data-layout-editor="1"]) .emote-toggle{display:none!important}
+  body:is([data-kd-down="1"],[data-td-knockdown="1"]):not([data-layout-editor="1"]):not([data-home]):not([data-photo="on"]):not([data-shop-open="1"]) .walk-ui .btn-getup{display:grid}
+}
 /* 叫车 reads as a service call, not a stunt: jade ring like the shared-fleet ride tag */
 .walk-ui .btn-hail{border-color:rgba(155,235,208,.6);box-shadow:inset 0 0 0 1px rgba(56,146,118,.45)}
 .walk-ui .btn-hail:active{background:rgba(56,146,118,.78)}
@@ -183,7 +255,6 @@ body[data-home] :is(.ride-hud,.vehicle-action,.walk-ui){display:none!important}
   .ride-lean-bar{width:24px;height:6px}
   .ride-gear-btn{padding:2px 4px;font-size:10px}
   .ride-park,.ride-light,.ride-turn-left,.ride-turn-right,.ride-hazard,.ride-horn,.ride-cruise,.ride-sound{padding:2px 4px;font-size:10px}
-  output{top:auto;bottom:calc(344px + env(safe-area-inset-bottom));left:calc(12px + env(safe-area-inset-left));max-width:calc(100vw - 136px - env(safe-area-inset-left) - env(safe-area-inset-right));box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
   .vehicle-action{bottom:calc(82px + env(safe-area-inset-bottom));left:calc(50% - 32px);transform:translateX(-50%);max-width:calc(100vw - 388px - env(safe-area-inset-left) - env(safe-area-inset-right));padding:5px 13px;font-size:12.5px}
@@ -197,13 +268,12 @@ body[data-home] :is(.ride-hud,.vehicle-action,.walk-ui){display:none!important}
   .ride-lean-bar{width:20px;height:5px}
   /* 署名在顶边题签里（hud.css），不再和快捷栏、载具条抢底边 */
   .ride-gear-btn,.ride-park,.ride-light,.ride-turn-left,.ride-turn-right,.ride-hazard,.ride-horn,.ride-cruise,.ride-sound{padding:1.5px 4px;font-size:9px}
-  output{top:calc(142px + env(safe-area-inset-top));bottom:auto;left:calc(12px + env(safe-area-inset-left));max-width:124px}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:520px){
   html,body{overflow:hidden;max-width:100vw}
   /* 竖屏右侧 .dock 整列是保留区：提示居中于 dock 左侧的空白区，不压任何 dock 按钮 */
   .toast{top:calc(384px + env(safe-area-inset-top));left:calc((100vw - 108px - env(safe-area-inset-right) + env(safe-area-inset-left)) / 2);max-width:calc(100vw - 136px - env(safe-area-inset-left) - env(safe-area-inset-right))}
-  footer{max-width:calc(100vw - 16px);font-size:8px;overflow:hidden;text-overflow:ellipsis}
+  footer{max-width:calc(100vw - 16px);font-size:8px;line-height:9px;padding-block:0;overflow:hidden;text-overflow:ellipsis}
   .sky-ui{max-width:calc(100vw - 156px);flex-wrap:wrap;row-gap:2px;padding:4px 8px}
   .sky-ui .sky-time{min-width:6.6em}
   .sky-ui button{width:26px;height:25px}
@@ -211,37 +281,28 @@ body[data-home] :is(.ride-hud,.vehicle-action,.walk-ui){display:none!important}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:520px) and (min-height:501px){
   .ride-hud{box-sizing:border-box;left:calc(12px + env(safe-area-inset-left));transform:none;max-width:calc(100vw - 148px - env(safe-area-inset-left) - env(safe-area-inset-right));justify-content:flex-start}
-  output{bottom:calc(376px + env(safe-area-inset-bottom))}
 }
-/* IDOK-256 手机：摇杆那一侧是一根竖列——摇杆、物品栏（空手/相机）、读数条依次往上叠，左手模式整列换到右边；
-   底部正中只留给提示文字。横屏宽度够，物品栏回到底部正中，读数条仍站在摇杆上方。 */
+/* IDOK-256 → IDOK-636 手机：同城与聊天已收拢至左上角；竖屏摇杆上方依次叠缩小道具栏与紧贴气血条；横屏道具栏与气血条紧贴底部正中。 */
 @media (pointer:coarse) and (not (any-pointer:fine)){
   :root body{--stick-top:calc(env(safe-area-inset-bottom) + (var(--j-y) + var(--j-d))*var(--k))}
-  :root body .hud-stats{top:auto;right:auto;transform:none;left:calc(env(safe-area-inset-left) + var(--j-x)*var(--k) - 8px);bottom:calc(var(--stick-top) + 10px);max-width:min(58vw,250px)}
-  :root body[data-thumb-hand=left] .hud-stats{left:auto;right:calc(env(safe-area-inset-right) + var(--j-x)*var(--k) - 8px)}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)) and (min-height:501px){
-  :root body .hotbar{left:calc(env(safe-area-inset-left) + var(--j-x)*var(--k) - 6px);right:auto;transform:none;bottom:calc(var(--stick-top) + 10px)}
-  :root body[data-thumb-hand=left] .hotbar{left:auto;right:calc(env(safe-area-inset-right) + var(--j-x)*var(--k) - 6px)}
-  :root body[data-hotbar=on] .hud-stats{bottom:calc(var(--stick-top) + 76px)}
-  /* 上车 / 上船提示站在读数条上方（摇杆 → 物品栏 → 读数 → 提示），不再和读数抢同一行。 */
-  :root body .vehicle-action,:root body[data-hotbar=on] .vehicle-action{bottom:calc(var(--stick-top) + 110px)}
-  /* IDOK-256 × IDOK-238：竖屏物品栏站在摇杆上方，slot 收小一点、整体再抬 8 px，右缘别顶到跃/叫车。 */
-  :root body .hotbar{bottom:calc(var(--stick-top) + 18px)}
+  :root body .hotbar{left:calc(env(safe-area-inset-left) + var(--edge,0px) + var(--j-x)*var(--k) - 6px);right:auto;transform:none;bottom:calc(var(--stick-top) + 12px)}
+  :root body[data-thumb-hand=left] .hotbar{left:auto;right:calc(env(safe-area-inset-right) + var(--edge,0px) + var(--j-x)*var(--k) - 6px)}
+  /* 上车 / 上船提示站在道具栏 + 气血条上方，不再互相挤压。 */
+  :root body .vehicle-action,:root body[data-hotbar=on] .vehicle-action{bottom:calc(var(--stick-top) + 96px)}
   .hotbar{gap:4px;padding:4px}
-  .hotbar-slot{width:44px;height:44px}
+  .hotbar-slot{width:38px;height:36px}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:359px){
   /* 320 px：物品栏再收一格，读数条右缘让开 dock 网格。 */
-  .hotbar{gap:3px;padding:4px}
-  .hotbar-slot{width:40px;height:40px}
-  output{max-width:calc(100vw - 190px)}
+  .hotbar{gap:3px;padding:3px}
+  .hotbar-slot{width:34px;height:34px}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
-  :root body .hud-stats{max-width:min(40vw,200px);font-size:10.5px;padding:3px 8px}
   :root body[data-hotbar=on] .vehicle-action{bottom:calc(82px + env(safe-area-inset-bottom))}
-  /* 载入街区的小角标原本在左上第五行，左手模式下动作键会顶到那里；横屏挪到时辰条下方正中。 */
-  :root .ld-corner{left:50%;right:auto;bottom:auto;top:calc(100px + env(safe-area-inset-top));transform:translateX(-50%)}
+  /* 载入街区的小角标挪到顶部中段下方（88..116px），严守 .sky-ui(≤82) 与 .td-entry(122) 之间净空。 */
+  :root .ld-corner{left:50%;right:auto;bottom:auto;top:calc(88px + env(safe-area-inset-top));transform:translateX(-50%)}
 }
 /* 手里捧着饮品时，[F] 提示叠在饮品条上方，不被压住（IDOK-468）。饮品条贴底 80 / 横屏 74、高 46–50（drinks/hold/drink-action.css），
    提示站到 134 以上；手机竖屏饮品条抬到 226，提示站到 284 以上，同时不低于摇杆列。 */

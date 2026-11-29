@@ -6,6 +6,7 @@ import {touchUi} from '../ui/input-mode'
 import {mainDetail} from '../look/mirror-layer'
 import {avatar as figureConfig} from '../look/avatar'
 import {ensureAvatarRig, type AvatarRig} from '../walk/avatar-rig'
+import {RIDER_PIVOT, type Knock} from './knock'
 import {characterModel, styleCharacter} from '../walk/character'
 import {createEbikeGripPose} from '../walk/ebike-grip'
 import {steeringZ} from '../walk/ebike-mounts'
@@ -49,6 +50,9 @@ type RiderUnit = {
   pose: RiderSlotSpec['pose']
   baseY: number
   scale: number
+  seated?: Record<string, {x: number; y: number; z: number} | undefined>
+  homeX?: number
+  homeZ?: number
 }
 
 type RiderView = {
@@ -64,12 +68,15 @@ type RiderView = {
   blinkerCoreMat: THREE.MeshBasicMaterial
   blinkerHaloMat: THREE.MeshBasicMaterial
   blinkerClock: number
+  /** Thrown by the player's car: rebuilt from the template once it rides again. */
+  thrown?: boolean
 }
 
 const RIDER_LOOKS: readonly (typeof looks)[number][] = [
   'basic', 'hoodie', 'shell', 'denim', 'plaid', 'knit', 'track', 'outdoor', 'sport',
 ]
 const KID_LOOKS: readonly (typeof looks)[number][] = ['campus', 'track', 'sport', 'hoodie']
+const LIMBS = ['ArmL', 'ArmR', 'ForearmL', 'ForearmR', 'ThighL', 'ThighR', 'ShinL', 'ShinR', 'Torso', 'Head'] as const
 const MAX_RIDER_DIST_SQ = 60 ** 2
 
 export const DESKTOP_RIDER_LIMIT = 8
@@ -114,7 +121,8 @@ export function selectWithinSkeletonBudget<T extends TwoWheelActorLike>(
     a.dutyState === 'halted' ||
     a.haltedByDuty ||
     a.ticketReceived ||
-    a.holdingReceipt
+    a.holdingReceipt ||
+    a.knock
       ? 0
       : 1
   const candidates = actors
@@ -382,6 +390,36 @@ function setPose(
       curlHandFingers(figure, 'l', 0.85)
       curlHandFingers(figure, 'r', 0.85)
     }
+  }
+}
+
+/** Limbs of a thrown rider: from the seat towards a loose sprawl, `limp` 0..1 of the way from `seated`. */
+function sprawl(view: RiderView, knock: Knock): void {
+  for (const [index, unit] of view.units.entries()) {
+    const seated = (unit.seated ??= Object.fromEntries(
+      LIMBS.map(name => {
+        const turn = unit.rig.joints[name]?.rotation
+        return [name, turn && {x: turn.x, y: turn.y, z: turn.z}]
+      }),
+    ))
+    const sway = Math.sin(knock.time * 9 + index) * 0.35 * (knock.phase === 'air' ? 1 : 0)
+    const left = {ArmL: [2.5 + sway, 0, 0.5], ArmR: [-0.1 - sway, 0, -0.7], ForearmL: [0.5, 0, 0], ForearmR: [0.25, 0, 0],
+      ThighL: [0.02 + sway, 0, -0.2], ThighR: [0.12 - sway, 0, 0.28], ShinL: [-0.2, 0, 0], ShinR: [-0.75, 0, 0], Torso: [-0.05, 0, 0], Head: [0.1, 0.35, 0]} as Record<string, number[]>
+    unit.rig.batch?.(true)
+    for (const name of LIMBS) {
+      const joint = unit.rig.joints[name], from = seated[name], to = left[name]
+      if (joint && from) joint.rotation.set(
+        THREE.MathUtils.lerp(from.x, to[0], knock.limp),
+        THREE.MathUtils.lerp(from.y, to[1], knock.limp),
+        THREE.MathUtils.lerp(from.z, to[2], knock.limp),
+      )
+    }
+    if (unit.rig.batch) unit.rig.batch(false)
+    else unit.rig.syncPose()
+    // Passengers do not land inside one another.
+    const spread = index * knock.limp
+    unit.slot.position.x = (unit.homeX ??= unit.slot.position.x) + (index % 2 ? 0.55 : -0.55) * spread
+    unit.slot.position.z = (unit.homeZ ??= unit.slot.position.z) + 0.3 * spread
   }
 }
 
@@ -709,7 +747,7 @@ export function riderPool(
         const spec = resolveTwoWheelSpec(actor)
         const sig = `${spec.subtype}:${spec.violation}:${spec.violationMask}:${spec.noHelmet ? 'nh' : 'h'}`
         const existing = active.get(actor)
-        if (existing && existing.signature !== sig) release(actor, existing)
+        if (existing && (existing.signature !== sig || (existing.thrown && !actor.knock))) release(actor, existing)
         if (active.has(actor) || build(actor, spec.subtype, spec.violation)) shown.add(actor)
       }
       return shown
@@ -721,12 +759,25 @@ export function riderPool(
       officerPos?: {x: number; y: number; z: number} | null,
     ) {
       for (const [actor, view] of active) {
+        if (actor.knock) {
+          const body = actor.knock.rider
+          view.thrown = true
+          view.root.position.set(body.x, body.y, body.z)
+          view.root.rotation.set(body.pitch, body.yaw, body.roll, 'YXZ')
+          view.root.scale.setScalar(Math.max(0.001, actor.scale))
+          view.frame.position.y = -RIDER_PIVOT
+          view.placed = true
+          view.blinkerGroup.visible = false
+          sprawl(view, actor.knock)
+          continue
+        }
         const px = actor.x + Math.sin(actor.yaw) * actor.speed * lag
         const pz = actor.z + Math.cos(actor.yaw) * actor.speed * lag
         const py = groundAt?.(px, pz, actor.y, false) ?? actor.y
         const scale = Math.max(0.001, actor.scale)
         view.root.position.set(px, py, pz)
-        view.root.rotation.y = actor.yaw
+        view.root.rotation.set(0, actor.yaw, 0)
+        view.frame.position.y = 0
         view.root.scale.setScalar(scale)
         view.placed = true
 

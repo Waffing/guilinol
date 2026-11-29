@@ -8,7 +8,7 @@ import {photoMode} from './photo'
 import {mapView} from './map'
 import {isAdminUserFromDom, isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {getPlayMode,soloServices,onPlayMode} from '../game/play-mode'
-import {soloOffline} from '../ui/mp-pref'
+import {mpJoining,soloOffline} from '../ui/mp-pref'
 import {checkForUpdate} from '../ui/update-check'
 import {type ShopTriggerDef} from '../game/shops'
 import {getState, onState} from '../game/state'
@@ -21,6 +21,7 @@ import {hotbarSlot,mountHotbar,riding,showHotbar} from '../ui/hotbar'
 import {setCameraShown} from '../gear/hand'
 import {droneMode} from '../drone'
 import {navigation} from './nav'
+import {createMissionNav,MISSION_NAV_EVENT} from './mission-nav'
 import {namedChild} from '../scene-named'
 import {fogAreaKm2,fogBoot,fogCount,fogRevealAt,fogWalk} from '../walk/fog'
 
@@ -167,7 +168,8 @@ export function play(host:Host) {
   let mapLoading:Promise<ReturnType<typeof mapView>|undefined>|undefined
   const ensureMap = (background=false)=>{if(mapLoading)return mapLoading;const done=inlineBusy(slot,'载入地图',{quiet:background});return mapLoading = import('../map/atlas').then(m=>m.loadAtlas(host.manifest)).then(loaded=>{
     atlas = loaded; return map = mapView(host,loaded,{slot,buttons,stamps,goPoint:(x,z,n)=>void goPoint(x,z,n),goSpot:s=>void goTo(s),goDock:d=>void goDock(d),goShop:sh=>void goShop(sh),
-      onNav:target=>nav.set(target),navPath:()=>nav.path(),droneWrecks:()=>drone.wrecks()})
+      onNav:target=>{nav.set(target,{source:'map'}); missionNav.mapNav(target)},navPath:()=>nav.path(),
+      navTarget:()=>nav.target,navSource:()=>nav.source,droneWrecks:()=>drone.wrecks()})
   }).catch(error=>{console.warn('atlas',error); mapLoading = undefined
     // IDOK-204: a failed load used to leave the minimap gone for the rest of the session. Retry with backoff, and
     // ask whether the site was redeployed under us (old chunks 404 after a release) so the player can refresh.
@@ -348,7 +350,17 @@ export function play(host:Host) {
   })
   drone.mountEntry(buttons)
   // IDOK-350: 街景导航（路网寻路 + 场景路线 + 转向提示）；入口仍是地图面板的「标记导航」。
-  const nav = navigation(host,{visible:()=>!photo.active&&!drone.active&&document.body.dataset.photo!=='on',onEnd:()=>map?.setNavTarget(null,false)})
+  // IDOK-652: the route is shown in full in every mode; map fog only hides places, never the way to the target
+  const nav = navigation(host,{visible:()=>!photo.active&&!drone.active&&document.body.dataset.photo!=='on',
+    onEnd:source=>{map?.setNavTarget(null,false); missionNav.navEnded(source)}})
+  // IDOK-619: noodle / taxi missions drive the navigation target (step switches re-target quietly)
+  const missionNav = createMissionNav(nav,{solo:()=>getPlayMode()==='solo'})
+  onState((s,changed)=>{if(changed.has('mission')) missionNav.update(s.mission)})
+  onPlayMode(()=>missionNav.update(getState().mission))
+  window.addEventListener(MISSION_NAV_EVENT,()=>missionNav.sync())
+  window.addEventListener('game:mission-nav-toggle',()=>missionNav.toggle())
+  window.addEventListener('storage',e=>{if(e.key==='glol.missionNav') window.dispatchEvent(new Event(MISSION_NAV_EVENT))})
+  ;(window as unknown as {missionNav?:unknown}).missionNav = missionNav
   bindKeyPShortcuts({
     isAdmin: () => isCurrentUserAdmin() || isAdminUserFromDom(document),
     isDroneActive: () => drone.active,
@@ -418,8 +430,9 @@ export function play(host:Host) {
     if(!mapRequested&&pulse>mapRetryAt){mapRequested = true; loadMap()}
     const walker = host.walker(), walking = !!walker?.active, p = walking?walker!.position:host.camera.position
     // IDOK-588/629：个人模式全图直接开，不跑迷雾；其余走到哪儿开到哪儿，
-    // 遥控无人机飞过的航线也算探索，按机身坐标开 20 m（步行 10 m）。
-    if(!soloOffline()) {
+    // 遥控无人机飞过的航线也算探索，按机身坐标记 20 m（步行 10 m）；地图上再向外亮 FOG_LIT 米（IDOK-652）。
+    // 联机还没落到上次位置时不记，免得每次登录都把出生广场点亮。
+    if(!soloOffline()&&!mpJoining()) {
       const sky = drone.active ? drone.position() : null
       if(sky) fogWalk(sky.x,sky.z,20); else fogWalk(p.x,p.z)
     }

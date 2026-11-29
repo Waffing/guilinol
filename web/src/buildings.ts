@@ -11,6 +11,25 @@ export function isLegacyKuiguangSliver(tileX:number|undefined,tileZ:number|undef
   return tileX===-1536 && tileZ===-256 && part[5]===21599642 && part[6][0]===15316 && part[6][1]===6529
 }
 
+/** The packed wall ends 3 m below the building's single sampled base. */
+const PACKED_SKIRT=3, STOREY=3.1, FOOTING=.3
+
+/**
+ * Lowest rendered ground under each building's walls, for buildings whose packed
+ * skirt ends above it. A base sampled on a rise leaves the downhill walls hanging.
+ */
+export function hangingFoundations(parts:readonly Building[],groundAt:(x:number,z:number)=>number){
+  return parts.map(([base,,loops,,,,,,,raised,walkPlane])=>{
+    if(raised||walkPlane)return
+    let low=Infinity
+    for(const loop of loops)for(let i=0;i<loop.length;i++){
+      const [x,z]=loop[i],[ex,ez]=loop[(i+1)%loop.length],steps=Math.max(1,Math.ceil(Math.hypot(ex-x,ez-z)/200))
+      for(let k=0;k<steps;k++)low=Math.min(low,groundAt((x+(ex-x)*k/steps)/100,(z+(ez-z)*k/steps)/100))
+    }
+    return base/10-PACKED_SKIRT>low+.05?low-FOOTING:undefined
+  })
+}
+
 function orientedRectFromLoop(loop:Pair[]):{center:THREE.Vector2; along:THREE.Vector2; side:THREE.Vector2; halfLen:number; halfWid:number}|null{
   if(loop.length<3)return null
   let bestArea=Infinity, best:{center:THREE.Vector2; along:THREE.Vector2; side:THREE.Vector2; halfLen:number; halfWid:number}|null=null
@@ -45,6 +64,7 @@ export function buildingGeometry(
   parts:Building[],
   tileX?:number,
   tileZ?:number,
+  foundations?:readonly (number|undefined)[],
 ){
   const xyz=Array.from(positions,(v,i)=>v/(i%3===1?10:100)),normal=Array.from(normals,v=>v/127),faces=Array.from(indices)
   const count=xyz.length/3,kinds=new Array<number>(count),floor=new Array<number>(count),facade=new Array<number>(count),roofs=new Array<number>(count)
@@ -68,6 +88,9 @@ export function buildingGeometry(
     const ov:BuildingOverride|undefined = !aviation && !walkPlane && tileX!==undefined && tileZ!==undefined ? getBuildingOverride(tileX,tileZ,partIdx) : undefined
     const baseY=base/10
     const foundationY=tileX===-1280 && tileZ===256 && seed===3294284245 && !raised && !walkPlane ? 150.9 : undefined
+    const hangingY=foundationY===undefined && !raised && !walkPlane ? foundations?.[partIdx] : undefined
+    // Storeys continue below the base in step with the rows above it.
+    const lowerFloors=hangingY===undefined ? 0 : Math.ceil((baseY-hangingY)/STOREY)
     const level=ov ? baseY+ov.h : origTop/10
     const floors=ov ? ov.f : origFloors
     // Keep collision rings top & floor count synced when city-upgrade CMAB height override is active
@@ -113,12 +136,13 @@ export function buildingGeometry(
           xyz[at+1]=Math.min(xyz[at+1],foundationY)
           xyz[at+10]=Math.min(xyz[at+10],foundationY)
         }
+        if(hangingY!==undefined)xyz[at+1]=xyz[at+10]=baseY
         // GL04 packs each opaque quad as 0:bottom A, 1:top A, 2:top B, 3:bottom B
         if(ov){
           xyz[at+4]=level
           xyz[at+7]=level
         }
-        const low=Math.max(xyz[at+1],xyz[at+10])
+        const low=hangingY??Math.max(xyz[at+1],xyz[at+10])
         const high=Math.min(xyz[at+4],xyz[at+7])
         if(len>=3&&high-low>=2)occluders.push([x,z,ex,ez,low,high])
         // Viewer-right along outward normal N is Up x N = (nz, 0, -nx). Flip U when edge runs R->L so details read L->R!
@@ -132,7 +156,16 @@ export function buildingGeometry(
           const k=end?(i+1)%loop.length:i
           const prev=loop[(k+loop.length-1)%loop.length], next=loop[(k+1)%loop.length], corner=loop[k]
           const cross=(corner[0]-prev[0])*(next[1]-corner[1])-(corner[1]-prev[1])*(next[0]-corner[0])
-          occlusion[index]=(height<.1?.90:1)*(cross<0?.97:1)
+          occlusion[index]=(height<.1&&hangingY===undefined?.90:1)*(cross<0?.97:1)
+        }
+        if(hangingY!==undefined){
+          const start=xyz.length/3
+          for(const [px,y,pz,run] of [[x,hangingY,z,u],[x,baseY,z,u],[ex,baseY,ez,u+len],[ex,hangingY,ez,u+len]]){
+            // Counted from 2 so that shop kinds keep upper-storey windows here.
+            tag(xyz.length/3,0,2+lowerFloors+(y-baseY)/STOREY,flipU?-run:run,wallTint)
+            xyz.push(px,y,pz);normal.push(normals[at]/127,0,normals[at+2]/127)
+          }
+          faces.push(start,start+1,start+2,start,start+2,start+3)
         }
         u+=len
         const isEdgeClipped=(x===ex&&(x===0||x===256))||(z===ez&&(z===0||z===256))
@@ -146,6 +179,7 @@ export function buildingGeometry(
         }
       }
     }
+    if(hangingY!==undefined)part[0]=Math.floor(hangingY*10)
     if(foundationY!==undefined)part[0]=Math.min(base,Math.round(foundationY*10))
     if(walkPlane){
       const [dx,dz,intercept]=walkPlane

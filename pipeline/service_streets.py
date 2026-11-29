@@ -84,6 +84,10 @@ def patch_tile(file, footprint, color, *, sidewalk=False, excluded=None):
         else:
             rebuilt.append([kind, *loops]); occupied.append(shape)
     if sidewalk:
+        # Ground footways reach the axis of a road under a bridge in OSM. Stop them at
+        # its edge there too, although the lower batch follows its own grade.
+        occupied.extend(make_valid(Polygon(np.asarray(loops[0])/100, [np.asarray(loop)/100 for loop in loops[1:]]))
+                        for kind, *loops in paths[boundary:] if kind in (0, 1, 4, 5, 6))
         deck_count, = struct.unpack_from('<I', raw, 20)
         deck = np.frombuffer(raw, '<i2', deck_count*9, start+size+png_size).reshape(-1,3,3)
         occupied.extend(Polygon(face[:,::2]/100) for face in deck)

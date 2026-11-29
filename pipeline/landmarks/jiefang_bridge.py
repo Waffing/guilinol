@@ -7,8 +7,8 @@ import math
 import numpy as np
 import trimesh
 from jiefang_materials import generate_bridge
-from jiefang_layout import LOWER, deck_level, section, LOWER_ROADS, promenade_offset
-from jiefang_roads import interchange, surface, vertex
+from jiefang_layout import EAST_STAIRS, LOWER, deck_level, section, LOWER_ROADS, promenade_offset
+from jiefang_roads import interchange, surface, vertex, stair_section, east_stairs
 
 
 def arch(model, center, radius, width, spring, rise, top, blocks=False):
@@ -117,9 +117,9 @@ def pendant(model, x, y, z):
     lantern(model,x+.88,y+4.03,z,.82)
 
 
-def stone_balustrade(model,start,end):
+def stone_balustrade(model,start,end,sides=(-1,1)):
     count=max(1,round((end-start)/(3.8 if model.detail else 6)))
-    for side in (-1,1):
+    for side in sides:
         z=side*21.1
         for y,h,d in ((.18,.18,.44),(1.12,.16,.38)):
             model.box((start+end)/2,y,z,end-start,h,d,'rail_white' if y>1 else 'white',True)
@@ -314,8 +314,13 @@ def bridge(model):
                 face=[(pier+x,-1.63-1.65*(x/10)**2+h,z) for x,h in ((a,0),(b,0),(b,.28),(a,.28))]
                 model.mesh(face,[[0,1,2],[0,2,3]],'white')
     model.box(-138,-5.35,0,3.4,4.13,width-1,'stone',True)
-    for start,end in ((-140.5,-100),(-96,140.5)):
-        stone_balustrade(model,start,end)
+    stone_balustrade(model,-140.5,-100)
+    for way in EAST_STAIRS:
+        # Leave a gate in the parapet at the head of each east bank stair.
+        x,z=stair_section(way)[0][0]
+        for start,end in ((-96,x-1.65),(x+1.65,140.5)):
+            stone_balustrade(model,start,end,(int(np.sign(z)),))
+        east_stairs(model,way,surface)
     # Shallow barrel vault over Binjiang Road; road and walk pass below its crown.
     for xa,xb in zip(np.linspace(-136,-103,19)[:-1],np.linspace(-136,-103,19)[1:]):
         def soffit(x):

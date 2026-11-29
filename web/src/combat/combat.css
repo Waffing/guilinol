@@ -4,54 +4,101 @@
 .cb-ui { pointer-events: none; color: var(--ui-paper, #f4efe2); }
 .cb-ui [hidden], .cb-ui[hidden] { display: none !important; }
 
-/* --- 自身气血（左下：方角墨青细匾，去胶囊与渐变，浅/深背景均保持清晰可读） ----------------- */
+/* --- 自身气血（IDOK-423 → IDOK-636：山水印「青玉气血匣」——墨青漆匣+内衬细框+方印签+四段玉尺血槽，零 backdrop-filter） --- */
 .cb-hp {
   --hp: 1; --down: 0;
-  --hp-a: var(--ui-jade-500, #4f7f7a); --hp-b: var(--ui-jade-300, #8fc1b5);
+  --hp-hi: color-mix(in srgb, var(--ui-paper, #f4efe2) 30%, var(--ui-jade-300, #8fc1b5));
+  --hp-a: var(--ui-jade-500, #4f7f7a);
+  --hp-b: var(--ui-jade-300, #8fc1b5);
+  --hp-badge-bg: color-mix(in srgb, var(--ui-jade-500, #4f7f7a) 30%, var(--ui-ink-900, #14211e));
+  --hp-badge-line: color-mix(in srgb, var(--ui-jade-300, #8fc1b5) 56%, transparent);
+  --hp-dot: var(--ui-jade-300, #8fc1b5);
   position: fixed; z-index: 5;
   left: calc(12px + env(safe-area-inset-left));
   bottom: calc(90px + env(safe-area-inset-bottom));
   display: flex; align-items: center; gap: 7px;
-  height: 24px; box-sizing: border-box; padding: 0 9px 0 8px;
+  height: 26px; box-sizing: border-box; padding: 0 9px 0 7px;
   border-radius: var(--ui-plaque-r, 4px);
   background: var(--ui-plaque, rgba(20, 32, 29, .88));
-  border: 1px solid var(--ui-line-strong, rgba(244, 239, 226, .3));
-  box-shadow: none;
+  border: 1px solid color-mix(in srgb, var(--ui-jade-300, #8fc1b5) 28%, var(--ui-line-strong, rgba(244, 239, 226, .3)));
+  box-shadow: var(--ui-shadow-1, 0 1px 3px rgba(8, 14, 13, .28));
   font: 11px/1 var(--ui-serif, serif);
-  letter-spacing: .08em;
+  letter-spacing: .06em;
   user-select: none; -webkit-user-select: none;
-  transition: opacity .35s var(--ui-ease, ease), background .3s;
+  transition: opacity .3s var(--ui-ease, ease), background .25s, border-color .25s;
 }
-.cb-hp.is-calm { opacity: .82; }
-.cb-hp.is-mid { --hp-a: #a9853f; --hp-b: var(--ui-warn, #e2b878); }
-.cb-hp.is-low { --hp-a: var(--ui-seal, #a9503c); --hp-b: var(--ui-seal-light, #d0694c); }
-.cb-hp-label { color: var(--ui-text-2, rgba(244, 239, 226, .74)); }
+.cb-hp::after {
+  content: ""; position: absolute; inset: 2px; border-radius: var(--ui-r-xs, 2px);
+  border: 1px solid var(--ui-line, rgba(244, 239, 226, .14)); pointer-events: none;
+}
+.cb-hp.is-calm { opacity: .90; }
+.cb-hp.is-mid {
+  --hp-hi: color-mix(in srgb, var(--ui-paper, #f4efe2) 32%, var(--ui-warn, #e2b878));
+  --hp-a: #9f732e; --hp-b: var(--ui-warn, #e2b878);
+  --hp-badge-bg: color-mix(in srgb, var(--ui-ochre, #c49a4a) 28%, var(--ui-ink-900, #14211e));
+  --hp-badge-line: color-mix(in srgb, var(--ui-warn, #e2b878) 62%, transparent);
+  --hp-dot: var(--ui-warn, #e2b878);
+  border-color: color-mix(in srgb, var(--ui-warn, #e2b878) 42%, var(--ui-line-strong, rgba(244, 239, 226, .3)));
+}
+.cb-hp.is-low {
+  --hp-hi: color-mix(in srgb, var(--ui-paper, #f4efe2) 26%, var(--ui-seal-light, #d0694c));
+  --hp-a: var(--ui-seal, #a9503c); --hp-b: var(--ui-seal-light, #d0694c);
+  --hp-badge-bg: var(--ui-seal, #a9503c);
+  --hp-badge-line: color-mix(in srgb, var(--ui-paper, #f4efe2) 48%, transparent);
+  --hp-dot: var(--ui-paper, #f4efe2);
+  border-color: color-mix(in srgb, var(--ui-seal-light, #d0694c) 68%, transparent);
+  opacity: 1;
+}
+.cb-hp-label {
+  position: relative; z-index: 1;
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 16px; padding: 0 5px 0 4px; box-sizing: border-box;
+  border-radius: var(--ui-r-xs, 2px);
+  background: var(--hp-badge-bg);
+  border: 1px solid var(--hp-badge-line);
+  color: var(--ui-paper, #f4efe2);
+  font: 600 10px/1 var(--ui-serif, serif); letter-spacing: .06em; white-space: nowrap;
+}
+.cb-hp-label::before {
+  content: ""; flex: none; width: 5px; height: 5px; transform: rotate(45deg);
+  border-radius: 1px; background: var(--hp-dot);
+}
 .cb-hp-track {
-  position: relative; width: 96px; height: 4px; overflow: hidden;
-  border-radius: 1px; background: var(--ui-fill-2, rgba(244, 239, 226, .14));
-  box-shadow: none;
+  position: relative; z-index: 1; width: 108px; height: 8px; overflow: hidden;
+  border-radius: var(--ui-r-xs, 2px);
+  background: var(--ui-ink-950, #0e1614);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .58), inset 0 0 0 1px rgba(244, 239, 226, .16);
+}
+/* 四段玉尺刻度线（25% / 50% / 75%），一眼判断气血区间 */
+.cb-hp-track::after {
+  content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), rgba(14, 22, 20, .62) calc(25% - 1px) 25%);
 }
 .cb-hp-fill, .cb-hp-lag {
   position: absolute; inset: 0; border-radius: inherit;
   transform-origin: left center; transform: scaleX(var(--hp));
 }
 .cb-hp-fill {
-  background: var(--hp-b);
-  transition: transform .22s var(--ui-ease, ease), background .3s;
+  z-index: 1;
+  background: linear-gradient(180deg, var(--hp-hi) 0%, var(--hp-b) 42%, var(--hp-a) 100%);
+  box-shadow: inset 0 1px 0 rgba(251, 248, 240, .42);
+  transition: transform .20s var(--ui-ease, ease), background .28s;
 }
 /* 掉血时先留一截淡纸色「余痕」，0.25 s 后再追上，掉血过程看得清又不跳变 */
-.cb-hp-lag { background: rgba(244, 239, 226, .42); transition: transform .55s .25s ease-out; }
+.cb-hp-lag { background: rgba(244, 239, 226, .64); transition: transform .55s .24s ease-out; }
 .cb-hp-text {
-  min-width: 3ch; text-align: right;
-  font: 600 10.5px/1 var(--ui-num, ui-monospace, monospace); letter-spacing: 0;
-  font-variant-numeric: tabular-nums; color: var(--ui-text-2, rgba(244, 239, 226, .74));
+  position: relative; z-index: 1;
+  min-width: 2.8ch; text-align: right;
+  font: 700 11px/1 var(--ui-num, ui-monospace, monospace); letter-spacing: 0;
+  font-variant-numeric: tabular-nums; color: var(--ui-paper, #f4efe2);
 }
+.cb-hp.is-mid .cb-hp-text { color: var(--ui-warn, #e2b878); }
 .cb-hp.is-low .cb-hp-text { color: var(--ui-error, #f0b9a6); }
 
-/* 倒地：槽改成倒计时（纸色细条从满缩到空），数字换成「待救援 12s」 */
-.cb-hp.is-down { background: rgba(60, 28, 22, .55); border-color: rgba(208, 105, 76, .35); }
-.cb-hp.is-down .cb-hp-label { color: var(--ui-seal-light, #d0694c); }
-.cb-hp.is-down .cb-hp-fill { transform: scaleX(var(--down)); background: rgba(244, 239, 226, .55); transition: transform .1s linear; }
+/* 倒地：槽改成朱砂倒计时（纸色细条从满缩到空），数字换成「待救援 12s」 */
+.cb-hp.is-down { background: rgba(54, 24, 19, .86); border-color: color-mix(in srgb, var(--ui-seal-light, #d0694c) 68%, transparent); opacity: 1; }
+.cb-hp.is-down .cb-hp-label { background: var(--ui-seal, #a9503c); border-color: rgba(244, 239, 226, .42); color: var(--ui-paper, #f4efe2); }
+.cb-hp.is-down .cb-hp-fill { transform: scaleX(var(--down)); background: linear-gradient(180deg, var(--ui-paper, #f4efe2), rgba(244, 239, 226, .68)); transition: transform .1s linear; }
 .cb-hp.is-down .cb-hp-lag, .cb-hp.is-down .cb-hp-text { display: none; }
 .cb-down-ring {
   font: 10.5px/1 var(--ui-serif, serif); letter-spacing: .06em;
@@ -97,44 +144,63 @@
   background: radial-gradient(ellipse at center, transparent 58%, rgba(169, 80, 60, .38) 100%);
 }
 
-/* --- 手机：拳 / 扶 键（同一个位置，二选一显示）。
-   竖屏：「表情」左边、「跃」上方的空位；横屏：「叫车」同一行、它的左边（物品栏右侧）。 --- */
+/* --- 手机：拳 / 扶 键（绑定 --p-* 次级主弧槽，吃 --edge 水平平移与单键自定义变量；倒地由 walk.css 清场） --- */
 .cb-controls { display: none; }
 @media (pointer: coarse) and (not (any-pointer: fine)) {
   .cb-controls { display: block; }
   .cb-controls button {
-    --cb-x: 70px; --cb-y: 224px; --cb-d: 48px;
     position: fixed; z-index: 6; pointer-events: auto; touch-action: none;
-    right: calc(env(safe-area-inset-right) + var(--cb-x) * var(--k, 1));
-    bottom: calc(env(safe-area-inset-bottom) + var(--cb-y) * var(--k, 1));
-    width: calc(var(--cb-d) * var(--k, 1)); height: calc(var(--cb-d) * var(--k, 1));
+    --p-sz: calc(var(--p-d, 50px) * var(--k, 1) * var(--ctl-punch-s, 1));
+    right: clamp(4px, calc(env(safe-area-inset-right) + var(--edge, 0px) + var(--p-x, 96px) * var(--k, 1) + var(--ctl-punch-dx, 0px)), calc(100vw - var(--p-sz) - 4px));
+    bottom: clamp(4px, calc(env(safe-area-inset-bottom) + var(--p-y, 86px) * var(--k, 1) + var(--ctl-punch-dy, 0px)), calc(100dvh - var(--p-sz) - 4px));
+    width: var(--p-sz);
+    height: var(--p-sz);
+    opacity: var(--ctl-punch-o, var(--thumb-alpha, 1));
     display: grid; place-items: center; padding: 0; box-sizing: border-box;
     border-radius: 50%;
-    background: rgba(22, 37, 34, .55); border: 1px solid rgba(244, 239, 226, .42);
+    background: var(--ui-glass, rgba(22, 37, 34, .7)); border: 1px solid var(--ui-glass-line, rgba(244, 239, 226, .36));
     color: var(--ui-paper, #f4efe2); font: 600 calc(16px * var(--k, 1))/1 var(--ui-serif, serif);
     -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
-    transition: transform var(--ui-fast, .15s), background var(--ui-fast, .15s);
+    transition: transform var(--ui-press-t, 90ms) var(--ui-ease-press, ease), background var(--ui-fast, .15s);
   }
-  .cb-controls button:active { transform: scale(.92); background: rgba(169, 80, 60, .62); }
-  .cb-controls .cb-btn-revive { border-color: rgba(143, 193, 181, .75); background: rgba(47, 74, 69, .7); }
-  .cb-controls .cb-btn-revive:active { background: rgba(79, 127, 122, .8); }
+  .cb-controls button:active { transform: scale(.92); background: rgba(169, 80, 60, .68); }
+  .cb-controls .cb-btn-revive { border-color: rgba(143, 193, 181, .75); background: rgba(47, 74, 69, .78); }
+  .cb-controls .cb-btn-revive:active { background: rgba(79, 127, 122, .85); }
   body[data-thumb-hand=left] .cb-controls button {
-    right: auto; left: calc(env(safe-area-inset-left) + var(--cb-x) * var(--k, 1));
+    right: auto;
+    left: clamp(4px, calc(env(safe-area-inset-left) + var(--edge, 0px) + var(--p-x, 96px) * var(--k, 1) + var(--ctl-punch-dx, 0px)), calc(100vw - var(--p-sz) - 4px));
   }
-  /* 气血签跟着摇杆那一侧的竖列：摇杆 → 物品栏 → 读数 → 气血 */
+  /* IDOK-636 手机气血匣：紧贴道具栏上方一体排布 */
   .cb-hp {
-    left: calc(env(safe-area-inset-left) + var(--j-x, 18px) * var(--k, 1) - 8px);
-    bottom: calc(var(--stick-top, 140px) + 40px);
+    height: 22px; padding: 0 7px 0 6px; gap: 6px;
   }
-  body[data-thumb-hand=left] .cb-hp {
-    left: auto; right: calc(env(safe-area-inset-right) + var(--j-x, 18px) * var(--k, 1) - 8px);
-  }
+  .cb-hp-label { height: 14px; padding: 0 4px 0 3px; font-size: 9.5px; }
+  .cb-hp-label::before { width: 4px; height: 4px; }
+  .cb-hp-track { width: 96px; height: 7px; }
+  .cb-hp-text { font-size: 10px; min-width: 2.5ch; }
 }
+/* 竖屏：气血匣紧贴摇杆上方道具栏的正上方（无缝成组） */
 @media (pointer: coarse) and (not (any-pointer: fine)) and (min-height: 501px) {
-  body[data-hotbar=on] .cb-hp { bottom: calc(var(--stick-top, 140px) + 106px); }
+  .cb-hp {
+    left: calc(env(safe-area-inset-left) + var(--edge, 0px) + var(--j-x, 16px) * var(--k, 1) - 6px);
+    right: auto; transform: none;
+    bottom: calc(var(--stick-top, 130px) + 12px);
+  }
+  body[data-hotbar=on] .cb-hp { bottom: calc(var(--stick-top, 130px) + 61px); }
+  body[data-thumb-hand=left] .cb-hp {
+    left: auto;
+    right: calc(env(safe-area-inset-right) + var(--edge, 0px) + var(--j-x, 16px) * var(--k, 1) - 6px);
+  }
 }
+/* 横屏：气血匣居中死死贴在缩小道具栏正上方（底 53px + 高 21px = 顶 74px，严守 drinks-hold-hud 76px 下方零重叠） */
 @media (pointer: coarse) and (not (any-pointer: fine)) and (max-height: 500px) {
-  .cb-controls button { --cb-x: calc(var(--b-x, 142px) + var(--b-d, 54px) + 16px); --cb-y: var(--b-y, 98px); }
+  .cb-hp {
+    left: 50%; right: auto; transform: translateX(-50%);
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    height: 21px; padding: 0 7px 0 6px; gap: 6px;
+  }
+  body[data-hotbar=on] .cb-hp { bottom: calc(53px + env(safe-area-inset-bottom)); }
+  .cb-hp-track { width: 102px; height: 6.5px; }
 }
 
 /* 新手「按键」卡片展开时（268px 宽），气血挪到卡片右侧聊天气泡正上方；聊屉/名册展开时再避让到面板右侧 */

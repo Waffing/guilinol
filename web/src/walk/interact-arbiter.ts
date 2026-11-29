@@ -197,9 +197,15 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
   }
 
   if ((ctx.soloEnabled || ctx.nearShop?.shopId === 'wangcheng_drinks_shop') && !ctx.inQuietZone && ctx.nearShop) {
+    const dn = ctx.nearShop.displayName
     const label =
-      ctx.nearShop.displayName.startsWith('取杯') || ctx.nearShop.displayName.startsWith('点单')
-        ? ctx.nearShop.displayName
+      dn.startsWith('取杯') ||
+      dn.startsWith('点单') ||
+      dn.startsWith('应聘') ||
+      dn.startsWith('休班') ||
+      dn.startsWith('做茶') ||
+      dn.startsWith('继续做茶')
+        ? dn
         : `进店 · ${ctx.nearShop.brandName}`
     return {
       priority: 4,

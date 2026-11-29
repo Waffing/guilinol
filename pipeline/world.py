@@ -632,6 +632,8 @@ def build(bbox, output, palette, workers=4):
         restore_protected_tiles(output,chunks,landmarks)
         from yulong_passage import open_passage
         open_passage(output, chunks)
+        from peak_sites import trim as trim_peaks
+        trim_peaks(output, manifest)
         from railway_platforms import bake as bake_platforms
         bake_platforms(output, manifest, play_region.geometry)
     from service_streets import bake_walks

@@ -303,7 +303,9 @@ html body .ride-hud.vc-hud[data-vc-tier="shared"] .ride-gears{display:inline-fle
 }
 /* 竖屏：匾紧贴 542 统一「下车」朱印上方 9px，左对齐让开右侧 dock 列 */
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:520px) and (min-height:501px){
-  html body .ride-hud.vc-hud{bottom:calc(var(--stick-top) + 162px)}
+  /* 匾这一高度右侧没有 dock 和拇指键，宽度放到整屏；极窄屏放不下时带内换行，按钮不再伸出匾外（IDOK-616） */
+  html body .ride-hud.vc-hud{bottom:calc(var(--stick-top) + 162px);max-width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))}
+  .vc-hud .vc-band{flex-wrap:wrap;row-gap:4px}
 }
 /* 横屏：双行 Grid 严密包裹（消灭 100px 死黑边），下沉至 bottom 14px 留足 ≥8px 呼吸距，且「下车」与匾共用同一水平中心轴 */
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
@@ -324,6 +326,11 @@ html body .ride-hud.vc-hud[data-vc-tier="shared"] .ride-gears{display:inline-fle
   .vc-hud .vc-band--3{grid-row:2;grid-column:1 / -1;justify-content:center}
   .vc-hud[data-vc-ride="boat"] .vc-band--1{grid-column:1 / -1}
   /* 横屏「下车 / 靠岸下船」与下方匾同轴居中 + 紧凑高度；材质/残边/焦点环完全沿用 542 统一朱印规范 */
+  /* 上车后气血匣站到匾的正上方，「下车」再让一格：三者自下而上依次叠放，气血匣不再盖住匾的第二行按钮（IDOK-616） */
+  html body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"],[data-ride="car"],[data-ride="boat"]) .cb-hp{left:var(--vc-l);right:var(--vc-r);bottom:calc(76px + env(safe-area-inset-bottom));margin-inline:auto;width:max-content;transform:none}
+  html body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"],[data-ride="car"],[data-ride="boat"]):has(.cb-hp:not([hidden])):not(:has(.drinks-hold-hud:not([hidden]))) .vehicle-action{bottom:calc(104px + env(safe-area-inset-bottom))}
+  /* 捧着饮品时饮品条占 74–124、「下车」站 134，气血匣再上一格 */
+  html body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"],[data-ride="car"],[data-ride="boat"]):has(.drinks-hold-hud:not([hidden])) .cb-hp{bottom:calc(168px + env(safe-area-inset-bottom))}
   html body[data-aboard] .vehicle-action{box-sizing:border-box;left:var(--vc-l);right:var(--vc-r);bottom:calc(86px + env(safe-area-inset-bottom));margin-inline:auto;width:max-content;height:30px;padding-block:0;padding-inline:16px;line-height:30px;white-space:nowrap;transform:none}
   html body[data-aboard] .vehicle-action:active{transform:scale(var(--ui-press-seal,.94));transition-duration:var(--ui-press-t,90ms);transition-timing-function:var(--ui-ease-press,cubic-bezier(.3,0,.5,1))}
 }

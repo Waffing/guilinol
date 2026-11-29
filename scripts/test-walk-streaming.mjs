@@ -33,7 +33,7 @@ try{
       streets:{road,sidewalk:road,banks:[],railBarriers:[],roadBarriers:[]}}
     const loaded=new Map([[tile,detail]])
     const sim=await createPhysics({chunks:[tile],extent:[0,0,512,512],overview:{step:16,heights:{file:'test-heights'}}},
-      {grid:{near:()=>[tile]},loaded,forest:{loaded:new Map()},radius:384,landmarks:[]},{colliders:[],modelPeaks:[]})
+      {grid:{near:()=>[tile]},loaded,forest:{loaded:new Map()},radius:384,landmarks:[],collisionLandmarks:[]},{colliders:[],modelPeaks:[]})
     try{
       const count=()=>[...sim.kinds.values()].filter(kind=>kind==='sidewalk'||kind==='road').length
       const timeline=[]
@@ -74,7 +74,7 @@ try{
     const landmarks=new Map([[bridgeEntry,bridgeRoot]])
     const sim=await createPhysics(
       {bbox:[25.25,110.278,25.302,110.312],chunks:[tile],extent:[-512,0,256,256],overview:{step:16,heights:{file:'test-heights'}}},
-      {grid:{near:()=>[tile]},loaded,forest:{loaded:new Map()},radius:384,landmarks},
+      {grid:{near:()=>[tile]},loaded,forest:{loaded:new Map()},radius:384,landmarks,collisionLandmarks:landmarks},
       {colliders:[],modelPeaks:[]},
     )
     let noPref=null, withPref=null, missPref=null, edgePref=null, wetNoPref=null, wetWithPref=null
@@ -94,7 +94,7 @@ try{
       streets:{road:new Float32Array(0),sidewalk:new Float32Array(0),banks:[],railBarriers:[],roadBarriers:[]}}
     const wetSim=await createPhysics(
       {bbox:[25.25,110.278,25.302,110.312],chunks:[tile],extent:[-512,0,256,256],overview:{step:16,heights:{file:'test-heights'}}},
-      {grid:{near:()=>[tile]},loaded:new Map([[tile,wetDetail]]),forest:{loaded:new Map()},radius:384,landmarks},
+      {grid:{near:()=>[tile]},loaded:new Map([[tile,wetDetail]]),forest:{loaded:new Map()},radius:384,landmarks,collisionLandmarks:landmarks},
       {colliders:[],modelPeaks:[]},
     )
     try{
@@ -111,6 +111,49 @@ try{
   assert.ok(synth.wetWithPref&&Math.abs((synth.wetWithPref.y-synth.height/2)-151.86)<=.5,`wet span with preferY should still land on bridge: ${JSON.stringify(synth.wetWithPref)}`)
   assert.ok(synth.edgePref&&Math.abs((synth.edgePref.y-synth.height/2)-151.86)<=.5&&synth.edgePref.rule.startsWith('search-'),`edge call with preferY should step onto bridge: ${JSON.stringify(synth.edgePref)}`)
   console.log('synthetic findWalkableSpawn OK',JSON.stringify(synth))
+
+  // IDOK-623：空心地标楼（只有外墙）里不能当平地；单面围墙围住的露天校园仍然是平地。
+  const shell=await page.evaluate(async()=>{
+    const THREE=window.__THREE
+    const {createPhysics}=await import('/src/walk/physics.ts')
+    const tile={x:-512,z:0,file:'shell'},groundY=150,cx=-384,cz=128
+    const detail={group:{position:tile},water:new Int16Array(4225).fill(-32768),terrain:new Int16Array(4225).fill(groundY*10),railCutVertices:new Set(),
+      groundMesh:{geometry:{parameters:{widthSegments:64},getAttribute:()=>({getY:()=>groundY})}},deck:[],rings:[],
+      streets:{road:new Float32Array(0),sidewalk:new Float32Array(0),banks:[],railBarriers:[],roadBarriers:[]}}
+    const run=async({w,d,h,roof=false,inverted=false})=>{
+      const pos=[...new THREE.BoxGeometry(w,h,d).toNonIndexed().getAttribute('position').array],tri=[]
+      for(let t=0;t<12;t++){
+        const p=[0,1,2].map(i=>pos.slice(9*t+3*i,9*t+3*i+3))
+        const flat=p.every(v=>Math.abs(v[1]-p[0][1])<1e-6)
+        if(flat&&!(roof&&p[0][1]>0))continue
+        if(inverted)p.reverse()
+        tri.push(...p.flat())
+      }
+      const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(tri,3))
+      const collision=new THREE.Group();collision.name='collision'
+      const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial());mesh.position.set(0,h/2,0);collision.add(mesh)
+      const root=new THREE.Group();root.position.set(cx,groundY,cz);root.add(collision);root.updateMatrixWorld(true)
+      const entry={id:'shell',file:'landmarks/shell.glb',position:[cx,groundY,cz],rotation:0,collision:'mesh',lods:['lod0'],sphere:[0,0,0,80],bytes:0}
+      const marks=new Map([[entry,root]])
+      const sim=await createPhysics({bbox:[25.25,110.278,25.302,110.312],chunks:[tile],extent:[-512,0,256,256],overview:{step:16,heights:{file:'test-heights'}}},
+        {grid:{near:()=>[tile]},loaded:new Map([[tile,detail]]),forest:{loaded:new Map()},radius:384,landmarks:marks,collisionLandmarks:marks},{colliders:[],modelPeaks:[]})
+      try{
+        sim.sync(cx,cz,true)
+        const inside=s=>!!s&&Math.abs(s.x-cx)<w/2&&Math.abs(s.z-cz)<d/2
+        const flat=sim.findFlatGround(cx,cz),spawn=sim.findWalkableSpawn(cx,cz),forced=sim.findWalkableSpawn(cx,cz,true)
+        return {found:!!flat&&!!spawn,flat:inside(flat),spawn:inside(spawn),forced:inside(forced),step:flat&&Math.hypot(flat.x-cx,flat.z-cz)}
+      }finally{sim.world.free()}
+    }
+    return {open:await run({w:20,d:36,h:14}),inverted:await run({w:20,d:36,h:14,roof:true,inverted:true}),fence:await run({w:100,d:120,h:2.2})}
+  })
+  for(const kind of ['open','inverted']){
+    assert.ok(shell[kind].found,`${kind} shell: a spot must be found: ${JSON.stringify(shell)}`)
+    assert.equal(shell[kind].flat,false,`${kind} shell: reset must leave the building: ${JSON.stringify(shell)}`)
+    assert.equal(shell[kind].spawn,false,`${kind} shell: teleport must leave the building: ${JSON.stringify(shell)}`)
+    assert.equal(shell[kind].forced,true,`${kind} shell: explicit override keeps the exact spot: ${JSON.stringify(shell)}`)
+  }
+  assert.ok(shell.fence.flat&&shell.fence.spawn&&shell.fence.step<4,`a fenced campus is open air: ${JSON.stringify(shell)}`)
+  console.log('hollow landmark shells OK',JSON.stringify(shell))
 
   if(hasWorld){
     const real=await page.evaluate(async()=>{
@@ -137,7 +180,7 @@ try{
         await new Promise(resolve=>setTimeout(resolve,25))
       }
       if(!lmMap.has(bridgeEntry))throw Error('jiefang_bridge failed to load')
-      const sim=await createPhysics(manifest,{grid:{near:()=>[tile]},loaded,forest:{loaded:new Map()},radius:384,landmarks:lmMap},{colliders:[],modelPeaks:[]})
+      const sim=await createPhysics(manifest,{grid:{near:()=>[tile]},loaded,forest:{loaded:new Map()},radius:384,landmarks:lmMap,collisionLandmarks:lmMap},{colliders:[],modelPeaks:[]})
       try{
         sim.sync(-268.6,24.4,true)
         const noPref=sim.findWalkableSpawn(-268.6,24.4)

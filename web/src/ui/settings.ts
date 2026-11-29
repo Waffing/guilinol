@@ -1,111 +1,130 @@
-// 设置面板（IDOK-178）：读数开关、第一/第三人称、自定义键位。
+// 设置面板（IDOK-178；IDOK-637 重做）：位置、声音、读数、动作、画面、视角、手机按键、键位。
 // 用现成的 .about-mask 弹层语言，好处是输入守卫会自动把移动/骑行热键挡住。
+// 每组是一张卡（刻线小像 + 标题），开关是 44×24 的方拨钮，滑条走过的一段用青线填上（--range-p），
+// 分段是墨槽里的宣纸签；键位是分组的软键帽，自改青框、等按键朱砂、同场景撞键赭黄提示。
 import './settings.css'
 import {DEFAULT_PREFS, onPrefs, prefs, setPrefs, THUMB_SCALE_MAX, THUMB_SCALE_MIN, type StatsPrefs, type ThumbLayout} from './prefs'
-import {ACTIONS, binding, bindingLabel, isCustom, keyLabel, reservedFor, resetBindings, setBinding, type Action} from '../input/keymap'
+import {ACTIONS, binding, bindingLabel, findScopeKeyConflicts, isCustom, keyLabel, reservedFor, resetBindings, setBinding, type Action} from '../input/keymap'
 import {effectiveViewMode, isFirstPerson, onViewMode, setViewMode, viewModeLabel} from '../walk/view-mode'
 import {masterVolume,setMasterVolume,rideSoundMuted,setRideSoundMuted,RIDE_SOUND_EVENT} from '../walk/ride-sound-pref'
+import {touchUi} from './input-mode'
 
 const STAT_ROWS: [keyof StatsPrefs, string, string][] = [
-  ['fps', '帧率', '读数条里的每秒帧数（FPS）'],
-  ['net', '网速', '当前下载速度（KB/s、MB/s）'],
-  ['online', '在线人数', '此刻在城里的人数，60 秒刷新'],
+  ['fps', '帧率', 'FPS'],
+  ['net', '网速', '下载速度'],
+  ['online', '在线人数', '每分钟刷新'],
 ]
 
-// IDOK-256：手机按键布局预设。小图是横放手机的示意：左边圆 = 摇杆，右边点 = 动作键。
+// IDOK-256：手机按键布局预设。小图是横放的手机：左边圈 = 摇杆，右边点 = 动作键（大点是「跳」）。
 const THUMB_PRESETS: [ThumbLayout, string, string][] = [
-  ['arc', '弧形', '<circle cx="9" cy="21" r="5"/><circle cx="40" cy="13" r="3.2"/><circle cx="33" cy="19" r="2.6"/><circle cx="34" cy="25.5" r="2.4"/><circle cx="46" cy="13.5" r="2.2"/>'],
-  ['column', '单列', '<circle cx="9" cy="21" r="5"/><circle cx="46" cy="8.5" r="2.2"/><circle cx="46" cy="15" r="3"/><circle cx="46" cy="21.5" r="2.6"/><circle cx="46" cy="27.5" r="2.6"/>'],
-  ['corner', '贴右下', '<circle cx="9" cy="21" r="5"/><circle cx="45.5" cy="26" r="3.2"/><circle cx="38" cy="27" r="2.6"/><circle cx="46" cy="18.5" r="2.6"/><circle cx="38.5" cy="20" r="2.2"/>'],
+  ['arc', '弧形', '<circle class="b1" cx="41" cy="13" r="3.4"/><circle class="b2" cx="34" cy="19.5" r="2.6"/><circle class="b2" cx="35" cy="26" r="2.4"/><circle class="b2" cx="47" cy="13.5" r="2.2"/>'],
+  ['column', '单列', '<circle class="b2" cx="47" cy="8.5" r="2.2"/><circle class="b1" cx="47" cy="15" r="3.2"/><circle class="b2" cx="47" cy="21.5" r="2.6"/><circle class="b2" cx="47" cy="27.5" r="2.4"/>'],
+  ['corner', '贴右下', '<circle class="b1" cx="46.5" cy="25.5" r="3.4"/><circle class="b2" cx="39" cy="26.5" r="2.6"/><circle class="b2" cx="47" cy="18.5" r="2.6"/><circle class="b2" cx="39.5" cy="19.5" r="2.2"/>'],
+]
+const thumbSvg = (dots: string) => `<svg viewBox="0 0 56 34" aria-hidden="true"><rect class="frame" x="1" y="1" width="54" height="32" rx="5"/><rect class="scr" x="5.5" y="4" width="45" height="26" rx="2"/><path class="tick" d="M3.2 13v8"/><circle class="pad" cx="13" cy="21" r="5.6"/><circle class="knob" cx="13" cy="21" r="2"/>${dots}</svg>`
+
+// 键位分组：没列到的新动作落进「动作」组，不会凭空消失。
+const KEY_SETS: [string, string, Action[]][] = [
+  ['move', '移动', ['forward', 'back', 'left', 'right', 'run', 'jump', 'crouch']],
+  ['act', '动作', ['interact', 'punch', 'rescue', 'emote', 'useItem', 'unstuck']],
+  ['ui', '界面', ['view', 'settings', 'stats']],
+  ['duty', '执勤', ['dutyWhistle', 'dutyFlag', 'dutyTicket']],
 ]
 
 let mask: HTMLDivElement | undefined
 let capturing: Action | undefined
 
-function row(label: string, hint: string) {
-  return `<span class="set-what"><b>${label}</b><small>${hint}</small></span>`
+const ico = (name: string) => `<i class="ui-ico set-ico" data-ico="${name}" aria-hidden="true"></i>`
+const head = (icon: string, title: string, extra = '') => `<h3>${ico(icon)}<span class="set-title">${title}</span>${extra}</h3>`
+const what = (label: string, hint: string, hintAttr = '') => `<span class="set-what"><b>${label}</b><small${hintAttr}>${hint}</small></span>`
+// 开关：原生 checkbox 叠在拨钮上（透明、铺满），.click() / .checked / change 照旧。
+const toggle = (attr: string) => `<span class="set-switch"><input type="checkbox" role="switch" ${attr}><span class="set-track" aria-hidden="true"></span></span>`
+
+function keyName(action: Action, label: string) {
+  const short = label.replace(/（.*$/, '').trim()
+  return action.startsWith('duty') ? short.replace(/^执勤/, '') : short
+}
+
+function keyRows() {
+  const listed = new Set(KEY_SETS.flatMap(([, , ids]) => ids))
+  const extra = ACTIONS.filter(action => !listed.has(action.id)).map(action => action.id)
+  return KEY_SETS.map(([id, title, ids]) => {
+    const items = (id === 'act' ? [...ids, ...extra] : ids)
+      .map(actionId => ACTIONS.find(action => action.id === actionId))
+      .filter((action): action is (typeof ACTIONS)[number] => Boolean(action))
+    if (!items.length) return ''
+    return `<section class="set-kgroup" data-group="${id}"><h4>${title}</h4><ul>${items.map(action => `<li${action.id === 'stats' ? ' data-dev-only' : ''}>
+      <span class="set-kname" title="${action.hint ?? action.label}">${keyName(action.id, action.label)}</span>
+      <button type="button" class="set-key" data-action="${action.id}"></button>
+    </li>`).join('')}</ul></section>`
+  }).join('')
 }
 
 import {geoActive,geoStatus,geoUI,requestGeo} from '../geolocation'
+
+// 滑条已走过的一段：TS 写 --range-p，CSS 用它画青线
+function fill(input: HTMLInputElement) {
+  const min = Number(input.min) || 0, max = Number(input.max) || 1
+  const p = max > min ? ((Number(input.value) - min) / (max - min)) * 100 : 0
+  input.style.setProperty('--range-p', `${Math.max(0, Math.min(100, p)).toFixed(1)}%`)
+}
 
 function build() {
   mask = document.createElement('div')
   mask.className = 'about-mask'
   mask.hidden = true
-  mask.innerHTML = `<div class="about-panel settings" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  mask.innerHTML = `<div class="about-panel settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1">
     <header><h2 id="settings-title">设置</h2><button type="button" class="about-close" aria-label="关闭">关闭</button></header>
-    <div class="set-body">
-      <section class="set-block"><h3>我的位置</h3>
-        <p class="set-note">允许定位后，人物会移动到你的真实位置。经纬度仅在本机使用；联机玩家可从人物位置推知你的实际位置。</p>
-        <div class="set-seg"><button type="button" data-geo-once>定位到我</button><button type="button" data-geo-follow>跟随定位</button></div>
+    <div class="set-body"><div class="set-cols">
+      <section class="set-block">${head('geo', '我的位置')}
+        <div class="set-seg"><button type="button" data-geo-once>${ico('here')}<span>定位到我</span></button><button type="button" data-geo-follow aria-pressed="false">${ico('follow')}<span data-geo-follow-label>跟随定位</span></button></div>
         <p class="set-note" role="status" data-geo-status></p>
+        <p class="set-note">人物会走到你的真实位置；经纬度只在本机用，联机时别人能从人物位置推知。</p>
       </section>
-      <section class="set-block"><h3>声音</h3>
-        <label class="set-row set-row--range"><span class="set-what"><b>总音量</b><small>骑车和鸣笛</small></span><input data-volume type="range" min="0" max="1" step="0.01"><span class="set-val" data-volume-out></span></label>
-        <label class="set-row"><span class="set-what"><b>静音</b><small>关闭全部游戏音效</small></span><input data-mute type="checkbox"></label>
+      <section class="set-block">${head('sound', '声音')}
+        <label class="set-row set-row--range">${what('总音量', '骑车和鸣笛')}<span class="set-val" data-volume-out></span><input class="set-range" data-volume type="range" min="0" max="1" step="0.01"></label>
+        <label class="set-row">${what('静音', '关掉全部游戏音效')}${toggle('data-mute')}</label>
       </section>
-      <section class="set-block" data-dev-only>
-        <h3>读数显示</h3>
-        ${STAT_ROWS.map(([id, label, hint]) => `<label class="set-row">
-          <span class="set-what"><b>${label}</b><small>${hint}</small></span>
-          <input type="checkbox" data-stat="${id}">
-        </label>`).join('')}
+      <section class="set-block" data-dev-only>${head('gauge', '读数显示')}
+        ${STAT_ROWS.map(([id, label, hint]) => `<label class="set-row">${what(label, hint)}${toggle(`data-stat="${id}"`)}</label>`).join('')}
       </section>
-      <section class="set-block">
-        <h3>动作</h3>
-        <label class="set-row">
-          <span class="set-what"><b>表情动作</b><small>长按 G 或点「表情」打开动作盘；关掉后也不显示别人的表情</small></span>
-          <input type="checkbox" data-emotes>
-        </label>
+      <section class="set-block">${head('emote', '动作')}
+        <label class="set-row">${what('表情动作', '', ' data-emote-hint')}${toggle('data-emotes')}</label>
       </section>
-      <section class="set-block">
-        <h3>画面</h3>
-        <label class="set-row"><span class="set-what"><b>进入时自动全屏</b><small>触屏设备进入游戏时尝试切到横屏</small></span><input data-fullscreen type="checkbox"></label>
-        <div class="set-row"><span class="set-what"><b>视野与画质</b><small>远处画多少、光影档位；卡顿或发烫时调低</small></span><button type="button" class="set-open" data-render-range>调整</button></div>
+      <section class="set-block">${head('screen', '画面')}
+        <label class="set-row">${what('进入时自动全屏', '手机、平板进城时切横屏')}${toggle('data-fullscreen')}</label>
+        <div class="set-row">${what('视野与画质', '卡顿或发烫时调低')}<button type="button" class="set-open" data-render-range>${ico('vista')}<span>调整</span></button></div>
       </section>
-      <section class="set-block">
-        <h3>视角</h3>
+      <section class="set-block">${head('view', '视角')}
         <div class="set-seg" role="group" aria-label="视角">
-          <button type="button" data-view="third">第三人称</button>
-          <button type="button" data-view="first">第一人称</button>
+          <button type="button" data-view="third">${ico('third')}<span>第三人称</span></button>
+          <button type="button" data-view="first">${ico('first')}<span>第一人称</span></button>
         </div>
-        <p class="set-note">落地步行时生效；骑车、开车、坐船仍是第三人称。</p>
+        <p class="set-note">只在步行时生效</p>
       </section>
-      <section class="set-block set-block--thumb">
-        <h3>手机按键<button type="button" class="set-reset" data-thumb-reset>恢复默认</button></h3>
-        <div class="set-seg set-seg--thumb" role="group" aria-label="按键布局">${THUMB_PRESETS.map(([id, label, dots]) => `<button type="button" data-thumb="${id}">
-          <svg viewBox="0 0 54 34" aria-hidden="true"><rect x="1" y="1" width="52" height="32" rx="6"/>${dots}</svg><span>${label}</span>
-        </button>`).join('')}</div>
-        <label class="set-row set-row--range">
-          <span class="set-what"><b>按钮大小</b><small>窄屏会自动收一点，保证不压到摇杆</small></span>
-          <input type="range" data-thumb-scale min="${THUMB_SCALE_MIN}" max="${THUMB_SCALE_MAX}" step="0.05"><output data-thumb-scale-out></output>
-        </label>
-        <label class="set-row">
-          <span class="set-what"><b>左手模式</b><small>摇杆换到右下，跳、蹲、视距键换到左下</small></span>
-          <input type="checkbox" data-thumb-mirror>
-        </label>
-        <p class="set-note">只在手机、平板触屏上生效；改完立刻生效并记住。</p>
+      <section class="set-block set-block--thumb">${head('pad', '手机按键', `<span class="set-tag" data-touch-tag hidden>仅触屏</span><button type="button" class="set-redo" data-thumb-reset>${ico('reset')}<span>恢复默认</span></button>`)}
+        <div class="set-seg set-seg--thumb" role="group" aria-label="按键布局">${THUMB_PRESETS.map(([id, label, dots]) => `<button type="button" data-thumb="${id}">${thumbSvg(dots)}<span>${label}</span></button>`).join('')}</div>
+        <label class="set-row set-row--range">${what('按钮大小', '窄屏自动收小')}<output class="set-val" data-thumb-scale-out></output><input class="set-range" type="range" data-thumb-scale min="${THUMB_SCALE_MIN}" max="${THUMB_SCALE_MAX}" step="0.05"></label>
+        <label class="set-row">${what('左手模式', '摇杆换到右手边')}${toggle('data-thumb-mirror')}</label>
       </section>
-      <section class="set-block set-block--keys">
-        <h3>键位<button type="button" class="set-reset">恢复默认</button></h3>
-        <ul class="set-keys">${ACTIONS.map(action => `<li${action.id === 'stats' ? ' data-dev-only' : ''}>
-          <span class="set-what"><b>${action.label}</b></span>
-          <button type="button" class="set-key" data-action="${action.id}"></button>
-        </li>`).join('')}</ul>
+      <section class="set-block set-block--keys">${head('keys', '键位', `<button type="button" class="set-reset set-redo">${ico('reset')}<span>恢复默认</span></button>`)}
+        <div class="set-keys">${keyRows()}</div>
         <p class="set-warn" role="alert" hidden></p>
-        <p class="set-note">点键位按钮，然后按你想用的键。Esc 取消。<i class="set-custom">· 自改</i></p>
+        <p class="set-clash" role="status" hidden></p>
+        <p class="set-note">点键帽再按新键，Esc 取消 · 青框为已改</p>
       </section>
-    </div>
+    </div></div>
   </div>`
   const fullscreen = mask.querySelector<HTMLInputElement>('[data-fullscreen]')!
   const once=mask.querySelector<HTMLButtonElement>('[data-geo-once]')!, follow=mask.querySelector<HTMLButtonElement>('[data-geo-follow]')!
+  const followLabel=follow.querySelector<HTMLElement>('[data-geo-follow-label]')!
   const status=mask.querySelector<HTMLElement>('[data-geo-status]')!
-  function paintGeo(){status.textContent=geoStatus;once.disabled=geoActive;follow.textContent=geoActive?'停止定位':'跟随定位';follow.classList.toggle('on',geoActive)}
+  function paintGeo(){status.textContent=geoStatus;status.hidden=!geoStatus;once.disabled=geoActive;followLabel.textContent=geoActive?'停止定位':'跟随定位';follow.classList.toggle('on',geoActive);follow.setAttribute('aria-pressed',String(geoActive))}
   once.onclick=()=>requestGeo(false);follow.onclick=()=>requestGeo(true);geoUI.addEventListener('change',paintGeo);paintGeo()
   fullscreen.onchange = () => setPrefs(value => ({...value, autoFullscreen: fullscreen.checked}))
   const emotes=mask.querySelector<HTMLInputElement>('[data-emotes]')!
   const volume=mask.querySelector<HTMLInputElement>('[data-volume]')!,mute=mask.querySelector<HTMLInputElement>('[data-mute]')!
-  const volumeOut=mask.querySelector<HTMLElement>('[data-volume-out]')!,showVolume=()=>{volumeOut.textContent=`${Math.round(volume.valueAsNumber*100)}%`}
+  const volumeOut=mask.querySelector<HTMLElement>('[data-volume-out]')!,showVolume=()=>{volumeOut.textContent=`${Math.round(volume.valueAsNumber*100)}%`;fill(volume)}
   volume.value=String(masterVolume());showVolume();volume.oninput=()=>{setMasterVolume(volume.valueAsNumber);showVolume()}
   mute.checked=rideSoundMuted();mute.onchange=()=>setRideSoundMuted(mute.checked)
   window.addEventListener(RIDE_SOUND_EVENT,()=>{mute.checked=rideSoundMuted()})
@@ -142,13 +161,18 @@ function build() {
     button.addEventListener('click', () => setThumb({layout: button.dataset.thumb as ThumbLayout}))
   }
   const scale = mask.querySelector<HTMLInputElement>('[data-thumb-scale]')!
-  scale.addEventListener('input', () => setThumb({scale: Math.round(Number(scale.value) * 100) / 100}))
+  scale.addEventListener('input', () => {
+    fill(scale)
+    setThumb({scale: Math.round(Number(scale.value) * 100) / 100})
+  })
   const mirror = mask.querySelector<HTMLInputElement>('[data-thumb-mirror]')!
   mirror.addEventListener('change', () => setThumb({mirror: mirror.checked}))
   mask.querySelector('[data-thumb-reset]')!.addEventListener('click', () => setThumb({...DEFAULT_PREFS.thumb}))
   onPrefs(() => paintThumb())
   onViewMode(() => paint())
   mask.querySelector('.set-block--keys .set-reset')!.addEventListener('click', () => {
+    capturing = undefined
+    mask!.querySelector<HTMLElement>('.set-warn')!.hidden = true
     resetBindings()
     paintKeys()
   })
@@ -165,13 +189,15 @@ function build() {
       if (!capturing) return
       event.preventDefault()
       event.stopPropagation()
+      const note = mask!.querySelector<HTMLElement>('.set-warn')!
       if (event.code === 'Escape') {
         capturing = undefined
+        note.hidden = true
         paintKeys()
         return
       }
-      const taken = capturing==='emote' && event.code==='KeyG' ? undefined : reservedFor(event.code)
-      const note = mask!.querySelector<HTMLElement>('.set-warn')!
+      // 救援 / 表情 / 执勤三键可以绑回自己的默认键（规则在 keymap.reservedFor 里）
+      const taken = reservedFor(event.code, capturing)
       if (taken) {
         // 保持抓键状态，提示换一个。
         note.textContent = `${keyLabel(event.code)} 已用于「${taken}」，换一个键`
@@ -192,10 +218,16 @@ function build() {
 function paint() {
   if (!mask) return
   const current = prefs()
+  const touch = touchUi()
   mask.querySelector<HTMLInputElement>('[data-fullscreen]')!.checked = current.autoFullscreen
   for (const input of Array.from(mask.querySelectorAll<HTMLInputElement>('[data-stat]'))) {
     input.checked = current.stats[input.dataset.stat as keyof StatsPrefs]
   }
+  // 触屏没有 G 键：提示跟着当前输入方式走
+  const emoteKey = bindingLabel('emote').split(' / ')[0]
+  mask.querySelector<HTMLElement>('[data-emote-hint]')!.textContent =
+    `${touch || !emoteKey ? '点「表情」' : `长按 ${emoteKey} `}开动作盘；关掉后也看不到别人的表情`
+  mask.querySelector<HTMLElement>('[data-touch-tag]')!.hidden = touch
   const activeView = effectiveViewMode()
   for (const button of Array.from(mask.querySelectorAll<HTMLButtonElement>('[data-view]'))) {
     const on = button.dataset.view === activeView
@@ -216,26 +248,47 @@ function paintThumb() {
   }
   const scale = mask.querySelector<HTMLInputElement>('[data-thumb-scale]')!
   scale.value = String(thumb.scale)
+  fill(scale)
   mask.querySelector<HTMLOutputElement>('[data-thumb-scale-out]')!.textContent = `${Math.round(thumb.scale * 100)}%`
   mask.querySelector<HTMLInputElement>('[data-thumb-mirror]')!.checked = thumb.mirror
 }
 
 function paintKeys() {
   if (!mask) return
+  // 同一场景（普通 / 执勤）里一个键落在两个动作上：两颗键帽都描赭黄，底下一句话说清楚
+  const clashCode = new Map<Action, string>()
+  const clashLines: string[] = []
+  for (const {code, actions} of [...findScopeKeyConflicts('common'), ...findScopeKeyConflicts('duty')]) {
+    for (const action of actions) clashCode.set(action, code)
+    const names = actions.map(id => ACTIONS.find(action => action.id === id)).map(action => action ? `「${keyName(action.id, action.label)}」` : '')
+    clashLines.push(`${keyLabel(code)} 同时用于${names.join('')}`)
+  }
   for (const button of Array.from(mask.querySelectorAll<HTMLButtonElement>('.set-key'))) {
     const action = button.dataset.action as Action
     const waiting = capturing === action
-    button.textContent = waiting ? '按新键…' : bindingLabel(action)
+    const custom = isCustom(action) && !waiting
+    const clash = !waiting && clashCode.has(action)
+    const label = bindingLabel(action)
+    button.textContent = waiting ? '按新键…' : label
     button.classList.toggle('waiting', waiting)
-    button.classList.toggle('custom', isCustom(action) && !waiting)
+    button.classList.toggle('custom', custom)
+    button.classList.toggle('clash', clash)
+    const name = button.parentElement?.querySelector('.set-kname')?.textContent ?? action
+    button.setAttribute('aria-label', waiting ? `${name}：按新键，Esc 取消` : `${name}：${label || '未绑定'}${custom ? '（已改）' : ''}${clash ? '（撞键）' : ''}`)
   }
+  const clashNote = mask.querySelector<HTMLElement>('.set-clash')!
+  clashNote.textContent = clashLines.length ? `${clashLines.join('；')}，按下时只算一个` : ''
+  clashNote.hidden = !clashLines.length
 }
 
 export function openSettings() {
   if (!mask) build()
   paint()
   mask!.hidden = false
-  mask!.querySelector<HTMLButtonElement>('.about-close')!.focus()
+  // 焦点落在面板本身（不点亮 × 的焦点环）；Tab 从面板里第一个控件开始
+  const panel = mask!.querySelector<HTMLElement>('.about-panel')!
+  panel.tabIndex = -1
+  panel.focus({preventScroll: true})
 }
 
 export function closeSettings() {

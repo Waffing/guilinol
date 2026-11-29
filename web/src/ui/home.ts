@@ -7,6 +7,7 @@ import {spots} from '../play/spots'
 import {SOURCE_URL} from './source'
 import {initial, onUser, openAccount} from './account'
 import {lastViewSavedAt, requestRestore} from '../lastview'
+import {safeStore} from '../lib/compat'
 import type {Cover, CoverTier} from './cover'
 
 // 主界面（title screen）. Shown on every plain visit before the 3D city loads; the menu button in game brings it back.
@@ -235,7 +236,7 @@ export function home(play:(mode:PlayMode,online?:boolean)=>void):Home {
       wallet.textContent = hasProgress && money!==null ? `钱包 ¥${money.toLocaleString('zh-CN')}` : ''
       go.textContent = inTour ? '继续游览' : '开始游览'
       // IDOK-105: only on a fresh entry (not the mid-game 继续游览 menu) and only with a usable record.
-      const saved = resume ? null : lastViewSavedAt()
+      const saved = resume ? null : lastViewSavedAt(safeStore)
       resumeRow.hidden = saved===null; if(saved!==null) resumeAgo.textContent = ago(saved)
       requestAnimationFrame(()=>{root.classList.add('show'); focusTarget(resume).focus({preventScroll:true})})
       coverWanted = !resume

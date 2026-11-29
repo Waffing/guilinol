@@ -25,5 +25,11 @@ export function playerSupport(sim:Awaited<ReturnType<typeof createPhysics>>){
     const bridgeHit=validDeck&&validLm?(validLm.y>validDeck.y?validLm:validDeck):(validDeck??validLm)
     return bridgeHit??sim.surface(x,z,'road',refY+.55,1.8)??sim.surface(x,z,'road')??sim.surface(x,z,'ground')??sim.surface(x,z,'sidewalk')
   }
-  return {supportAt,carSupportAt}
+  // The player's car also drives on pavements, squares and slabs, so the highest one within a kerb's
+  // reach wins over the carriageway or terrain under it. Traffic keeps carSupportAt.
+  function carTreadAt(x:number,z:number,refY:number){
+    const base=carSupportAt(x,z,refY),walk=sim.surface(x,z,'sidewalk',refY+.55,1.8)
+    return walk&&walk.slope<=cfg.slope&&(!base||walk.y>base.y)?walk:base
+  }
+  return {supportAt,carSupportAt,carTreadAt}
 }

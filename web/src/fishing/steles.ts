@@ -58,17 +58,33 @@ export function steleModel(texture:THREE.Texture){
   return group
 }
 
+const SHOW=160,HIDE=200
 export function createSteles(scene:THREE.Scene,addCollider?:(spec:ObstacleVolumeSpec)=>void){
   const groups=shores.map(zone=>{
     const signs=zone.steles.map(({kind,x,y,z,yaw})=>{
-      const title=kind==='zone'?zone.name+'榜':'全服榜',canvas=document.createElement('canvas');canvas.width=512;canvas.height=810
+      const title=kind==='zone'?zone.name+'榜':'全服榜',canvas=document.createElement('canvas');canvas.width=canvas.height=1
       const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace
       const mesh=steleModel(texture);mesh.name=`stele-${zone.id}-${kind}`;mesh.position.set(x,y,z);mesh.rotation.y=yaw;scene.add(mesh)
       addCollider?.({id:mesh.name,origin:[x,y,z],rotationY:yaw,boxes:[{minX:-.6,maxX:.6,minZ:-.2,maxZ:.2,minY:0,maxY:2.2}]})
-      const update=(boards?:Boards)=>{drawBoard(canvas,title,boards?.[kind as keyof Boards]);texture.needsUpdate=true};update();return {x,z,mesh,update}
+      // Twelve 512×810 canvases plus their textures are ~45 MB: only boards someone can read hold pixels (IDOK-481).
+      let shown=false,section:Section|undefined
+      const paint=()=>{drawBoard(canvas,title,section);texture.needsUpdate=true}
+      const update=(boards?:Boards)=>{section=boards?.[kind as keyof Boards];if(shown)paint()}
+      const near=(on:boolean)=>{
+        if(shown===on)return
+        shown=on
+        texture.dispose() // the size changes, so the immutable texture storage has to go
+        canvas.width=on?512:1;canvas.height=on?810:1
+        if(on)paint()
+        else{const g=canvas.getContext('2d')!;g.fillStyle='#0a1519';g.fillRect(0,0,1,1);texture.needsUpdate=true}
+      }
+      const reach=(distanceSq:number)=>{if(distanceSq<SHOW**2)near(true);else if(distanceSq>HIDE**2)near(false)}
+      {const g=canvas.getContext('2d')!;g.fillStyle='#0a1519';g.fillRect(0,0,1,1)}
+      return {x,z,mesh,update,reach}
     });return {zone:zone.id,signs,next:0}
   })
   return {aerialView(eye?:THREE.Vector3){for(const group of groups)for(const sign of group.signs)sign.mesh.visible=!eye||sign.mesh.position.distanceToSquared(eye)<160**2},tick(x:number,z:number){const now=performance.now();for(const group of groups){
+    for(const sign of group.signs)sign.reach((sign.x-x)**2+(sign.z-z)**2)
     if(now<group.next||!group.signs.some(sign=>(sign.x-x)**2+(sign.z-z)**2<=3600))continue
     group.next=now+300000;void fetch(`/api/fishing/boards?zone=${group.zone}`).then(async response=>{
       if(response.ok){const boards=await response.json();group.signs.forEach(sign=>sign.update(boards))}
