@@ -14,7 +14,9 @@ export class DistantBuildings {
   private tiles=new Map<number,Tile>()
   private buckets = new Map<Tile,{bounds:THREE.Box3; offsets:number[]}>()
   private view = new THREE.Matrix4()
-  private lastView = new THREE.Matrix4()
+  private lastProj = new THREE.Matrix4()
+  private lastPos = new THREE.Vector3(Infinity,0,0)
+  private lastQuat = new THREE.Quaternion()
   private frustum = new THREE.Frustum()
   private box = new THREE.Box3()
   private previousLoaded=-1
@@ -65,9 +67,15 @@ export class DistantBuildings {
       return
     }
     camera.updateMatrixWorld()
+    const moved=this.previousLoaded!==revision ||
+      !this.lastProj.equals(camera.projectionMatrix) ||
+      at.distanceToSquared(this.lastPos)>=.25 ||
+      this.lastQuat.angleTo(camera.quaternion)>=.003
+    if(!moved)return
     this.view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
-    if(this.previousLoaded===revision && this.lastView.equals(this.view))return
-    this.lastView.copy(this.view)
+    this.lastProj.copy(camera.projectionMatrix)
+    this.lastPos.copy(at)
+    this.lastQuat.copy(camera.quaternion)
     this.frustum.setFromProjectionMatrix(this.view)
     this.previousLoaded=revision
     const rows=this.records, near:{offset:number;distance:number}[]=[]

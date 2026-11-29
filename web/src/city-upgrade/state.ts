@@ -106,6 +106,7 @@ const dummyArrayTex = createDummyArrayTexture()
 export const cityUpgradeUniforms = {
   uCityUpgradeEnabled: { value: enabled ? 1.0 : 0.0 },
   uFacadeReady: { value: false },
+  uFacadeParallax: { value: 1.0 },
   uFacadeAlbedo: { value: dummyArrayTex as THREE.DataArrayTexture },
   uFacadeNormH: { value: dummyArrayTex as THREE.DataArrayTexture },
   uFacadeProps: { value: dummyArrayTex as THREE.DataArrayTexture },
@@ -134,6 +135,7 @@ export function setCityUpgradeEnabled(next: boolean): boolean {
 export function syncCityUpgradeQuality(quality: CityUpgradeQuality): boolean {
   const qualityChanged = currentQuality !== quality
   currentQuality = quality
+  cityUpgradeUniforms.uFacadeParallax.value = compactTextures && quality === 'low' ? 0.0 : 1.0
   if (qualityChanged) {
     for (const fn of qualityListeners) fn(quality)
   }

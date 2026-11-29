@@ -8,6 +8,7 @@ import {initRapierWithMemoryProbe,tryRapierLockAutoReload} from './rapier-guard'
 import {combatController} from '../combat/controller'
 import {config as combatConfig} from '../combat/net'
 import {cameraHoldLayer, DEFAULT_CAMERA_HOLD_AIM} from './camera-hold'
+import {PoseInterpolator, type InterpolatedPose} from './pose-interp'
 import {emoteWheel} from '../emote/wheel'
 import {emotePlayback} from '../emote/playback'
 import {createTicketHandover, bindTicketHandover} from '../emote/ticket-handover'
@@ -1099,6 +1100,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(getGameState().garage.activeTestRide) finishActiveTestRide('mode_switch')
     }else if(mode==='solo'&&rides?.bike&&rides.rideKind==='bike'&&rides.bikeOwnership==='shared'){
       // Dismount any unpaid tour-mode roadside e-bike so switching Tour -> Solo cannot bypass ¥2 unlock & 18 km/h cap.
+      const pNow=sim.body.translation();poseInterp.snap(pNow.x,pNow.y,pNow.z,rides.heading);follow(0,true)
       rides.interact()
       if(rides.bike)rides.dismount()
     }
@@ -1185,6 +1187,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       void trafficDutyRef?.interact()
     },
     onVehicleOrBoatInteract(){
+      if(rides?.car||rides?.bike){
+        const pNow=sim.body.translation()
+        poseInterp.snap(pNow.x,pNow.y,pNow.z,rides.heading)
+        follow(0,true)
+      }
       rides?.interact()
     },
     onDamagedVehicleInteract(){
@@ -1720,6 +1727,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     lastStaminaVal=snap.value
     window.dispatchEvent(new CustomEvent('walk:stamina',{detail:snap}))
   }
+  let visualSpeed=0
+  const poseInterp=new PoseInterpolator()
+  const visPoseOut:InterpolatedPose={x:0,y:0,z:0,yaw:0}
   let airTracked=false,airLaunchFootY=0,airPeakFootY=0,airMinVy=0,prevContactKnockdownAt=-9999,prevObstacleTripAt=-9999
   function resetAirTracker(curFootY?:number){
     airTracked=false;airMinVy=0
@@ -1780,7 +1790,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     showRefreshPill('物理碰撞加载受限，请刷新释放内存')
   })
   function setSnap(on:boolean){if(snapEnabled===on)return;snapEnabled=on;if(sim.locked)return;if(on)sim.controller.enableSnapToGround(cfg.snap);else sim.controller.disableSnapToGround()}
-  function resetMotion(){vx=vz=velocity=coyoteTimer=jumpTimer=bankLean=strideLean=prevSpeed=jumpStageTimer=0;grounded=false;wasGroundedFoot=true;crouching=false;wasLandmarkHit=false;jumpStage='none';resetAirTracker();setSnap(true);figure.rotation.x=figure.rotation.z=0;if(traveller)traveller.rotation.set(0,0,0)}
+  function resetMotion(){vx=vz=velocity=visualSpeed=coyoteTimer=jumpTimer=bankLean=strideLean=prevSpeed=jumpStageTimer=0;grounded=false;wasGroundedFoot=true;crouching=false;wasLandmarkHit=false;jumpStage='none';resetAirTracker();setSnap(true);figure.rotation.x=figure.rotation.z=0;if(traveller)traveller.rotation.set(0,0,0)}
   const {supportAt,carSupportAt,carTreadAt}=playerSupport(sim)
   function loadRides(){if(loading||rides||!active||!manifest.vehicles)return;loading=true
     const file=manifest.vehicles.file
@@ -2509,7 +2519,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let viewBlend:number|null=null
   const blendFrom=new THREE.Vector3(),blendTurn=new THREE.Quaternion(),blendEye=new THREE.Quaternion()
   let carStepMesh:THREE.Object3D|null=null,carStepX=0,carStepBase=0,carStepZ=0,carStepLift=0
-  function follow(dt=0,snap=false){if(sim.locked)return;const pos=sim.body.translation(),footY=pos.y-cfg.height/2
+  function follow(dt=0,snap=false){if(sim.locked)return;const rawPos=sim.body.translation(),rawHeading=(rides?.car||rides?.bike)?rides.heading:undefined
+    const alpha=(snap||document.body.dataset.drone==='rc')?1:accumulator*60
+    const pos=poseInterp.sample(alpha,rawPos.x,rawPos.y,rawPos.z,rawHeading,snap,visPoseOut),footY=pos.y-cfg.height/2
+    const visHeading=rawHeading!==undefined?pos.yaw:0
     figure.position.set(pos.x,footY,pos.z)
     if(downedBikes.size>0)syncAllDownedPoses(dt,pos.x,pos.z)
     if(rides?.boat){
@@ -2563,7 +2576,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       carEngageKick=0
       carRig.update({
         pos:figure.position,
-        heading:rides.heading,
+        heading:visHeading,
         groundPitch:rides.pitch,
         speed:rides.speed,
         steerInput:rides.steerInput,
@@ -2581,7 +2594,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         hazard:carGearbox.hazard,
         dt,
       })
-      driverPose.updateDriving(figure.position,rides.heading,active)
+      driverPose.updateDriving(figure.position,visHeading,active)
       carHudBox.strict=carGearbox.strict;carHudBox.ignition=carGearbox.ignitionState;carHudBox.selector=carGearbox.selector
       input.syncCarHud(carTel,carHeadlight,carHudBox)
       const targetSpeedArm=carTel?.gtaPhysics?Math.min(carConfig.speedCameraPull,Math.max(0,(Math.hypot(rides.carVelX,rides.carVelZ)-8.5)*.095)):0
@@ -2666,7 +2679,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           joints:riderJoints,
           rig:ebikeRig,
           basePos:figure.position,
-          heading:rides.heading,
+          heading:visHeading,
           groundPitch:rides.pitch,
           snapMountBlend:mountBlend,
           mountStartPos:ebikeMountStartPos,
@@ -2693,7 +2706,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         const totalWheelie=bcTel?.wheelie??0
         bicycleRig.update({
           pos:figure.position,
-          heading:rides.heading,
+          heading:visHeading,
           groundPitch:rides.pitch,
           lean:totalLean,
           wheelie:totalWheelie,
@@ -2713,10 +2726,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
             THREE.MathUtils.lerp(ebikeMountStartPos.y,_seatTmp.y,mountBlend)+swing*.18,
             THREE.MathUtils.lerp(ebikeMountStartPos.z,_seatTmp.z,mountBlend),
           )
-          figure.rotation.set(0,ebikeMountStartYaw+shortestAngle(ebikeMountStartYaw,rides.heading)*mountBlend,-swing*.10,'YXZ')
+          figure.rotation.set(0,ebikeMountStartYaw+shortestAngle(ebikeMountStartYaw,visHeading)*mountBlend,-swing*.10,'YXZ')
         }else{
           figure.position.copy(_seatTmp)
-          figure.rotation.set(rides.pitch*.45+totalWheelie*.78,rides.heading,totalLean*.92,'YXZ')
+          figure.rotation.set(rides.pitch*.45+totalWheelie*.78,visHeading,totalLean*.92,'YXZ')
         }
         const idleRaw=(.35-Math.abs(rides.speed))/.35
         const idleT=bcTel?.kickstandDown?1:THREE.MathUtils.clamp(idleRaw,0,1)
@@ -2882,8 +2895,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     fringe?.updateWorldMatrix(true,false)
     const surfaces=floorMesh?[floorMesh]:[...(mesh?[mesh]:[]),...(fringe?[fringe]:[])]
     const renderY=terrainRay.intersectObjects(surfaces,false)[0]?.point.y
-    const surf=sim.groundSurface(pos.x,pos.z,foot), soleY=figure.position.y+liveSoleLocalY()
-    const surfaceY=surf?visualFloorAt(pos.x,pos.z,surf.y):undefined, footSink=surfaceY!==undefined?surfaceY-soleY:0
+    const figX=figure.position.x, figZ=figure.position.z
+    const surf=sim.groundSurface(figX,figZ,foot), soleY=figure.position.y+liveSoleLocalY()
+    const surfaceY=surf?visualFloorAt(figX,figZ,surf.y):undefined, footSink=surfaceY!==undefined?surfaceY-soleY:0
     return {...(verify?{smoke:cigarette.view()}:{}),x:pos.x,z:pos.z,foot,renderY,renderClearance:foot-(renderY??Infinity),clearance:foot-(sim.surface(pos.x,pos.z,'ground')?.y??Infinity),soleY,surfaceY,surfaceKind:surf?.kind,footSink,inHouse:sim.insideHouse(pos.x,pos.z)||sim.overlaps('building'),
       inPeak:(!inBore&&!!peak&&peak.y>foot+.3)||sim.overlaps('peak'),deck:sim.surface(pos.x,pos.z,'deck')?.y,wet:sim.wet(pos.x,pos.z),blockedWater,resets,steps,physicsMs,elapsed,hits:lastHits,
       contactSources:verify?Array.from({length:sim.controller.numComputedCollisions()},(_,index)=>{
@@ -3240,8 +3254,12 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     }
     const aboardGround=wasCar||wasBike
     if(keys.jump&&!combat.f.down&&!combat.f.helping&&!aboardGround&&!busyFootAnim)jumpTimer=cfg.jumpBuffer
+    const preLoopBody=sim.body.translation()
+    poseInterp.syncBeforeSubsteps(preLoopBody.x,preLoopBody.y,preLoopBody.z,aboardGround?rides?.heading:undefined)
     accumulator=piloting?0:accumulator+Math.min(.12,dt)
     while(accumulator>=step-1e-7){accumulator=Math.max(0,accumulator-step);steps++;simSteps++;elapsed+=step
+      const stepBeginBody=sim.body.translation()
+      poseInterp.beginSubstep(stepBeginBody.x,stepBeginBody.y,stepBeginBody.z,aboardGround?rides?.heading:undefined)
       if(grounded)coyoteTimer=cfg.coyote;else coyoteTimer=Math.max(0,coyoteTimer-step)
       if(!aboardGround&&!busyFootAnim&&jumpTimer>0&&coyoteTimer>0){
         velocity=Math.sqrt(-2*cfg.gravity*cfg.jump)
@@ -3755,7 +3773,15 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           }
         }
       }
+      const stepMoveDist=Math.hypot(next.x-pos.x,next.y-pos.y,next.z-pos.z)
       traveled+=Math.hypot(next.x-pos.x,next.z-pos.z);sim.body.setNextKinematicTranslation(next);sim.safeStep('walk:tick');if(grounded&&!blockedWater&&!isUnsafeStairwellSpot(next.x,next.z,.25))safe.set(next.x,next.y,next.z)
+      poseInterp.endSubstep(next.x,next.y,next.z,aboardGround?rides?.heading:undefined)
+      // IDOK-672: if substep 1 on foot ended completely motionless on ground with zero input/velocity, coalesce remaining idle substeps.
+      if(simSteps===1&&!aboardGround&&!rides?.boat&&grounded&&!busyFootAnim&&!kdSnap.isDown&&!combat.f.down&&inputMag<=1e-3&&jumpTimer<=0&&Math.abs(vx)<1e-4&&Math.abs(vz)<1e-4&&Math.abs(velocity)<=.1&&stepMoveDist<1e-5){
+        if(accumulator>=step)accumulator%=step
+        poseInterp.snap(next.x,next.y,next.z)
+        break
+      }
     }
     physicsMs+=performance.now()-before
     const clampedFrameDt=Math.min(.12,Math.max(0,dt))
@@ -4015,6 +4041,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       syncKnockdownDomState(knockdown.isDown)
     }
     const actualSpeed=simSteps>0?traveled/(simSteps*step):Math.hypot(vx,vz)
+    visualSpeed=(actualSpeed<.02&&inputMag<=1e-3)?0:THREE.MathUtils.damp(visualSpeed,actualSpeed,22,clampedFrameDt)
     const onFootStamina=!staminaUnlimited&&active&&!sim.locked&&!stuck&&!piloting&&!aboardGround&&!rides?.boat&&!isPassengerRiding()&&!busyFootAnim&&!crashSession&&!combat.f.down&&!combatStaggered&&!crouching&&document.body.dataset.photo!=='on'&&!isModalOrOverlayOpen()
     const footMovingStamina=inputMag>.06&&(traveled>1e-3||actualSpeed>.15)
     const staminaSnap=staminaUnlimited
@@ -4034,23 +4061,23 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(dirX||dirZ||alignToView){
         const goal=(alignToView?yaw:Math.atan2(-dirX,-dirZ))+avatar.yaw
         turnDiff=shortestAngle(facing,goal)
-        facing+=turnDiff*Math.min(1,cfg.turnRate*Math.min(.12,dt))
+        facing+=turnDiff*(1-Math.exp(-24.33*clampedFrameDt))
       }
       figure.rotation.y=facing
       if(traveller){
-        const clampedDt=Math.min(.12,Math.max(1e-4,dt))
-        const accelPulse=(actualSpeed-prevSpeed)/clampedDt
-        prevSpeed=actualSpeed
-        const goalBank=grounded?THREE.MathUtils.clamp(-turnDiff*(actualSpeed/cfg.run)*.22,-.14,.14):0
+        const clampedDt=Math.max(1e-4,clampedFrameDt)
+        const accelPulse=(visualSpeed-prevSpeed)/clampedDt
+        prevSpeed=visualSpeed
+        const goalBank=grounded?THREE.MathUtils.clamp(-turnDiff*(visualSpeed/cfg.run)*.22,-.14,.14):0
         const goalStride=grounded?THREE.MathUtils.clamp(-accelPulse*.0018,-.06,.05):0
         bankLean=THREE.MathUtils.damp(bankLean,goalBank,12,clampedDt)
         strideLean=THREE.MathUtils.damp(strideLean,goalStride,14,clampedDt)
         traveller.rotation.z=bankLean
         traveller.rotation.x=strideLean
       }
-      const moving=actualSpeed>.14||inputMag>.06
-      const sprinting=actualSpeed>7.2||(footRunPlan.running&&staminaSnap.tier===3&&inputMag>.7&&actualSpeed>6.5)
-      const running=actualSpeed>2.35||(footRunPlan.running&&inputMag>.35&&actualSpeed>2.0)
+      const moving=visualSpeed>.14||inputMag>.06
+      const sprinting=visualSpeed>7.2||(footRunPlan.running&&staminaSnap.tier===3&&inputMag>.7&&visualSpeed>6.5)
+      const running=visualSpeed>2.35||(footRunPlan.running&&inputMag>.35&&visualSpeed>2.0)
       if(!wasGroundedFoot&&grounded){
         jumpStage=moving?'none':'land'
         jumpStageTimer=0
@@ -4089,17 +4116,17 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           nextAction.fadeIn(fade).play()
           action=nextAction
         }
-        nextAction.timeScale=clipKey==='crouchWalk'?THREE.MathUtils.clamp(actualSpeed/cfg.crouch,.55,1.35)
-          :clipKey==='walk'?THREE.MathUtils.clamp(actualSpeed/cfg.walk,.55,1.35)
-          :clipKey==='run'?THREE.MathUtils.clamp(actualSpeed/5.5,.54,1.25)
-          :clipKey==='sprint'?THREE.MathUtils.clamp(actualSpeed/cfg.run,.72,1.25):1
+        nextAction.timeScale=clipKey==='crouchWalk'?THREE.MathUtils.clamp(visualSpeed/cfg.crouch,.55,1.35)
+          :clipKey==='walk'?THREE.MathUtils.clamp(visualSpeed/cfg.walk,.55,1.35)
+          :clipKey==='run'?THREE.MathUtils.clamp(visualSpeed/5.5,.54,1.25)
+          :clipKey==='sprint'?THREE.MathUtils.clamp(visualSpeed/cfg.run,.72,1.25):1
       }
     }
-    if(!standUpSession&&!pickupSession&&!kdSnap.isDown)mixer.update(dt)
+    if(!standUpSession&&!pickupSession&&!kdSnap.isDown)mixer.update(clampedFrameDt)
     {const lf=locomotion.frame // IDOK-602: procedural run/jump over the clip pose; weight 0 off-foot / idle / crouch.
       lf.enabled=!aboardGround&&!crashSession&&!standUpSession&&!pickupSession&&!kdSnap.isDown&&!combat.f.down
-      lf.speed=actualSpeed;lf.vy=velocity;lf.grounded=grounded;lf.moving=actualSpeed>.14||inputMag>.06
-      lf.crouching=crouching;lf.facing=facing;lf.jumped=jumpStage==='start';locomotion.update(dt)}
+      lf.speed=visualSpeed;lf.vy=velocity;lf.grounded=grounded;lf.moving=visualSpeed>.14||inputMag>.06
+      lf.crouching=crouching;lf.facing=facing;lf.jumped=jumpStage==='start';locomotion.update(clampedFrameDt)}
     applyCameraHold(dt)
     follow(dt)
     fishing?.tick(dt)

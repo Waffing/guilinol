@@ -94,8 +94,11 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const variants=new WeakMap<object,{full:Variant,bare?:Variant,subtype?:TwoWheelSubtype,violation?:TrafficViolation,violationMask?:number,noHelmet?:boolean,u:number,v:number}>()
   const pose=new THREE.Object3D();pose.rotation.order='YXZ'
   const transforms=new Float64Array(SLOTS*8).fill(NaN)
+  const slotAlignedY=new Float64Array(SLOTS).fill(NaN)
+  const slotAlignedPitch=new Float32Array(SLOTS)
+  const slotAlignedRoll=new Float32Array(SLOTS)
   const FAR=75**2 // IDOK-253: detailed car meshes only near the camera, light stand-ins beyond 75 m
-  const show=(slot:number,variant:Variant,x:number,y:number,z:number,yaw:number,scale:number,down=false,pitch=0,roll=0,motor?:'car'|'scooter')=>{
+  const show=(slot:number,variant:Variant,x:number,y:number,z:number,yaw:number,scale:number,down=false,pitch=0,roll=0,motor?:'car'|'scooter',skipWheelAlign=false)=>{
     const lod=models.far[variant.geometry],geometry=lod!==undefined&&(x-camera.position.x)**2+(z-camera.position.z)**2>FAR?lod:variant.geometry
     if(slotGeometry[slot]!==geometry){batch.setGeometryIdAt(slot,geometryIds[geometry]);slotGeometry[slot]=geometry}
     if(slotPaint[slot]!==variant.paint){batch.setColorAt(slot,variant.paint);slotPaint[slot]=variant.paint}
@@ -104,10 +107,15 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     if(transforms[offset]===x&&transforms[offset+1]===y&&transforms[offset+2]===z&&transforms[offset+3]===yaw&&transforms[offset+4]===scale&&transforms[offset+5]===Number(down)&&transforms[offset+6]===pitch&&transforms[offset+7]===roll)return
     transforms[offset]=x;transforms[offset+1]=y;transforms[offset+2]=z;transforms[offset+3]=yaw;transforms[offset+4]=scale;transforms[offset+5]=Number(down);transforms[offset+6]=pitch;transforms[offset+7]=roll
     pose.position.set(x,y+(down?.16:0),z);pose.rotation.set(down?-Math.PI/2:pitch,yaw,roll,'YXZ');pose.scale.setScalar(Math.max(scale,.001))
-    if(motor&&sampleGround)alignWheels(pose,models.geometries[variant.geometry].userData.wheels,sampleGround,motor==='car')
+    if(motor&&sampleGround&&!skipWheelAlign){
+      alignWheels(pose,models.geometries[variant.geometry].userData.wheels,sampleGround,motor==='car')
+      slotAlignedY[slot]=pose.position.y
+      slotAlignedPitch[slot]=pose.rotation.x
+      slotAlignedRoll[slot]=pose.rotation.z
+    }
     pose.updateMatrix();batch.setMatrixAt(slot,pose.matrix)
   }
-  const hide=(from:number,to:number)=>{for(let slot=from;slot<to;slot++)if(slotShown[slot]){batch.setVisibleAt(slot,false);slotShown[slot]=0}}
+  const hide=(from:number,to:number)=>{for(let slot=from;slot<to;slot++)if(slotShown[slot]){batch.setVisibleAt(slot,false);slotShown[slot]=0;slotAlignedY[slot]=NaN}}
   type Row=[number,number,number,number,number,string]
   let parkKey='',parkCount=0,parkLodAt=0
   const cache=new Map<string,Promise<Row[]>>()
@@ -262,7 +270,24 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     // Lights follow the one city clock: this sim's signal time is `citySignalClock.now` minus the unstepped remainder.
     signalDriver.advance(Math.min(dt,.2));sim.signalShift=citySignalClock.now-accumulator-sim.time
     heads?.update(dt,center)
-    if(accumulator<.05){people.animate(dt,accumulator);showThrown(dt);riders.animate(dt,accumulator,syncRiddenVehicle);return}
+    if(accumulator<.05){
+      const lag=Math.min(.05,Math.max(0,accumulator))
+      if(lag>1e-4){
+        const actors=sim.actors
+        for(let index=0;index<actors.length;index++){
+          const actor=actors[index]
+          if(actor.kind==='person'||actor.speed<=.05||actor.knock||walking.has(actor)||ridden.has(actor))continue
+          const entry=variants.get(actor);if(!entry)continue
+          const ex=actor.x+Math.sin(actor.yaw)*actor.speed*lag
+          const ez=actor.z+Math.cos(actor.yaw)*actor.speed*lag
+          const ey=Number.isFinite(slotAlignedY[index])?slotAlignedY[index]:actor.y
+          const ep=Number.isFinite(slotAlignedY[index])?slotAlignedPitch[index]:(actor.pitch??0)
+          const er=Number.isFinite(slotAlignedY[index])?slotAlignedRoll[index]:(actor.roll??0)
+          show(index,entry.full,ex,ey,ez,actor.yaw,actor.scale,false,ep,er,undefined,true)
+        }
+      }
+      people.animate(dt,accumulator);showThrown(dt);riders.animate(dt,accumulator,syncRiddenVehicle);return
+    }
     camera.updateMatrixWorld()
     frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
     sim.setExternalExclusion(getDutyTrafficExclusionZone())
@@ -335,7 +360,10 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       const activeVariant=isRidden?entry.bare!:entry.full
       if(isRidden)riddenSlots.set(actor,{slot:index,variant:activeVariant,pitch:actor.pitch??0,roll:actor.roll??0})
       if(actor.knock){thrown.set(actor,{slot:index,variant:activeVariant});return}
-      show(index,activeVariant,actor.x,actor.y,actor.z,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind)
+      const stepLag=(actor.kind!=='person'&&!isRidden&&actor.speed>.05)?Math.min(.05,Math.max(0,accumulator)):0
+      const sx=stepLag?actor.x+Math.sin(actor.yaw)*actor.speed*stepLag:actor.x
+      const sz=stepLag?actor.z+Math.cos(actor.yaw)*actor.speed*stepLag:actor.z
+      show(index,activeVariant,sx,actor.y,sz,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind)
     })
     people.animate(dt,accumulator)
     showThrown(dt)

@@ -14,6 +14,7 @@ import * as THREE from 'three'
 import { worldNow } from '../global-time.ts'
 import { getPlayMode } from '../game/play-mode.ts'
 import { hits } from '../input/keymap.ts'
+import { isStrictMobileDevice } from '../render-config.ts'
 import { busStops } from '../traffic/bus-stops.ts'
 import { citySignalColor } from '../traffic/signals.ts'
 import { isGlobalHotkeyBlocked } from '../walk/input-guard.ts'
@@ -94,10 +95,11 @@ export interface BusUnit {
 
 const DATASET = routesJson as unknown as BakedBusDataset
 
-const SHOW_DIST_SQ = 240 * 240
-const HIDE_DIST_SQ = 265 * 265
-const LOD0_DIST_SQ = 44 * 44
-const LOD1_DIST_SQ = 125 * 125
+const MOBILE_BUS_BUDGET = isStrictMobileDevice()
+const SHOW_DIST_SQ = (MOBILE_BUS_BUDGET ? 190 : 240) ** 2
+const HIDE_DIST_SQ = (MOBILE_BUS_BUDGET ? 215 : 265) ** 2
+const LOD0_DIST_SQ = (MOBILE_BUS_BUDGET ? 32 : 44) ** 2
+const LOD1_DIST_SQ = (MOBILE_BUS_BUDGET ? 88 : 125) ** 2
 const PLATFORM_DETECT_RADIUS = 26
 const BOARD_DOOR_RADIUS = 6.8
 const BOARD_STOP_RADIUS = 9.5

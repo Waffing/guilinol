@@ -319,7 +319,7 @@ export type Actor = {
 }
 export type Position = {x:number,z:number,y:number}
 export const MAX_ACTORS=100
-export const MOBILE_ACTORS=80
+export const MOBILE_ACTORS=56
 export const MAX_PLAYER_HIT_SPEED_KMH=25
 export const WHISTLE_FLEE_SURRENDER_PROB=0.4
 export const CITY_LANE_COMPLIANCE_RATE=0.95

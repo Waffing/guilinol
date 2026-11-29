@@ -888,23 +888,35 @@ export function mountCityUpgradeProps(scene: THREE.Scene) {
     lastCam.set(Infinity, Infinity, Infinity)
   }
 
-  function update(camera: THREE.PerspectiveCamera, activeKeys: Set<string>, streetRadius: number, force = false): void {
+  function update(camera: THREE.PerspectiveCamera, activeKeys: Set<string>, streetRadius: number, force = false): boolean {
     if (!isCityUpgradeEnabled()) {
       root.visible = false
       if (mounted.size) {
         for (const key of Array.from(mounted.keys())) unmountShard(key)
       }
-      return
+      return false
     }
     root.visible = true
 
     for (const key of mounted.keys()) {
       if (!activeKeys.has(key)) unmountShard(key)
     }
+    const maxMountsPerFrame = compactTextures && !force ? 1 : Infinity
+    let mountedThisFrame = 0
+    let deferredMounts = false
     for (const key of activeKeys) {
       if (!mounted.has(key)) {
         const shard = getLoadedShard(key)
-        if (shard) mountShard(key, shard)
+        if (!shard) {
+          deferredMounts = true
+          continue
+        }
+        if (mountedThisFrame >= maxMountsPerFrame) {
+          deferredMounts = true
+          continue
+        }
+        mountShard(key, shard)
+        mountedThisFrame++
       }
     }
 
@@ -913,7 +925,7 @@ export function mountCityUpgradeProps(scene: THREE.Scene) {
       lastRadius !== streetRadius ||
       camera.position.distanceToSquared(lastCam) >= 4 ||
       lastQuat.angleTo(camera.quaternion) >= 0.015
-    if (!moved) return
+    if (!moved) return deferredMounts
     lastCam.copy(camera.position)
     lastQuat.copy(camera.quaternion)
     lastRadius = streetRadius
@@ -966,6 +978,7 @@ export function mountCityUpgradeProps(scene: THREE.Scene) {
       }
       entry.group.visible = anyVis
     }
+    return deferredMounts
   }
 
   const offToggle = onCityUpgradeToggle(on => {

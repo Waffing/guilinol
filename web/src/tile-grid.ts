@@ -38,10 +38,20 @@ export function tileEdgeDistance(tile:Tile, x:number, z:number){
   return Math.hypot(Math.max(0,Math.abs(x-tile.x-128)-128),Math.max(0,Math.abs(z-tile.z-128)-128))
 }
 
-export const streamBudget = {
-  residentTiles: 180, detailRequests: 8, innerRequests: 6, treeRequests: 6,
-  parseMs: 5, attachMs: 4, priorityRadius: 300, priorityTreeRadius: 128,
-}
+const mobileStream =
+  typeof matchMedia === 'function' &&
+  matchMedia('(pointer: coarse)').matches &&
+  !matchMedia('(any-pointer: fine)').matches
+
+export const streamBudget = mobileStream
+  ? {
+      residentTiles: 120, detailRequests: 4, innerRequests: 4, treeRequests: 3,
+      parseMs: 2.5, attachMs: 2.0, priorityRadius: 256, priorityTreeRadius: 128,
+    }
+  : {
+      residentTiles: 180, detailRequests: 8, innerRequests: 6, treeRequests: 6,
+      parseMs: 5, attachMs: 4, priorityRadius: 300, priorityTreeRadius: 128,
+    }
 
 // Each resolution resumes the awaiting parser/attachment before the next
 // microtask checks elapsed wall time. Even an oversized job makes progress.
