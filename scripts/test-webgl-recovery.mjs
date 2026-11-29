@@ -289,4 +289,16 @@ test('PR1 structural regression guards: creator-stage shootStaged try/finally, n
   // sun-shadows.ts must not hoist material tracking to module-level shared state.
   const sunSrc = readFileSync(new URL('../web/src/look/sun-shadows.ts', import.meta.url), 'utf8')
   assert.equal(sunSrc.includes('shadowPatched'), false)
+
+  // main.ts must not pass unregistered 'webglRecovery' to /api/telemetry record() (would 400-drop the whole batch)
+  // and must refresh webglDprPenalty inside downgradeForContextLoss so adaptiveDpr does not pull DPR back up.
+  const mainSrc = readFileSync(new URL('../web/src/main.ts', import.meta.url), 'utf8')
+  assert.equal(mainSrc.includes("record('webglRecovery'"), false)
+  assert.ok(mainSrc.includes("breadcrumb('webglRecovery'"))
+  assert.ok(mainSrc.includes("captureSignal('webgl_recovery'"))
+  assert.ok(mainSrc.includes('let webglDprPenalty = readWebGLDprPenalty('))
+  const dgIdx = mainSrc.indexOf('downgradeForContextLoss = () => {')
+  assert.ok(dgIdx > 0)
+  const dgBody = mainSrc.slice(dgIdx, mainSrc.indexOf('\n  const viewportSize=', dgIdx))
+  assert.ok(dgBody.includes('webglDprPenalty = nextPenalty'))
 })

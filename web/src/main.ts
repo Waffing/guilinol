@@ -9,7 +9,7 @@ import * as THREE from 'three'
 import {createViewportSync} from './viewport'
 import {compactTextures} from './compact-textures'
 import {armCrashGuard,takeCrash} from './crash-guard'
-import {captureSignal} from './sentry'
+import {breadcrumb, captureSignal} from './sentry'
 import {createWebGLContextGuard,isRendererContextLost,landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
 import {vehicleModel} from './walk/vehicle-model'
 import {bytes, fetchAsset, measureFirstWorldBytes, openingTerrain, startOverview, type Manifest} from './world'
@@ -203,13 +203,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       showContextLostBanner('画面未能自动恢复，请点击刷新')
     },
     onReport(report: WebGLRecoveryReport) {
-      record('webglRecovery', {
-        recovered: report.recovered ? 1 : 0,
-        durationMs: report.durationMs,
-        dpr: report.dpr,
-        lossesInWindow: report.lossesInWindow,
-        downgraded: report.downgraded ? 1 : 0,
-      })
+      breadcrumb('webglRecovery', { ...report })
       captureSignal('webgl_recovery', { ...report })
     },
   })
@@ -318,7 +312,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     ? Math.min(Math.max(forcedDprParam, 0.5), 2)
     : null
   const adaptiveDprEnabled = forcedDpr === null && (dprQuery === 'auto' || !params.has('verify'))
-  const webglDprPenalty = readWebGLDprPenalty(typeof sessionStorage !== 'undefined' ? sessionStorage : null)
+  let webglDprPenalty = readWebGLDprPenalty(typeof sessionStorage !== 'undefined' ? sessionStorage : null)
   function dprBounds() {
     const native = Math.max(0.5, devicePixelRatio || 1)
     if (forcedDpr !== null) return {min: forcedDpr, max: forcedDpr}
@@ -338,10 +332,20 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   readDpr = () => currentDpr
   downgradeForContextLoss = () => {
     let changed = false
+    const nextPenalty = Math.max(
+      webglDprPenalty,
+      readWebGLDprPenalty(typeof sessionStorage !== 'undefined' ? sessionStorage : null),
+      0.25,
+    )
+    if (nextPenalty > webglDprPenalty) {
+      webglDprPenalty = nextPenalty
+      changed = true
+    }
     if (gfx.quality === 'high') { gfx.select('mid'); changed = true }
     else if (gfx.quality === 'mid') { gfx.select('low'); changed = true }
     if (forcedDpr === null) {
-      const lowered = Math.max(0.75, Math.round((currentDpr - 0.25) * 20) / 20)
+      const {min, max} = dprBounds()
+      const lowered = Math.min(max, Math.max(min, Math.round((currentDpr - 0.25) * 20) / 20))
       if (lowered < currentDpr - 0.01) {
         applyDpr(lowered)
         changed = true
