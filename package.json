@@ -87,6 +87,7 @@
     "verify:modes": "node scripts/verify-modes.mjs",
     "verify:home": "node scripts/verify-home-mp.mjs",
     "verify:qq": "node scripts/verify-qq-entry.mjs",
+    "test:viewport": "node --import tsx --test scripts/test-viewport-sync.mjs",
     "verify:hud": "node scripts/verify-hud-extras.mjs",
     "verify:hud-layout": "npm run build && node scripts/verify-hud-layout.mjs && node scripts/verify-hud-layout.mjs --duty && node scripts/verify-hud-layout.mjs --menu && node scripts/verify-hud-layout.mjs --drinks",
     "verify:camera": "node --import tsx --test scripts/test-walk-camera-obstruction.mjs && node --experimental-strip-types --test scripts/camera-hold-test.mjs && node scripts/verify-camera.mjs",

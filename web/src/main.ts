@@ -6,6 +6,7 @@ import {installGeolocation} from './geolocation'
 import {identifyWorld,instrument,operation,record} from './telemetry'
 import {createExpectedAbort,isAbortError} from './lib/error-normalize'
 import * as THREE from 'three'
+import {createViewportSync} from './viewport'
 import {createWebGLContextGuard,isRendererContextLost,landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
 import {vehicleModel} from './walk/vehicle-model'
 import {bytes, fetchAsset, measureFirstWorldBytes, openingTerrain, startOverview, type Manifest} from './world'
@@ -269,6 +270,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     currentDpr = rounded
     renderer.setPixelRatio(currentDpr)
   }
+  const viewportSize=new THREE.Vector2()
   function resize() {
     const {min, max} = dprBounds()
     currentDpr = Math.min(max, Math.max(min, currentDpr))
@@ -276,6 +278,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix()
   }
   onResizeReady=resize
+  // IDOK-480: iOS Safari can resume or rotate with a stale innerWidth/innerHeight on the resize
+  // event (or none at all), leaving a portrait canvas in a landscape page. Re-check every frame.
+  const viewport=createViewportSync({
+    size:()=>({width:innerWidth,height:innerHeight,zoom:window.visualViewport?.scale??1}),
+    applied:()=>renderer.getSize(viewportSize),resize
+  })
   resize(); window.addEventListener('resize',resize)
   const clock = skyClock(params)
   // IDOK-502: start the全服 clock calibration early so the opening frame is already on world time.
@@ -309,6 +317,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       let rendered=false
       glGuard.setLoop(now=>{
         if(glGuard.lost)return
+        viewport.sync()
         if(rendered && !first){
           markFirstFrame()
           document.querySelector('output')!.value='正在载入街区…'
@@ -1068,8 +1077,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const start=profiling?performance.now():0
     let streamMs=0
     geoTick()
+    // Resizing clears the canvas, so a resized frame still renders while paused.
+    const resized=viewport.sync()
     if(getPlayMode()==='solo'&&!walker?.active)return
-    if((paused||tour?.map?.active)&&frame>2){previous=0;return}
+    if((paused||tour?.map?.active)&&frame>2){previous=0;if(!resized)return}
     const elapsed = previous?now-previous:0;previous=now
     gfx.frame(elapsed)
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()
