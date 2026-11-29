@@ -1,4 +1,5 @@
 import {record} from '../telemetry'
+import {breadcrumb,captureSignal} from '../sentry'
 import {recoverFromChunkError,showRefreshPill} from '../ui/update-check'
 import {saveMpSpot} from '../mp-spot'
 import {pushSpot,SOLO_SPOT_KEY} from '../spot-sync'
@@ -1747,15 +1748,21 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       pushSpot('solo',true)
     }
     const canReload=tryRapierLockAutoReload(typeof sessionStorage!=='undefined'?sessionStorage:null)
-    record('rapierLockFallback',{reloaded:canReload?1:0})
+    const lockPayload:Record<string,unknown>={reloaded:canReload,...sim.getDiagStats()}
+    if(lockPayload.wasmBytes===null||(typeof lockPayload.wasmBytes==='number'&&lockPayload.wasmBytes<0))delete lockPayload.wasmBytes
+    breadcrumb('rapierLockFallback',lockPayload)
+    captureSignal('rapier_lock_fallback',lockPayload)
     if(canReload){
       location.reload()
       return
     }
     showRefreshPill('物理引擎异常，请刷新页面恢复')
   })
-  sim.onOomBurst(()=>{
-    record('rapierOomBurst',{shown:1})
+  sim.onOomBurst((label,distinctCount)=>{
+    const burstPayload:Record<string,unknown>={label,distinctCount,...sim.getDiagStats()}
+    if(burstPayload.wasmBytes===null||(typeof burstPayload.wasmBytes==='number'&&burstPayload.wasmBytes<0))delete burstPayload.wasmBytes
+    breadcrumb('rapierOomBurst',burstPayload)
+    captureSignal('rapier_oom_burst',burstPayload)
     showRefreshPill('物理碰撞加载受限，请刷新释放内存')
   })
   function setSnap(on:boolean){if(snapEnabled===on)return;snapEnabled=on;if(sim.locked)return;if(on)sim.controller.enableSnapToGround(cfg.snap);else sim.controller.disableSnapToGround()}
@@ -2034,6 +2041,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     peers:()=>net?.list()??[],send:p=>net?.send(p),
     onDown(){fishing?.interruptCast();emote.stop();wheel.close();cancelSmoke();selectSlot('hand');window.dispatchEvent(new Event('combat:down'));jumpTimer=0;vx=vz=0;resetAirTracker()},
     align(p){
+      if(sim.locked)return false
       // IDOK-423：站到倒地者肩侧（与 rt/combat.mjs 的候选位一致），先挑离自己近的一侧，挡住再换另一侧，最后才正前方
       const pos=sim.body.translation(),fx=-Math.sin(p.yaw),fz=-Math.cos(p.yaw)
       const spot=(f:number,s:number)=>({x:p.x+fx*f+fz*s,z:p.z+fz*f-fx*s})
@@ -2042,7 +2050,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         const support=supportAt(x,z,pos.y-cfg.height/2)
         if(!support||Math.abs(support.y-pos.y+cfg.height/2)>.35||sim.wet(x,z)||sim.pathBlocked(pos.x,pos.z,x,z,pos.y,pos.y))continue
         const dest={x,y:support.y+cfg.height/2+.02,z}
-        sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest)
+        sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.syncCachedBodyPose(dest)
         // 面朝倒地者的肩（身体前方 0.35 m 处）
         const sx=p.x+fx*.35,sz=p.z+fz*.35
         facing=Math.atan2(x-sx,z-sz);figure.rotation.y=facing
@@ -2482,7 +2490,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let viewBlend:number|null=null
   const blendFrom=new THREE.Vector3(),blendTurn=new THREE.Quaternion(),blendEye=new THREE.Quaternion()
   let carStepMesh:THREE.Object3D|null=null,carStepX=0,carStepBase=0,carStepZ=0,carStepLift=0
-  function follow(dt=0,snap=false){const pos=sim.body.translation(),footY=pos.y-cfg.height/2
+  function follow(dt=0,snap=false){if(sim.locked)return;const pos=sim.body.translation(),footY=pos.y-cfg.height/2
     figure.position.set(pos.x,footY,pos.z)
     if(downedBikes.size>0)syncAllDownedPoses(dt,pos.x,pos.z)
     if(rides?.boat){
@@ -2929,7 +2937,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   // Reverse LIFO reset: apply order below is locomotion.update() -> holdLayer.apply() -> smoking.tick() -> emote.tick() -> ticketHandover.tick() -> combat.tick().
   function tick(dt:number){wheel.sync();if(!active)return
-    if(sim.locked){vx=vz=velocity=accumulator=0;follow(dt,false);return}
+    if(sim.locked){vx=vz=velocity=accumulator=0;return}
     const piloting=document.body.dataset.drone==='rc'
     if(piloting)external=null
     combat.resetPose();ticketHandover.reset();emote.reset();smoking?.resetPose();holdLayer.reset();locomotion.reset();
@@ -4138,7 +4146,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         steles?.aerialView(point)
         figure.position.copy(point);if(orientation)figure.quaternion.copy(orientation);else figure.rotation.set(0,angle,0);figure.visible=!hidden;const next=actions.get(clip)
         if(next&&action!==next)forceLocomotionClip(next);mixer.update(dt);avatarRig.syncPose()
-        const body={x:point.x,y:point.y+cfg.height/2,z:point.z};sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body)
+        const body={x:point.x,y:point.y+cfg.height/2,z:point.z};if(!sim.locked){sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body);sim.syncCachedBodyPose(body)}
         net?.tick(dt)
       },end(point:THREE.Vector3){steles?.aerialView();figure.visible=true;sim.sync(point.x,point.z);place(point.x,point.z,'heli-exit');resetMotion();restoreFootLocomotion(avatar.clips.idle);follow(0,true)}},
     ebike:{
@@ -4377,7 +4385,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     hold(on:boolean){held=on;external=null;if(on){rides?.stop();vx=vz=0}},face(heading:number,tilt=cfg.pitch){yaw=heading;pitch=tilt;if(active)follow(0,true)},showFigure(on:boolean){figure.visible=on&&active},
     // IDOK-182: 右手挂点给相机用（axis-aligned，-Z 朝前）；没有骨骼时回落到 figure 本身。
     handAnchor(){return avatarRig.attachmentAt?.('hand_r')??figure.getObjectByName('hand_r')??figure},
-    waterSightBlocked:(eye:THREE.Vector3,water:THREE.Vector3)=>sim.pathBlocked(eye.x,eye.z,water.x,water.z,eye.y,water.y+.1),
+    waterSightBlocked:(eye:THREE.Vector3,water:THREE.Vector3)=>sim.locked?false:sim.pathBlocked(eye.x,eye.z,water.x,water.z,eye.y,water.y+.1),
     raycastObstacle:verify?(x:number,y:number|undefined,z:number,dx:number,dy:number,dz:number,maxDist=160)=>{
       sim.sync(x,z)
       const footY=sim.body.translation().y-cfg.height/2

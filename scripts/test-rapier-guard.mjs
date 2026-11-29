@@ -387,4 +387,125 @@ test('real Rapier 0.21 OOM in isolated process: filling linear memory triggers u
   assert.equal(guardSrc.includes('createRapierRecoveryController'), false)
   const physicsSrc = readFileSync(new URL('../web/src/walk/physics.ts', import.meta.url), 'utf8')
   assert.equal(physicsSrc.includes('guardQuery'), false)
+  assert.equal(physicsSrc.includes("record('rapierFallbackNoFix'"), false)
+  assert.ok(physicsSrc.includes("captureSignal('rapier_fallback_no_fix'"))
+  assert.ok(physicsSrc.includes('colliderKind'))
+  const walkIdxSrc = readFileSync(new URL('../web/src/walk/index.ts', import.meta.url), 'utf8')
+  assert.equal(walkIdxSrc.includes("record('rapierLockFallback'"), false)
+  assert.equal(walkIdxSrc.includes("record('rapierOomBurst'"), false)
+  assert.ok(walkIdxSrc.includes("captureSignal('rapier_lock_fallback'"))
+  assert.ok(walkIdxSrc.includes("captureSignal('rapier_oom_burst'"))
+  assert.ok(walkIdxSrc.includes('if(sim.locked){vx=vz=velocity=accumulator=0;return}'))
+  assert.ok(walkIdxSrc.includes('function follow(dt=0,snap=false){if(sim.locked)return;'))
+  assert.ok(walkIdxSrc.includes('waterSightBlocked:(eye:THREE.Vector3,water:THREE.Vector3)=>sim.locked?false:'))
+  assert.ok(walkIdxSrc.includes('sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.syncCachedBodyPose(dest)'))
+  assert.ok(walkIdxSrc.includes('sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body);sim.syncCachedBodyPose(body)'))
+})
+
+test('locked createPhysics world makes zero WASM world/body calls across all hot-path read queries', () => {
+  const script = `
+    import assert from 'node:assert/strict'
+    import { unlinkSync } from 'node:fs'
+    import { pathToFileURL } from 'node:url'
+    import { build } from 'esbuild'
+
+    const outFile = 'node_modules/.idok661-physics-lock-test-' + process.pid + '.mjs'
+    try {
+      await build({
+        entryPoints: ['web/src/walk/physics.ts'],
+        outfile: outFile,
+        bundle: true,
+        format: 'esm',
+        platform: 'node',
+        external: ['@dimforge/rapier3d-compat', 'three'],
+        plugins: [{
+          name: 'test-stubs',
+          setup(b) {
+            b.onResolve({ filter: new RegExp('^\\.\\./(world|telemetry|sentry)$') }, args => ({ path: args.path, namespace: 'stub' }))
+            b.onLoad({ filter: /.*/, namespace: 'stub' }, args => {
+              if (args.path === '../world') return { contents: 'export async function fetchAsset() { return new Int16Array(64).buffer }' }
+              if (args.path === '../telemetry') return { contents: 'export function fault() {}' }
+              if (args.path === '../sentry') return { contents: 'export const signals = []; export const crumbs = []; export function captureError() {} export function captureSignal(m, c) { signals.push([m, c]) } export function breadcrumb(c, d) { crumbs.push([c, d]) }' }
+              return { contents: '' }
+            })
+          },
+        }],
+      })
+      globalThis.location ??= { hostname: 'localhost', search: '', href: 'http://localhost/' }
+      const { createPhysics } = await import(pathToFileURL(outFile).href)
+      const manifest = {
+        extent: [0, 0, 256, 256],
+        overview: { heights: { file: 'overview.bin', size: [2, 2] } },
+        chunks: [],
+        landmarks: [],
+      }
+      const stream = {
+        radius: 256,
+        loaded: new Map(),
+        collisionLandmarks: new Map(),
+        forest: { loaded: new Map() },
+      }
+      const peaks = { peaks: [], modelPeaks: [] }
+      const sim = await createPhysics(manifest, stream, peaks)
+      assert.equal(sim.locked, false)
+
+      // Trigger real World lock state via recursive use... error in safeStep().
+      sim.world.step = () => {
+        throw new Error('recursive use of an object detected which would lead to unsafe aliasing in rust')
+      }
+      let lockNotified = 0
+      sim.onWorldLocked(() => { lockNotified++ })
+      assert.equal(sim.safeStep('test-lock'), false)
+      assert.equal(sim.locked, true)
+      assert.equal(lockNotified, 1)
+
+      // Spy every WASM touch point on world & body: any invocation after lock must fail immediately.
+      let wasmTouches = 0
+      const forbid = (name) => () => { wasmTouches++; throw new Error('unexpected WASM call after lock: ' + name) }
+      sim.world.castRay = forbid('castRay')
+      sim.world.castRayAndGetNormal = forbid('castRayAndGetNormal')
+      sim.world.intersectionWithShape = forbid('intersectionWithShape')
+      sim.world.createCollider = forbid('createCollider')
+      sim.world.step = forbid('step')
+      sim.body.translation = forbid('body.translation')
+
+      assert.equal(sim.pathBlocked(0, 0, 10, 10, 150, 150), false)
+      assert.equal(sim.clampCamera({ x: 0, y: 150, z: 0 }, { x: 2, y: 151, z: 2 }, 0.3), false)
+      assert.equal(sim.surface(0, 0, 'road'), null)
+      assert.equal(sim.groundSurface(0, 0, 150), null)
+      assert.equal(sim.sampleKnockdownGround(0, 0, 150), null)
+      assert.equal(sim.overlaps('road'), false)
+      assert.equal(sim.insideHouse(0, 0, 150), false)
+      assert.equal(sim.coveredWater(0, 0, 145), false)
+      assert.equal(sim.waterCeiling(0, 0, 145), Infinity)
+      assert.equal(sim.waterOverlap(0, 145, 0, 0, 1, 1, 2), false)
+      assert.equal(sim.carOverlap(0, 150, 0, 0, 0), false)
+      assert.equal(sim.raycastObstacle(0, 150, 0, 1, 0, 0, 20), null)
+      assert.equal(sim.bikePathBlocked(0, 0, 5, 5, 150, 0.5), '')
+      assert.equal(sim.freeCapsule(0, 150, 0), false)
+      assert.equal(sim.isBlockedAt(0, 150, 0), false)
+      assert.equal(sim.isPavedAt(0, 0, 150), false)
+      assert.equal(sim.findWalkableSpawn(0, 0), null)
+      assert.equal(sim.findFlatGround(0, 0), null)
+      assert.equal(sim.findLocalDismount(0, 0, 0, 150), null)
+      assert.deepEqual(sim.findLocalMount(0, 150, 0, 1, 150, 1), { ok: false, reason: 'blocked' })
+      assert.equal(sim.findCarDismount(0, 0, 0, 150), null)
+      assert.deepEqual(sim.findCarMount(0, 150, 0, 1, 150, 1), { ok: false, reason: 'blocked' })
+      assert.equal(sim.canTrafficPush(0, 0, 1, 0, 150), false)
+      assert.deepEqual(sim.probeBikeHull({ kind: 'bike', prevX: 0, prevZ: 0, x: 1, z: 0, footY: 150, heading: 0, dirSign: 1 }), {
+        blocked: false, reason: '', normalX: 0, normalZ: 0, wasOverlapping: false,
+      })
+      sim.sync(0, 0, true)
+      assert.equal(sim.safeStep('post-lock'), false)
+      assert.equal(wasmTouches, 0)
+      console.log('LOCKED_ZERO_WASM_OK')
+    } finally {
+      try { unlinkSync(outFile) } catch {}
+    }
+  `
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  })
+  assert.ok(out.includes('LOCKED_ZERO_WASM_OK'), `unexpected subprocess output: ${out}`)
 })

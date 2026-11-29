@@ -14,8 +14,8 @@ import {probeLocalDismount, probeLocalMount} from './ride'
 import {onOldSouthSlope,yueyaShoulderHeight} from '../yueya-slope'
 import {CAR_SCALE} from '../drive/scale'
 import {ROAD_BARRIER_STRIDE} from '../road-barriers'
-import {fault,record} from '../telemetry'
-import {captureError} from '../sentry'
+import {fault} from '../telemetry'
+import {breadcrumb,captureError,captureSignal} from '../sentry'
 import {
   createOomBurstTracker,
   createRapierReportBudget,
@@ -309,6 +309,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   const oomBurstListeners=new Set<(label:string,distinctCount:number)=>void>()
   const oomBurst=createOomBurstTracker(30_000,3)
   const reportBudget=createRapierReportBudget(5)
+  const fallbackReportBudget=createRapierReportBudget(5)
 
   function collectDiagStats(){
     const collidersByKind:Record<string,number>={}
@@ -327,6 +328,14 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   function reportRapierError(error:unknown,extra:Record<string,unknown>){
     if(!reportBudget.take())return
     captureError(error,{...extra,...collectDiagStats()})
+  }
+
+  function reportFallbackNoFix(subsystem:'rapier-trimesh'|'rapier-heightfield',colliderKind:Kind,extra:Record<string,unknown>){
+    const payload:Record<string,unknown>={subsystem,colliderKind,...extra,...collectDiagStats()}
+    if(payload.wasmBytes===null||(typeof payload.wasmBytes==='number'&&payload.wasmBytes<0))delete payload.wasmBytes
+    breadcrumb('rapierFallbackNoFix',payload)
+    if(!fallbackReportBudget.take())return
+    captureSignal('rapier_fallback_no_fix',payload)
   }
 
   function markWorldLocked(context:string,error:unknown){
@@ -381,7 +390,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       onFallback:(diag,error)=>console.warn('[physics] trimesh FIX_INTERNAL_EDGES fallback',{...diag,colliders:kinds.size},error),
       onFallbackSuccess:(diag)=>{
         builtTris=diag.tris
-        record('rapierFallbackNoFix',{kind,tris:diag.tris,colliders:kinds.size,wasmBytes:getRapierWasmBytes()??-1})
+        reportFallbackNoFix('rapier-trimesh',kind,{label:diag.label,verts:diag.verts,tris:diag.tris,droppedTris:diag.droppedTris})
       },
       onFailure:(diag,error)=>noteColliderFailure('rapier-trimesh',diag,error,label,scope),
     })
@@ -400,7 +409,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       label,
       onFallback:(diag,error)=>console.warn('[physics] heightfield FIX_INTERNAL_EDGES fallback',{...diag,colliders:kinds.size},error),
       onFallbackSuccess:(diag)=>{
-        record('rapierFallbackNoFix',{kind,cells:diag.cells,colliders:kinds.size,wasmBytes:getRapierWasmBytes()??-1})
+        reportFallbackNoFix('rapier-heightfield',kind,{label:diag.label,cells:diag.cells})
       },
       onFailure:(diag,error)=>noteColliderFailure('rapier-heightfield',diag,error,label,scope),
     })
@@ -436,6 +445,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   const obstacleVolumeSpecs=new Map<string,ObstacleVolumeSpec>()
   const obstacleColliders=new Map<string,R.Collider[]>()
   function materializeObstacleVolume(spec:ObstacleVolumeSpec){
+    if(worldLocked)return
     const prev=obstacleColliders.get(spec.id)
     if(prev)prev.forEach(remove)
     const colliders:R.Collider[]=[]
@@ -477,7 +487,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     camPos:{x:number;y:number;z:number},
     camMargin:number,
   ){
-    if(!obstacleVolumeSpecs.size)return false
+    if(worldLocked||!obstacleVolumeSpecs.size)return false
     return clampCameraToObstacleVolumes(playerPos,camPos,camMargin,obstacleVolumeSpecs.values())
   }
   function buildTileRoadBarriers(tile:Tile,roadBars:Float32Array){
@@ -807,7 +817,8 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   const carWallFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='building'||k==='rail'||k==='peak'||k==='tree'}
   const bikeWallFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='landmark'||k==='peak'||k==='rail'||k==='building'||k==='tree'}
   const bikeRayWallFilter=(coll:R.Collider)=>{if(bridgeSurfaces.has(coll.handle))return false;const k=kinds.get(coll.handle);return k==='landmark'||k==='peak'||k==='rail'||k==='building'||k==='tree'}
-  const canTrafficPush=trafficPushGuard(world,capsule,bikeWallFilter,insideHouse)
+  const canTrafficPushRaw=trafficPushGuard(world,capsule,bikeWallFilter,insideHouse)
+  const canTrafficPush:typeof canTrafficPushRaw=(...args)=>worldLocked?false:canTrafficPushRaw(...args)
   const landmarkFilter=(coll:R.Collider)=>kinds.get(coll.handle)==='landmark'
   const bridgeSurfaceFilter=(coll:R.Collider)=>bridgeSurfaces.has(coll.handle)
   const coveredWaterFilter=(coll:R.Collider)=>{const kind=kinds.get(coll.handle);return !!kind&&kind!=='ground'&&kind!=='overview'}
@@ -821,6 +832,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   }
   const walkableFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='deck'||k==='deckThin'||k==='sidewalk'||k==='road'||k==='ground'||k==='overview'||k==='landmark'}
   function surface(east:number,south:number,kind:Kind|'bridgeSurface',origin=4000,reach=6000){
+    if(worldLocked)return null
     if(kind==='bridgeSurface'&&!bridgeSurfaces.size)return null
     surfaceRay.origin.x=east;surfaceRay.origin.y=origin;surfaceRay.origin.z=south
     const hit=world.castRayAndGetNormal(surfaceRay,reach,false,undefined,undefined,capsule,undefined,filterForKind(kind))
@@ -828,6 +840,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     return hit?{y:origin-hit.timeOfImpact,slope:Math.acos(Math.min(1,Math.abs(hit.normal.y))),thin}:null
   }
   function groundSurface(east:number,south:number,footY:number){
+    if(worldLocked)return null
     const origin=footY+.18
     surfaceRay.origin.x=east;surfaceRay.origin.y=origin;surfaceRay.origin.z=south
     const hit=world.castRayAndGetNormal(surfaceRay,.5,false,undefined,undefined,capsule,undefined,walkableFilter)
@@ -838,6 +851,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   }
   const knockdownSeamOffsets:readonly [number,number][]=[[0,0],[.08,0],[-.08,0],[0,.08],[0,-.08]]
   function sampleKnockdownGround(east:number,south:number,refFootY:number){
+    if(worldLocked)return null
     const origin=refFootY+.55
     const maxSlope=cfg.slope+.22
     for(const [dx,dz] of knockdownSeamOffsets){
@@ -862,9 +876,11 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   }
   const fishingColumn=new R.Cuboid(1,150,1)
   function coveredWater(x:number,z:number,height:number){
+    if(worldLocked)return false
     return !!world.intersectionWithShape({x,y:height+150-.02,z},identity,fishingColumn,undefined,undefined,capsule,undefined,coveredWaterFilter)
   }
   function waterCeiling(east:number,south:number,waterY:number){
+    if(worldLocked)return Infinity
     let bottom=Infinity
     if(hasDeck(east,south)){
       upRay.origin.x=east;upRay.origin.y=waterY-.8;upRay.origin.z=south
@@ -878,6 +894,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     return bottom
   }
   function waterOverlap(x:number,y:number,z:number,heading:number,halfW:number,halfH:number,halfL:number){
+    if(worldLocked)return false
     const key=`${halfW.toFixed(3)},${halfH.toFixed(3)},${halfL.toFixed(3)}`
     let box=hullBoxes.get(key)
     if(!box){box=new R.Cuboid(halfW,halfH,halfL);hullBoxes.set(key,box)}
@@ -885,6 +902,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     return !!world.intersectionWithShape({x,y,z},{x:0,y:Math.sin(half),z:0,w:Math.cos(half)},box,undefined,undefined,capsule,undefined,hullFilter)
   }
   function raycastObstacle(x:number,y:number,z:number,dx:number,dy:number,dz:number,maxDist:number){
+    if(worldLocked)return null
     const len=Math.hypot(dx,dy,dz)
     if(len<1e-5||maxDist<=0)return null
     segmentRay.origin.x=x;segmentRay.origin.y=y;segmentRay.origin.z=z
@@ -908,6 +926,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     return hit.kind==='building'?'building' as const:'collision' as const
   }
   function pathBlocked(x0:number,z0:number,x1:number,z1:number,y:number,endY=y){
+    if(worldLocked)return false
     const dx=x1-x0,dy=endY-y,dz=z1-z0,len=Math.hypot(dx,dy,dz)
     if(len<1e-3)return false
     segmentRay.origin.x=x0;segmentRay.origin.y=y;segmentRay.origin.z=z0
@@ -915,6 +934,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     return !!world.castRay(segmentRay,len,true,undefined,undefined,capsule,undefined,wallFilter)
   }
   function freeCapsule(x:number,y:number,z:number){
+    if(worldLocked)return false
     return !world.intersectionWithShape({x,y,z},identity,shape,undefined,undefined,capsule)
   }
   function wet(east:number,south:number){const tile=tileAt(east,south),data=tile&&stream.loaded.get(tile);if(!tile||!data)return true
@@ -935,7 +955,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     for(const [lx,lz] of loop){if(lx<minX)minX=lx;if(lx>maxX)maxX=lx;if(lz<minZ)minZ=lz;if(lz>maxZ)maxZ=lz}
     return {bottom,top,loop,minX,maxX,minZ,maxZ}
   })
-  function insideHouse(east:number,south:number,y?:number){const tile=tileAt(east,south);if(!tile)return false
+  function insideHouse(east:number,south:number,y?:number){if(worldLocked)return false;const tile=tileAt(east,south);if(!tile)return false
     const px=(east-tile.x)*100,pz=(south-tile.z)*100
     const inRing=regions.get(tile)?.rings.some(ring=>{
       const [bottom,top,loops]=ring
@@ -966,6 +986,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   // 否则整个校园都会被围墙背面判成室内。
   const SHELL_REACH=90,SHELL_ROOM=40,SHELL_BACKS=6,SHELL_DIRS=Array.from({length:8},(_,i)=>({x:Math.cos(i*Math.PI/4+.2),z:Math.sin(i*Math.PI/4+.2)}))
   function insideLandmarkShell(x:number,floor:number,z:number){
+    if(worldLocked)return false
     let near=false
     for(const b of landmarkBounds.values())if(x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ){near=true;break}
     if(!near)return false
@@ -1005,6 +1026,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     return {x,y,z,rule:(dx||dz?'search-':'')+(deck||wet(x,z)?'bridge':'land')}
   }
   function findWalkableSpawn(east:number,south:number,override=false,dryOnly=false,preferY?:number,reject?:(why:string,x:number,z:number,hitY?:number,slope?:number)=>void){
+    if(worldLocked)return null
     const offsets=override?[candidates[0]]:candidates
     if(preferY!==undefined&&Number.isFinite(preferY)&&landmarks.size){
       for(const {dx,dz} of offsets){const x=east+dx,z=south+dz,tile=tileAt(x,z)
@@ -1039,6 +1061,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   // 草地、土坡只在近得多时才选（加 PAVED_BONUS 米的距离惩罚）；坡度 ≤ FLAT，找不到再放宽到能站的坡度。
   const FLAT=12*Math.PI/180, PAVED_BONUS=10
   function findFlatGround(east:number,south:number){
+    if(worldLocked)return null
     type Spot={x:number,y:number,z:number,rule:string,score:number}
     let best:Spot|null=null,steep:Spot|null=null,enclosed:Spot|null=null
     for(const {dx,dz} of unstuckCandidates){const d=Math.hypot(dx,dz);if(d<2)continue
@@ -1061,9 +1084,10 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     return best??steep??enclosed
   }
   function hasDeck(east:number,south:number){const tile=tileAt(east,south);return !!(tile&&stream.loaded.get(tile)?.deck.length)}
-  function overlaps(kind:Kind){return !!world.intersectionWithShape(body.translation(),identity,shape,undefined,undefined,capsule,undefined,kind==='deck'?deckFilter:coll=>kinds.get(coll.handle)===kind)}
-  function clear(){for(const region of regions.values()){region.colliders.forEach(remove);region.barrierColliders.forEach(remove)}regions.clear();mountains.forEach(remove);mountains.clear();failedPeaks.clear();modelMountains.forEach(list=>list.forEach(remove));modelMountains.clear();trunks.forEach(remove);trunks.clear();landmarks.forEach(colliders=>colliders.forEach(remove));landmarks.clear();landmarkBounds.clear();for(const colliders of obstacleColliders.values())colliders.forEach(remove);obstacleColliders.clear();for(const spec of obstacleVolumeSpecs.values())materializeObstacleVolume(spec);if(obstacleVolumeSpecs.size)safeStep('clear')}
+  function overlaps(kind:Kind){if(worldLocked)return false;return !!world.intersectionWithShape(body.translation(),identity,shape,undefined,undefined,capsule,undefined,kind==='deck'?deckFilter:coll=>kinds.get(coll.handle)===kind)}
+  function clear(){if(worldLocked)return;for(const region of regions.values()){region.colliders.forEach(remove);region.barrierColliders.forEach(remove)}regions.clear();mountains.forEach(remove);mountains.clear();failedPeaks.clear();modelMountains.forEach(list=>list.forEach(remove));modelMountains.clear();trunks.forEach(remove);trunks.clear();landmarks.forEach(colliders=>colliders.forEach(remove));landmarks.clear();landmarkBounds.clear();for(const colliders of obstacleColliders.values())colliders.forEach(remove);obstacleColliders.clear();for(const spec of obstacleVolumeSpecs.values())materializeObstacleVolume(spec);if(obstacleVolumeSpecs.size)safeStep('clear')}
   function findLocalDismount(cx:number,cz:number,heading:number,bikeY:number){
+    if(worldLocked)return null
     const local=probeLocalDismount({world,capsule,shape,kinds,stream,tileAt,surface,wet,insideHouse},cx,cz,heading,bikeY)
     if(local||!wet(cx,cz))return local
     const tile=tileAt(cx,cz),data=tile&&stream.loaded.get(tile)
@@ -1076,15 +1100,19 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     return shore&&{...shore,rule:'water-rescue'}
   }
   function findLocalMount(px:number,py:number,pz:number,bx:number,by:number,bz:number){
+    if(worldLocked)return {ok:false as const,reason:'blocked' as const}
     return probeLocalMount({world,capsule,shape,kinds,stream,tileAt,surface,wet,insideHouse},px,py,pz,bx,by,bz)
   }
   function findCarDismount(cx:number,cz:number,heading:number,carY:number){
+    if(worldLocked)return null
     return probeCarDismount({world,capsule,shape,kinds,stream,tileAt,surface,wet,insideHouse},cx,cz,heading,carY)
   }
   function findCarMount(px:number,py:number,pz:number,cx:number,cy:number,cz:number){
+    if(worldLocked)return {ok:false as const,reason:'blocked' as const}
     return probeCarMount({world,capsule,shape,kinds,stream,tileAt,surface,wet,insideHouse},px,py,pz,cx,cy,cz)
   }
   function carOverlap(x:number,footY:number,z:number,heading:number,dirSign:-1|0|1=0){
+    if(worldLocked)return false
     const fx=-Math.sin(heading),fz=-Math.cos(heading),rx=Math.cos(heading),rz=-Math.sin(heading)
     const S=CAR_SCALE,halfL=(dirSign===0?2.12:1.62)*S,shift=dirSign*.52*S
     const key=`car:${halfL.toFixed(2)}`
@@ -1106,6 +1134,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     return false
   }
   function isBlockedAt(x:number,y:number,z:number){
+    if(worldLocked)return false
     return !!world.intersectionWithShape({x,y,z},identity,shape,undefined,undefined,capsule,undefined,coll=>{
       const k=kinds.get(coll.handle)
       return k==='building'||k==='rail'||k==='peak'||k==='tree'||k==='landmark'
@@ -1113,6 +1142,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   }
   const bikeMaxClimbCos=Math.cos(bikeConfig.maxSlope)
   function isPavedAt(east:number,south:number,refFootY?:number){
+    if(worldLocked)return false
     const isPavedKind=(k:Kind|undefined,slope:number)=>
       k==='road'||k==='sidewalk'||k==='deck'||k==='deckThin'||(k==='landmark'&&slope<=cfg.slope)
     if(refFootY!==undefined&&Number.isFinite(refFootY)){
@@ -1162,6 +1192,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     return true
   }
   function probeBikeHull(params:BikeHullProbeInput):BikeHullProbeResult{
+    if(worldLocked)return {blocked:false,reason:'',normalX:0,normalZ:0,wasOverlapping:false}
     const {prevX,prevZ,x,z,footY,heading,dirSign}=params
     const isBicycle=params.kind==='bicycle'
     const halfW=isBicycle?.30:.34
