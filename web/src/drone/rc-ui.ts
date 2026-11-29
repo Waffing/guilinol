@@ -91,9 +91,9 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
   const gimbalBox = q<HTMLElement>('.rc-gimbal')
   const gimbalCue = q<HTMLElement>('.rc-gimbal-cue')
   const gimbalZero = q<HTMLElement>('.rc-gimbal-zero')
-  // IDOK-658: 画面正中的人工水平仪 —— 天地球随横滚转、随俯仰上下移。
+  // IDOK-658: 画面正中就是一条横线 —— 左右急停时它带一点倾角，回正时回到水平。
   const horizon = q<HTMLElement>('.rc-horizon')
-  const horizonBall = q<HTMLElement>('.rc-horizon-ball')
+  const horizonLine = q<HTMLElement>('.rc-horizon-line')
   const horizonTag = q<HTMLElement>('.rc-horizon-tag')
   const rcBars = root.querySelector<HTMLElement>('.rc-bars[data-kind="rc"]')
   const hdBars = root.querySelector<HTMLElement>('.rc-bars[data-kind="hd"]')
@@ -429,13 +429,14 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
     root.classList.add('kbd')
   }, true)
 
-  /** IDOK-658: 每帧把飞行姿态画进中央水平仪；回到水平（正中间）时轻轻提示一下。 */
+  /** IDOK-658: 每帧把飞行姿态画进中央那条横线；回到水平（正中间）时轻轻提示一下。 */
   function paintHorizon(roll:number, pitch:number) {
-    if (!horizon || !horizonBall) return
+    if (!horizon || !horizonLine) return
     const r = Number.isFinite(roll) ? clamp(roll,-60,60) : 0
     const p = Number.isFinite(pitch) ? clamp(pitch,-45,45) : 0
-    // 人工地平仪的惯例：机身符号固定，天地球反向转；抬头时地平线下移。
-    horizonBall.style.transform = `translateY(${(p * 1.6).toFixed(1)}px) rotate(${(-r).toFixed(1)}deg)`
+    // 机身符号固定，地平线反向倾斜；抬头时地平线略微下移，幅度收住别跑出画面。
+    const dy = Math.max(-18,Math.min(18,p * .9))
+    horizonLine.style.transform = `translateY(${dy.toFixed(1)}px) rotate(${(-r).toFixed(1)}deg)`
     const level = Math.abs(r) < 1.2 && Math.abs(p) < 1.2
     const was = horizon.dataset.centered === '1'
     horizon.dataset.centered = level ? '1' : '0'
@@ -535,22 +536,11 @@ function statusLine(state:Telemetry) {
   return `悬停 · GNSS 18 · 图传 ${state.signal}%${load}`;
 }
 
-/** IDOK-658: 画面正中那枚人工水平仪，两种遥控皮肤共用。天地球随姿态转，准星是固定机身符号。 */
+/** IDOK-658: 画面正中就是一条横线，两种遥控皮肤共用。横滚时倾斜、俯仰时上下微移，中心小竖线是固定机身符号。 */
 function horizonMarkup() {
   return `
     <div class="rc-horizon" data-centered="1" data-side="flat" aria-label="姿态水平仪">
-      <div class="rc-horizon-glass">
-        <div class="rc-horizon-ball">
-          <div class="rc-horizon-sky"></div>
-          <div class="rc-horizon-ground"></div>
-          <div class="rc-horizon-line"></div>
-          <div class="rc-horizon-scale">
-            <i style="--t:-54px;--w:22px"></i><i style="--t:-36px;--w:13px"></i><i style="--t:-18px;--w:9px"></i>
-            <i style="--t:18px;--w:9px"></i><i style="--t:36px;--w:13px"></i><i style="--t:54px;--w:22px"></i>
-          </div>
-        </div>
-      </div>
-      <div class="rc-horizon-pointer"></div>
+      <div class="rc-horizon-line"><i></i></div>
       <span class="rc-horizon-tag">水平</span>
     </div>`
 }
