@@ -6,6 +6,7 @@ import {touchUi} from '../ui/input-mode'
 import {mainDetail} from '../look/mirror-layer'
 import {avatar as figureConfig} from '../look/avatar'
 import {ensureAvatarRig, type AvatarRig} from '../walk/avatar-rig'
+import type {PoseTrack} from './render-pose'
 import {RIDER_PIVOT, type Knock} from './knock'
 import {characterModel, styleCharacter} from '../walk/character'
 import {createEbikeGripPose} from '../walk/ebike-grip'
@@ -71,9 +72,14 @@ type RiderView = {
   lastGx: number
   lastGz: number
   lastGy: number
+  drawnY: number
   groundAcc: number
   /** Thrown by the player's car: rebuilt from the template once it rides again. */
   thrown?: boolean
+  /** Feet down while it stands; left again only at a clear riding speed. */
+  standing: boolean
+  stillFor: number
+  lookSide: number
 }
 
 const RIDER_LOOKS: readonly (typeof looks)[number][] = [
@@ -81,7 +87,13 @@ const RIDER_LOOKS: readonly (typeof looks)[number][] = [
 ]
 const KID_LOOKS: readonly (typeof looks)[number][] = ['campus', 'track', 'sport', 'hoodie']
 const LIMBS = ['ArmL', 'ArmR', 'ForearmL', 'ForearmR', 'ThighL', 'ThighR', 'ShinL', 'ShinR', 'Torso', 'Head'] as const
-const MAX_RIDER_DIST_SQ = 60 ** 2
+const MAX_RIDER_DIST = 60
+/** Rider poses (IDOK-676): below STAND_SPEED for STAND_DELAY it stands, above RIDE_SPEED it rides. */
+const STAND_SPEED = 0.15
+const RIDE_SPEED = 0.6
+const STAND_DELAY = 0.35
+/** A shown rider counts as this much nearer, so that two at the edge of the budget do not swap every tick. */
+const KEEP_BONUS_M = 4
 
 export const DESKTOP_RIDER_LIMIT = 8
 export const MOBILE_RIDER_LIMIT = 4
@@ -115,6 +127,7 @@ export function selectWithinSkeletonBudget<T extends TwoWheelActorLike>(
   cameraPos: {x: number; z: number},
   mobile: boolean,
   isFourOnOverload: (actor: T) => boolean = () => false,
+  isShown: (actor: T) => boolean = () => false,
 ): {selected: T[]; usedSkeletons: number; limit: number; maxSkeletons: number} {
   const limit = mobile ? MOBILE_RIDER_LIMIT : DESKTOP_RIDER_LIMIT
   const maxSkeletons = mobile ? MOBILE_MAX_SKELETONS : DESKTOP_MAX_SKELETONS
@@ -129,16 +142,18 @@ export function selectWithinSkeletonBudget<T extends TwoWheelActorLike>(
     a.knock
       ? 0
       : 1
-  const candidates = actors
-    .filter(a => a.kind === 'scooter' && !a.down && (a.x - cx) ** 2 + (a.z - cz) ** 2 < MAX_RIDER_DIST_SQ)
-    .sort((a, b) => {
-      const pDiff = priorityOf(a) - priorityOf(b)
-      if (pDiff !== 0) return pDiff
-      return (a.x - cx) ** 2 + (a.z - cz) ** 2 - ((b.x - cx) ** 2 + (b.z - cz) ** 2)
-    })
+  const ranked: {actor: T; priority: number; distance: number}[] = []
+  for (const actor of actors) {
+    if (actor.kind !== 'scooter' || actor.down) continue
+    const distSq = (actor.x - cx) ** 2 + (actor.z - cz) ** 2
+    const shown = isShown(actor)
+    if (distSq >= (shown ? (MAX_RIDER_DIST + KEEP_BONUS_M) ** 2 : MAX_RIDER_DIST ** 2)) continue
+    ranked.push({actor, priority: priorityOf(actor), distance: Math.sqrt(distSq) - (shown ? KEEP_BONUS_M : 0)})
+  }
+  ranked.sort((a, b) => a.priority - b.priority || a.distance - b.distance)
   const selected: T[] = []
   let usedSkeletons = 0
-  for (const a of candidates) {
+  for (const {actor: a} of ranked) {
     if (selected.length >= limit) break
     const spec = resolveTwoWheelSpec(a)
     const cost = riderSkeletonCost(spec.violations.length ? spec.violations : spec.violation, isFourOnOverload(a))
@@ -728,7 +743,11 @@ export function riderPool(
       lastGx: NaN,
       lastGz: NaN,
       lastGy: actor.y,
+      drawnY: actor.y,
       groundAcc: 0,
+      standing: actor.speed < STAND_SPEED,
+      stillFor: 0,
+      lookSide: 0,
     }
     active.set(actor, view)
     return view
@@ -745,6 +764,7 @@ export function riderPool(
         camera.position,
         mobile,
         a => getActorMeta(a).fourOnOverload,
+        a => active.has(a),
       )
       const keep = new Set<TwoWheelActorLike>(near)
       for (const [actor, view] of active) {
@@ -765,6 +785,7 @@ export function riderPool(
       lag: number,
       onSync?: (actor: TwoWheelActorLike, x: number, y: number, z: number, yaw: number, scale: number) => void,
       officerPos?: {x: number; y: number; z: number} | null,
+      poses?: PoseTrack,
     ) {
       for (const [actor, view] of active) {
         if (actor.knock) {
@@ -779,8 +800,10 @@ export function riderPool(
           sprawl(view, actor.knock)
           continue
         }
-        const px = actor.x + Math.sin(actor.yaw) * actor.speed * lag
-        const pz = actor.z + Math.cos(actor.yaw) * actor.speed * lag
+        const at = poses?.sample(actor as Actor, lag)
+        const px = at ? at.x : actor.x + Math.sin(actor.yaw) * actor.speed * lag
+        const pz = at ? at.z : actor.z + Math.cos(actor.yaw) * actor.speed * lag
+        const yaw = at ? at.yaw : actor.yaw
         // IDOK-672: throttle Rapier grounding raycast to 5 Hz / >0.35m travel (matches crowd.ts)
         const dgx = px - view.lastGx, dgz = pz - view.lastGz
         view.groundAcc += dt
@@ -790,10 +813,13 @@ export function riderPool(
           view.groundAcc = 0
           view.lastGy = groundAt?.(px, pz, actor.y, false) ?? actor.y
         }
-        const py = view.lastGy
+        const py = Math.abs(view.lastGy - view.drawnY) > 0.5 || !view.placed
+          ? view.lastGy
+          : view.drawnY + (view.lastGy - view.drawnY) * Math.min(1, dt * 15)
+        view.drawnY = py
         const scale = Math.max(0.001, actor.scale)
         view.root.position.set(px, py, pz)
-        view.root.rotation.set(0, actor.yaw, 0)
+        view.root.rotation.set(0, yaw, 0)
         view.frame.position.y = 0
         view.root.scale.setScalar(scale)
         view.placed = true
@@ -821,7 +847,10 @@ export function riderPool(
         // Expressive rider posture feedback for fleeing, pulled-over look-at-officer, and reach-to-receive ticket
         const fleeing = actor.dutyState === 'fleeing' || actor.dutyState === 'evading'
         const pulledOver = actor.dutyState === 'pulled_over' || actor.dutyState === 'halted' || Boolean(actor.lookAtOfficer)
-        const halted = pulledOver || actor.haltedByDuty || actor.speed < 0.15
+        view.stillFor = actor.speed < STAND_SPEED ? view.stillFor + dt : 0
+        if (actor.speed > RIDE_SPEED) view.standing = false
+        else if (pulledOver || actor.haltedByDuty || view.stillFor >= STAND_DELAY) view.standing = true
+        const halted = view.standing
         const receiveAnim = Boolean(actor.ticketReceiveAnimActive)
         const receiveT = receiveAnim
           ? Math.min(1, Math.max(0, (actor.ticketReceiveAnimElapsed ?? 0) / Math.max(0.1, actor.ticketReceiveAnimDuration ?? 1.15)))
@@ -835,9 +864,12 @@ export function riderPool(
         let lookYaw = fleeing ? 0.42 : 0
         if (pulledOver && officerPos) {
           const worldAngle = Math.atan2(officerPos.x - px, officerPos.z - pz)
-          let rel = worldAngle - actor.yaw
+          let rel = worldAngle - yaw
           while (rel > Math.PI) rel -= Math.PI * 2
           while (rel < -Math.PI) rel += Math.PI * 2
+          // Straight behind, left and right are equally far: keep to the shoulder already looked over.
+          if (view.lookSide && Math.abs(rel) > 2.5) rel = Math.abs(rel) * view.lookSide
+          else view.lookSide = Math.sign(rel)
           lookYaw = THREE.MathUtils.clamp(rel, -1.05, 1.05)
         }
 
@@ -854,10 +886,10 @@ export function riderPool(
           if (unit.rig.joints.Head) {
             unit.rig.joints.Head.rotation.y += (lookYaw - unit.rig.joints.Head.rotation.y) * blend
           }
-          // Straddle stance while stopped on curb (left foot lowered toward pavement)
+          // Straddle stance while standing (left foot lowered toward pavement)
           if (unit.pose === 'ebike_driver' && unit.rig.joints.ThighL && unit.rig.joints.ShinL) {
-            const targetThighL = pulledOver ? 0.68 : 1.22
-            const targetShinL = pulledOver ? -0.72 : -1.42
+            const targetThighL = halted ? 0.68 : 1.22
+            const targetShinL = halted ? -0.72 : -1.42
             unit.rig.joints.ThighL.rotation.x += (targetThighL - unit.rig.joints.ThighL.rotation.x) * blend
             unit.rig.joints.ShinL.rotation.x += (targetShinL - unit.rig.joints.ShinL.rotation.x) * blend
           }
@@ -881,7 +913,7 @@ export function riderPool(
             curlHandFingers(unit.root, holdSide === 'left' ? 'l' : 'r', 1.0)
           }
         }
-        onSync?.(actor, px, py, pz, actor.yaw, scale)
+        onSync?.(actor, px, py, pz, yaw, scale)
       }
     },
     getActorHandBone(actorOrId: TwoWheelActorLike | string | number, side: 'right' | 'left' = 'right'): THREE.Object3D | null {

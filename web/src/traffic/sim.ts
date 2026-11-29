@@ -310,6 +310,8 @@ export type Actor = {
   ticketReceiveAnimUntil?:number,ticketReceiveAnimDuration?:number,ticketReceiveAnimActive?:boolean,ticketReceiveAnimElapsed?:number,
   postTicketSlowUntil?:number,
   ghostPassUntil?:number,
+  /** IDOK-676: lane side a fleeing rider keeps to; whether it stands for the officer; whether `dodge` carries `encroachOffset` (pulled over). */
+  fleeSide?:-1|1,officerHold?:boolean,encroachInDodge?:boolean,
   pendingRecycle?:boolean,recycleHeadingX?:number,recycleHeadingZ?:number,recycleSpeed?:number,
   spawnStreet?:string,
   /** IDOK-649: thrown by the player's car; see knock.ts. */
@@ -331,6 +333,8 @@ export const SECONDARY_VIOLATION_STACK_PROB=0.28
 export const OVERLOAD_NO_HELMET_STACK_PROB=VIOLATOR_NO_HELMET_CONDITIONAL_RATE
 export const POST_TICKET_SLOW_DURATION_S=3.0
 export const POST_TICKET_SLOW_MAX_SPEED_MS=2.2
+/** How far the vehicle in front must pull ahead of the stop gap before one standing behind it moves up (m). */
+const QUEUE_RESTART_GAP=.35
 const MAX_PLAYER_HIT_SPEED_MS=24.5/3.6
 const HORN_WARN_DIST_M=26
 const BRAKE_START_DIST_M=20
@@ -2636,6 +2640,12 @@ export class Traffic {
       if(actor.leaving){actor.scale=Math.max(0,actor.scale-dt/.4);return}
       // Thrown by the player's car: `stepKnock` moves it, frame by frame.
       if(actor.knock){actor.speed=0;return}
+      // `position` drops the encroachment of whoever is pulled over: move it into `dodge`, so that nobody jumps aside.
+      const pulledAside=actor.dutyState==='pulling_over'||actor.dutyState==='pulled_over'
+      if(!person&&pulledAside!==Boolean(actor.encroachInDodge)){
+        actor.dodge+=(pulledAside?1:-1)*(actor.encroachOffset??0)
+        actor.encroachInDodge=pulledAside
+      }
       if(person&&this.isPedestrianExcluded(actor.x,actor.z,actor)){actor.leaving=true;actor.scale=Math.max(0,actor.scale-dt/.4);return}
       if(person&&track.surfaceState==='pending'&&this.surfaceAt){
         if(!this.resolveWalkSurface(track)){actor.leaving=true;return}
@@ -2757,11 +2767,6 @@ export class Traffic {
           }
           if(!switched){
             actor.dutyState='fleeing'
-            if(!reverse){
-              const side=odz*dirX-odx*dirZ
-              const maxDodgeBound=track.gradeSeparated==='jiefang'?.6:.85
-              actor.dodge=Math.max(-maxDodgeBound,Math.min(maxDodgeBound,actor.dodge-Math.sign(side||1)*.6))
-            }
           }
         }
       }
@@ -2775,6 +2780,8 @@ export class Traffic {
           if(actor.dutyState==='fleeing'||actor.dutyState==='evading')actor.dutyState='normal'
         }
       }
+      const escaping=actor.dutyState==='fleeing'||actor.dutyState==='evading'
+      if(!escaping)actor.fleeSide=undefined
       // Post-ticket slow departure for 3 seconds before resuming normal speed
       if(actor.postTicketSlowUntil!==undefined){
         if(this.time<actor.postTicketSlowUntil){
@@ -2797,13 +2804,21 @@ export class Traffic {
       }
       // Duty-mode honk-first -> decelerate -> gentle-hit logic (and anti-clip yield for fleeing scooters).
       let desiredSpeed=Math.min(maxSpeed,actor.speed+dt*accelRate)
-      if(!person&&officer&&actor.kind==='scooter'&&(actor.dutyState==='fleeing'||actor.dutyState==='evading')){
+      if(!person&&officer&&actor.kind==='scooter'&&escaping){
         const odx=officer.x-actor.x,odz=officer.z-actor.z,ody=Math.abs(officer.y-actor.y)
         const oahead=odx*dirX+odz*dirZ,olateral=Math.abs(odx*dirZ-odz*dirX)
-        if(ody<=2.5&&oahead>0&&oahead<7.5&&olateral<actor.halfWidth+0.85){
-          const side=odz*dirX-odx*dirZ
-          const maxDodgeBound=track.gradeSeparated==='jiefang'?.6:.85
-          actor.dodge=Math.max(-maxDodgeBound,Math.min(maxDodgeBound,actor.dodge-Math.sign(side||1)*dt*2.2))
+        // Swerve away from the officer, in the lane frame so that wrong-way riders do too. The side is kept:
+        // picking it anew each tick made riders hop from side to side, standing ones most of all.
+        const laneSide=odz*track.dx-odx*track.dz
+        if(actor.fleeSide===undefined||laneSide*actor.fleeSide>.6)actor.fleeSide=laneSide>0?-1:1
+        const inWay=ody<=2.5&&oahead>0&&oahead<7.5&&olateral<actor.halfWidth+0.85
+        if(inWay||actor.dutyState==='fleeing'){
+          const bound=track.gradeSeparated==='jiefang'?.6:.85
+          const step=Math.min(2.2,.25+.5*actor.speed)*dt
+          const gap=actor.fleeSide*bound-actor.dodge
+          actor.dodge+=Math.max(-step,Math.min(step,gap))
+        }
+        if(inWay){
           if(oahead<4.2&&olateral<actor.halfWidth+0.62){
             const yieldCap=oahead<=1.8?0:maxSpeed*Math.max(0,(oahead-1.8)/2.4)
             actor.brakingForOfficer=true
@@ -2811,7 +2826,8 @@ export class Traffic {
           }
         }
       }
-      if(!person&&officer&&actor.dutyState!=='fleeing'&&actor.dutyState!=='evading'){
+      let officerHold=false
+      if(!person&&officer&&!escaping){
         const odx=officer.x-actor.x,odz=officer.z-actor.z,ody=Math.abs(officer.y-actor.y)
         const oahead=odx*dirX+odz*dirZ,olateral=Math.abs(odx*dirZ-odz*dirX)
         const inCarLane=actor.kind==='car'&&!officerInSafeZone&&ody<=2.5&&oahead>-1&&oahead<=HORN_WARN_DIST_M&&olateral<actor.halfWidth+1.1
@@ -2851,8 +2867,12 @@ export class Traffic {
           if(oahead<=-2||olateral>actor.halfWidth+1.8)actor.officerWarningSince=undefined
           if(ody<=2.5&&oahead>-1&&oahead<26&&olateral<6.5){
             let cautionCap=maxSpeed
-            if(actor.kind==='scooter'&&olateral<actor.halfWidth+1.0&&oahead>0&&oahead<10){
-              cautionCap=oahead<=2.4?0:maxSpeed*Math.max(0,(oahead-2.2)/8)
+            // Whoever stands for the officer moves off only once the way is clearly open again.
+            const held=actor.officerHold===true
+            if(actor.kind==='scooter'&&olateral<actor.halfWidth+(held?1.3:1.0)&&oahead>0&&oahead<10){
+              officerHold=held||oahead<=2.4
+              if(held&&oahead>2.9)officerHold=false
+              cautionCap=officerHold?0:maxSpeed*Math.max(0,(oahead-2.2)/8)
             }else if(olateral<actor.halfWidth+1.1&&oahead>0&&oahead<14){
               cautionCap=maxSpeed*Math.max(0,(oahead-2.5)/14)
             }else{
@@ -2869,6 +2889,7 @@ export class Traffic {
           }
         }
       }
+      actor.officerHold=officerHold
       const around=!person&&!this.dutyConfig.dutyOnly&&!this.dutyConfig.constrainActorPosition&&(actor.dutyState===undefined||actor.dutyState==='normal')
       const frame:Frame|undefined=around?{x:actor.x,z:actor.z,dx:track.dx,dz:track.dz,reverse}:undefined
       const passing=frame&&this.steerAround(actor,frame)
@@ -2900,7 +2921,7 @@ export class Traffic {
         actor.dodge+=sideways
         // Not clear of it yet: creep up to it, never into it.
         if(Math.abs(shift)>SIDE_ROOM-.1)advance=Math.min(advance,Math.max(0,passing.along-passing.halfAlong-actor.halfLength-.5))
-      }else if(!person&&actor.dutyState!=='fleeing'&&actor.dutyState!=='halted'&&actor.dutyState!=='pulled_over')actor.dodge*=decay
+      }else if(!person&&actor.dutyState!=='fleeing'&&actor.dutyState!=='halted'&&actor.dutyState!=='pulled_over'&&actor.speed>.05)actor.dodge*=decay
       let minX:number,maxX:number,minZ:number,maxZ:number
       if(person){
         minX=actor.x-4.2;maxX=actor.x+4.2;minZ=actor.z-4.2;maxZ=actor.z+4.2
@@ -2983,7 +3004,9 @@ export class Traffic {
           }
           if(!ghostActive&&ahead>0&&lateral<minLat){
             const stopGap=other===this.standing?Math.min(WAIT_GAP,Math.max(5,ahead)):actor.kind==='scooter'&&!otherIsCar?2.8:5
-            const margin=Math.max(0,ahead-stopGap)
+            // Standing in a queue: follow when the one in front has really moved off, not at every centimetre.
+            const queued=actor.speed<.05&&other===previousBlocker&&otherIsNpc&&other.speed<.3
+            const margin=queued&&ahead-stopGap<QUEUE_RESTART_GAP?0:Math.max(0,ahead-stopGap)
             let limit=margin
             if(margin>0&&ahead<=14){
               let leaderSpeed=0
