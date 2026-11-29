@@ -157,8 +157,21 @@ body[data-aboard] .btn-jump{display:none}
 .boot-bar{height:3px;background:rgba(42,61,60,.16);border-radius:2px;overflow:hidden}.boot-bar i{display:block;height:100%;width:8%;background:var(--ui-seal);border-radius:2px;transition:width .25s}
 
 @media (pointer:coarse) and (not (any-pointer:fine)){
-  body>output{left:calc(12px + env(safe-area-inset-left));top:calc(123px + env(safe-area-inset-top));bottom:auto;max-width:244px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .sky-ui{top:calc(58px + env(safe-area-inset-top));font-size:12px}.sky-ui button{width:30px;height:26px}
+  .hud-me{top:calc(10px + env(safe-area-inset-top))}
+  /* IDOK-636 竖屏左上避让序列：hud-me(10..50) → [sky-ui(56..95)] → hud-stats(56/98) → [chat(90/132)] → render-entry → output(≤222, 严守 .td-entry 226 上方) */
+  :root body:not([data-hud="street"]) .render-entry{left:calc(12px + env(safe-area-inset-left));top:calc(92px + env(safe-area-inset-top));padding:5px 12px}
+  :root body:not([data-hud="street"]):has(.chat-dock:not([hidden])) .render-entry{top:calc(128px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])) .render-entry{top:calc(133px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])):has(.chat-dock:not([hidden])) .render-entry{top:calc(168px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]) .render-pop{left:calc(12px + env(safe-area-inset-left));top:calc(126px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.chat-dock:not([hidden])) .render-pop{top:calc(162px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])) .render-pop{top:calc(166px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])):has(.chat-dock:not([hidden])) .render-pop{top:calc(202px + env(safe-area-inset-top))}
+  :root body>output{left:calc(12px + env(safe-area-inset-left));top:calc(126px + env(safe-area-inset-top));bottom:auto;max-width:min(244px,calc(100vw - 150px - env(safe-area-inset-left) - env(safe-area-inset-right)));box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  :root body:has(.chat-dock:not([hidden]))>output{top:calc(162px + env(safe-area-inset-top))}
+  :root body:has(.sky-ui:not([hidden]))>output{top:calc(166px + env(safe-area-inset-top))}
+  :root body:has(.sky-ui:not([hidden])):has(.chat-dock:not([hidden]))>output{top:calc(201px + env(safe-area-inset-top))}
+  .sky-ui{top:calc(56px + env(safe-area-inset-top));font-size:12px}.sky-ui button{width:30px;height:26px}
   .sky-ui .sky-fold{width:30px}.sky-ui .sky-fold::before{width:7px;height:7px;border-width:2px}
   .hint{display:none}
   /* 手机底边是摇杆、快捷栏和拇指键：数据署名挂到顶边正中，做成一枚小题签；完整来源在「关于」 */
@@ -168,11 +181,23 @@ body[data-aboard] .btn-jump{display:none}
   .btn-menu{padding:0 12px}.btn-menu span{display:none}
   .about-cols{grid-template-columns:1fr}}
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
-  body>output{top:calc(140px + env(safe-area-inset-top));max-width:126px;box-sizing:border-box}
+  /* IDOK-636 横屏左上紧凑节奏：hud-me(10..46) → [sky-ui(50..82)] → 同城(50/86) → [聊天(80/116)] → render-entry+output 并排(≤175, 严守左手按键 188 上方) */
+  .hud-me{top:calc(10px + env(safe-area-inset-top))}
+  .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck){height:36px}
+  :root body:not([data-hud="street"]) .render-entry{left:calc(12px + env(safe-area-inset-left));top:calc(80px + env(safe-area-inset-top));padding:4px 10px}
+  :root body:not([data-hud="street"]):has(.chat-dock:not([hidden])) .render-entry{top:calc(112px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])) .render-entry{top:calc(116px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])):has(.chat-dock:not([hidden])) .render-entry{top:calc(148px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]) .render-pop{left:calc(136px + env(safe-area-inset-left));top:calc(86px + env(safe-area-inset-top))}
+  :root body>output{left:calc(126px + env(safe-area-inset-left));top:calc(83px + env(safe-area-inset-top));bottom:auto;max-width:124px;box-sizing:border-box}
+  :root body:has(.chat-dock:not([hidden]))>output{top:calc(115px + env(safe-area-inset-top))}
+  :root body:has(.sky-ui:not([hidden]))>output{top:calc(119px + env(safe-area-inset-top))}
+  :root body:has(.sky-ui:not([hidden])):has(.chat-dock:not([hidden]))>output{top:calc(151px + env(safe-area-inset-top))}
+  :root body:has(.drinks-pickup-hud:not([hidden]))>output{left:calc(12px + env(safe-area-inset-left));top:calc(178px + env(safe-area-inset-top));max-width:126px}
   /* Landscape phones: the top band also holds the dock on the right (~423px in), so keep the sky panel
      clear of it even when it is unfolded (IDOK-158). */
-  .sky-ui{gap:4px;padding:5px 6px 5px 10px}.sky-ui button{width:26px;height:24px}.sky-ui .sky-fold{width:26px}
-  .sky-ui .sky-time{min-width:6.4em}.sky-ui.folded{padding:5px 5px 5px 10px}
+  .sky-ui{top:calc(50px + env(safe-area-inset-top));gap:4px;padding:3px 6px 3px 10px}.sky-ui button{width:26px;height:24px}.sky-ui .sky-fold{width:26px}
+  .sky-ui .sky-time{min-width:6.4em}.sky-ui.folded{padding:3px 5px 3px 10px}
 }
 @media (max-width:520px){.about-cols{grid-template-columns:1fr}.account-entry{max-width:7.5em}}
 /* Keyboard hint is meaningless on narrow screens and its nowrap line widened the mobile layout viewport (IDOK-109). */

@@ -74,9 +74,33 @@ body[data-shop-open="1"] .mp-roster { display: none !important; }
 @media (pointer: fine) and (max-width: 1100px) {
   .mp-roster { bottom: calc(84px + env(safe-area-inset-bottom)); max-height: min(420px, calc(100dvh - 190px)); }
 }
-/* 横屏手机：左下是摇杆，名册挪到右上角菜单下面；关闭键撑到触屏高度 */
+/* IDOK-636 手机：同城按钮已收拢至左上，名册直接从左上同城下方自然展开，不遮挡右侧动作键；蜜雪打工值班态让位给挂票条 */
 @media (pointer:coarse) and (not (any-pointer:fine)) {
-  .mp-roster { left: auto; right: calc(12px + env(safe-area-inset-right)); top: calc(56px + env(safe-area-inset-top)); bottom: auto; max-height: calc(100dvh - 76px); width: min(270px, 46vw); }
+  .mp-roster {
+    left: calc(12px + env(safe-area-inset-left));
+    right: auto;
+    top: calc(90px + env(safe-area-inset-top));
+    bottom: auto;
+    max-height: calc(100dvh - 106px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    width: min(270px, 52vw);
+    transform: translateY(calc(-1 * var(--ui-rise)));
+  }
+  body:has(.sky-ui:not([hidden])) .mp-roster {
+    top: calc(132px + env(safe-area-inset-top));
+    max-height: calc(100dvh - 148px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  body[data-drinks-staff="1"] .mp-roster { display: none !important; }
   .mp-roster-close { width: var(--ui-h); height: var(--ui-h); }
+}
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px) {
+  .mp-roster {
+    top: calc(80px + env(safe-area-inset-top));
+    width: min(260px, 44vw);
+    max-height: calc(100dvh - 92px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  body:has(.sky-ui:not([hidden])) .mp-roster {
+    top: calc(116px + env(safe-area-inset-top));
+    max-height: calc(100dvh - 128px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
 }
 @media (prefers-reduced-motion: reduce) { .mp-roster { transition: none; } }
