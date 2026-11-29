@@ -1,5 +1,5 @@
 // 网上桂林 · 管理后台。单页：?view= 路由，所有数据来自 /api/admin/*（见 docs/telemetry.md）。
-import { APPEAL, TERMINAL_STATUSES, labels, viewToken } from '../../lib/feedback-contract'
+import { APPEAL, TERMINAL_STATUSES, hasPlace, labels, viewToken } from '../../lib/feedback-contract'
 import './ui/theme.css'
 import './admin.css'
 import {markSession,markSurface} from './session-mark'
@@ -4188,7 +4188,7 @@ function feedbackDetail(id: string) {
               h('dt', null, '记录编号'), h('dd', null, recordId ? h('code', { 'data-appeal-record': recordId }, recordId) : dash))
           : h('dl', { class: 'adm-facts' },
               h('dt', null, '类型'), h('dd', null, item.kind ?? dash),
-              h('dt', null, '位置'), h('dd', null, `${item.lon}, ${item.lat}`),
+              h('dt', null, '位置'), h('dd', null, hasPlace(item) ? `${item.lon}, ${item.lat}` : '未附带'),
               h('dt', null, '朝向'), h('dd', null, item.heading ?? dash),
               h('dt', null, '地标'), h('dd', null, item.landmark_id ?? dash)),
       ]),

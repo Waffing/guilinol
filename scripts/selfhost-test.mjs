@@ -81,7 +81,7 @@ export async function fixture({postgresOnly=false}={}) {
       await migrate('032-mp-positions')
       await migrate('033-walk-fog')
       await migrate('034-walk-fog-version')
-      await migrate('035-walk-spot')
+      await migrate('035-walk-spot','036-feedback-mail-policy')
     }
     await migrate('001-schema');await replay()
     if(!postgresOnly){
