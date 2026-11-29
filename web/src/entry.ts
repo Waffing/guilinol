@@ -18,6 +18,7 @@ import {polyfillRoundRect} from './lib/compat'
 polyfillRoundRect()
 import {fullLoader,veil,inlineBusy,type FullLoader,type Veil} from './ui/loading'
 import {assertModuleExports,isChunkLoadError} from './lib/chunk-recovery'
+import {mountMpGate} from './ui/mp-gate'
 import {recoverFromChunkError,watchForUpdates} from './ui/update-check'
 import {registerPrecache} from './precache'
 
@@ -89,8 +90,9 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
     controller.signal.throwIfAborted()
     title.close()
     if(started){if(creator)await main.spawnCreatedCharacter();main.setPaused(false)}
-    else {hud(main);await main.boot(loader!,creator);started=true}
+    else {const world=main;mountMpGate(()=>{world.setPaused(true);title.open(true)});hud(main);await main.boot(loader!,creator);started=true}
     if(!initial&&online&&remember&&changed){
+      cover?.progress(.95,'正在连接联机服务…')
       try{await waitForOnline(controller.signal)}catch{
         main.setTitleTransition(undefined)
         main.leaveLocation(false)

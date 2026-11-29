@@ -2,8 +2,6 @@ import * as THREE from 'three'
 import type {Host} from './host'
 import {pointAt,TURN_TEXT,type Maneuver,type Route,type RouteMode,type TurnKind} from '../map/route'
 import type {RouteReply,RouteRequest} from '../map/route-worker'
-import {fogNear} from '../../../lib/fog'
-import {fogCells,fogVersion} from '../walk/fog'
 import './nav.css'
 
 // IDOK-350 街景导航：地图面板「标记导航」→ 沿 atlas 路网寻路 → 场景里一条贴地的漓江青路线 + 前方浮动箭头
@@ -28,8 +26,6 @@ const OFF_ROUTE:Record<string,number> = {foot:18,bicycle:22,bike:25,car:30}
 const NEAR_TURN = 30, NEAR_TURN_K = .7
 /** no road network: try again after this long, or once the player has moved this far, whichever comes first */
 const STRAIGHT_RETRY_MS = 6000, STRAIGHT_RETRY_M = 30
-/** fog clipping: how often the reveal attribute is checked against fogVersion() (≤ 1 s refresh) */
-const REVEAL_MS = 500, FOG_PAD = 10
 const WIDTH = [2.6,2.2,1.7,1.2]  // ribbon width (m) by atlas road class 0 arterial … 3 path
 const LIFT = .32
 
@@ -77,10 +73,9 @@ const GLYPH:Record<TurnKind|'straight'|'lost',string> = {
 const fmtDist = (m:number)=>m>=1000?`${(m/1000).toFixed(m>=10000?0:1)} 公里`:`${Math.max(10,Math.round(m/10)*10)} 米`
 const speedOf = (vehicle:string|undefined)=>vehicle==='car'?8.5:vehicle==='bike'?5.5:vehicle==='bicycle'?4.2:1.35
 
-export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavSource):void; clip?():boolean}) {
+export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavSource):void}) {
   let target:NavTarget|null = null, route:Route|null = null, straight = false
   let source:NavSource = 'map', quiet = false, requestedAt = {x:0,z:0}, meta = ''
-  let pathCache:{from:number,segs:number[][],exit:{x:number,z:number,dir:[number,number]}|null}|null = null
   let worker:Worker|undefined, requestId = 0, pending = false, lastRequestAt = -Infinity, requests = 0, recalcs = 0
   let progress = 0, peak = 0, seg = 0, off = 0, announced = new Set<number>(), lastToast = '', sinceFull = 0, sinceHeights = 0, hudClock = 0
   const plans:number[] = []
@@ -92,13 +87,6 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
     if(objects) return objects
     const material = new THREE.MeshBasicMaterial({map:chevronTexture(),transparent:true,opacity:.85,depthWrite:false,fog:false,toneMapped:false,
       side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-4})
-    // IDOK-619: aReveal (0 hidden by map fog / 1 shown) multiplies the band's alpha; adjacent samples are 3 m
-    // apart, so the vertex interpolation already gives a short fade at the fog edge.
-    material.onBeforeCompile = shader=>{
-      shader.vertexShader = 'attribute float aReveal;\nvarying float vReveal;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvReveal = aReveal;')
-      shader.fragmentShader = 'varying float vReveal;\n'+shader.fragmentShader.replace('#include <opaque_fragment>','diffuseColor.a *= smoothstep(0.0,1.0,vReveal);\n#include <opaque_fragment>')
-    }
-    material.customProgramCacheKey = ()=>'nav-reveal'
     const ribbon = new THREE.Mesh(new THREE.BufferGeometry(),material)
     ribbon.name = 'nav-route'; ribbon.layers.set(LAYER); ribbon.renderOrder = 8; ribbon.frustumCulled = false; ribbon.visible = false
     const arrow = new THREE.Sprite(new THREE.SpriteMaterial({map:arrowTexture(),sizeAttenuation:false,depthTest:false,fog:false,transparent:true,toneMapped:false}))
@@ -118,20 +106,6 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
   // samples along the route every ≤ STEP metres
   let sx = new Float32Array(0), sz = new Float32Array(0), sd = new Float32Array(0), sy = new Float32Array(0)
   let sok = new Uint8Array(0), sdeck = new Uint8Array(0), shalf = new Float32Array(0), count = 0, resolvedTo = 0
-  // IDOK-619 fog clipping: per-sample visibility, recomputed only when the fog changed (or on a new route)
-  let srev = new Uint8Array(0), revealFog = -1, revealClip = false, revealAt = 0
-  const clipping = ()=>!!opts.clip?.()
-  function computeReveal(force=false) {
-    if(!count) return
-    const clip = clipping(), ver = fogVersion()
-    if(!force&&clip===revealClip&&(!clip||ver===revealFog)) return
-    revealClip = clip; revealFog = ver
-    const cells = clip?fogCells():null
-    for(let i=0;i<count;i++) srev[i] = !cells||fogNear(sx[i],sz[i],cells,FOG_PAD)?1:0
-    const attr = objects?.ribbon.geometry.getAttribute('aReveal') as THREE.BufferAttribute|undefined
-    if(attr){const arr = attr.array as Float32Array; for(let i=0;i<count;i++) arr[i*2] = arr[i*2+1] = srev[i]; attr.needsUpdate = true}
-    pathCache = null
-  }
 
   // --- HUD card
   const card = document.createElement('div'); card.className = 'nav-card'; card.hidden = true; card.setAttribute('role','status')
@@ -227,7 +201,7 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
     xs.push(r.points[n*2-2]); zs.push(r.points[n*2-1]); ds.push(r.length); cls.push(r.cls[n-2]??2); deck.push(r.deck[n-2]??0)
     count = xs.length
     sx = Float32Array.from(xs); sz = Float32Array.from(zs); sd = Float32Array.from(ds); sdeck = Uint8Array.from(deck)
-    sy = new Float32Array(count); sok = new Uint8Array(count); shalf = new Float32Array(count); srev = new Uint8Array(count)
+    sy = new Float32Array(count); sok = new Uint8Array(count); shalf = new Float32Array(count)
     const scale = r.mode==='car'?1.35:1
     for(let i=0;i<count;i++) shalf[i] = WIDTH[Math.min(3,Math.max(0,cls[i]))]*scale/2
     const position = new Float32Array(count*6), uv = new Float32Array(count*4), index = new Uint32Array(Math.max(0,count-1)*6)
@@ -246,10 +220,8 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
     const geometry = scene().ribbon.geometry
     geometry.setAttribute('position',new THREE.BufferAttribute(position,3))
     geometry.setAttribute('uv',new THREE.BufferAttribute(uv,2))
-    geometry.setAttribute('aReveal',new THREE.BufferAttribute(new Float32Array(count*2),1))
     geometry.setIndex(new THREE.BufferAttribute(index,1))
     geometry.setDrawRange(0,0)
-    computeReveal(true)
     refreshHeights(true)
   }
 
@@ -378,8 +350,6 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
       else if(route&&!forced&&mode!==route.mode) request('mode')
       else if(straight&&(now-lastRequestAt>=STRAIGHT_RETRY_MS||Math.hypot(p.x-requestedAt.x,p.z-requestedAt.z)>STRAIGHT_RETRY_M)) request('off')
     }
-    // wall clock, not frame dt: dt is clamped per frame, so at a low frame rate dt-time would stretch past 1 s
-    if(count&&now-revealAt>=REVEAL_MS){revealAt = now; computeReveal()}
     if(route) {
       const m = nextManeuver()
       if(m&&!announced.has(route.maneuvers.indexOf(m))&&m.at-progress<=announceAt()) announce(m)
@@ -464,7 +434,7 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
     forced = pin; source = nextSource; quiet = !!opt.quiet
     // keep the scene objects (textures, material program) across targets; only the geometry is replaced
     if(objects){objects.ribbon.visible = false; objects.ribbon.geometry.setDrawRange(0,0)}
-    target = {...next}; route = null; straight = false; pending = false; requestId++; count = 0; pathCache = null
+    target = {...next}; route = null; straight = false; pending = false; requestId++; count = 0
     lastRequestAt = -Infinity; cardText = ''
     request('set')
     hudClock = 1
@@ -477,33 +447,6 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
     if(notify) opts.onEnd(was)
   }
 
-  // --- fog-clipped minimap path (cached until progress moves a sample or the fog changes)
-  function clipped() {
-    if(!route||!count) return null
-    let from = 0; while(from<count-1&&sd[from+1]<=progress) from++
-    if(pathCache&&pathCache.from===from) return pathCache
-    pointAt(route,progress,a)
-    const segs:number[][] = []
-    let cur:number[]|null = srev[from]?[a.x,a.z]:null, exit:{x:number,z:number,dir:[number,number]}|null = null
-    for(let i=from+1;i<count;i++){
-      if(srev[i]){if(cur) cur.push(sx[i],sz[i]); else cur = [sx[i],sz[i]]}
-      else if(cur){
-        if(!exit){const px = sx[i-1], pz = sz[i-1], dx = sx[i]-px, dz = sz[i]-pz, l = Math.hypot(dx,dz)||1; exit = {x:px,z:pz,dir:[dx/l,dz/l]}}
-        if(cur.length>=4) segs.push(cur)
-        cur = null
-      }
-    }
-    if(cur&&cur.length>=4) segs.push(cur)
-    return pathCache = {from,segs,exit}
-  }
-  function reveal() {
-    if(!count) return {visible:0,total:0}
-    let from = 0; while(from<count-1&&sd[from+1]<=progress) from++
-    let visible = 0
-    for(let i=from;i<count;i++) visible += srev[i]
-    return {visible,total:count-from}
-  }
-
   return {
     set, end, tick,
     get target(){return target},
@@ -511,36 +454,24 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
     /** short text appended to the card's meta line (taxi fare etc.; placeholder) */
     setMeta(text:string){if(text!==meta){meta = text; cardText = ''}},
     /**
-     * Route still ahead of the player as polyline runs (x/z interleaved), for the minimap. Outside fog clipping
-     * (tour mode) that is one run along the route's own vertices; with clipping only the stretches near
-     * explored ground, sampled every ≤ 3 m.
+     * Route still ahead of the player as polyline runs (x/z interleaved), for the minimap and the full map. The whole
+     * route is always shown, fog or not (IDOK-652): a navigator that stops at the edge of explored ground is no use.
      */
     path():number[][]|null {
       if(!route) return null
-      if(!revealClip){
-        pointAt(route,progress,a)
-        const out = [a.x,a.z]
-        for(let i=a.i+1;i<route.dist.length;i++) out.push(route.points[i*2],route.points[i*2+1])
-        return [out]
-      }
-      return clipped()?.segs ?? null
+      pointAt(route,progress,a)
+      const out = [a.x,a.z]
+      for(let i=a.i+1;i<route.dist.length;i++) out.push(route.points[i*2],route.points[i*2+1])
+      return [out]
     },
-    /** where the route ahead first runs into fog: last visible sample + heading there; null = fully visible */
-    get fogExit(){return revealClip?clipped()?.exit??null:null},
-    /** the point a straight hint aims at once the route is hidden (the target itself) */
-    get straightTo(){return target&&{x:target.x,z:target.z}},
     /** verify/debug snapshot */
     state() {
-      const exit = revealClip?clipped()?.exit??null:null
       return {target, source, pending, straight, requests, recalcs, plans:[...plans], progress, off, offLimit:offLimit(), lastToast, stats,
-        clip:revealClip, reveal:reveal(), fogExit:exit, straightTo:target&&{x:target.x,z:target.z},
         route:route&&{mode:route.mode,length:route.length,points:route.points.length/2,startGap:route.startGap,endGap:route.endGap,
           first:[route.points[0],route.points[1]],classes:[0,1,2,3].map(c=>route!.cls.filter(k=>k===c).length),maneuvers:route.maneuvers.map(m=>({at:m.at,kind:m.kind,road:m.road,x:m.x,z:m.z}))},
         scene:{ribbon:!!objects?.ribbon.parent,arrow:!!objects?.arrow.parent,navObjects:host.scene.children.filter(o=>o.name==='nav-route'||o.name==='nav-arrow').length,
           samples:count,resolved:resolvedTo,drawCount:objects?.ribbon.geometry.drawRange.count??0,
-          vertices:(objects?.ribbon.geometry.getAttribute('position')?.count)??0,
-          aReveal:(()=>{const at = objects?.ribbon.geometry.getAttribute('aReveal'); if(!at) return null
-            let on = 0; for(let i=0;i<at.count;i++) on += at.getX(i); return {count:at.count,on}})()},
+          vertices:(objects?.ribbon.geometry.getAttribute('position')?.count)??0},
         card:card.hidden?null:{dist:$('.nav-dist').textContent,what:$('.nav-what').textContent,left:$('.nav-left').textContent}}
     },
   }

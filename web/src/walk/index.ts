@@ -29,7 +29,7 @@ import {createSmokePrompt} from '../smoke/prompt'
 import {SmokeSession,brandIndex,DUTY_NO_SMOKING_TOAST} from '../smoke/session'
 import {smokeVisual} from '../smoke/visual'
 import {nearestPlayable} from '../../../lib/play-region'
-import {mpEnabled} from '../ui/mp-pref'
+import {mpEnabled,mpJoining} from '../ui/mp-pref'
 import * as THREE from 'three'
 import {passengerTop} from './passenger-height'
 import {passengerArms} from '../helicopter/arms'
@@ -485,7 +485,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   if(smokeEnabled()){
     void fetch('/api/smoke').then(r=>r.json()).then(data=>{if(validRules(data))Object.assign(rules,data)}).catch(()=>{})
   }
-  function usable(){return active && !combat.f.down && !rides?.bike && !rides?.car && !rides?.boat && !isModalOrOverlayOpen() && !document.body.dataset.shopOpen && document.body.dataset.photo!=='on'}
+  function usable(){return active && !mpJoining() && !combat.f.down && !rides?.bike && !rides?.car && !rides?.boat && !isModalOrOverlayOpen() && !document.body.dataset.shopOpen && document.body.dataset.photo!=='on'}
   function cancelSmoke(){showSmokeDiscard(false);cigarette.stop();smokeHint.hidden=true;updateSmokePrompt('');smokeMeter?.hide()}
   function notifyDutyNoSmoking(){window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:DUTY_NO_SMOKING_TOAST,ms:2200}}))}
   function cancelSmokeForDuty(notify:boolean,dt=0){
@@ -2037,7 +2037,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     return {mode:'foot'}
   }
   const combat=combatController({canvas,figure,camera,rig:avatarRig,
-    allowed:()=>usable()&&grounded&&!held&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown&&!emote.id&&
+    allowed:()=>usable()&&grounded&&!held&&!mpJoining()&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown&&!emote.id&&
       !document.querySelector('.emote-overlay:not([hidden])')&&hotbarSlot()==='hand'&&!cigarette.active&&document.body.dataset.drone!=='rc',
     peers:()=>net?.list()??[],send:p=>net?.send(p),
     onDown(){fishing?.interruptCast();emote.stop();wheel.close();cancelSmoke();selectSlot('hand');window.dispatchEvent(new Event('combat:down'));jumpTimer=0;vx=vz=0;resetAirTracker()},
@@ -2109,7 +2109,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   function attachMp(){
     if(!mpEnabled()||!active||net)return
-    if(!netModule){void import('../net').then(module=>{netModule=module;attachMp()}).catch(error=>console.warn('multiplayer unavailable',error));return}
+    if(!netModule){void joinStatus(true);import('../net').then(module=>{netModule=module;attachMp()}).catch(error=>{console.warn('multiplayer unavailable',error);if(active&&mpEnabled()&&!net)joinStatus(true,true)});return}
     {
         net=netModule.attachNet(scene,model.animations,()=>{
           const rc=document.body.dataset.drone==='rc',body=rc?sim.body.translation():null
@@ -2218,7 +2218,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     }
   }
   addEventListener('glol:mp-pref',()=>{if(mpEnabled())attachMp();else disconnect()})
-  function disconnect(){combat.reset();net?.dispose();net=undefined}
+  addEventListener('glol:mp-reconnect',()=>{if(!net)attachMp()})
+  // 联机模块还没下载完就先停住操作（IDOK-652）；之后由 net.ts 接着报
+  function joinStatus(joining:boolean,halted=false){window.dispatchEvent(new CustomEvent('glol:mp-status',{detail:{state:joining?halted?'offline':'connecting':'off',online:0,joining,halted}}))}
+  function disconnect(){combat.reset();if(net){net.dispose();net=undefined}else if(mpJoining())joinStatus(false)}
   function leave(){
     disconnect()
     if(trafficDutyRef?.getSnapshot().phase==='active')trafficDutyRef.abandonDuty()
@@ -2939,6 +2942,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   // Reverse LIFO reset: apply order below is locomotion.update() -> holdLayer.apply() -> smoking.tick() -> emote.tick() -> ticketHandover.tick() -> combat.tick().
   function tick(dt:number){wheel.sync();if(!active)return
     if(sim.locked){vx=vz=velocity=accumulator=0;return}
+    const stuck=held||mpJoining()
+    if(mpJoining()){external=null;jumpTimer=0}
     const piloting=document.body.dataset.drone==='rc'
     if(piloting)external=null
     combat.resetPose();ticketHandover.reset();emote.reset();smoking?.resetPose();holdLayer.reset();locomotion.reset();
@@ -2996,19 +3001,19 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     }
     if(rides?.freeBoat){
       releaseDynamicBike();input.syncRideHud(null,'boat')
-      const read=held?still:input.read(dt), firstFrame=!wasBoat
+      const read=stuck?still:input.read(dt), firstFrame=!wasBoat
       if(firstFrame){boatBoardFrom.copy(figure.position);boatBoardYaw=figure.rotation.y;boatBoardElapsed=0;boatLandElapsed=BOAT_LAND_DUR
         stopLocomotionActions();bankLean=strideLean=0
         if(wasCar||wasBike)applyFootController()
         wasBike=wasCar=false;if(traveller)traveller.rotation.set(0,0,0);ridePose.reset();driverPose.reset(active);input.clearRun()}
       const prevHeading=rides.heading
-      if(!held&&input.vehicleControls.consumePulses().boatLightToggle){
+      if(!stuck&&input.vehicleControls.consumePulses().boatLightToggle){
         const lit=rides.toggleBoatLight(env.night)
         boatLightCached=lit;boatLightDirty=false;boatLightNightPrev=env.night>.12
         window.dispatchEvent(new CustomEvent('walk:boat-light',{detail:{lit,manual:true}}))
         if(!verify||stuntMode)window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:lit?'船灯已点亮':'船灯已关闭',ms:1400}}))
       }
-      if(!held)rides.steerBoat(read.forward,read.right,Math.min(.12,dt))
+      if(!stuck)rides.steerBoat(read.forward,read.right,Math.min(.12,dt))
       if(boatBoardElapsed<BOAT_BOARD_DUR)yaw+=shortestAngle(yaw,rides.heading)*(1-Math.exp(-12*Math.min(.12,Math.max(1/60,dt))))
       else yaw+=rides.heading-prevHeading
       rides.poseBoat(figure,read.forward,read.right,Math.min(.12,dt))
@@ -3021,22 +3026,22 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       sim.syncCachedBodyPose(boatBody)
       wasBoat=true;follow(dt,false);combat.hide();net?.tick(dt);return
     }
-    if(rides?.boat){releaseDynamicBike();input.syncRideHud(null,'boat');input.vehicleControls.consumePulses();if(!held)rides.advance(Math.min(.25,dt));boatHudBox.probe=null;boatHudBox.heading=rides.heading;boatHudBox.speed=null;boatHudBox.freeKind=null;boatHudBox.isTourBoat=true;boatHudBox.lightOn=readBoatLightLit(!wasBoat);input.syncBoatHud(boatHudBox);if(!wasBoat){if(wasCar||wasBike){applyFootController();wasCar=wasBike=false;driverPose.reset(active)}yaw=rides.heading+.95;sit()}wasBoat=!!rides.boat;follow(dt);combat.hide();net?.tick(dt);return}
+    if(rides?.boat){releaseDynamicBike();input.syncRideHud(null,'boat');input.vehicleControls.consumePulses();if(!stuck)rides.advance(Math.min(.25,dt));boatHudBox.probe=null;boatHudBox.heading=rides.heading;boatHudBox.speed=null;boatHudBox.freeKind=null;boatHudBox.isTourBoat=true;boatHudBox.lightOn=readBoatLightLit(!wasBoat);input.syncBoatHud(boatHudBox);if(!wasBoat){if(wasCar||wasBike){applyFootController();wasCar=wasBike=false;driverPose.reset(active)}yaw=rides.heading+.95;sit()}wasBoat=!!rides.boat;follow(dt);combat.hide();net?.tick(dt);return}
     if(wasBoat){wasBoat=false;clearAvatarPose(figure);restoreFootLocomotion(avatar.clips.idle)}
     if((rides?.car||rides?.bike)&&!vehicleCollisionReady(start.x,start.y,start.z)){
       rides.stop();vx=vz=accumulator=0;bikeObstacle='streaming';return
     }
     // 拿着鱼竿也能走动（需求方：不要把人固定在原地）；抛出去后走开会自动收线
     const fishingOnFoot=false
-    const read=input.read(dt),keys=held||piloting||fishingOnFoot?still:read
-    const rideCtrl=held||piloting?ZERO_RIDE_INPUT:input.readRideControls()
+    const read=input.read(dt),keys=stuck||piloting||fishingOnFoot?still:read
+    const rideCtrl=stuck||piloting?ZERO_RIDE_INPUT:input.readRideControls()
     const kdSnap=knockdown.step(Math.min(.12,Math.max(0,dt)))
     if(!kdSnap.isDown&&crashSession){
       beginStandUpFromCrash(false)
     }
     syncKnockdownDomState(kdSnap.isDown)
     if(rideCtrl.recover&&kdSnap.isDown)knockdown.recordRecoverMash()
-    if(kdSnap.isDown||wasCar||rides?.boat||held||piloting||combat.f.down)resetAirTracker()
+    if(kdSnap.isDown||wasCar||rides?.boat||stuck||piloting||combat.f.down)resetAirTracker()
     const busyFootAnim=!!(standUpSession||pickupSession||kdSnap.isDown)
     wish.set(keys.right*Math.cos(yaw)-keys.forward*Math.sin(yaw),-keys.forward*Math.cos(yaw)-keys.right*Math.sin(yaw))
     if(external)wish.set(external.x,external.z)
@@ -3300,7 +3305,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
 
       const pos=sim.body.translation()
       const preStepFootY=pos.y-cfg.height/2, wasGroundedStep=grounded
-      const canTrackAir=!wasCar&&!rides?.boat&&!held&&!piloting&&!combat.f.down&&!kdSnap.isDown&&!crashSession&&!standUpSession&&!pickupSession
+      const canTrackAir=!wasCar&&!rides?.boat&&!stuck&&!piloting&&!combat.f.down&&!kdSnap.isDown&&!crashSession&&!standUpSession&&!pickupSession
       velocity+=(velocity>0?cfg.gravity:cfg.fallGravity)*step
       const stepDx=(wasCar?vx:aboardGround?wish.x*bikeSpeed:vx)*step, stepDz=(wasCar?vz:aboardGround?wish.y*bikeSpeed:vz)*step
       const foot=pos.y-cfg.height/2

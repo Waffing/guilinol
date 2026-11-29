@@ -1,6 +1,6 @@
 import {nearestPlayable} from '../../../lib/play-region'
-import {FOG_AXIS, FOG_CELL, FOG_ORIGIN, fogNear} from '../../../lib/fog'
-import {fogAreaKm2, fogCells, fogVersion} from '../walk/fog'
+import {FOG_LIT} from '../../../lib/fog'
+import {fogAnchors, fogAreaKm2, fogLit} from '../walk/fog'
 import {getPlayMode} from '../game/play-mode'
 import {operation} from '../telemetry'
 import {safeSetPointerCapture} from '../lib/dom-guards'
@@ -119,9 +119,8 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   goPoint(x:number,z:number,name:string):void; goSpot(spot:Spot):void; goDock(dock:WaterDock):void; goShop?:(shop:ShopTriggerDef)=>void
   /** IDOK-350: route planner hooks — told whenever the nav target changes; returns the remaining route polyline */
   onNav?:(target:{x:number,z:number,name:string}|null)=>void; navPath?:()=>number[][]|null
-  /** IDOK-619: the live nav target (also set by missions), fog hint, and who owns the route */
+  /** IDOK-619: the live nav target (also set by missions) and who owns the route */
   navTarget?:()=>{x:number,z:number,name:string}|null
-  navFog?:()=>{exit:{x:number,z:number,dir:[number,number]},to:{x:number,z:number}}|null
   navSource?:()=>'map'|'mission'
   /** IDOK-613: 损坏待修的无人机 —— 地图上画残骸标记，点开可以导航过去。 */
   droneWrecks?:()=>DroneWreck[]}) {
@@ -165,23 +164,12 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   const here = ()=>{const w = host.walker(); return w?.active?w.position:host.camera.position}
 
   // --- 迷雾（IDOK-588 / IDOK-605）：只有走过的地方才是亮的，和 GTA 线下版的开图手感一致。
-  // 先在离屏 canvas 上铺一层水汽（底色 + 世界锚定的云斑），再把「走过的格子」挖掉，整层贴上主画布。
-  // 挖洞按行合并成长条：8 m 一格，逐格画圆在全图缩放下是几万次 arc，合并后只画几十上百条矩形。
+  // 先在离屏 canvas 上铺一层水汽，再把走过的轨迹向外 FOG_LIT 米（fogAnchors 的圆）挖掉，整层贴上主画布。
   // 离屏画布比屏幕大一圈（FOG_PAD），这样高斯模糊的边缘落在屏幕外，不会在四边漏出透明缝。
   const FOG_PAD = 16
   const fogLayer = document.createElement('canvas')
-  /** 离路多近算「这个地标已解锁」：地标记的是中心点，人走在路边，比点亮半径放宽一些。 */
-  const UNLOCK_PAD = 48
-  const unlockCache = new Map<string,boolean>()
-  let unlockVersion = -1
-  /** IDOK-620：地标、景册、商铺、钓点、地名只在走到过的地方显示；个人模式全图已开。 */
-  function unlocked(x:number, z:number) {
-    if(soloOffline()) return true
-    if(unlockVersion!==fogVersion()) {unlockVersion = fogVersion(); unlockCache.clear()}
-    const key = `${x},${z}`; let on = unlockCache.get(key)
-    if(on===undefined) {on = fogNear(x,z,fogCells(),UNLOCK_PAD); unlockCache.set(key,on)}
-    return on
-  }
+  /** IDOK-620：地标、景册、商铺、钓点、地名只在点亮范围里显示；个人模式全图已开。 */
+  const unlocked = (x:number, z:number)=>soloOffline()||fogLit(x,z)
   function paintFog(g:CanvasRenderingContext2D, w:number, h:number, dpr:number, cx:number, cz:number, scale:number) {
     // IDOK-629: 个人模式整张图默认全开；联机虽然也跑在 solo 玩法层上，迷雾照画。
     if(soloOffline()) return
@@ -192,30 +180,21 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     // 必须先清：底色是半透明的，不清就会一次次叠上去，缩放/拖动几下就成了实心（IDOK-620）。
     mg.clearRect(0,0,fogLayer.width,fogLayer.height)
     mg.fillStyle = C.fog; mg.fillRect(0,0,fogLayer.width,fogLayer.height)
-    const reach = 1/scale
-    const cells = fogCells()
-    if(cells.size) {
-      mg.globalCompositeOperation = 'destination-out'; mg.fillStyle = '#000'
-      const cellPx = FOG_CELL*scale*dpr
-      const ix0 = Math.max(0,Math.floor((cx-reach*w/2-FOG_ORIGIN)/FOG_CELL))
-      const ix1 = Math.min(FOG_AXIS-1,Math.floor((cx+reach*w/2-FOG_ORIGIN)/FOG_CELL))
-      const iz0 = Math.max(0,Math.floor((cz-reach*h/2-FOG_ORIGIN)/FOG_CELL))
-      const iz1 = Math.min(FOG_AXIS-1,Math.floor((cz+reach*h/2-FOG_ORIGIN)/FOG_CELL))
-      const ox = pad+(w/2-cx*scale)*dpr, oy = pad+(h/2-cz*scale)*dpr
-      for(let iz = iz0; iz <= iz1; iz++) {
-        const row = iz*FOG_AXIS
-        let run = -1
-        for(let ix = ix0; ix <= ix1+1; ix++) {
-          const on = ix <= ix1 && cells.has(row+ix)
-          if(on) { if(run < 0) run = ix; continue }
-          if(run < 0) continue
-          const left = FOG_ORIGIN+run*FOG_CELL, top = FOG_ORIGIN+iz*FOG_CELL
-          // 纵向各放 0.35 格：相邻两行才会连成一片，不然 8 m 的台阶会在雾里露出锯齿。
-          mg.fillRect(ox+left*scale*dpr,oy+(top-FOG_CELL*.35)*scale*dpr,(ix-run)*cellPx+1,cellPx*1.7+1)
-          run = -1
-        }
-      }
+    const anchors = fogAnchors(), k = scale*dpr
+    // 半径留个底：全图缩放下 120 m 只有几个像素，走过的地方也得看得见。
+    const r = Math.max(3*dpr,FOG_LIT*k), ox = pad+(w/2-cx*scale)*dpr, oy = pad+(h/2-cz*scale)*dpr
+    const step = 1.5*dpr, seen = new Set<number>()
+    mg.globalCompositeOperation = 'destination-out'; mg.fillStyle = '#000'
+    mg.beginPath()
+    for(let i = 0; i < anchors.length; i += 2) {
+      const x = ox+anchors[i]*k, y = oy+anchors[i+1]*k
+      if(x<-r||y<-r||x>fogLayer.width+r||y>fogLayer.height+r) continue
+      // 缩小后圆心挤在一起：落在同一两个像素里的只画一个，边缘看不出差别
+      const bin = Math.floor(y/step)*65536+Math.floor(x/step)
+      if(seen.has(bin)) continue
+      seen.add(bin); mg.moveTo(x+r,y); mg.arc(x,y,r,0,Math.PI*2)
     }
+    mg.fill()
     mg.globalCompositeOperation = 'source-over'
     g.save(); g.setTransform(1,0,0,1,0,0)
     g.filter = 'blur(2px)'; g.drawImage(fogLayer,-pad,-pad); g.filter = 'none'
@@ -407,25 +386,18 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       const navTarget = routeTarget
       // IDOK-350: the road route (漓江青, dark casing so it reads on both palettes); straight dashed line only
       // while planning or when no connected road was found.
-      const nx = sx(navTarget.x), ny = sz(navTarget.z), runs = ui.navPath?.(), fogHint = ui.navFog?.() ?? null
+      const nx = sx(navTarget.x), ny = sz(navTarget.z), runs = ui.navPath?.()
       const navLm = activeLandmarks.find(m=>Math.hypot(m.x-navTarget!.x,m.z-navTarget!.z)<2)
       const navSpot = !navLm ? spots.find(s=>Math.hypot(s.x-navTarget!.x,s.z-navTarget!.z)<2) : undefined
       const ringR = mini ? 10 : 14
       g.save(); g.lineCap = g.lineJoin = 'round'
       if(runs) {
-        // IDOK-619: in 联机模式 the route comes as runs clipped to explored ground (+10 m); tour mode = one run
         const line = new Path2D()
         for(const path of runs){line.moveTo(sx(path[0]),sz(path[1])); for(let i=2;i<path.length;i+=2) line.lineTo(sx(path[i]),sz(path[i+1]))}
         g.strokeStyle = 'rgba(8,40,37,.55)'; g.lineWidth = mini?6:7.5; g.stroke(line)
         g.strokeStyle = C.route; g.lineWidth = mini?3.6:4.5; g.stroke(line)
         const last = runs[runs.length-1]
-        if(fogHint) {
-          // into the fog: a short straight hint from the last visible point toward the target (≤ 60 m)
-          const {exit,to} = fogHint, d = Math.min(60,Math.hypot(to.x-exit.x,to.z-exit.z))
-          let ux = to.x-exit.x, uz = to.z-exit.z; const ul = Math.hypot(ux,uz)||1; ux /= ul; uz /= ul
-          g.globalAlpha = .9; g.setLineDash([3,4]); g.lineWidth = mini?2:2.4
-          g.beginPath(); g.moveTo(sx(exit.x),sz(exit.z)); g.lineTo(sx(exit.x+ux*d),sz(exit.z+uz*d)); g.stroke(); g.setLineDash([]); g.globalAlpha = 1
-        } else if(last&&last.length>=4) {
+        if(last&&last.length>=4) {
           // last leg from the road to an off-road target (peak, lake) stays dashed
           const ex = sx(last[last.length-2]), ey = sz(last[last.length-1])
           if(Math.hypot(ex-nx,ey-ny)>3){g.setLineDash([4,4]); g.lineWidth = 2; g.beginPath(); g.moveTo(ex,ey); g.lineTo(nx,ny); g.stroke(); g.setLineDash([])}

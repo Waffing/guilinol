@@ -30,6 +30,9 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   let travelReply:((reply:TravelReply)=>void)|undefined
   let arrival:'restore'|'travel'|'resume'='restore'
   let landingPaused=false,rejoinTimer=0
+  let account:string|null|undefined
+  // 被封禁 / 票据被拒：不会有连接来改位置了，别把人一直停在「正在连接」
+  let released=false
   let travelSequence=0
   bindTravel(async(reason,x,z)=>{
     const cur=getPose(),dist=Math.hypot(cur.x-x,cur.z-z)
@@ -69,7 +72,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   }
   function emote(id:number){if(id===desired&&id)sent=-1;desired=id;flushEmote()}
   function status(){return {state,online}}
-  function update(next:State,count=0){state=next;online=count;bindChat(next==='online'?send:undefined);if(next!=='online'){far.clear();clearRoster();onCombat?.({id:myId,hp:combatConfig.hpMax,dn:0,remaining:0,progress:0,helper:''},myId)}if(badge)badge.textContent=`${state} · ${online}`;publish({state,online})}
+  function update(next:State,count=0,halted=false){state=next;online=count;bindChat(next==='online'?send:undefined);if(next!=='online'){far.clear();clearRoster();onCombat?.({id:myId,hp:combatConfig.hpMax,dn:0,remaining:0,progress:0,helper:''},myId)}if(badge)badge.textContent=`${state} · ${online}`;publish({state,online,joining:!!account&&arrival==='restore'&&!released,halted})}
   function send(packet:object){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(packet))}
   // 远距离名册订阅：只在打开大地图/玩家列表时开，关闭即退订；45s 续订防止被服务端按超时清理
   function applySub(){
@@ -98,11 +101,11 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     // 复用在用的连接：切偏好、重复触发、取票竞态都不能再建第二条（一条 tab 只许一条 socket）
     if(socket&&(socket.readyState===WebSocket.OPEN||socket.readyState===WebSocket.CONNECTING))return
     clearTimeout(timer)
-    const version=++generation;if(!quiet)update('connecting')
+    const version=++generation;released=false;if(!quiet)update('connecting')
     try{
       const response=await fetch('/api/rt/ticket',{method:'POST',credentials:'same-origin'})
       if(version!==generation)return
-      if(response.status===403){update('offline');return}
+      if(response.status===403){released=true;update('offline');return}
       if(!response.ok)throw Error('ticket unavailable')
       const {ticket}=await response.json();if(version!==generation)return
       const endpoint=localStorage.getItem('guiling.ws')||`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`
@@ -231,10 +234,10 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         // 4001 = 同账号在别处在线（可能只是上次的旧连接还没被服务端回收）→ 等几秒再连
         // 另一台设备/标签页一直在线时会持续 4001，所以从 4s 起照常指数退避，不按固定间隔轮询
         // replaced = 另一台设备接管了同一个账号：这不是故障，别自动重连（否则两台设备会互相顶）
-        if(event.code===4001&&/replaced/i.test(String(event.reason)))update('replaced')
+        if(event.code===4001&&/replaced/i.test(String(event.reason)))update('replaced',0,true)
         else if(event.code===4001){attempt=Math.max(attempt,2);retry()}
         // 4003 有两种：票据过期（第一次 1.2s 后重新取票，之后指数退避，免得票据一直被拒时每秒打一次）和被封禁（停下）
-        else if(event.code===4003){if(/banned/i.test(String(event.reason)))update('offline');else retry(attempt++===0?1200:undefined)}
+        else if(event.code===4003){if(/banned/i.test(String(event.reason))){released=true;update('offline')}else retry(attempt++===0?1200:undefined)}
         // 1006/1005/1011：连接被中间层掐断（CDN 节点、切网、息屏），服务端保留了 20 秒会话。
         // 前三次静默 250ms 直接续上；连续失败才回到正常的退避 + 显式 offline。
         else if(event.code===1006||event.code===1005||event.code===1011){const quick=attempt<3;retry(quick?250:undefined,quick)}
@@ -266,9 +269,8 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     if(now-lastRoster>=300){lastRoster=now;setRoster({me:{x:pose.x,z:pose.z,yaw:pose.yaw},at:now,players:mergeRoster()})}}
   function mergeRoster(){const live=peers.list().map(p=>({id:p.id,uid:p.uid,name:p.name,x:p.x,z:p.z,yaw:p.yaw,v:p.v,bike:!!p.bike,joinedAt:p.jt}))
     const seen=new Set(live.map(p=>p.id));return [...live,...[...far.values()].filter(p=>!seen.has(p.id))]}
-  let account:string|null|undefined
   const unsubscribe=onUser(user=>{const id=user?.id??null;if(id===account)return
-    account=id;stop();arrival='restore';if(id){attempt=0;void connect()}})
+    account=id;stop();arrival='restore';released=false;if(id){attempt=0;void connect()}})
   window.addEventListener('glol:avatar-change',avatarChanged)
   // 切后台/关页面时干净收尾：手机浏览器经常直接冻结 WebSocket，主动关掉能立刻把服务端名额还回去，
   // 不用等心跳超时——这也是「同一账号第二次连不上」的常见来源。

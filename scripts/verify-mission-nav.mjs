@@ -1,5 +1,5 @@
-// IDOK-619 联机模式任务导航验收：接单自动导航 + 迷雾裁剪（3D 路线 / 小地图）+ step 切换自动改目标（复用路网）
-// + 任务结束自动结束导航 + 游览模式不裁剪 + 每帧 tick 开销。
+// IDOK-619 联机模式任务导航验收：接单自动导航 + 整条路线都显示（IDOK-652，不受迷雾影响）+ step 切换自动改目标（复用路网）
+// + 任务结束自动结束导航 + 每帧 tick 开销。
 // Usage: CHROMIUM=/usr/bin/chromium node scripts/verify-mission-nav.mjs   (needs a built dist/ with world data)
 //   SHOTS=captures/mission-nav — screenshot folder; PERF_ONLY=1 — only the tick benchmark (works on older builds)
 import assert from 'node:assert/strict'
@@ -77,20 +77,16 @@ try {
   assert.equal(s.target.name,'十字街')
   assert.match(await page.locator('.mission-nav-btn').getAttribute('aria-pressed'),/true/)
   assert(await page.locator('.mission-nav-btn').isVisible(),'mission HUD 导航 button hidden')
-  results.taxi = {target:s.target.name,length:Math.round(s.route.length),buildMs:Math.round(s.stats.buildMs),reveal:s.reveal}
-  // fog clipping: only explored ground (+10 m) shows
+  results.taxi = {target:s.target.name,length:Math.round(s.route.length),buildMs:Math.round(s.stats.buildMs)}
+  // IDOK-652: the whole route shows, however little of the map has been explored
   await page.waitForTimeout(1200)
   s = await state(page)
-  assert(s.clip,'fog clipping off in solo mode')
-  assert(s.reveal.visible/s.reveal.total<.5,`reveal ${JSON.stringify(s.reveal)} not clipped`)
-  assert(s.fogExit&&s.straightTo,'fogExit / straightTo missing')
   const runs = await page.evaluate(()=>window.viewer.tour.nav.path())
   const runLen = runs.reduce((a,r)=>{for(let i=2;i<r.length;i+=2) a += Math.hypot(r[i]-r[i-2],r[i+1]-r[i-1]); return a},0)
-  assert(runLen<80,`minimap draws ${runLen.toFixed(0)} m of route in fog`)
-  const attr = s.scene.aReveal
-  assert(attr&&attr.count===s.scene.vertices&&attr.on<attr.count,`aReveal ${JSON.stringify(attr)}`)
-  results.fogged = {reveal:s.reveal,fogExit:s.fogExit,minimapRuns:runs.length,minimapMeters:Math.round(runLen),aReveal:attr}
-  
+  assert.equal(runs.length,1)
+  assert(Math.abs(runLen-(s.route.length-s.progress))<30,`map draws ${runLen.toFixed(0)} m of a ${s.route.length.toFixed(0)} m route`)
+  results.fullRoute = {length:Math.round(s.route.length),drawn:Math.round(runLen)}
+
   // abandon → navigation ends
   await page.evaluate(()=>window.viewer.game.missions.abandon())
   await until(page,()=>!window.viewer.tour.nav.state().target)
@@ -107,23 +103,6 @@ try {
   assert.equal(s.stats.buildMs,0,`second plan rebuilt the road graph (${s.stats.buildMs} ms)`)
   assert(!/路线已规划|已到达/.test(s.lastToast)||s.lastToast===toasts0,`nav toasted on a mission step switch: ${s.lastToast}`)
   results.stepSwitch = {target:s.target.name,buildMs:s.stats.buildMs,searchMs:+s.stats.searchMs.toFixed(1),lastToast:s.lastToast}
-  // fog refresh: lift the fog along the whole route → attribute follows within 1 s, no geometry rebuild
-  const vertices = s.scene.vertices
-  const revealed0 = (await state(page)).reveal.visible
-  // same camera before / after lifting the fog: the band stops ~10 m past explored ground
-  await page.waitForTimeout(1500)
-  await page.screenshot({path:`${outDir}/fog-cleared.png`,animations:'disabled'})
-  // lift the fog on the straight line player → target (the route runs close to it on this leg)
-  await page.evaluate(()=>{const t = window.viewer.tour.nav.state().target, p = window.viewer.walk.position, d = Math.hypot(t.x-p.x,t.z-p.z)
-    for(let k=0;k<=d;k+=4) window.mapFog.reveal(p.x+(t.x-p.x)*k/d,p.z+(t.z-p.z)*k/d)})
-  // ≤ 1 s at a normal frame rate; SwiftShader here runs ~1 fps, so allow one extra frame and report the latency
-  const lift = Date.now()
-  await until(page,v=>{const r = window.viewer.tour.nav.state().reveal; return r.visible>v||r.visible===r.total},revealed0,5000)
-  const refreshMs = Date.now()-lift
-  s = await state(page)
-  assert.equal(s.scene.vertices,vertices,'ribbon geometry rebuilt on fog change')
-  results.fogRefresh = {before:revealed0,after:s.reveal.visible,total:s.reveal.total,refreshMs,fps:await page.evaluate(()=>window.viewer.stats?.fps??null)}
-  await page.screenshot({path:`${outDir}/fog-lifted.png`,animations:'disabled'})
   // manual map navigation overrides, cancelling returns to the mission target
   await page.evaluate(t=>window.viewer.tour.map.setNavTarget(t),TARGET)
   await until(page,()=>window.viewer.tour.nav.state().source==='map')
@@ -145,14 +124,16 @@ try {
   s = await state(page)
   assert(!/已到达/.test(s.lastToast),`nav announced arrival on a mission route: ${s.lastToast}`)
   results.completeEndsNav = true
-  // map nav in solo is clipped too
+  // a long map route in solo is drawn to its end as well
   await enter(page,...FROM,[TARGET.x,TARGET.z])
   await page.evaluate(t=>window.viewer.tour.map.setNavTarget(t),TARGET)
   await until(page,()=>window.viewer.tour.nav.state().route)
-  await page.waitForTimeout(1500)
-  s = await state(page)
-  results.soloMap = {reveal:s.reveal,clip:s.clip}
-  assert(s.clip&&s.reveal.visible<s.reveal.total)
+  const end = await page.evaluate(()=>window.viewer.tour.nav.path().at(-1).slice(-2))
+  assert(Math.hypot(end[0]-TARGET.x,end[1]-TARGET.z)<250,`route ends at ${end}`)
+  await page.evaluate(()=>window.mapFog.open())
+  await page.waitForTimeout(2500)
+  await page.screenshot({path:`${outDir}/map-full-route.png`,animations:'disabled'})
+  await page.evaluate(()=>document.querySelector('.atlas-close')?.click())
   results.tick_solo = await bench(page)
   await context.close()
 
@@ -163,11 +144,7 @@ try {
     await page.evaluate(t=>window.viewer.tour.map.setNavTarget(t),TARGET)
     await until(page,()=>window.viewer.tour.nav.state().route)
     await page.waitForTimeout(1200)
-    const t = await state(page)
-    assert(!t.clip&&t.reveal.visible===t.reveal.total,`${label} reveal ${JSON.stringify(t.reveal)}`)
-    assert.equal(t.fogExit,null)
     assert.equal((await page.evaluate(()=>window.viewer.tour.nav.path())).length,1)
-    results[label] = {reveal:t.reveal,fogExit:t.fogExit}
     results[`tick_${label}`] = await bench(page)
     await context.close()
   }

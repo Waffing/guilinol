@@ -65,6 +65,17 @@
 .ld-veil .ld-btn[hidden]{display:none}
 .ld-place{display:none}
 
+/* 联机进场：没连上之前停住操作（IDOK-652） */
+.ld-veil.mp-gate{z-index:109}
+.ld-veil.mp-gate[hidden]{display:none}
+.ld-veil.mp-gate section{box-sizing:border-box;width:min(300px,86vw)}
+.mp-gate svg{animation:ld-spin 1.4s linear infinite}
+.mp-gate.halted svg{display:none}
+.mp-gate.halted p{margin-top:0}
+.mp-gate-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:16px}
+.mp-gate-actions[hidden]{display:none}
+.ld-veil .mp-gate-actions .ld-btn{margin:0;padding:0 16px;white-space:nowrap}
+
 /* 去某处：宣纸雾立刻起，地名居中；300 ms 后还没到才出现进度环 */
 .ld-veil.travel{background:color-mix(in srgb,var(--ui-paper) 97%,transparent);color:var(--ui-ink);
   -webkit-backdrop-filter:none;backdrop-filter:none;transition-duration:.45s}
@@ -128,5 +139,6 @@
   .ld-veil{transition:none}
   .ld-full .boot-bar i,.ld-full .boot-bar b,.ld-veil .arc,.ld-veil.travel .ld-place{transition:none}
   .ld-skeleton i,.ld-corner{animation:none!important}
+  .mp-gate svg{animation-duration:3s}
   .ld-corner i,.ld-inline[aria-busy=true]:after{animation-duration:2.4s!important;animation-iteration-count:infinite!important}
 }

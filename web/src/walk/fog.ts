@@ -1,13 +1,13 @@
 // 走过才解锁的地图迷雾（IDOK-588 / IDOK-605）
 //
-// 规则：走到哪儿，就把周围 FOG_REVEAL 米（10 m）的一圈格子点亮；没点亮的地方在地图上是雾。
+// 规则：走到哪儿，就记下周围 FOG_REVEAL 米（10 m）的一圈格子；地图按这条轨迹向外 FOG_LIT 米点亮（IDOK-652），其余是雾。
 // 进度先写 localStorage（离线也能攒），登录后按「只增不减」的并集同步到 /api/walk/fog：
 // 服务端记的是每个账号走过的格子号，换设备接着开图，多人之间互不影响。
 //
 // IDOK-605：格子从 32 m 收到 8 m，本地缓存换到 v2；v1 的旧格子号在新网格上没有意义，读到就丢。
 
 import {onExit, safeStore, sendOnExit, timeoutSignal} from '../lib/compat'
-import {fogCell, fogReveal, FOG_CELL_KM2, FOG_POST_LIMIT, fogValidKey} from '../../../lib/fog'
+import {addLit, fogCell, fogCellCenter, fogReveal, FOG_POST_LIMIT, fogValidKey, litCell, litCenter, LIT_CELL_KM2} from '../../../lib/fog'
 
 const STORAGE_KEY = 'glol.fog.v2'
 /** 32 m 时代的缓存键，读到就删掉，免得白占空间。 */
@@ -35,8 +35,6 @@ let watching = false
 /** 每次点亮新格子 +1：地图据此判断迷雾层要不要重画。 */
 export function fogVersion():number { return version }
 
-/** 这个格子走过了吗（地图画迷雾时逐格问）。 */
-export function fogRevealed(key:number):boolean { return cells.has(key) }
 
 /** 已点亮格子号的只读视图（地图按它挖洞，别在这里改）。 */
 export function fogCells():ReadonlySet<number> { load(); return cells }
@@ -44,8 +42,37 @@ export function fogCells():ReadonlySet<number> { load(); return cells }
 /** 已探明的格子数，配合格子面积换成「已探索 N km²」。 */
 export function fogCount():number { return cells.size }
 
-/** 已探明面积（平方公里），8 m 一格 = 0.000064 km²。 */
-export function fogAreaKm2():number { return cells.size * FOG_CELL_KM2 }
+// 点亮范围（轨迹向外 FOG_LIT 米）：只在地图用到时补算新增的格子。Set 保持插入顺序，所以从上次算到的地方接着走。
+// 每 24 m 只留一个锚点：120 m 的圆隔 24 m 一个，边缘起伏不到 1 m，画面和解锁判定都只跟锚点数走。
+const lit = new Set<number>(), anchorBins = new Set<number>()
+const anchors:number[] = []
+let litFrom = cells.values(), litCount = 0
+function litArea():Set<number> {
+  load()
+  // 只有清空（换账号 / 重置）会让格子变少，那时重新算
+  if (cells.size < litCount) resetLit()
+  while (litCount < cells.size) {
+    const next = litFrom.next()
+    if (next.done) { resetLit(); continue }
+    litCount++
+    const cell = fogCellCenter(next.value), bin = litCell(cell.x, cell.z)
+    if (anchorBins.has(bin)) continue
+    // 锚点取 24 m 格的格心：和走的先后、存取顺序无关，重进游戏点亮的范围不会变
+    const {x, z} = litCenter(bin)
+    anchorBins.add(bin); anchors.push(x, z); addLit(x, z, lit)
+  }
+  return lit
+}
+function resetLit() { lit.clear(); anchorBins.clear(); anchors.length = 0; litFrom = cells.values(); litCount = 0 }
+
+/** 点亮范围的圆心（x/z 交错），每个向外亮 FOG_LIT 米；地图按它挖洞。 */
+export function fogAnchors():readonly number[] { litArea(); return anchors }
+
+/** 这个点在点亮范围里吗（地标、商铺、地名据此显示）。 */
+export function fogLit(x:number, z:number):boolean { return litArea().has(litCell(x, z)) }
+
+/** 已点亮面积（平方公里）。 */
+export function fogAreaKm2():number { return litArea().size * LIT_CELL_KM2 }
 
 function load() {
   if (booted) return
@@ -159,7 +186,7 @@ export async function fogPull():Promise<{owner:string|null, cells:number}> {
   if (!owner) { retryPull(); return {owner: null, cells: cells.size} }
   // 本地进度是别的账号的：清掉，只用这个账号自己的；没归属（未登录时走的）就认领过来。
   const previous = safeStore.getItem(OWNER_KEY)
-  if (previous && previous !== owner) { cells.clear(); version++; save() }
+  if (previous && previous !== owner) { cells.clear(); resetLit(); version++; save() }
   if (account !== owner) synced.clear()
   account = owner
   safeStore.setItem(OWNER_KEY, owner)
@@ -196,6 +223,6 @@ export function fogSignOut() {
 
 /** 测试/调试用：清空本地与内存里的进度。 */
 export function fogReset() {
-  cells.clear(); synced.clear(); version++
+  cells.clear(); resetLit(); synced.clear(); version++
   try { safeStore.removeItem(STORAGE_KEY) } catch {}
 }
