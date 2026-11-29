@@ -7,7 +7,7 @@ import math
 import numpy as np
 import trimesh
 from jiefang_materials import generate_bridge
-from jiefang_layout import EAST_STAIRS, LOWER, deck_level, section, LOWER_ROADS, promenade_offset
+from jiefang_layout import DECK_CUT_STATIONS, EAST_STAIRS, LOWER, deck_level, section, LOWER_ROADS, promenade_offset
 from jiefang_roads import interchange, surface, vertex, stair_section, east_stairs
 
 
@@ -188,7 +188,7 @@ def west_bank(model):
         for rim in (left,right,[left[0],right[0]],[left[-1],right[-1]]):
             rim=np.asarray(rim)
             surface(model,rim,rim-[0,height+.14,0],'stone')
-        surface(model,edge(-.17,.13+height),edge(.17,.13+height),'yellow',False)
+        surface(model,edge(-.17,.142+height),edge(.17,.142+height),'yellow',False)
 
     for side,tone in ((-1,'violet'),(1,'jade')):
         # Station increases northwards. Each landing serves three portals,
@@ -263,7 +263,7 @@ def bridge(model):
         for a,b in zip(deck_stations,deck_stations[1:]):
             model.mesh([(a,.085,z-.09),(a,.085,z+.09),(b,.085,z+.09),(b,.085,z-.09)],
                        [[0,1,2],[0,2,3]],'paint_white')
-    deck_stations=np.r_[-length/2,np.arange(16,134,4),134.6286,length/2]
+    deck_stations=np.r_[-length/2,DECK_CUT_STATIONS,length/2]
     for side in (-1,1):
         walk_inner = 16.175
         walk_outer = width/2
@@ -271,10 +271,10 @@ def bridge(model):
         model.box(0,.05,side*16.16,length,.15,.3,'curb_granite',True)
         deck_line(side*12)
         deck_line(side*.18)
-        model.box(0,.182,side*16.93,length,.018,.46,'tactile_granite')
+        model.box(0,.160,side*16.93,length,.045,.46,'tactile_granite')
         if model.detail:
             for offset in (-.13,0,.13):
-                model.box(0,.20,side*16.93+offset,length,.014,.036,'tactile_white')
+                model.box(0,.195,side*16.93+offset,length,.027,.036,'tactile_white')
             for lane in (3.7,7.4):
                 deck_line(side*lane)
         for east in np.arange(-126,127,21 if model.detail else 42):

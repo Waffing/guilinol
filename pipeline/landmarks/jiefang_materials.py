@@ -3,10 +3,10 @@ from pathlib import Path
 import sys
 
 import numpy as np
-from jiefang_layout import deck_level
+from jiefang_layout import DECK_CUT_STATIONS, deck_level
 import trimesh
 from PIL import Image, ImageDraw
-from jingjiang import Model, SWATCHES, atlas
+from jingjiang import Model, SWATCHES, atlas, clip_x_stations
 
 COLORS = dict(tile='#4c535b', pave='#c3c5c5', stone='#c9ced0', granite='#d9dcdb',
               wood='#606975', white='#eef0eb', gold='#ffdf97', glass='#70ffe5',
@@ -62,10 +62,10 @@ class BridgeModel(Model):
 def generate_bridge(build):
     image=atlas(COLORS,('tile','wood','red'))
     scene=trimesh.Scene()
-    def finish(name,texture,ambient=.20,**params):
+    def finish(name,texture,ambient=.20,roughness=.78,**params):
         return trimesh.visual.material.PBRMaterial(name=name,baseColorTexture=texture,
             emissiveTexture=texture,emissiveFactor=[ambient]*3,doubleSided=True,
-            metallicFactor=0,roughnessFactor=.78,**params)
+            metallicFactor=0,roughnessFactor=roughness,**params)
     finishes={'finish':finish('bridge_finish',image), 'lights':finish('bridge_lit',image,1)}
     for key, color in {'road':[76,83,91,255], 'road_paint':[239,240,235,255], 'curb_face':[195,197,197,255]}.items():
         finishes[key]=trimesh.visual.material.PBRMaterial(name=key,baseColorFactor=color,doubleSided=True,roughnessFactor=.8)
@@ -81,7 +81,7 @@ def generate_bridge(build):
         cell=list(SWATCHES).index(key);x,y=128*(cell%4),128*(cell//4)
         finishes[key]=finish(key,image.crop((x,y,x+128,y+128)))
     finishes['step_stone'] = finish('step_stone', finishes['stone'].baseColorTexture)
-    finishes['tactile'] = finish('tactile', image)
+    finishes['tactile'] = finish('tactile', image, roughness=.82)
     cell = list(SWATCHES).index('white')
     x,y = 128*(cell%4),128*(cell//4)
     finishes['handrail'] = finish('handrail', image.crop((x,y,x+128,y+128)))
@@ -94,20 +94,7 @@ def generate_bridge(build):
             triangles=np.concatenate(parts).reshape(-1,3,3)
             if uvs is not None:
                 triangles=np.concatenate([triangles,np.concatenate(uvs).reshape(-1,3,2)],axis=2)
-            for station in np.r_[np.arange(16,134,4),134.6286]:
-                coord=triangles[:,:,0]
-                crosses=(coord.min(axis=1)<station-1e-7)&(coord.max(axis=1)>station+1e-7)
-                if not crosses.any(): continue
-                cut=[]
-                for face in triangles[crosses]:
-                    low=face[:,0]<station
-                    solo=int(np.flatnonzero(low if low.sum()==1 else ~low)[0])
-                    first,second,third=np.roll(face,-solo,axis=0)
-                    def intersection(other):
-                        return first+(other-first)*((station-first[0])/(other[0]-first[0]))
-                    near,far=intersection(second),intersection(third)
-                    cut.extend(((first,near,far),(near,second,third),(near,third,far)))
-                triangles=np.concatenate([triangles[~crosses],cut])
+            triangles = clip_x_stations(triangles, DECK_CUT_STATIONS)
             vertices=triangles[:,:,:3].reshape(-1,3).copy()
             vertices[:,1]+=deck_level(vertices[:,0])
             mesh=trimesh.Trimesh(vertices,np.arange(len(vertices)).reshape(-1,3),process=False)

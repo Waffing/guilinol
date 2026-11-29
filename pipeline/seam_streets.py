@@ -10,7 +10,7 @@ import shapely
 
 from road_grading import eval_bspline_grid
 
-OFFSETS = [.045, .195, .065, 0, .195, .06, .195]
+OFFSETS = [.045, .195, .072, 0, .195, .06, .195]
 
 
 class Streets:

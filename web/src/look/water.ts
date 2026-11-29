@@ -18,7 +18,7 @@ const textureMatrix = new THREE.Matrix4()
 const body = {value:new THREE.Color()}, sunLight = {value:new THREE.Color()}
 
 export const waterMaterial = new THREE.ShaderMaterial({
-  fog:true, polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-8,
+  fog:true, polygonOffset:true, polygonOffsetFactor:0, polygonOffsetUnits:-4,
   uniforms:THREE.UniformsUtils.merge([THREE.UniformsLib.fog,{tMirror:{value:null},textureMatrix:{value:null},uMirrorLevel:{value:148},uMirrorReady:{value:0}}]),
   vertexShader:`uniform mat4 textureMatrix; uniform float uMirrorLevel; varying vec4 vProj; varying float vMismatch;
     #include <fog_pars_vertex>

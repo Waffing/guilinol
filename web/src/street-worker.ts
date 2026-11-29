@@ -273,10 +273,11 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     if(clippedBed)for(const tri of tris)for(let side=0;side<3;side++){
       const key=edgeKey(tri[side],tri[(side+1)%3]);if(!boundary.delete(key))boundary.add(key)
     }
-    const height=[.045,.195,.065,0,.195,.06,.195][kind]+(lifted?ROAD_LIFT:0)
+    const height=[.045,.195,.072,0,.195,.06,.195][kind]+(lifted?ROAD_LIFT:0)
+    const maxEdgeSq=kind===2?4:16
     function tessellate(a:THREE.Vector2,b:THREE.Vector2,c:THREE.Vector2){
       const ab=a.distanceToSquared(b),bc=b.distanceToSquared(c),ca=c.distanceToSquared(a)
-      if(Math.max(ab,bc,ca)<=16){
+      if(Math.max(ab,bc,ca)<=maxEdgeSq){
         const first=vector(a,height),second=vector(c,height),third=vector(b,height)
         triangle(first,second,third,kind)
         if(roadbed&&!clippedBed&&(protectedDeck||[first,second,third].some(point=>point.y-railGround(point.x,point.z)>.15))){

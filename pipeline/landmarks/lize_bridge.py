@@ -249,7 +249,7 @@ def promenade(model, side):
     for x0, x1 in zip(rail_stations, rail_stations[1:]):
         center, length = float((x0 + x1) / 2), float(x1 - x0)
         for rib in range(5):
-            model.box(center, 0.165, side * (10.63 + 0.064 * rib), length, 0.025, 0.035, 'granite')
+            model.box(center, 0.140, side * (10.63 + 0.064 * rib), length, 0.057, 0.035, 'granite')
         model.box(center, 0.12, side * 7.8, length, 0.22, 0.3, 'yellow', True)
         model.box(center, 0.71, side * 7.8, length, 0.16, 0.18, 'yellow', True)
 
@@ -261,8 +261,8 @@ def promenade(model, side):
         model.box(station + 1.42, 0.15, side * 11.35, 0.25, 1.25, 0.42, 'green', True)
     for station in range(-58, 60, 6):
         for angle in np.linspace(0, math.pi, 13)[:-1]:
-            points = [(station, 0.161, side * 7.94)] + [
-                (station + 2.92 * math.cos(theta), 0.161, side * (7.94 + 3.16 * math.sin(theta)))
+            points = [(station, 0.170, side * 7.94)] + [
+                (station + 2.92 * math.cos(theta), 0.170, side * (7.94 + 3.16 * math.sin(theta)))
                 for theta in (angle, angle + math.pi / 12)
             ]
             model.mesh(points, [[0, 1, 2]], 'earth')
@@ -398,4 +398,5 @@ if __name__ == '__main__':
         smooth=('red',),
         colors=dict(red='#d4733a', green='#bc5140', yellow='#d79547', earth='#a76358', granite='#828484', leaf='#3b5b35'),
         lift=deck_grade,
+        cut_stations=(40.0,),
     )

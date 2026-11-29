@@ -139,6 +139,16 @@ def deck_level(local_x):
     return np.where(local_x<start,original,np.where(local_x<end,curve,approach))
 
 
+# Single source of truth for longitudinal deck subdivision across deck_line() and emit():
+# includes the x=111 cubic/ramp breakpoint and <=0.5 m densification across the 132.63..134.63 m quadratic fillet.
+DECK_CUT_STATIONS = np.r_[
+    np.arange(16.0, 111.0, 4.0),
+    111.0,
+    np.arange(115.0, 132.0, 4.0),
+    np.linspace(132.6286, 134.6286, 5),
+]
+
+
 def world_road_sections(anchor, angle, native_grade=False):
     """Modeled road stations and carriageway edges in world coordinates."""
     transform = np.array([[np.cos(angle), np.sin(angle)], [-np.sin(angle), np.cos(angle)]])

@@ -78,7 +78,10 @@ function bitmapMaterial(bitmap:ImageBitmap,bakedWater=false) {
   const map = new THREE.Texture(bitmap)
   map.colorSpace = THREE.SRGBColorSpace
   map.needsUpdate = true
-  const material = new THREE.MeshStandardMaterial({map, roughness:look.roughness, metalness:look.metalness})
+  const material = new THREE.MeshStandardMaterial({
+    map, roughness:look.roughness, metalness:look.metalness,
+    polygonOffset:true, polygonOffsetFactor:2, polygonOffsetUnits:4,
+  })
   nightGround(material,bakedWater)
   return material
 }
