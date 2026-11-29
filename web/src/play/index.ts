@@ -12,7 +12,7 @@ import {mpJoining,soloOffline} from '../ui/mp-pref'
 import {checkForUpdate} from '../ui/update-check'
 import {type ShopTriggerDef} from '../game/shops'
 import {getState, onState} from '../game/state'
-import {mountLandscapeEntry} from '../ui/orientation'
+import {mountFullscreenEntry,mountLandscapeEntry} from '../ui/orientation'
 import {mountSettingsEntry,mountViewEntry} from '../ui/settings'
 import {isAdminUser,isCurrentUserAdmin,onUser} from '../ui/account'
 import {bindKeyPShortcuts,getKeyPHotkeyHint} from '../ui/hotkeys'
@@ -94,6 +94,8 @@ export function play(host:Host) {
   document.addEventListener('pointerdown',event=>{if(!buttons.hidden&&!dock.contains(event.target as Node))setMenu(false)})
   addEventListener('keydown',event=>{if(event.code==='Escape'&&!buttons.hidden){setMenu(false);event.preventDefault()}},true)
   bar.append(more,buttons); buttons.append(book,shutter); dock.append(slot,bar); document.body.append(dock)
+  // IDOK-635: 全屏 / 退出全屏常驻在「工具」左边（手机横竖屏、桌面都有），工具仍是条上最右一块，册页照旧贴它右对齐弹出。
+  mountFullscreenEntry(bar)
   mountHotbar()
   const modeButton = document.querySelector<HTMLButtonElement>('.btn-mode')
   // 起飞 / 落地是 main.ts 的 V 键；册页条目的键帽由 play.css ::after 读 aria-keyshortcuts 画（IDOK-542），不加子节点
@@ -223,6 +225,17 @@ export function play(host:Host) {
   mountSettingsEntry(buttons)
   // IDOK-182: 相机包（换机身），打开时冻住移动，跟拍照模式一样。
   mountRackEntry(buttons)
+  // IDOK-635: 手机上不再挂顶边署名条，完整数据署名收进「关于」；游戏里从工具册页一点就到（直接展开「数据与署名」）。
+  const aboutEntry = button('关于','关于网上桂林 · 数据与署名','dock-about'); aboutEntry.type = 'button'
+  aboutEntry.onclick = ()=>{
+    document.exitPointerLock?.()
+    void import('../ui/about').then(module=>module.openAbout({focusCredits:true})).catch(error=>{
+      console.error('about open failed', error)
+      void checkForUpdate(true)
+      window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'「关于」加载失败，可能刚发布了新版本，请刷新页面后再试',ms:4200}}))
+    })
+  }
+  buttons.append(aboutEntry)
   bindRackGuard(on=>{const walker = host.walker(); if(!walker?.active) return; walker.hold(on); if(!on) walker.hold(false)})
 
   // --- Card

@@ -4,6 +4,11 @@ html,body{overflow:hidden}
 html,body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 :is(input,textarea,[contenteditable]:not([contenteditable=false])){-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 img{-webkit-user-drag:none;user-drag:none}body{margin:0;background:var(--ui-ink-900)}canvas{display:block;touch-action:none}
+/* 手机深色模式（IDOK-635）：theme.css 已在根上声明 only light；常驻在画面上的控件、画布和弹层再各自声明一次——
+   color-scheme 本会继承，这里防的是只看元素自身的浏览器把刻线小像（::before 的 currentColor 底 + mask）当「浅色底块」压成炭黑、
+   把宣纸签和小地图压灰。forced-color-adjust:none 让高对比度模式也不把小像涂成系统色。只声明配色方案，不改任何色值和盒子。 */
+:is(canvas,.hud-me,.dock,.dock-buttons,.sky-ui,.minimap,.hotbar,.walk-ui,.hud-stats,.toast,.gl-mission-entry,.vehicle-action,.about-mask,.about-panel,.rotate-gate){
+  color-scheme:only light;forced-color-adjust:none}
 
 /* 一套玻璃按钮：所有浮在画面上的控件共用同一材质、同一按下态 */
 .walk-ui button,.btn-mode,.btn-menu,.account-entry,.vehicle-action,.dock-bar>button,.photo-exit{font-family:var(--ui-serif);color:var(--ui-paper);background:var(--ui-glass);
@@ -103,6 +108,10 @@ body:not([data-hud=street]) .hud-me>.btn-unstuck.armed{--hud-wash:var(--ui-seal)
 body>output,footer,.hint{position:fixed;left:10px;background:var(--ui-glass);color:var(--ui-paper);font:11px/1.4 var(--ui-serif);padding:3px 10px;border-radius:var(--ui-r-pill);pointer-events:none}
 body>output{top:auto;bottom:10px;font-family:ui-monospace,monospace;display:none}body[data-debug]>output{display:block}
 footer{left:auto;right:10px;bottom:10px;font-size:10px;opacity:.75}
+/* 数据署名（IDOK-635）：不再是一条灰黑胶囊——透明底、极小的纸色字 + 一圈很淡的墨晕，贴右下角，压在亮天空上也读得出，但不抢画面。
+   完整来源在「工具 · 关于」。只改纸面（底、字色、晕），定位仍走上一条 footer 规则；只认 body 直属的署名，各面板里自己的 <footer> 不受影响。 */
+body>footer{padding:0;background:none;border-radius:0;opacity:1;color:var(--ui-text-2);letter-spacing:.04em;
+  text-shadow:0 0 3px color-mix(in srgb,var(--ui-ink-950) 60%,transparent),0 1px 1px color-mix(in srgb,var(--ui-ink-950) 35%,transparent)}
 /* IDOK-239/374 测试画面声明 + 访问地址：接在右下署名之后（.beta-note 在 footer 内）。IDOK-468：只在 ?debug / ?verify 下出现 */
 body:not([data-debug]) .beta-note{display:none}
 .beta-note::before{content:" · "}.beta-note b{font-weight:600;letter-spacing:.04em}
@@ -147,7 +156,9 @@ body[data-aboard] .btn-jump{display:none}
 .about-body p,.about-body li{margin:0;font-size:13px;line-height:1.7;letter-spacing:.04em;opacity:.92}
 .about-body a{color:var(--ui-paper);text-decoration-color:var(--ui-seal-light);text-underline-offset:3px}
 .about-body ul{margin:0;padding-left:1.1em}.about-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.about-photos{max-height:11em;overflow:auto;padding-right:4px}
+.about-photos{max-height:11em;overflow:auto;padding-right:4px;
+  /* IDOK-635：底边一行软淡出，提示还能往下滚；padding-bottom = 淡出带高，滚到底时最后一行落在不透明区，不再硬截半行字 */
+  padding-bottom:1.6em;-webkit-mask-image:linear-gradient(#000 calc(100% - 1.6em),transparent);mask-image:linear-gradient(#000 calc(100% - 1.6em),transparent)}
 
 /* 载入 */
 #boot{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 40%,#e3ebea,#b9cbd3);transition:opacity .4s;color:var(--ui-ink-800)}
@@ -176,9 +187,12 @@ body[data-aboard] .btn-jump{display:none}
   .sky-ui{top:calc(56px + env(safe-area-inset-top));font-size:12px}.sky-ui button{width:30px;height:26px}
   .sky-ui .sky-fold{width:30px}.sky-ui .sky-fold::before{width:7px;height:7px;border-width:2px}
   .hint{display:none}
-  /* 手机底边是摇杆、快捷栏和拇指键：数据署名挂到顶边正中，做成一枚小题签；完整来源在「关于」 */
+  /* 手机常规游玩不挂署名（IDOK-635：顶边正中那条灰黑题签压着「¥ 接活」、正对视线）——顶边留给画面，完整来源在「工具 · 关于」。
+     只有 ?debug / ?verify 才在顶边正中露出署名 + 测试声明：位置和盒子同改前（量测脚本照旧），纸面换成透明底 + 淡墨晕，不铺黑 */
+  body:not([data-debug])>footer{display:none}
   footer{left:50%;right:auto;top:0;bottom:auto;transform:translateX(-50%);max-width:max(240px,calc(100vw - 440px));min-width:0;overflow:hidden;text-overflow:ellipsis;
     font-size:8px;line-height:11px;padding:0 8px;border-radius:0 0 4px 4px;opacity:.6;white-space:nowrap;text-align:center}
+  body>footer{padding:0 8px;opacity:.85}
   footer .beta-note{display:block}footer .beta-note::before{content:none}
   .btn-menu{padding:0 12px}.btn-menu span{display:none}
   .about-cols{grid-template-columns:1fr}}
@@ -202,11 +216,12 @@ body[data-aboard] .btn-jump{display:none}
   .sky-ui .sky-time{min-width:6.4em}.sky-ui.folded{padding:3px 5px 3px 10px}
 }
 @media (max-width:520px){.about-cols{grid-template-columns:1fr}.account-entry{max-width:7.5em}}
-/* IDOK-656 左上匾多了「反馈」：竖屏手机上账号只留小像（昵称仍给读屏），免得匾压到右上小地图；游客的「登录」二字只在 380 px 以下收起。 */
+/* IDOK-656 左上匾多了「反馈」：竖屏手机上账号只留小像（昵称仍给读屏），免得匾压到右上小地图；游客的「登录」二字在 406 px 以下收起
+   （IDOK-635：条上多了全屏方匾，390 / 393 / 402 宽时「登录」右缘会压进 dock 外框；412 起仍留字，446 宽竖屏不受影响）。 */
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:430px){
   body:not([data-hud=street]) .hud-me>.account-entry:not([data-guest]){width:var(--ui-h);max-width:none;padding:0;gap:0;justify-content:center;font-size:0}
 }
-@media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:379px){
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:405px){
   body:not([data-hud=street]) .hud-me>.account-entry{width:var(--ui-h);max-width:none;padding:0;gap:0;justify-content:center;font-size:0}
 }
 /* 横屏手机顶边正中是钱袋（.gl-mission-entry）：昵称收短；再窄的屏复位、反馈只留小像 */
