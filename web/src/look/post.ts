@@ -43,8 +43,16 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
   let high:ReturnType<typeof import('./gfx-high').highEffects>|undefined
   let loading=false
   async function loadHigh(){
-    loading=true;high=(await import('./gfx-high')).highEffects(light,camera)
-    composer.addPass(high.rays,composer.passes.indexOf(glow));composer.addPass(high.focus,composer.passes.indexOf(aa))
+    loading=true
+    try{
+      const mod=await import('./gfx-high')
+      const {assertModuleExports}=await import('../lib/chunk-recovery')
+      high=assertModuleExports<typeof import('./gfx-high')>(mod,'./gfx-high',['highEffects']).highEffects(light,camera)
+      composer.addPass(high.rays,composer.passes.indexOf(glow));composer.addPass(high.focus,composer.passes.indexOf(aa))
+    }catch(error){
+      loading=false
+      throw error
+    }
   }
   let lastTier:Tier|undefined, width=0,height=0,config=state.config,hour=NaN,options=sample(config,env.hour),density=-1
   return {render(focus:THREE.Vector3,cabin=false){

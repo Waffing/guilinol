@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  StaleChunkModuleError,
+  assertModuleExports,
   fetchLiveBuildSha,
   isChunkLoadError,
   runChunkRecovery,
@@ -105,4 +107,62 @@ test('runChunkRecovery with force:true recovers generic Safari/Chrome preload er
   assert.equal(reloads, 1)
   assert.deepEqual(pills, ['模块加载失败，请刷新重试'])
   assert.equal(toasts.length, 1)
+})
+
+test('FRONTEND-3: missing preloadWalk export throws StaleChunkModuleError and triggers chunk recovery instead of white screen', async () => {
+  assert.throws(
+    () => assertModuleExports(undefined, './walk', ['preloadWalk', 'walk']),
+    err => err instanceof StaleChunkModuleError && err.moduleLabel === './walk' && isChunkLoadError(err),
+  )
+  assert.throws(
+    () => assertModuleExports({ walk() {} }, './walk', ['preloadWalk', 'walk']),
+    err => err instanceof StaleChunkModuleError && err.missingExports.includes('preloadWalk') && isChunkLoadError(err),
+  )
+  assert.equal(
+    isChunkLoadError(new TypeError("Cannot read properties of undefined (reading 'preloadWalk')")),
+    true,
+  )
+
+  const ok = assertModuleExports({ preloadWalk() {}, walk() {} }, './walk', ['preloadWalk', 'walk'])
+  assert.equal(typeof ok.preloadWalk, 'function')
+
+  // Stale chunk error without force still triggers recovery (reload on new SHA, or refresh pill when offline).
+  const store = new Map()
+  const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }
+  let reloads = 0
+  const pills = []
+  const toasts = []
+  const err = new StaleChunkModuleError('./walk', ['preloadWalk'])
+
+  const recoveredNewSha = await runChunkRecovery(err, {
+    buildSha: 'old1111',
+    fetchLiveSha: async () => 'new2222',
+    storage,
+    reload() { reloads++ },
+    showRefresh(label) { pills.push(label) },
+    notifyToast(text) { toasts.push(text) },
+  })
+  assert.equal(recoveredNewSha, true)
+  assert.equal(reloads, 1)
+
+  const recoveredOffline = await runChunkRecovery(err, {
+    buildSha: 'old1111',
+    fetchLiveSha: async () => null,
+    storage,
+    reload() { reloads++ },
+    showRefresh(label) { pills.push(label) },
+    notifyToast(text) { toasts.push(text) },
+  })
+  assert.equal(recoveredOffline, true)
+  assert.equal(pills.length, 1)
+  assert.equal(toasts.length, 1)
+})
+
+test('FRONTEND-3 root cause: update-check.ts must NOT preventDefault() on vite:preloadError (which resolves import() to undefined)', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync('web/src/ui/update-check.ts', 'utf8')
+  const idx = src.indexOf("addEventListener('vite:preloadError'")
+  assert.ok(idx >= 0, 'Expected vite:preloadError listener in update-check.ts')
+  const block = src.slice(idx, idx + 320)
+  assert.equal(/\bevent\.preventDefault\s*\(/.test(block), false, 'vite:preloadError listener must not call event.preventDefault()')
 })

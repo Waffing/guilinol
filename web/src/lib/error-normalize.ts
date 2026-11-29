@@ -4,6 +4,17 @@ const expectedAborts = new WeakSet<object>()
 const guardedTargets = new WeakSet<object>()
 
 export const EXPECTED_ABORT_MESSAGE_RE = /^(?:AbortError:\s*)?Aborted:\s+/i
+export const THIRD_PARTY_WEBVIEW_ERROR_RE = /window\.android\.unLoad is not a function|\bandroid\.unLoad\b/i
+
+export function isThirdPartyWebViewError(reason: unknown, message = ''): boolean {
+  if (message && THIRD_PARTY_WEBVIEW_ERROR_RE.test(message)) return true
+  if (typeof reason === 'string') return THIRD_PARTY_WEBVIEW_ERROR_RE.test(reason)
+  if (reason instanceof Error) return THIRD_PARTY_WEBVIEW_ERROR_RE.test(reason.message)
+  if (typeof reason === 'object' && reason !== null && 'message' in reason) {
+    return THIRD_PARTY_WEBVIEW_ERROR_RE.test(String((reason as { message?: unknown }).message ?? ''))
+  }
+  return false
+}
 
 export function createExpectedAbort(tag: string): Error {
   const message = `Aborted: ${tag}`

@@ -41,6 +41,7 @@ import {skyClock} from './ui/sky'
 import {installWorldClock, worldNow, clockSource, clockFailures, worldSnapshot, calibrateWorldClock} from './global-time'
 import type {Host} from './play/host'
 import {streamIndicator,veil,type FullLoader,type Veil} from './ui/loading'
+import {assertModuleExports,isChunkLoadError} from './lib/chunk-recovery'
 import {recoverFromChunkError} from './ui/update-check'
 import {loadTiles} from './look/tiles'
 import {
@@ -216,7 +217,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   function drawMain(){if(glGuard.lost)return;if(post)stats.shadowCasters=post.render(walker?.active?walker.position:camera.position,cabinCruise);else renderer.render(scene,camera);drawMark();tapFrame(renderer.domElement)}
   renderer.info.autoReset=false
   const hemi = new THREE.HemisphereLight(look.hemiSky,look.hemiGround,look.hemiPower); scene.add(hemi)
-  const arrivalReady=import('./arrival-programs').then(module=>warmPrograms(module.arrivalPrograms())).catch(error=>{console.warn('Arrival warmup unavailable',error);void recoverFromChunkError(error)})
+  const arrivalReady=import('./arrival-programs')
+    .then(module=>warmPrograms(assertModuleExports<typeof import('./arrival-programs')>(module,'./arrival-programs',['arrivalPrograms']).arrivalPrograms()))
+    .catch(error=>{console.warn('Arrival warmup unavailable',error);void recoverFromChunkError(error,{force:isChunkLoadError(error)})})
   const [left,top,width,depth] = bounds.extent
   scene.add(freezeStatic(outerGround(bounds.extent)))
   // IDOK-105: choose the opening camera pose. The camera is NOT touched here — `flight()` below sets
@@ -242,7 +245,13 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let cinema=false
   let walkModPromise:Promise<typeof import('./walk')>|undefined
   const prefetchWalk = ()=>{
-    walkModPromise ??= import('./walk').then(mod=>{void mod.preloadWalk();return mod}).catch(error=>{walkModPromise=undefined;void recoverFromChunkError(error);throw error})
+    walkModPromise ??= import('./walk')
+      .then(mod=>{
+        const checked=assertModuleExports<typeof import('./walk')>(mod,'./walk',['preloadWalk','walk'])
+        void checked.preloadWalk()
+        return checked
+      })
+      .catch(error=>{walkModPromise=undefined;void recoverFromChunkError(error,{force:isChunkLoadError(error)});throw error})
     return walkModPromise
   }
   if(soloStart||params.get('mode')==='walk'||params.has('spawn')) void prefetchWalk()
@@ -309,7 +318,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const stats = {firstMs:0,readyMs:0,openingRingMs:0,firstWorldBytes:0,ms:0,calls:0,shadowCasters:0,frame:0,loaded:0,pending:0,visited:0,failures:0,
     geometries:0,textures:0,dpr:currentDpr}
   function markFirstFrame(){
-    void import('./look/post').then(module=>{post=module.mainPass(renderer,scene,camera,light,gfx)}).catch(error=>console.warn('Graphics effects unavailable',error))
+    void import('./look/post')
+      .then(module=>{post=assertModuleExports<typeof import('./look/post')>(module,'./look/post',['mainPass']).mainPass(renderer,scene,camera,light,gfx)})
+      .catch(error=>{console.warn('Graphics effects unavailable',error);void recoverFromChunkError(error,{force:isChunkLoadError(error)})})
     first=performance.now()
     stats.firstMs=first
     measureFirstWorldBytes(first,total=>{stats.firstWorldBytes=total})
@@ -397,8 +408,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   function ensureLandmarks(){
     if(!manifest.landmarks?.length) return Promise.resolve()
     landmarksPromise ??= import('./landmarks').then(module=>{
-      cullLandmarks=module.landmarkCulling(stream)
-      stream.updateLandmarks=module.landmarkStream(scene,renderer,manifest.landmarks!,stream.landmarks,{
+      const checked=assertModuleExports<typeof import('./landmarks')>(module,'./landmarks',['landmarkCulling','landmarkStream'])
+      cullLandmarks=checked.landmarkCulling(stream)
+      stream.updateLandmarks=checked.landmarkStream(scene,renderer,manifest.landmarks!,stream.landmarks,{
         collisionLandmarks:stream.collisionLandmarks,
         camera,
         onMount:group=>cullLandmarks?.warm(group),
@@ -527,10 +539,19 @@ async function start(loader:FullLoader,creatorSpawn=false) {
           }
         }
         cover.progress(1)
-        if(!checkedCards){checkedCards=true; void import('./ui/update-cards').then(module=>module.startCards(params.has('verify'))).catch(()=>{})}
+        if(!checkedCards){checkedCards=true; void import('./ui/update-cards').then(module=>assertModuleExports<typeof import('./ui/update-cards')>(module,'./ui/update-cards',['startCards']).startCards(params.has('verify'))).catch(()=>{})}
       }
       return completed
-    }catch(error){completed=false;if(isAbortError(error)||(signal.aborted&&isAbortError(signal.reason)))return false;throw error}
+    }catch(error){
+      completed=false
+      if(isAbortError(error)||(signal.aborted&&isAbortError(signal.reason)))return false
+      if(isChunkLoadError(error)){
+        void recoverFromChunkError(error,{force:true})
+        if(reason.startsWith('solo'))throw error
+        return false
+      }
+      throw error
+    }
     finally{clearTimeout(deadline);controller.abort(createExpectedAbort('land-done'));operation('teleport',start,completed);switching=false;showMode();if(!parent)await cover.done()}
   }
   async function landSolo(initial:boolean) {
@@ -577,10 +598,21 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       }
     }
     titleTransition?.signal.throwIfAborted()
-    const point = !initial||fresh||mpEnabled() ? plazaSpawn : gate
-    if(await walkTo(point.x,point.z,point.yaw,'solo'))return
-    titleTransition?.signal.throwIfAborted()
-    if(await walkTo(gate.x,gate.z,gate.yaw,'solo-fallback'))return
+    const primary = !initial||fresh||mpEnabled() ? plazaSpawn : gate
+    const rawCandidates: Array<{x:number; z:number; yaw:number; reason:string}> = [
+      {...primary, reason:'solo'},
+      {...gate, reason:'solo-fallback'},
+      ...(presets.zhengyang?.walk ? [{...presets.zhengyang.walk, reason:'solo-fallback-2'}] : []),
+    ]
+    const candidates: typeof rawCandidates = []
+    for(const cand of rawCandidates){
+      if(candidates.length>=3)break
+      if(!candidates.some(c=>Math.hypot(c.x-cand.x,c.z-cand.z)<1))candidates.push(cand)
+    }
+    for(const cand of candidates){
+      titleTransition?.signal.throwIfAborted()
+      if(await walkTo(cand.x,cand.z,cand.yaw,cand.reason))return
+    }
     titleTransition?.signal.throwIfAborted()
     const cause=walker?.lastEnterFailure?.()
     if(cause==='collision-load-timeout')throw Error('附近街区或建筑加载超时，请检查网络后重试')
@@ -1212,7 +1244,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     cabinCruise=heli.first&&heli.phase==='cruise'
     if(frame===1) {
       if(!first)markFirstFrame()
-      void import('./play').then(mod=>{tour=mod.play(host)}).catch(error=>{console.warn('Play HUD unavailable',error);void recoverFromChunkError(error)})
+      void import('./play')
+        .then(mod=>{tour=assertModuleExports<typeof import('./play')>(mod,'./play',['play']).play(host)})
+        .catch(error=>{console.warn('Play HUD unavailable',error);void recoverFromChunkError(error,{force:isChunkLoadError(error)})})
     }
     if(frame===2) void ensureLandmarks()
     if(frame===2){

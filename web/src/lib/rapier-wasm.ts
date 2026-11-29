@@ -30,6 +30,16 @@ export function hasWasmMagic(buffer: ArrayBuffer): boolean {
   return header[0] === 0x00 && header[1] === 0x61 && header[2] === 0x73 && header[3] === 0x6d
 }
 
+export function hasMagicBytes(buffer: ArrayBuffer, expected: readonly number[]): boolean {
+  if (!expected.length) return true
+  if (buffer.byteLength < expected.length) return false
+  const header = new Uint8Array(buffer, 0, expected.length)
+  for (let i = 0; i < expected.length; i++) {
+    if (header[i] !== expected[i]) return false
+  }
+  return true
+}
+
 export function isTruncatedResponse(response: Pick<Response, 'headers'>, byteLength: number): number | null {
   const encoding = response.headers.get('content-encoding')
   if (encoding && encoding.trim().toLowerCase() !== 'identity') return null
@@ -86,10 +96,13 @@ export async function fetchValidatedAsset(
     progress?: (done: number, total: number) => void
     onResponse?: (response: Response) => void
     onFailure?: AssetFailureReporter
+    expectedMagic?: readonly number[]
+    minBytes?: number
+    allowEmpty?: boolean
   } = {},
 ): Promise<ArrayBuffer> {
   const fetchFn = options.fetchFn ?? fetch
-  const retries = options.retries ?? 1
+  const retries = options.retries ?? 2
   const retryDelayMs = options.retryDelayMs ?? 350
   let lastError: unknown
   let lastInfo: AssetFetchFailure = { url, reason: 'unknown' }
@@ -105,7 +118,7 @@ export async function fetchValidatedAsset(
       responseStatus = response.status
       responseContentType = response.headers.get('content-type') ?? ''
       if (!response.ok) {
-        retryable = response.status >= 500
+        retryable = response.status >= 500 || response.status === 408 || response.status === 429
         attemptInfo = { url, status: response.status, contentType: responseContentType, reason: `http-${response.status}` }
         lastInfo = attemptInfo
         throw new Error(`${url}: HTTP ${response.status}`)
@@ -145,6 +158,29 @@ export async function fetchValidatedAsset(
         lastInfo = attemptInfo
         throw new Error(`${url}: truncated response (${data.byteLength}/${expectedBytes} B)`)
       }
+      if (!options.allowEmpty && data.byteLength === 0) {
+        attemptInfo = {
+          url,
+          status: response.status,
+          contentType: responseContentType,
+          bytes: 0,
+          reason: 'empty-payload',
+        }
+        lastInfo = attemptInfo
+        throw new Error(`${url}: empty response payload`)
+      }
+      if (options.minBytes !== undefined && data.byteLength < options.minBytes) {
+        attemptInfo = {
+          url,
+          status: response.status,
+          contentType: responseContentType,
+          bytes: data.byteLength,
+          expectedBytes: options.minBytes,
+          reason: 'too-small',
+        }
+        lastInfo = attemptInfo
+        throw new Error(`${url}: payload too small (${data.byteLength}/${options.minBytes} B)`)
+      }
       if (looksLikeHtmlBytes(data)) {
         attemptInfo = {
           url,
@@ -155,6 +191,17 @@ export async function fetchValidatedAsset(
         }
         lastInfo = attemptInfo
         throw new Error(`${url}: unexpected HTML payload`)
+      }
+      if (options.expectedMagic?.length && !hasMagicBytes(data, options.expectedMagic)) {
+        attemptInfo = {
+          url,
+          status: response.status,
+          contentType: responseContentType,
+          bytes: data.byteLength,
+          reason: 'bad-magic',
+        }
+        lastInfo = attemptInfo
+        throw new Error(`${url}: unexpected binary header`)
       }
       options.progress?.(data.byteLength, data.byteLength)
       return data
@@ -171,7 +218,7 @@ export async function fetchValidatedAsset(
       }
       if (options.signal?.aborted) throw error
       if (!retryable || attempt >= retries) break
-      await wait(retryDelayMs, options.signal)
+      await wait(retryDelayMs * (attempt + 1), options.signal)
     }
   }
 
