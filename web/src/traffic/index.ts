@@ -21,6 +21,17 @@ import {LANDMARK_SIGNAL_GROUPS,signalHeads} from './signal-heads'
 import {touchUi} from '../ui/input-mode'
 import {npcDefaults,validNpc} from '../../../lib/npc'
 
+/** IDOK-653: 无人机挂载扫描用的实体快照。车/电动车/行人都在 BatchedMesh 里按 instance 渲染，
+ * 场景中没有逐车 Object3D，所以由 traffic 直接把 sim 的世界坐标暴露给遥控画面。 */
+export interface MountActorSnapshot {
+  id:string
+  kind:'car'|'scooter'|'person'
+  x:number
+  y:number
+  z:number
+  scale:number
+}
+
 async function loadGraph(key:string,rules:typeof npcDefaults,surfaceAt?:Traffic['surfaceAt']){
   const start=performance.now()
   const response=await fetch(`/world/roads/${key}.json.gz`)
@@ -56,6 +67,20 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const profile=verify?(spawn:number,grid:number,motion:number)=>{const index=sampleIndex%256;parts.spawn[index]=spawn;parts.grid[index]=grid;parts.motion[index]=motion}:undefined
   if(verify)mesh.userData.motorIds=[]
   mesh.name='G2 traffic';mesh.count=0;mesh.visible=false;mesh.frustumCulled=false;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(mesh)
+  // IDOK-653: getter 只在遥控画面扫描时被调用，不参与每帧渲染，也不会常驻一份重复数组。
+  // id 用 WeakMap 固定下来，飞机移动重排时挂载按钮不会被当成新项反复重建。
+  const mountIds=new WeakMap<object,string>()
+  let mountSeq=0
+  mesh.userData.mountActors=():MountActorSnapshot[]=>{
+    if(!sim)return []
+    const out:MountActorSnapshot[]=[]
+    for(const actor of sim.actors){
+      let id=mountIds.get(actor)
+      if(!id){id=`t${(++mountSeq).toString(36)}`;mountIds.set(actor,id)}
+      out.push({id,kind:actor.kind,x:actor.x,y:actor.y,z:actor.z,scale:actor.scale})
+    }
+    return out
+  }
   const parkingIndex:Record<string,number>=await fetch('/world/roads/parking/index.json').then(r=>r.ok?r.json():{}).catch(()=>({}))
   const models=trafficModels(await carMeshes),STATIC=MAX_ACTORS,SLOTS=STATIC+9*Math.max(0,...Object.values(parkingIndex))
   const batch=new THREE.BatchedMesh(SLOTS,models.geometries.reduce((sum,g)=>sum+g.attributes.position.count,0),0,trafficMaterial())

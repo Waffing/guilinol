@@ -15,6 +15,17 @@ export interface RcMount {
   disabled?:boolean
   /** 真人玩家（联机挂载要确认）。 */
   player?:boolean
+  /** IDOK-653: 载荷种类，用来画类别圆印。 */
+  kind?:string
+  /** 到飞机的水平距离（米）。 */
+  distance?:number|null
+}
+
+/** IDOK-653: 挂载匾的上下文。运载机在遥控画面里常驻这块匾，空列表也要给引导。 */
+export interface RcMountContext {
+  radius:number
+  lifter:boolean
+  count:number
 }
 
 export interface RcHandlers {
@@ -51,8 +62,8 @@ export interface RcView {
   setProximity(front:number, back:number, left:number, right:number, enabled?:boolean):void
   /** IDOK-530: 机身完整度与进水量（%），显示在状态条上。 */
   setHealth(integrity:number, moisture:number):void
-  /** IDOK-613: 附近可挂载物 + 当前已挂载 + 等待确认。 */
-  setMounts(list:RcMount[], mounted:{label:string;detail:string}|null, pending:string|null):void
+  /** IDOK-653: 附近可挂载物 + 当前已挂载 + 等待确认 + 扫描上下文。 */
+  setMounts(list:RcMount[], mounted:{label:string;detail:string}|null, pending:string|null, context?:RcMountContext):void
   toast(text:string):void
 }
 
@@ -184,14 +195,22 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
     root.dataset.blocked = enabled && !!closest && closest[1] < 2.4 ? '1' : '0'
   }
 
+  const kindGlyph:Record<string,string> = {person:'人',ebike:'电',car:'车',cargo:'箱'}
   let mountKey = ''
-  function setMounts(list:RcMount[], mounted:{label:string;detail:string}|null, pending:string|null) {
+  function setMounts(list:RcMount[], mounted:{label:string;detail:string}|null, pending:string|null, context?:RcMountContext) {
     if (!mountBox || !mountList) return
     // 0.6 s 刷一次：内容没变就别重建按钮，否则按下和抬起之间换了节点，点击会丢。
-    const key = JSON.stringify([list,mounted,pending])
+    const key = JSON.stringify([list,mounted,pending,context])
     if (key === mountKey) return
     mountKey = key
-    mountBox.hidden = !(list.length || mounted || pending)
+    // IDOK-653: 运载机在遥控画面里常驻这块匾。以前列表为空就把整块 hidden 掉，
+    // 玩家压根不知道有「挂载」这个功能；现在空列表改显示引导文案。
+    mountBox.hidden = !(context?.lifter ?? false)
+    const radius = context?.radius ?? 40
+    const range = mountBox.querySelector<HTMLElement>('.rc-mounts-radius')
+    if (range) range.textContent = `${radius} m`
+    const count = mountBox.querySelector<HTMLElement>('.rc-mounts-count')
+    if (count) count.textContent = mounted ? '已挂载' : `${context?.count ?? list.length} 项`
     mountList.replaceChildren()
     if (pending) {
       const row = document.createElement('div')
@@ -214,14 +233,36 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'rc-mount-item'
+      button.dataset.kind = item.kind ?? 'cargo'
       button.disabled = !!item.disabled
+      const glyph = document.createElement('i')
+      glyph.className = 'rc-mount-glyph'
+      glyph.textContent = kindGlyph[item.kind ?? ''] ?? '物'
+      const body = document.createElement('span')
+      body.className = 'rc-mount-body'
       const name = document.createElement('b')
       name.textContent = item.label
-      const detail = document.createElement('span')
-      detail.textContent = item.disabled ? `${item.detail} · 超载` : item.player ? `${item.detail} · 需本人确认` : item.detail
-      button.append(name,detail)
+      const meta = document.createElement('small')
+      const bits:string[] = []
+      if (item.distance !== null && item.distance !== undefined && Number.isFinite(item.distance)) bits.push(`${item.distance.toFixed(0)} m`)
+      bits.push(item.detail)
+      if (item.disabled) bits.push('超载')
+      else if (item.player) bits.push('需本人确认')
+      meta.textContent = bits.join(' · ')
+      body.append(name,meta)
+      button.append(glyph,body)
       button.onclick = () => handlers.mount(item.id)
       mountList.append(button)
+    }
+    if (!list.length && !mounted && !pending) {
+      const empty = document.createElement('div')
+      empty.className = 'rc-mount-empty'
+      const title = document.createElement('span')
+      title.textContent = `附近 ${radius} m 暂无可挂载`
+      const hint = document.createElement('small')
+      hint.textContent = '飞近路人 / 电动车 / 外卖箱，或降低高度'
+      empty.append(title,hint)
+      mountList.append(empty)
     }
   }
 
@@ -446,7 +487,10 @@ function proMarkup(spec:DroneSpec) {
     </div>
     <div class="rc-center"><div class="rc-reticle"></div></div>
     <div class="rc-obstacle" hidden><b>前方</b><span>—</span></div>
-    <div class="rc-mounts" hidden><b>附近可挂载</b><div class="rc-mount-list"></div></div>
+    <div class="rc-mounts" hidden>
+      <div class="rc-mounts-head"><span class="rc-mounts-scan" aria-hidden="true"></span><b>附近可挂载</b><span class="rc-mounts-radius"></span><span class="rc-mounts-count"></span></div>
+      <div class="rc-mount-list"></div>
+    </div>
     <div class="rc-rth-banner" hidden><span class="rc-rth-dash"></span><b>返航中</b><span class="rc-rth-dist"></span><span class="rc-rth-dash"></span><button class="rc-rth-cancel" data-act="cancel" type="button">取消返航</button></div>
     <div class="rc-gimbal" title="云台俯仰">
       <b class="rc-gimbalval"></b>
@@ -485,7 +529,10 @@ function simpleMarkup(spec:DroneSpec) {
     <div class="rc-look" aria-hidden="true"></div>
     <div class="rc-readout"></div>
     <div class="rc-obstacle" hidden><b>前方</b><span>—</span></div>
-    <div class="rc-mounts" hidden><b>附近可挂载</b><div class="rc-mount-list"></div></div>
+    <div class="rc-mounts" hidden>
+      <div class="rc-mounts-head"><span class="rc-mounts-scan" aria-hidden="true"></span><b>附近可挂载</b><span class="rc-mounts-radius"></span><span class="rc-mounts-count"></span></div>
+      <div class="rc-mount-list"></div>
+    </div>
     <div class="rc-sticks"><div class="rc-stick" data-side="left"><i></i></div><div class="rc-stick" data-side="right"><i></i></div></div>
     <div class="rc-actions">
       <button data-act="exit">退出</button>
