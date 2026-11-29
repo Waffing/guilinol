@@ -204,10 +204,14 @@ export function passerbyGait(view:PasserbyGait,speed:number,dt:number){
 
 export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,z:number,y:number,car:boolean)=>number|undefined,warm?:(root:THREE.Object3D)=>Promise<void>){
   const mobile=touchUi()
-  // IDOK-253: 每街只有 4–8 人，视距内的路人全部用带骨骼的角色，不再在近中景露出方块替身
-  const LIMIT=mobile?12:28,RANGE=mobile?80:140,POOL=mobile?10:20,PREWARM=6
+  // IDOK-253 + IDOK-640 1-C: keep rigged cap fixed (28 desktop / 12 mobile) while prioritizing camera frustum
+  // + 12 m omnidirectional ring, pooling released clones, and culling off-frustum SkinnedMesh roots.
+  const LIMIT=mobile?12:28,RANGE=mobile?80:140,VISIBLE_RANGE=mobile?55:90,NEAR_OMNI=12,HYSTERESIS=6,POOL=mobile?10:20,PREWARM=6
+  const MAX_CLONES_PER_SELECT=3,MAX_FREE_POOL=LIMIT+6
   const templates:(Promise<Template>|undefined)[]=new Array(POOL),ready:(Template|undefined)[]=new Array(POOL)
   const assigned=new WeakMap<object,number>(),active=new Map<Walker,View>()
+  const freePool:View[][]=Array.from({length:POOL},()=>[])
+  let freeTotal=0
   const frustum=new THREE.Frustum(),proj=new THREE.Matrix4(),bound=new THREE.Sphere()
   let seed=0x2290
   const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/2**32}
@@ -220,36 +224,114 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
   }
   // IDOK-283: 首屏前 6 个行人模板立即预热，减少冷启动闪现替身
   for(let i=0;i<Math.min(PREWARM,POOL);i++)void template(i)
-  function release(walker:Walker,view:View){
-    active.delete(walker);view.root.removeFromParent();view.mixer?.stopAllAction()
+  function disposeView(view:View){
+    view.root.removeFromParent();view.mixer?.stopAllAction()
     view.root.traverse(node=>{if(node instanceof THREE.SkinnedMesh)node.skeleton.dispose()})
   }
-  function build(walker:Walker):View|undefined{
+  function release(walker:Walker,view:View,recycle=true){
+    active.delete(walker)
+    if(recycle&&freeTotal<MAX_FREE_POOL){
+      view.root.visible=false
+      view.root.removeFromParent()
+      view.placed=false
+      view.lastGx=NaN;view.lastGz=NaN;view.groundAcc=0;view.animAcc=0
+      freePool[view.template].push(view)
+      freeTotal++
+      return
+    }
+    disposeView(view)
+  }
+  function takePooled(preferredIndex:number,walker:Walker):View|undefined{
+    let bucket=freePool[preferredIndex]
+    let chosenIdx=preferredIndex
+    if(!bucket?.length){
+      chosenIdx=freePool.findIndex(list=>list.length>0)
+      if(chosenIdx<0)return undefined
+      bucket=freePool[chosenIdx]
+    }
+    const view=bucket.pop()!
+    freeTotal--
+    assigned.set(walker,chosenIdx)
+    const moving=walker.speed>.15
+    view.moving=moving
+    view.walkWeight=moving?1:0
+    if(view.walk){
+      view.walk.setEffectiveTimeScale(THREE.MathUtils.clamp(walker.speed/STRIDE,.45,1.25))
+      view.walk.time=Math.random()*view.walk.getClip().duration
+    }
+    if(view.idle){
+      view.idle.time=Math.random()*view.idle.getClip().duration
+    }
+    syncPasserbyActions(view.walk,view.idle,view.walkWeight)
+    view.mixer.update(0)
+    view.placed=false
+    view.lastGx=NaN;view.lastGz=NaN;view.lastGy=walker.y;view.groundAcc=0;view.animAcc=0
+    view.root.position.set(walker.x,walker.y,walker.z)
+    view.root.rotation.y=walker.yaw+Math.PI
+    view.root.scale.setScalar(Math.max(.001,walker.scale))
+    view.root.visible=true
+    scene.add(view.root)
+    active.set(walker,view)
+    return view
+  }
+  function build(walker:Walker,allowClone:boolean):{view?:View,cloned:boolean}{
     let index=assigned.get(walker)
     if(index===undefined){index=Math.floor(Math.random()*POOL);assigned.set(walker,index)}
+    const pooled=takePooled(index,walker)
+    if(pooled)return {view:pooled,cloned:false}
+    if(!allowClone)return {cloned:false}
     let t=template(index)
     if(!t){
       const readyIdx=ready.findIndex(Boolean)
       if(readyIdx>=0){index=readyIdx;assigned.set(walker,index);t=ready[readyIdx]}
     }
-    if(!t)return
+    if(!t)return {cloned:false}
     const root=new THREE.Group(),gait=passerbyInstance(t,walker.speed)
     root.name='G2 passer-by';root.add(gait.instance)
+    root.position.set(walker.x,walker.y,walker.z)
+    root.rotation.y=walker.yaw+Math.PI
     scene.add(root)
     mainDetail(root)
     const view={root,...gait,template:index,placed:false,lastGx:NaN,lastGz:NaN,lastGy:walker.y,groundAcc:0,animAcc:0}
     active.set(walker,view)
-    return view
+    return {view,cloned:true}
   }
+  const hasValidProjection=()=>camera.projectionMatrix.elements[0]!==0
   return {
     /** Picks which pedestrians get a character this step; returns the set the batch must hide (rigged ∪ thinned/cleared). */
     select(actors:readonly Walker[]){
       const zones=scene.userData[CROWD_THINNING_KEY] as Map<string, CrowdThinningZone> | undefined
-      const {near,hiddenByZone}=selectCrowdWalkers(actors,camera.position.x,camera.position.y,camera.position.z,RANGE,LIMIT,zones)
+      let isVisible:((walker:Walker)=>boolean)|undefined
+      if(hasValidProjection()){
+        camera.updateMatrixWorld()
+        proj.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+        frustum.setFromProjectionMatrix(proj)
+        isVisible=(walker:Walker)=>{
+          bound.center.set(walker.x,walker.y+.9,walker.z)
+          bound.radius=2.4
+          return frustum.intersectsSphere(bound)
+        }
+      }
+      const {near,hiddenByZone}=selectCrowdWalkers(
+        actors,
+        camera.position.x,
+        camera.position.y,
+        camera.position.z,
+        RANGE,
+        LIMIT,
+        zones,
+        isVisible?{isVisible,active,nearOmniRadius:NEAR_OMNI,hysteresisM:HYSTERESIS,visibleRange:VISIBLE_RANGE}:undefined,
+      )
       const keep=new Set(near)
-      for(const [walker,view] of active)if(!keep.has(walker))release(walker,view)
+      for(const [walker,view] of active)if(!keep.has(walker))release(walker,view,true)
       const hideFromBatch=new Set<object>(hiddenByZone)
-      for(const walker of near){if(active.has(walker)||build(walker))hideFromBatch.add(walker)}
+      let clonesThisStep=0
+      for(const walker of near){
+        if(active.has(walker)){hideFromBatch.add(walker);continue}
+        const res=build(walker,clonesThisStep<MAX_CLONES_PER_SELECT)
+        if(res.cloned)clonesThisStep++
+        if(res.view)hideFromBatch.add(walker)
+      }
       return hideFromBatch
     },
     /** Every frame: extrapolate along the heading between 20 Hz sim steps, blend walk/idle, advance clips. */
@@ -257,9 +339,12 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
       if(!active.size)return
       const alpha=1-Math.exp(-18*dt)
       const cx=camera.position.x,cz=camera.position.z
-      camera.updateMatrixWorld()
-      proj.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
-      frustum.setFromProjectionMatrix(proj)
+      const useFrustum=hasValidProjection()
+      if(useFrustum){
+        camera.updateMatrixWorld()
+        proj.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+        frustum.setFromProjectionMatrix(proj)
+      }
       for(const [walker,view] of active){
         const [tx,tz]=clampOutsideShizijieNoPedZone(
           walker.x+Math.sin(walker.yaw)*walker.speed*lag,
@@ -273,6 +358,15 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
           const turn=walker.yaw+Math.PI-view.root.rotation.y // figure.glb faces −z (walk/index.ts uses atan2(-dx,-dz))
           view.root.rotation.y+=Math.atan2(Math.sin(turn),Math.cos(turn))*alpha
         }
+        bound.center.set(pos.x,walker.y+.9,pos.z);bound.radius=2.4
+        const inFrustum=!useFrustum||frustum.intersectsSphere(bound)
+        // avatar-rig.ts disables Three.js per-mesh frustumCulled on SkinnedMeshes; explicitly hide off-frustum roots
+        // so behind-camera near walkers cost zero draw calls and zero skinning work until the camera turns toward them.
+        view.root.visible=inFrustum
+        if(!inFrustum){
+          view.animAcc=Math.min(.5,view.animAcc+dt)
+          continue
+        }
         // Rapier 贴地射线节流：首帧、水平位移 >0.35m 或行走中满 200ms (5Hz) 重采样
         const dgx=pos.x-view.lastGx,dgz=pos.z-view.lastGz
         view.groundAcc+=dt
@@ -284,25 +378,28 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
         view.root.scale.setScalar(Math.max(.001,walker.scale))
         const prevWeight=view.walkWeight
         passerbyGait(view,walker.speed,dt)
-        // 视锥外路人跳过骨骼动画更新，远距 (>45m) 降频到 25Hz，近景或过渡中保持逐帧流畅
-        bound.center.set(pos.x,pos.y+.9,pos.z);bound.radius=1.8
-        if(!frustum.intersectsSphere(bound)){
-          view.animAcc=Math.min(.5,view.animAcc+dt)
+        const distSq=(pos.x-cx)**2+(pos.z-cz)**2
+        const blending=Math.abs(view.walkWeight-prevWeight)>1e-4
+        if(distSq>2025&&!blending){
+          view.animAcc+=dt
+          if(view.animAcc>=.04){view.mixer?.update(view.animAcc);view.animAcc=0}
         }else{
-          const distSq=(pos.x-cx)**2+(pos.z-cz)**2
-          const blending=Math.abs(view.walkWeight-prevWeight)>1e-4
-          if(distSq>2025&&!blending){
-            view.animAcc+=dt
-            if(view.animAcc>=.04){view.mixer?.update(view.animAcc);view.animAcc=0}
-          }else{
-            view.mixer?.update(dt+view.animAcc)
-            view.animAcc=0
-          }
+          view.mixer?.update(dt+view.animAcc)
+          view.animAcc=0
         }
       }
     },
-    clear(){for(const [walker,view] of active)release(walker,view)},
+    clear(){
+      for(const [walker,view] of active)release(walker,view,false)
+      for(const bucket of freePool){
+        for(const view of bucket)disposeView(view)
+        bucket.length=0
+      }
+      freeTotal=0
+    },
     get count(){return active.size},
+    get visibleCount(){let n=0;for(const v of active.values())if(v.root.visible)n++;return n},
+    get pooledCount(){return freeTotal},
     probe:()=>[...active.values()].map(v=>[v.root.position.x,v.root.position.y,v.root.position.z,v.root.rotation.y,Number(v.moving)]),
     poseProbe:()=>{
       const p0=new THREE.Vector3(),p1=new THREE.Vector3()
