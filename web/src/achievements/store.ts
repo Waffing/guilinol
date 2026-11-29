@@ -1,5 +1,5 @@
 /**
- * 成就存档块（成就点 / 已解锁 / 统计 / 称号与装饰）。
+ * 成就存档块（成就点 / 已解锁 / 统计 / 称号衣橱与装饰 / 已领取奖励）。
  * 只依赖类型与纯函数，game/save.ts 与引擎都能用，不会形成循环。
  */
 export interface AchievementStats {
@@ -103,12 +103,18 @@ export interface AchievementSave {
   /** id → 解锁时间戳（毫秒） */
   unlocked: Record<string, number>
   stats: AchievementStats
-  /** 已装备的称号（成就 id；称号文本由目录给出） */
+  /** 旧字段：已装备的称号（成就 id；称号文本由目录给出）。新存档同时写 titleId。 */
   title: string | null
   /** 已获得装饰 id（头像框/涂装等） */
   frames: string[]
   /** 已装备装饰 id */
   frame: string | null
+  /** 称号衣橱：已拥有的规范称号 id（ach: / unlock: / buy:） */
+  titles: string[]
+  /** 已佩戴的规范称号 id；null = 未佩戴 */
+  titleId: string | null
+  /** 已领取的成就奖励：成就 id → 领取时间（毫秒） */
+  claimed: Record<string, number>
 }
 
 export const EMPTY_STATS: AchievementStats = {
@@ -135,7 +141,8 @@ export const EMPTY_STATS: AchievementStats = {
 }
 
 export function emptyAchievements(): AchievementSave {
-  return {version: 1, points: 0, unlocked: {}, stats: {...EMPTY_STATS}, title: null, frames: [], frame: null}
+  return {version: 1, points: 0, unlocked: {}, stats: {...EMPTY_STATS}, title: null, frames: [], frame: null,
+    titles: [], titleId: null, claimed: {}}
 }
 
 const isObj = (value: unknown): value is Record<string, unknown> =>
@@ -172,6 +179,14 @@ export function readAchievements(raw: unknown): AchievementSave {
   const title = typeof raw.title === 'string' && raw.title ? raw.title : null
   const frames = strings(raw.frames)
   const frame = typeof raw.frame === 'string' && frames.includes(raw.frame) ? raw.frame : null
+  const titles = strings(raw.titles)
+  const titleId = typeof raw.titleId === 'string' && raw.titleId ? raw.titleId : null
+  const claimed: Record<string, number> = {}
+  if (isObj(raw.claimed)) {
+    for (const [id, at] of Object.entries(raw.claimed)) {
+      if (typeof at === 'number' && Number.isFinite(at) && at > 0) claimed[id] = Math.trunc(at)
+    }
+  }
   return {
     version: 1,
     points: num(raw.points),
@@ -180,6 +195,9 @@ export function readAchievements(raw: unknown): AchievementSave {
     title,
     frames,
     frame,
+    titles,
+    titleId,
+    claimed,
   }
 }
 
@@ -187,6 +205,8 @@ export function readAchievements(raw: unknown): AchievementSave {
 export function mergeAchievements(local: AchievementSave, cloud: AchievementSave): AchievementSave {
   const unlocked: Record<string, number> = {...cloud.unlocked}
   for (const [id, at] of Object.entries(local.unlocked)) unlocked[id] = Math.min(unlocked[id] ?? at, at)
+  const claimed: Record<string, number> = {...cloud.claimed}
+  for (const [id, at] of Object.entries(local.claimed)) claimed[id] = Math.min(claimed[id] ?? at, at)
   const stats: AchievementStats = {...EMPTY_STATS}
   for (const key of Object.keys(EMPTY_STATS) as (keyof AchievementStats)[]) {
     const l = local.stats[key]
@@ -199,5 +219,8 @@ export function mergeAchievements(local: AchievementSave, cloud: AchievementSave
   }
   const frames = [...new Set([...cloud.frames, ...local.frames])]
   const frame = local.frame && frames.includes(local.frame) ? local.frame : cloud.frame && frames.includes(cloud.frame) ? cloud.frame : null
-  return {version: 1, points: Math.max(local.points, cloud.points), unlocked, stats, title: local.title ?? cloud.title, frames, frame}
+  const titles = [...new Set([...cloud.titles, ...local.titles])]
+  return {version: 1, points: Math.max(local.points, cloud.points), unlocked, stats,
+    title: local.title ?? cloud.title, frames, frame, titles,
+    titleId: local.titleId ?? cloud.titleId, claimed}
 }

@@ -4,7 +4,8 @@ import {chromium} from 'playwright'
 import {preview} from 'vite'
 
 // IDOK-643 成就库回归：128 个定义 / 12 分类 / 隐藏「？？？」/ 奖励格式 / 称号装饰装备 /
-// 累计收入口径 / 事件钩子（含 GameEvent 与 window 事件）/ 搜索筛选排序 / 存档持久化 / 工具栏入口。
+// 累计收入口径 / 事件钩子（含 GameEvent 与 window 事件）/ 搜索筛选排序 / 存档持久化 / 工具栏入口 /
+// 称号衣橱（佩戴 / 条件解锁 / 购买）/ 成就奖励领取（单领 / 一键 / 幂等）。
 const start = performance.now()
 const server = await preview({plugins: [telemetryPreview], root: 'web', configFile: 'web/vite.config.ts', preview: {host: '127.0.0.1', port: 0}})
 const base = `http://127.0.0.1:${server.httpServer.address().port}`
@@ -339,6 +340,181 @@ try {
   const second = await page.evaluate(() => window.achievementsDebug.state())
   assert.equal(second.stats.logins, 2, 'login counter increments across sessions')
   assert.ok(second.unlocked.earn_100m, 'unlocks remain after a second reload')
+
+  // ── 称号系统：三类目录 / 佩戴牌 / 条件解锁 / 购买型称号 / 成就奖励领取 ──
+  const titleCatalog = await page.evaluate(() => {
+    const d = window.achievementsDebug
+    const kinds = {}
+    for (const t of d.titles) kinds[t.kind] = (kinds[t.kind] || 0) + 1
+    const byId = new Map(d.titles.map(t => [t.id, t]))
+    return {
+      count: d.titles.length, declared: d.titleCount, ids: new Set(d.titles.map(t => t.id)).size,
+      kinds, declaredKinds: d.titleKindCount,
+      achFirst: byId.get('ach:first_login') ?? null,
+      buyBoat: byId.get('buy:boat') ?? null,
+      buyLegend: byId.get('buy:legend') ?? null,
+      unlockPhoto: byId.get('unlock:photo') ?? null,
+    }
+  })
+  console.log('titles', JSON.stringify({count: titleCatalog.count, kinds: titleCatalog.kinds}))
+  assert.equal(titleCatalog.count, 151, 'title wardrobe has 151 entries (128 achievement + 11 unlock + 12 purchase)')
+  assert.equal(titleCatalog.ids, 151, 'title ids are unique')
+  assert.equal(titleCatalog.count, titleCatalog.declared, 'declared title count matches catalog')
+  assert.deepEqual(titleCatalog.kinds, titleCatalog.declaredKinds, 'kind counts match exported summary')
+  assert.equal(titleCatalog.achFirst?.name, '初来乍到', 'achievement title derives from catalog')
+  assert.equal(titleCatalog.buyBoat?.price, 120, 'purchasable title carries a yuan price')
+  assert.equal(titleCatalog.buyLegend?.minPoints, 2000, 'prestige title carries a points gate')
+  assert.equal(titleCatalog.unlockPhoto?.unlock?.kind, 'stat', 'unlock title carries a condition')
+
+  // 佩戴：解锁成就后称号自动进衣橱并戴上；HUD 佩戴牌、卸下、规范 id / 旧成就 id 双入口。
+  const wear = await page.evaluate(() => {
+    const d = window.achievementsDebug
+    d.reset()
+    d.add({earned: 100000000})
+    const snap = () => JSON.parse(JSON.stringify(d.state()))
+    const boot = snap()
+    d.open(undefined, 'titles')
+    const view = document.querySelector('.ach-titles-view')
+    const worn = document.querySelector('.ach-worn')
+    // 立即取快照：worn 是活 DOM 引用，晚读会拿到后面 equip/unequip 之后的新文案。
+    const wornText = worn?.textContent ?? ''
+    const wornHidden = worn?.hidden
+    const viewHidden = view?.hidden
+    const cards = document.querySelectorAll('.ach-title-grid .ach-title-card')
+    const owned = document.querySelectorAll('.ach-title-grid .ach-title-card[data-owned="true"]')
+    const equipped = document.querySelectorAll('.ach-title-grid .ach-title-card[data-equipped="true"]')
+    const unwear = document.querySelector('.ach-unwear')
+    unwear?.click()
+    const afterUnwear = snap()
+    d.equipTitle('ach:earn_100m')
+    const byCanonical = snap()
+    d.equipTitle('earn_1k')
+    const byLegacy = snap()
+    return {boot, viewHidden, cards: cards.length, owned: owned.length, equipped: equipped.length,
+      wornHidden, wornText, afterUnwear, byCanonical, byLegacy,
+      viewTabOn: document.querySelector('.ach-view-tab.on')?.dataset.view}
+  })
+  console.log('wear', JSON.stringify({owned: wear.boot.titles?.length, titleId: wear.boot.titleId, title: wear.boot.title,
+    cards: wear.cards, ownedCards: wear.owned, equippedCards: wear.equipped, viewTabOn: wear.viewTabOn}))
+  assert.ok(wear.boot.titles.includes('ach:first_money'), 'achievement title auto-added to wardrobe')
+  assert.ok(wear.boot.titleId?.startsWith('ach:'), 'equipped title uses a canonical id')
+  assert.equal(wear.boot.title, 'first_money', 'legacy title field mirrors achievement id')
+  assert.equal(wear.viewHidden, false, 'title wardrobe view is visible')
+  assert.equal(wear.viewTabOn, 'titles', 'view tab switches to 称号衣橱')
+  assert.equal(wear.cards, 151, 'all titles render in the wardrobe')
+  assert.ok(wear.owned >= 8 && wear.equipped === 1, 'owned/equipped cards are marked')
+  assert.equal(wear.wornHidden, false, 'HUD worn badge is shown')
+  assert.ok(wear.wornText.includes('漓江新秀'), `HUD badge wears the title: ${wear.wornText}`)
+  assert.equal(wear.afterUnwear.titleId, null, 'unwear clears the equipped title')
+  assert.equal(wear.afterUnwear.title, null, 'unwear clears the legacy mirror too')
+  assert.equal(wear.byCanonical.titleId, 'ach:earn_100m', 'equip by canonical id works')
+  assert.equal(wear.byCanonical.title, 'earn_100m', 'canonical equip keeps legacy mirror')
+  assert.equal(wear.byLegacy.titleId, 'ach:earn_1k', 'equip by legacy achievement id still works')
+  assert.equal(wear.byLegacy.title, 'earn_1k')
+
+  // 条件解锁：喂统计后由 evaluate 自动授予，不依赖手动领取。
+  const unlockedTitles = await page.evaluate(() => {
+    const d = window.achievementsDebug
+    d.reset()
+    d.add({photos: 100, earned: 100000000})
+    const st = JSON.parse(JSON.stringify(d.state()))
+    return {titles: st.titles, points: st.points}
+  })
+  console.log('unlock titles', JSON.stringify({photo: unlockedTitles.titles.includes('unlock:photo'),
+    rich: unlockedTitles.titles.includes('unlock:rich'), points: unlockedTitles.points}))
+  assert.ok(unlockedTitles.titles.includes('unlock:photo'), 'photo milestone title auto-unlocks from stats')
+  assert.ok(unlockedTitles.titles.includes('unlock:rich'), 'income milestone title auto-unlocks from stats')
+
+  // 购买型称号：走 commerce 六步交易（真实扣款 / 幂等 / 门槛），购得后自动佩戴。
+  const purchase = await page.evaluate(() => {
+    const d = window.achievementsDebug
+    d.reset()
+    const funded = d.fund(20000)
+    d.equipTitle(null)
+    const before = JSON.parse(JSON.stringify(d.state()))
+    const first = d.buyTitle('buy:boat')
+    const after = JSON.parse(JSON.stringify(d.state()))
+    d.equipTitle('buy:boat')
+    const worn = JSON.parse(JSON.stringify(d.state()))
+    const again = d.buyTitle('buy:boat')
+    const gated = d.buyTitle('buy:legend')
+    return {funded, before, first, after, worn, again, gated}
+  })
+  console.log('purchase', JSON.stringify({funded: purchase.funded.credited, charged: purchase.first.charged,
+    code: purchase.first.code, owned: purchase.after.titles.includes('buy:boat'), titleId: purchase.worn.titleId,
+    again: purchase.again.code, gated: purchase.gated.code, spent: purchase.after.stats.spent}))
+  assert.ok(purchase.funded.ok && purchase.funded.credited === 20000, 'verify fund credits real balance')
+  assert.equal(purchase.first.ok, true, 'title purchase succeeds')
+  assert.equal(purchase.first.code, 'OK')
+  assert.equal(purchase.first.charged, 120, 'authoritative price charged')
+  assert.ok(purchase.after.titles.includes('buy:boat'), 'purchased title enters the wardrobe')
+  assert.equal(purchase.worn.titleId, 'buy:boat', 'purchased title can be worn')
+  assert.equal(purchase.worn.title, null, 'purchase-type wear has no legacy achievement id')
+  assert.equal(purchase.after.stats.spent, 120, 'purchase is recorded as spending')
+  assert.equal(purchase.again.code, 'ALREADY_OWNED', 'buying twice is rejected')
+  assert.equal(purchase.gated.code, 'TITLE_LOCKED', 'prestige title gate is enforced')
+  assert.ok((purchase.gated.reason ?? '').includes('成就点'), 'gate failure explains the requirement')
+
+  // 成就奖励：单领现金 / 幂等 / 一键领取 / 面板奖励条与领取按钮状态。
+  const rewards = await page.evaluate(() => {
+    const d = window.achievementsDebug
+    d.reset()
+    d.add({earned: 100})
+    const before = JSON.parse(JSON.stringify(d.state()))
+    const single = d.claimReward('first_money')
+    const afterSingle = JSON.parse(JSON.stringify(d.state()))
+    const twice = d.claimReward('first_money')
+    const claimableBeforeAll = d.claimable()
+    const all = d.claimAll()
+    const afterAll = JSON.parse(JSON.stringify(d.state()))
+    const claimableAfterAll = d.claimable()
+    d.open(undefined, 'achievements')
+    return {before, single, afterSingle, twice, claimableBeforeAll, all, afterAll, claimableAfterAll,
+      rewardBar: (document.querySelector('.ach-rewards-count')?.textContent ?? '').trim(),
+      claimButtons: document.querySelectorAll('.ach-claim').length,
+      disabledClaims: document.querySelectorAll('.ach-claim:disabled').length}
+  })
+  console.log('rewards', JSON.stringify({single: rewards.single, twice: rewards.twice.code,
+    claimableBeforeAll: rewards.claimableBeforeAll, all: rewards.all, claimed: Object.keys(rewards.afterAll.claimed).length}))
+  assert.ok(rewards.before.unlocked.first_money, 'first_money unlocked before claiming')
+  assert.equal(rewards.single.ok, true, 'single reward claim succeeds')
+  assert.equal(rewards.single.credited, 150, 'reward yuan = points * 15 (10 pts = 150)')
+  assert.ok(rewards.afterSingle.claimed.first_money, 'claim is marked in the save')
+  assert.equal(rewards.afterSingle.stats.earned, 100 + 150, 'reward credit counts as cumulative income')
+  assert.equal(rewards.twice.code, 'ALREADY_CLAIMED', 'double claim is rejected')
+  assert.ok(rewards.claimableBeforeAll >= 1, 'claimable count tracks pending rewards')
+  assert.equal(rewards.all.ok, true, 'claim-all succeeds')
+  assert.ok(rewards.all.count >= 1 && rewards.all.credited > 0, 'claim-all pays the remaining rewards')
+  assert.equal(rewards.claimableAfterAll, 0, 'no claimable rewards remain')
+  assert.match(rewards.rewardBar, /待领取 0 份/, 'reward bar shows zero pending')
+  assert.ok(rewards.claimButtons > 0 && rewards.claimButtons === rewards.disabledClaims, 'all claim buttons are disabled after claim-all')
+
+  // 新字段落盘：称号衣橱 / 佩戴 / 已领奖励都写进主存档。
+  const persisted = await page.evaluate(() => {
+    const raw = JSON.parse(localStorage.getItem('glol.save.v1') ?? '{}')
+    const a = raw.achievements ?? {}
+    return {titles: Array.isArray(a.titles) ? a.titles.length : -1, titleId: a.titleId ?? null,
+      claimed: Object.keys(a.claimed ?? {}).length}
+  })
+  console.log('persisted titles', JSON.stringify(persisted))
+  assert.ok(persisted.titles > 0, 'title wardrobe persisted in the main save')
+  assert.ok(persisted.claimed > 0, 'claimed rewards persisted in the main save')
+
+  // 称号衣橱截图（重载后 SwiftShader 下启动幕会挂很久，先摘掉再拍；文件写入偶发超时则放行）。
+  await page.evaluate(() => {
+    window.achievementsDebug.open(undefined, 'titles')
+    // 启动幕 #boot / .ld-veil 的 z-index 高于面板；只隐藏不移除，避免打断仍在跑的 loader.stage。
+    const boot = document.querySelector('#boot')
+    const veil = document.querySelector('.ld-veil')
+    if (boot) boot.style.display = 'none'
+    if (veil) veil.style.display = 'none'
+  })
+  await page.waitForFunction(() => {
+    const p = document.querySelector('.ach-panel')
+    return !!p && !p.hidden && p.classList.contains('show') && document.querySelectorAll('.ach-title-grid .ach-title-card').length > 0
+  }, null, {timeout: 90000, polling: 200}).catch(() => {})
+  await page.waitForTimeout(300)
+  try { await page.screenshot({path: 'captures/achievements-titles.png', timeout: 120000}) } catch (e) { console.log('titles screenshot skipped', String(e).slice(0, 120)) }
 
   assert.deepEqual(errors, [], 'no page errors')
   console.log(`achievements suite passed in ${((performance.now() - start) / 1000).toFixed(1)}s`)

@@ -1,12 +1,18 @@
 /**
  * 成就引擎（IDOK-643）：累计统计、监听玩法事件、达成即发成就点 + toast，落盘走主存档。
  * 引擎不碰 three 场景：位置/车辆/飞行由 main.ts 每帧通过 tick() 喂进来。
+ * 增量：称号衣橱（成就/条件/购买三类）、佩戴、成就奖励领取，交易统一走 commerce。
  */
 import {flushThrottledSave, getActiveSaveSnapshot, scheduleThrottledSave} from '../game/save'
+import {creditReward, executePurchase} from '../game/commerce'
 import {getPlayMode} from '../game/play-mode'
 import {getState, onEvent} from '../game/state'
 import {ACHIEVEMENTS, EXPLORE_LANDMARKS, EXPLORE_REGIONS, byId, isNight, type AchievementDef} from './catalog'
 import {EMPTY_STATS, emptyAchievements, mergeAchievements, readAchievements, type AchievementSave, type AchievementStats} from './store'
+import {
+  TITLES, TITLE_BY_ID, achievementRewardYuan, canonicalTitleId,
+  isTitleOwned, purchaseGate, titleById, unlockProgress, type TitleDef,
+} from './titles'
 
 export interface TickInfo {
   dt: number
@@ -75,7 +81,31 @@ function clone(source: AchievementSave): AchievementSave {
     title: source.title,
     frames: [...source.frames],
     frame: source.frame,
+    titles: [...(source.titles ?? [])],
+    titleId: source.titleId ?? null,
+    claimed: {...(source.claimed ?? {})},
   }
+}
+
+/**
+ * 读档/云合并后把称号衣橱补齐：
+ * - 所有已达成成就自带的称号都算拥有（兼容没有 titles 字段的旧存档）；
+ * - 旧存档只存 title（成就 id），换算成规范的 titleId；
+ * - title 字段反向镜像成就型称号，保证老面板/回归脚本读到的语义不变。
+ */
+function reconcileTitles(target: AchievementSave) {
+  const owned = new Set(target.titles ?? [])
+  for (const def of ACHIEVEMENTS) {
+    if (def.title && target.unlocked[def.id]) owned.add(`ach:${def.id}`)
+  }
+  target.titles = [...owned]
+  if (!target.titleId && target.title) {
+    const cid = canonicalTitleId(target.title)
+    if (cid && owned.has(cid)) target.titleId = cid
+  }
+  if (target.titleId && !owned.has(target.titleId)) target.titleId = null
+  const eq = titleById(target.titleId)
+  target.title = eq?.kind === 'achievement' ? eq.achievementId ?? null : null
 }
 
 /**
@@ -89,6 +119,10 @@ function applySave(next: AchievementSave) {
   save.title = next.title
   save.frames = next.frames
   save.frame = next.frame
+  save.titles = [...(next.titles ?? [])]
+  save.titleId = next.titleId ?? null
+  save.claimed = {...(next.claimed ?? {})}
+  reconcileTitles(save)
 }
 
 /** 引擎持有的存档块以主存档为准；外部合并/读档后调用。 */
@@ -250,15 +284,31 @@ export function evaluate(force = false) {
       fresh.push(def)
     }
   }
+  // 条件解锁型称号：达成里程碑就自动入库，不弹成就 toast，改用称号解锁 toast。
+  const newTitles: TitleDef[] = []
+  for (const def of TITLES) {
+    if (def.kind !== 'unlock' || isTitleOwned(save, def.id)) continue
+    const prog = unlockProgress(def, save)
+    if (prog && prog.value >= prog.goal) {
+      grantTitleCore(def.id)
+      newTitles.push(def)
+    }
+  }
   // 老玩家首次接入时可能一次补发几十个成就：只通知一次、只落盘一次，
   // 避免每个解锁都同步写一遍 localStorage。toast 在 UI 侧限流。
-  if (fresh.length) {
+  if (fresh.length || newTitles.length) {
     notify()
     persist(true)
-    if (isIframe) for (const def of fresh) {
-      window.dispatchEvent(new CustomEvent('glol:achievement-unlock', {
-        detail: {id: def.id, name: def.name, points: def.points, title: def.title ?? null, decor: def.decor ?? null},
-      }))
+    if (isIframe) {
+      for (const def of fresh) {
+        window.dispatchEvent(new CustomEvent('glol:achievement-unlock', {
+          detail: {id: def.id, name: def.name, points: def.points, title: def.title ?? null, decor: def.decor ?? null,
+            yuan: achievementRewardYuan(def.points)},
+        }))
+      }
+      for (const def of newTitles) {
+        window.dispatchEvent(new CustomEvent('glol:title-unlock', {detail: {id: def.id, name: def.name, kind: def.kind}}))
+      }
     }
   }
 }
@@ -267,9 +317,29 @@ function markUnlocked(def: AchievementDef) {
   save.unlocked[def.id] = Date.now()
   save.points += def.points
   if (def.decorId && !save.frames.includes(def.decorId)) save.frames.push(def.decorId)
-  // 第一个称号/装饰直接装备上，玩家立刻看到变化；之后自己在面板里换。
-  if (def.title && !save.title) save.title = def.id
+  // 成就自带的称号立刻进衣橱；第一个称号/装饰直接佩戴，之后自己在面板里换。
+  if (def.title) {
+    const tid = `ach:${def.id}`
+    if (!save.titles.includes(tid)) save.titles.push(tid)
+    if (!save.titleId) { save.titleId = tid; save.title = def.id }
+  }
   if (def.decorId && !save.frame) save.frame = def.decorId
+}
+
+/** 只改内存，不通知/落盘；由 evaluate 批量收口，避免一次补发写几十次存档。 */
+function grantTitleCore(id: string) {
+  if (!TITLE_BY_ID.has(id)) return
+  if (!save.titles.includes(id)) save.titles.push(id)
+  if (!save.titleId) {
+    save.titleId = id
+    const def = titleById(id)
+    save.title = def?.kind === 'achievement' ? def.achievementId ?? null : null
+  }
+}
+
+function syncLegacyTitle() {
+  const def = titleById(save.titleId)
+  save.title = def?.kind === 'achievement' ? def.achievementId ?? null : null
 }
 
 export function onAchievements(fn: Listener): () => void {
@@ -286,10 +356,24 @@ export function achievementProgress(def: AchievementDef): {value: number; goal: 
   return {value, goal: def.goal, done: unlocked, unlocked, title: def.title ?? null, decor: def.decor ?? null}
 }
 
-export function equipTitle(id: string | null) {
-  save.title = id
+/** 佩戴称号：可传规范 id（ach:/unlock:/buy:）或旧的成就 id；传 null 卸下。 */
+export function equipTitle(id: string | null): boolean {
+  const canonical = id === null ? null : canonicalTitleId(id)
+  if (canonical && !isTitleOwned(save, canonical)) return false
+  save.titleId = canonical
+  syncLegacyTitle()
   notify()
   persist(true)
+  return true
+}
+
+/** 把称号发进衣橱（成就/条件解锁或购买成功后调用）；没有佩戴时自动戴上。 */
+export function grantTitle(id: string): boolean {
+  if (!TITLE_BY_ID.has(id) || isTitleOwned(save, id)) return false
+  grantTitleCore(id)
+  notify()
+  persist(true)
+  return true
 }
 
 export function equipFrame(id: string | null) {
@@ -297,6 +381,117 @@ export function equipFrame(id: string | null) {
   save.frame = id
   notify()
   persist(true)
+}
+
+// ── 购买型称号：交易走 commerce 的六步原子流程（定价 / 幂等 / 余额 / 落盘 / 事件） ──
+export interface BuyTitleResult {
+  ok: boolean
+  code: string
+  id: string
+  charged: number
+  balanceAfter: number
+  reason?: string
+}
+
+export function buyTitle(id: string): BuyTitleResult {
+  const def = titleById(id)
+  const balance = getState().money
+  const fail = (code: string, reason?: string): BuyTitleResult => ({ok: false, code, id, charged: 0, balanceAfter: balance, ...(reason ? {reason} : {})})
+  if (!def || def.kind !== 'purchase') return fail('INVALID_ITEM')
+  if (isTitleOwned(save, id)) return fail('ALREADY_OWNED')
+  const gate = purchaseGate(def, save)
+  if (!gate.ok) return fail('TITLE_LOCKED', gate.reason)
+  const res = executePurchase({
+    shopId: 'achievements', itemType: 'title', itemId: id,
+    expectedPrice: def.price ?? 0, idempotencyKey: `title:${id}`,
+  })
+  if (!res.ok) return fail(res.code)
+  grantTitleCore(id)
+  notify()
+  persist(true)
+  if (isIframe) window.dispatchEvent(new CustomEvent('glol:title-unlock', {detail: {id, name: def.name, kind: def.kind, bought: true}}))
+  return {ok: true, code: res.code, id, charged: res.charged, balanceAfter: res.balanceAfter}
+}
+
+// ── 成就奖励：解锁即得成就点 / 称号 / 装饰，现金奖励由玩家手动领取（一次一笔，幂等） ──
+export interface ClaimResult {
+  ok: boolean
+  code: string
+  id: string
+  credited: number
+  balanceAfter: number
+  count?: number
+}
+
+/** 奖励里的称号/装饰是解锁时就发的；这里补一次兜底，保证老存档也能领全。 */
+function ensureRewardGrants(def: AchievementDef) {
+  if (def.title) {
+    const tid = `ach:${def.id}`
+    if (!save.titles.includes(tid)) save.titles.push(tid)
+  }
+  if (def.decorId && !save.frames.includes(def.decorId)) save.frames.push(def.decorId)
+  if (!save.titleId && def.title) grantTitleCore(`ach:${def.id}`)
+  syncLegacyTitle()
+}
+
+export function claimAchievementReward(id: string): ClaimResult {
+  const def = byId.get(id)
+  const balance = getState().money
+  const fail = (code: string): ClaimResult => ({ok: false, code, id, credited: 0, balanceAfter: balance})
+  if (!def || !save.unlocked[id]) return fail('LOCKED')
+  if (save.claimed[id]) return fail('ALREADY_CLAIMED')
+  const amount = achievementRewardYuan(def.points)
+  const res = creditReward({
+    source: 'achievement', refId: id, amount,
+    idempotencyKey: `achievement_reward:${id}:${save.unlocked[id]}`,
+  })
+  if (!res.ok) return fail(res.code)
+  save.claimed[id] = Date.now()
+  ensureRewardGrants(def)
+  notify()
+  persist(true)
+  if (isIframe) window.dispatchEvent(new CustomEvent('glol:achievement-reward', {
+    detail: {id, name: def.name, credited: res.credited, title: def.title ?? null, decor: def.decor ?? null},
+  }))
+  return {ok: true, code: res.code, id, credited: res.credited, balanceAfter: res.balanceAfter}
+}
+
+/** 一键领取：一笔交易发放全部待领现金，再逐条打上已领标记。 */
+export function claimAllAchievementRewards(): ClaimResult {
+  const ids = Object.keys(save.unlocked).filter(id => byId.has(id) && !save.claimed[id])
+  const balance = getState().money
+  if (!ids.length) return {ok: true, code: 'EMPTY', id: 'all', credited: 0, balanceAfter: balance, count: 0}
+  const amount = ids.reduce((sum, id) => sum + achievementRewardYuan(byId.get(id)!.points), 0)
+  const sorted = [...ids].sort()
+  let hash = 0
+  for (const ch of sorted.join('|')) hash = (hash * 31 + ch.charCodeAt(0)) | 0
+  const res = creditReward({
+    source: 'achievement', refId: `batch:${ids.length}`, amount,
+    idempotencyKey: `achievement_reward:batch:${hash}:${ids.length}`,
+  })
+  if (!res.ok) return {ok: false, code: res.code, id: 'all', credited: 0, balanceAfter: balance, count: 0}
+  const at = Date.now()
+  for (const id of ids) {
+    save.claimed[id] = at
+    const def = byId.get(id)
+    if (def) ensureRewardGrants(def)
+  }
+  notify()
+  persist(true)
+  if (isIframe) window.dispatchEvent(new CustomEvent('glol:achievement-reward', {
+    detail: {id: 'all', name: '一键领取', credited: res.credited, title: null, decor: null, count: ids.length},
+  }))
+  return {ok: true, code: res.code, id: 'all', credited: res.credited, balanceAfter: res.balanceAfter, count: ids.length}
+}
+
+export function claimableCount(): number {
+  return Object.keys(save.unlocked).filter(id => byId.has(id) && !save.claimed[id]).length
+}
+
+/** verify-only：给测试造一笔真实余额（走 commerce，保证 money:change / 累计收入口径一致）。 */
+export function debugFund(amount: number) {
+  return creditReward({source: 'achievement', refId: 'verify_fund', amount,
+    idempotencyKey: `verify_fund:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`})
 }
 
 // ── 事件钩子（main.ts 启动时挂一次） ──
