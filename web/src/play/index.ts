@@ -24,6 +24,7 @@ import {navigation} from './nav'
 import {createMissionNav,MISSION_NAV_EVENT} from './mission-nav'
 import {namedChild} from '../scene-named'
 import {fogAreaKm2,fogBoot,fogCount,fogRevealAt,fogWalk} from '../walk/fog'
+import {nearestFishingShore} from '../fishing/zones'
 
 const KEY = 'glol.stamps', ARRIVE = 12, REARM = 40, MARK_LAYER = 2
 const ease = (t:number)=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2
@@ -347,6 +348,15 @@ export function play(host:Host) {
     waterY:(x,z)=>host.walker()?.waterAt?.(x,z) ?? null,
     // IDOK-613: 机库损坏卡片 → 直接把步行导航设到残骸（和地图里点「导航过去」一致）。
     navigateTo:(x,z,name)=>nav.set({x,z,name}),
+    // 空中垂钓：飞机水平位置落在钓区水面上空才亮「空中垂钓」。
+    fishingAt:(x,z)=>nearestFishingShore(x,z).inZone,
+    // 导航盘改成真实地图底图：直接复用小地图那套水系/路网/地标绘制。地图是懒加载的，
+    // 还没就绪时静默触发一次加载，返回 false 让盘面先显示「地图载入中」。
+    paintMap:(g,w,h,dpr,cx,cz,scale)=>{
+      if(!map){void ensureMap(true);return false}
+      map.paint(g,w,h,dpr,cx,cz,scale,true)
+      return true
+    },
   })
   drone.mountEntry(buttons)
   // IDOK-350: 街景导航（路网寻路 + 场景路线 + 转向提示）；入口仍是地图面板的「标记导航」。

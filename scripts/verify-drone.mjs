@@ -1,5 +1,6 @@
 import {telemetryPreview} from './telemetry-preview.mjs'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {chromium} from 'playwright'
 import {preview} from 'vite'
 
@@ -462,19 +463,21 @@ try {
   assert.deepEqual(pro.sideActions, ['hangar', 'rth', 'avoid', 'photo', 'record', 'exit'])
   assert.equal(pro.gimbal, true)
   assert.equal(pro.load, 80, 'the mounted person is 80 kg')
-  // IDOK-527: the nav disc rides along in the RC screen — plain minimap for the camera drones,
-  // radar with the sweep only for the FPV racer.
+  // 导航盘现在是真实地图底图（水系/路网/地标），扫描扇面所有机型都保留。
   const nav = await page.evaluate(() => ({
     has: !!document.querySelector('.rc-nav'),
     kicker: (document.querySelector('.rc-nav-kicker')?.textContent ?? '').trim(),
     radar: document.querySelector('.rc-nav')?.dataset.radar ?? null,
+    map: document.querySelector('.rc-nav')?.dataset.map ?? null,
+    sweep: document.querySelector('.rc-nav')?.dataset.sweep ?? null,
     target: (document.querySelector('.rc-nav-tg')?.textContent ?? '').trim(),
     canvas: document.querySelector('canvas.rc-nav-map')?.getBoundingClientRect().width ?? 0,
   }))
   console.log('nav', JSON.stringify(nav))
-  assert.equal(nav.has, true, 'the RC screen carries the minimap / radar disc')
-  assert.match(nav.kicker, /^地图/, `FlyCart shows the plain map disc: ${nav.kicker}`)
-  assert.equal(nav.radar, '0', 'only the FPV racer scans with the radar sweep')
+  assert.equal(nav.has, true, 'the RC screen carries the map disc')
+  assert.match(nav.kicker, /^地图/, `FlyCart shows the real map disc: ${nav.kicker}`)
+  assert.equal(nav.radar, '0', 'the camera drone runs the softer sweep')
+  assert.ok(nav.sweep !== null, 'the map disc still runs the radar sweep')
   assert.ok(nav.target.length > 0, 'the nav disc names the current target')
   assert.ok(nav.canvas > 40, 'the disc draws on a canvas')
   // The 照片/录像 chips drive what the big shutter fires.
@@ -672,8 +675,7 @@ try {
   await tap('.hotbar-drone')
   await page.waitForFunction(() => document.body.dataset.drone === 'rc' && !!document.querySelector('.rc.rc-pro'), null, {timeout: 60000, polling: 250})
   await tap('.rc [data-act="exit"]')
-  // IDOK-527: swap to the FPV racer — its disc is a radar (sweep + range in the head) and 自动飞
-  // actually brings the aircraft closer to the circled target.
+  // FPV 穿越机：地图盘上仍有更亮的扫描扇面（不再是「雷达盘」），自动飞照旧。
   await tap('.dock-drone')
   await page.waitForFunction(() => !document.querySelector('.drone-mask')?.hidden, null, {timeout: 60000, polling: 250})
   await tap('[data-drone="fpv"]')
@@ -685,13 +687,17 @@ try {
   await step(0.1, 4)
   const radar = await page.evaluate(() => ({
     radar: document.querySelector('.rc-nav')?.dataset.radar ?? null,
+    map: document.querySelector('.rc-nav')?.dataset.map ?? null,
+    sweep: document.querySelector('.rc-nav')?.dataset.sweep ?? null,
     kicker: (document.querySelector('.rc-nav-kicker')?.textContent ?? '').trim(),
     marks: window.droneDebug().nav.marks,
     spots: window.droneDebug().nav.spots,
   }))
   console.log('radar', JSON.stringify(radar))
-  assert.equal(radar.radar, '1', 'the FPV racer turns the disc into a scanning radar')
-  assert.match(radar.kicker, /^雷达/, `radar head: ${radar.kicker}`)
+  assert.equal(radar.radar, '1', 'the FPV racer keeps the brighter radar sweep')
+  assert.match(radar.kicker, /^地图/, `the disc is a map now, not a radar: ${radar.kicker}`)
+  assert.match(radar.kicker, /扫描/, 'the FPV racer still labels the scanning sweep')
+  assert.ok(radar.sweep !== null, 'the sweep bearing is still ticking on a map disc')
   assert.ok(radar.marks >= 2, `the disc marks the aircraft and the home pad: ${radar.marks}`)
   // 自动飞：挑一个 >40 m 的目标（机库/我都在 10 m 内会立刻判定「已到达」），10 s 内必须明显靠近。
   const auto = await page.evaluate(async () => {
@@ -853,6 +859,105 @@ try {
   assert.ok(loadProbe.drift < .01, `a loaded aircraft still hovers pinned in place: ${loadProbe.drift} m`)
   assert.equal(loadProbe.hoverSpeed, 0, 'loaded hover speed is exactly zero')
   assert.equal(loadProbe.hoverVs, 0, 'loaded hover vertical speed is exactly zero')
+
+  // 运载「我自己」：飞到自己身边能扫到本人、挂上后玩家本体跟着飞机走、河边可空中垂钓。
+  const shores = JSON.parse(readFileSync(new URL('../web/src/fishing/shores.json', import.meta.url),'utf8'))
+  const bank = shores[0].banks[0]
+  const bankY = Number(bank.target?.[1] ?? 144) + 32
+  const carryProbe = await page.evaluate(async ({x,y,z,waterId}) => {
+    const dbg = () => window.droneDebug()
+    const root = document.querySelector('.rc')
+    // 1) 以玩家本体位置跑一次真实扫描 —— 以前列表里只有「随身行李」，本人根本挂不到。
+    const player = dbg().carry.player
+    const scan = player ? window.droneScanAt(player.x,player.y,player.z) : []
+    const selfItem = scan.find(item => item.id === 'self:me') ?? null
+    // 2) 挂上自己
+    const mounted = window.droneMountSelf()
+    window.droneStep(0.1, 2)
+    const carried = {self:dbg().carry.self,mountedSelf:dbg().carry.mountedSelf}
+    const current = (root.querySelector('.rc-mount-current')?.textContent ?? '').trim()
+    // 3) 把飞机挪开 26 m，玩家本体应跟着吊到机腹下
+    const from = dbg().flight
+    window.droneFlyTo(from.x + 26, from.y + 3, from.z - 17)
+    window.droneStep(0.1, 2)
+    const follow = dbg().carry.player
+    const flight = dbg().flight
+    const followError = follow ? Math.hypot(follow.x - flight.x, follow.z - flight.z) : Infinity
+    const followDrop = follow ? flight.y - follow.y : 0
+    // 4) 触发钓鱼模块懒加载，并把钓点瓦片拉起来（verify 钩子）
+    window.dispatchEvent(new Event('fishing:slot'))
+    const t0 = performance.now()
+    while (!window.fishing?.waters?.length && performance.now() - t0 < 25000) await new Promise(r => setTimeout(r, 120))
+    if (document.body.dataset.fishing === 'on') window.dispatchEvent(new Event('fishing:slot'))
+    if (window.fishing?.teleportToSpot) await window.fishing.teleportToSpot(waterId)
+    // 5) 飞到河边水面上空
+    window.droneFlyTo(x,y,z)
+    window.droneStep(0.1, 3)
+    const fishingAt = dbg().carry.fishingAt
+    // 6) 开空中垂钓（walk 层懒加载会话是微任务，稍等一拍再读状态）
+    const opened = window.droneAirFish(true)
+    await new Promise(r => setTimeout(r, 150))
+    window.droneStep(0.1, 3)
+    const pose = window.__glolAirFish ?? null
+    const fishing = window.fishing?.state?.() ?? null
+    const btn = root.querySelector('.rc-mount-fish')
+    return {selfItem,mounted,carried,current,followError,followDrop,fishingAt,
+      opened,pose,fishing,air:document.body.dataset.airFishing ?? null,
+      dataFishing:document.body.dataset.fishing ?? null,
+      btn:btn?{on:btn.dataset.on,disabled:btn.disabled,text:(btn.textContent??'').trim()}:null}
+  }, {x:bank.x,y:bankY,z:bank.z,waterId:shores[0].id})
+  console.log('carry/air-fish', JSON.stringify(carryProbe))
+  assert.ok(carryProbe.selfItem, 'flying to the player now scans up 「我自己」 as a mount candidate')
+  assert.equal(carryProbe.selfItem.self, true, 'the self candidate is flagged as the local player')
+  assert.equal(carryProbe.mounted, true, 'mounting the local player starts carrying them')
+  assert.equal(carryProbe.carried.self, true, 'the RC knows it is carrying the player')
+  assert.equal(carryProbe.carried.mountedSelf, true, 'the mounted load is the local player')
+  assert.match(carryProbe.current, /我自己/, `the mount panel names the passenger: ${carryProbe.current}`)
+  assert.ok(carryProbe.followError < .5, `the player is carried under the aircraft: ${carryProbe.followError} m`)
+  assert.ok(carryProbe.followDrop > 1 && carryProbe.followDrop < 6, `the player hangs ~3 m below the aircraft: ${carryProbe.followDrop} m`)
+  assert.equal(carryProbe.fishingAt, true, 'flying over the river bank counts as a fishing spot')
+  assert.equal(carryProbe.opened, true, 'air fishing switches on over the water')
+  assert.equal(carryProbe.air, 'on', 'the RC marks air-fishing mode')
+  assert.equal(carryProbe.pose?.active, true, 'the fishing session gets the aircraft as the angler pose')
+  assert.ok(Math.abs(carryProbe.pose.x - bank.x) < 1 && Math.abs(carryProbe.pose.z - bank.z) < 1,
+    'the angler pose follows the aircraft over the river')
+  assert.equal(carryProbe.btn?.on, '1', 'the air-fishing button switches to 收竿')
+  assert.equal(carryProbe.dataFishing, 'on', 'air fishing opens the real fishing HUD in the RC screen')
+  assert.equal(carryProbe.fishing?.spot, shores[0].id, 'air fishing opens a real fishing spot above the river')
+  assert.equal(carryProbe.fishing?.stage, 'equip', 'the rod is equipped from the aircraft')
+  // 7) 收竿 + 卸载：玩家要落回地面，空中钓位清空
+  const endCarry = await page.evaluate(() => {
+    const closed = window.droneAirFish(false)
+    const pose = window.__glolAirFish ?? null
+    const air = document.body.dataset.airFishing ?? null
+    const off = document.querySelector('.rc-mount-current button')
+    if (off) off.click()
+    window.droneStep(0.1, 3)
+    return {closed,pose,air,carry:window.droneDebug().carry,flight:window.droneDebug().flight}
+  })
+  console.log('end carry', JSON.stringify({closed:endCarry.closed,pose:endCarry.pose?.active??null,
+    air:endCarry.air,self:endCarry.carry.self,playerY:endCarry.carry.player?.y,flightY:endCarry.flight?.y}))
+  assert.equal(endCarry.closed, false, 'air fishing switches off')
+  assert.equal(endCarry.pose?.active ?? null, null, 'the air angler pose is cleared')
+  assert.equal(endCarry.air, null, 'the air-fishing body flag is cleared')
+  assert.equal(endCarry.carry.self, false, 'unmounting stops carrying the player')
+  assert.ok(endCarry.carry.player && endCarry.flight && endCarry.carry.player.y < endCarry.flight.y - 2,
+    'the player is set back down on the ground instead of left in the air')
+
+  // 导航盘改成真实地图底图：等 atlas 懒加载完成，扫描方位角仍在推进。
+  let mapReady = true
+  try {
+    await page.waitForFunction(() => document.querySelector('.rc-nav')?.dataset.map === '1', null, {timeout: 90000, polling: 500})
+  } catch { mapReady = false }
+  const navMap = await page.evaluate(() => {
+    const nav = document.querySelector('.rc-nav')
+    return {map:nav?.dataset.map ?? null,sweep:nav?.dataset.sweep ?? null,
+      kicker:(document.querySelector('.rc-nav-kicker')?.textContent??'').trim()}
+  })
+  console.log('nav map', JSON.stringify(navMap))
+  assert.equal(navMap.map, '1', `the nav disc paints the real map underlay: ${navMap.map} (atlas ready: ${mapReady})`)
+  assert.ok(navMap.sweep !== null, 'the radar sweep still ticks on the map disc')
+  assert.match(navMap.kicker, /^地图/, `the disc is labelled a map: ${navMap.kicker}`)
   assert.deepEqual(errors, [], 'no page errors')
   console.log(`drone suite passed in ${((performance.now() - start) / 1000).toFixed(1)}s`)
 } finally {

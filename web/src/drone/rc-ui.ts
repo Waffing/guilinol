@@ -15,6 +15,8 @@ export interface RcMount {
   disabled?:boolean
   /** 真人玩家（联机挂载要确认）。 */
   player?:boolean
+  /** 本机玩家自己：免确认，挂上后跟着飞机一起飞。 */
+  self?:boolean
   /** IDOK-653: 载荷种类，用来画类别圆印。 */
   kind?:string
   /** 到飞机的水平距离（米）。 */
@@ -43,6 +45,8 @@ export interface RcHandlers {
   /** IDOK-613: 点「附近可挂载」里的一项。 */
   mount(id:string):void
   unmount():void
+  /** 运载自己到河边水面上空时开竿/收竿。 */
+  fish():void
   /** IDOK-526: open the hangar from inside the RC screen (swap drone without leaving the session). */
   hangar():void
   /** IDOK-526: 傻瓜式 mode only — drag the picture to swing the camera around. */
@@ -67,6 +71,8 @@ export interface RcView {
   setHealth(integrity:number, moisture:number):void
   /** IDOK-653: 附近可挂载物 + 当前已挂载 + 等待确认 + 扫描上下文。 */
   setMounts(list:RcMount[], mounted:{label:string;detail:string}|null, pending:string|null, context?:RcMountContext):void
+  /** 空中垂钓按钮：挂上本人且在钓区上空才可用。 */
+  setFish(state:{available:boolean;on:boolean;carrying:boolean}):void
   toast(text:string):void
 }
 
@@ -152,6 +158,18 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
   const obstacleBox = q<HTMLElement>('.rc-obstacle')
   const mountBox = q<HTMLElement>('.rc-mounts')
   const mountList = q<HTMLElement>('.rc-mount-list')
+  const fishButton = q<HTMLButtonElement>('.rc-mount-fish')
+  if (fishButton) fishButton.onclick = () => handlers.fish()
+
+  /** 挂上「我自己」后，钓区上空才亮起的空中垂钓开关。 */
+  function setFish(state:{available:boolean;on:boolean;carrying:boolean}) {
+    if (!fishButton) return
+    fishButton.hidden = !state.carrying
+    fishButton.disabled = !state.available
+    fishButton.dataset.on = state.on ? '1' : '0'
+    fishButton.textContent = state.on ? '收竿 · 空中垂钓'
+      : state.available ? '空中垂钓' : '飞到河边可垂钓'
+  }
 
   function setAvoid(on:boolean, blocked:boolean) {
     avoidOn = on
@@ -247,6 +265,7 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
       button.type = 'button'
       button.className = 'rc-mount-item'
       button.dataset.kind = item.kind ?? 'cargo'
+      button.dataset.self = item.self ? '1' : '0'
       button.disabled = !!item.disabled
       const glyph = document.createElement('i')
       glyph.className = 'rc-mount-glyph'
@@ -260,6 +279,7 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
       if (item.distance !== null && item.distance !== undefined && Number.isFinite(item.distance)) bits.push(`${item.distance.toFixed(0)} m`)
       bits.push(item.detail)
       if (item.disabled) bits.push('超载')
+      else if (item.self) bits.push('本人 · 免确认')
       else if (item.player) bits.push('需本人确认')
       meta.textContent = bits.join(' · ')
       body.append(name,meta)
@@ -508,7 +528,7 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
     toastTimer = window.setTimeout(() => toastBox.classList.remove('show'),2600)
   }
 
-  return {root,update,setRecording,setReturning,setAvoid,setProximity,setHealth,setMounts,toast}
+  return {root,update,setRecording,setReturning,setAvoid,setProximity,setHealth,setMounts,setFish,toast}
 }
 
 function round(value:number) { return Math.round(value * 100) / 100 }
@@ -581,6 +601,7 @@ function proMarkup(spec:DroneSpec) {
     <div class="rc-mounts" hidden>
       <div class="rc-mounts-head"><span class="rc-mounts-scan" aria-hidden="true"></span><b>附近可挂载</b><span class="rc-mounts-radius"></span><span class="rc-mounts-count"></span></div>
       <div class="rc-mount-list"></div>
+      <button class="rc-mount-fish" type="button" hidden>空中垂钓</button>
     </div>
     <div class="rc-rth-banner" hidden><span class="rc-rth-dash"></span><b>返航中</b><span class="rc-rth-dist"></span><span class="rc-rth-dash"></span><button class="rc-rth-cancel" data-act="cancel" type="button">取消返航</button></div>
     <div class="rc-gimbal" title="云台俯仰">
@@ -625,6 +646,7 @@ function simpleMarkup(spec:DroneSpec) {
     <div class="rc-mounts" hidden>
       <div class="rc-mounts-head"><span class="rc-mounts-scan" aria-hidden="true"></span><b>附近可挂载</b><span class="rc-mounts-radius"></span><span class="rc-mounts-count"></span></div>
       <div class="rc-mount-list"></div>
+      <button class="rc-mount-fish" type="button" hidden>空中垂钓</button>
     </div>
     <div class="rc-sticks"><div class="rc-stick" data-side="left"><i></i></div><div class="rc-stick" data-side="right"><i></i></div></div>
     <div class="rc-actions">

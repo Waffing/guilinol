@@ -1562,6 +1562,13 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(await recoverFromChunkError(error))return
       window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'钓鱼模块加载失败，请稍后重试或刷新页面',ms:3200}}))
     })})
+  // 无人机挂载本人飞到河面上空：用飞机当钓位强制开一局，不受 hotbar 残留状态影响。
+  window.addEventListener('glol:air-fish',()=>{if(!fishingOn)return
+    void loadFishing().then(session=>session.toggleAir()).catch(async error=>{
+      console.warn('[fishing] failed to load air session module',error)
+      if(await recoverFromChunkError(error))return
+      window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'钓鱼模块加载失败，请稍后重试或刷新页面',ms:3200}}))
+    })})
   if(verify)Object.assign(window,{fishing:{teleportToSpot:async(id:string)=>(await loadFishing()).teleportToSpot(id)}})
   const footMetrics={soleOffset:avatarRig.soleOffset,footProbes:avatarRig.footProbes}
   let firstPersonHidden=false
@@ -4289,6 +4296,20 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     /** 0 = normal camera, 1 = first person; null hands the camera back to the view-mode setting. */
     setViewBlend(value:number|null){viewBlend=value===null?null:THREE.MathUtils.clamp(value,0,1)},
     hold(on:boolean){held=on;external=null;if(on){rides?.stop();vx=vz=0}},face(heading:number,tilt=cfg.pitch){yaw=heading;pitch=tilt;if(active)follow(0,true)},showFigure(on:boolean){figure.visible=on&&active},
+    // 运载无人机挂上「我自己」：把步行角色直接吊到机腹下。RC 期间物理累加器被冻结（piloting），
+    // 所以每帧 setTranslation 不会被重力拉回；follow() 会照常把 figure 同步到这个位置。
+    carry(at:{x:number;y:number;z:number}|null){
+      if(at){
+        const p={x:at.x,y:at.y+cfg.height/2,z:at.z}
+        sim.body.setTranslation(p,true);sim.body.setNextKinematicTranslation(p)
+        velocity=0;vx=vz=0;accumulator=0
+        figure.visible=true
+        figure.position.set(at.x,at.y,at.z)
+      }else{
+        velocity=0;vx=vz=0;accumulator=0
+        resetMotion()
+      }
+    },
     // IDOK-182: 右手挂点给相机用（axis-aligned，-Z 朝前）；没有骨骼时回落到 figure 本身。
     handAnchor(){return avatarRig.attachmentAt?.('hand_r')??figure.getObjectByName('hand_r')??figure},
     waterSightBlocked:(eye:THREE.Vector3,water:THREE.Vector3)=>sim.pathBlocked(eye.x,eye.z,water.x,water.z,eye.y,water.y+.1),

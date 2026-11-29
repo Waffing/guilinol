@@ -13,6 +13,7 @@ import {createNav, type NavMark, type NavTarget, type NavView} from './radar'
 import {createRoute, type RouteView} from './route'
 import {addWear, batteryOf, chargeFleet, clearDamage, damageOf, DAMAGE_INTEGRITY, healthSnapshot, integrityOf, raiseDamage, resetHealth, setBattery, setCharging, stateOf, CHARGE_SECONDS, type DamageCause} from './health'
 import {getState} from '../game/state'
+import {setAirFishPose} from '../game/air-fish'
 import {roster} from '../mp-roster'
 import {applyFine} from '../game/commerce'
 import {recordingProblem, startRecording, saveRecording, type Recording} from '../gear/video'
@@ -36,6 +37,8 @@ export interface MountCandidate {
   distance?:number
   /** 真人玩家（联机）才带；挂载前要本人确认。 */
   playerId?:string
+  /** 本机玩家自己：不需要确认，挂上后把玩家本体吊到机腹下一起飞。 */
+  self?:boolean
   /** 车辆涂装索引。 */
   paint?:number
 }
@@ -82,6 +85,12 @@ export interface DroneMode {
   debugSetLoad?(grams:number):number
   /** IDOK-653: 测试钩子 —— 在任意世界坐标跑一次真实扫描，验证数据源接线。 */
   debugScanAt?(x:number,y:number,z:number):Record<string,unknown>[]
+  /** 测试钩子 —— 直接挂载「我自己」（不依赖扫描时机）。 */
+  debugMountSelf?():boolean
+  /** 测试钩子 —— 把飞机瞬移到世界坐标，用来飞到河边钓点上空。 */
+  debugFlyTo?(x:number,y:number,z:number):boolean
+  /** 测试钩子 —— 开关空中垂钓。 */
+  debugAirFish?(on:boolean):boolean
   debugCrash?(cause?:DamageCause):boolean
   debugRepair?(seconds:number):number|null
   /** Test hook: third-person chase camera on the placed / flying drone (null = normal camera). */
@@ -119,6 +128,10 @@ export function droneMode(host:Host, deps:{
   waterY?:(x:number,z:number)=>number|null
   /** IDOK-613: 机库里点损坏的卡片时，直接把步行导航设到残骸。 */
   navigateTo?:(x:number,z:number,name:string)=>void
+  /** 飞机水平位置是否落在钓区水面上空（空中垂钓判定，由 play 层用 fishing/zones 提供）。 */
+  fishingAt?:(x:number,z:number)=>boolean
+  /** 把真实地图底图画到导航盘画布上（play/map.ts 的 paint，mini 模式）；返回是否已就绪。 */
+  paintMap?:(g:CanvasRenderingContext2D,w:number,h:number,dpr:number,cx:number,cz:number,scale:number)=>boolean
 }):DroneMode {
   const input = new PilotInput()
   let placed:DroneId|null = null
@@ -657,7 +670,8 @@ export function droneMode(host:Host, deps:{
       for (const x of [-.12,.12]) sling(new THREE.Vector3(0,-.08,0),new THREE.Vector3(x,-.5,0),.012)
       payload.maxDrop = 2.6
       payload.below = 1.95
-      void Promise.all([import('../traffic/crowd'),import('../walk/character'),import('../walk/avatar-rig')]).then(async ([crowd,character,avatarRig]) => {
+      // 挂的是玩家自己时不再造一个随机路人：真正被吊在绳上的是 walk 里的玩家本体。
+      if (!mounted?.self) void Promise.all([import('../traffic/crowd'),import('../walk/character'),import('../walk/avatar-rig')]).then(async ([crowd,character,avatarRig]) => {
         const model = await character.previewCharacter(crowd.randomPasserby(Math.random))
         if (!payload || payload.token !== token) { character.disposeCharacterParts(model.scene); return }
         const figure = model.scene
@@ -833,6 +847,7 @@ export function droneMode(host:Host, deps:{
       sticks:patch => input.setTouch(patch),
       mount:id => requestMount(id),
       unmount:() => unmount(),
+      fish:() => toggleAirFish(),
       hangar:() => { exitRc(); openHangar() },
       avoid:(on:boolean) => {
         avoidance = on
@@ -865,6 +880,8 @@ export function droneMode(host:Host, deps:{
   function exitRc() {
     if (!rcActive) return
     rcActive = false
+    // 下机前先把吊着的玩家放回地面、收掉空中垂钓，别把人留在天上。
+    endCarry()
     input.enabled = false
     input.detach()
     if (recording) { void stopRecord() }
@@ -1190,14 +1207,18 @@ export function droneMode(host:Host, deps:{
   /** 无人机附近的人 / 车 / 电动车 / 外卖箱；真人玩家带 playerId，联机时要本人确认。 */
   const mpOnline = () => host.walker()?.net?.status().state === 'online'
   /** 各数据源这一轮读到的候选数，供调试与回归套件核对接线是否通。 */
-  let mountSources = {traffic:0,parked:0,cargo:0,players:0}
+  let mountSources = {traffic:0,parked:0,cargo:0,players:0,self:0}
+  /** 挂的是本机玩家自己：每帧把步行角色搬到机腹下，卸载/退出时落回地面。 */
+  let selfCarried = false
+  /** 「空中垂钓」已开启：借用飞机位置给钓鱼会话。 */
+  let airFishOn = false
   /** 静态挂载点的地面高度缓存：groundAt 按点查一次就够，别每 0.6 s 重算。 */
   const staticGround = new Map<string,number>()
 
   function scanMountablesAt(at:THREE.Vector3):MountCandidate[] {
     const cap = flight?.spec.payloadG ?? 0
     const out:MountCandidate[] = []
-    mountSources = {traffic:0,parked:0,cargo:0,players:0}
+    mountSources = {traffic:0,parked:0,cargo:0,players:0,self:0}
     if (!cap) return out
     const seen = new Set<string>()
     const add = (item:MountCandidate) => {
@@ -1262,9 +1283,16 @@ export function droneMode(host:Host, deps:{
       if (bay) boxAt(`cargo:${shop.shopId}`,'待送外卖箱',bay.x,bay.z,bay.y)
       else boxAt(`shop:${shop.shopId}`,'店铺货箱',shop.triggerPos[0],shop.triggerPos[2])
     }
-    // 起飞时玩家一般就在机身附近，脚边的随身行李是最稳的一项。
+    // 起飞时玩家一般就在机身附近：脚边的随身行李 + 玩家本人。以前只列行李、还要求 walker.active，
+    // 进遥控后飞行者根本不在候选里，用户「飞到自己身边」当然点不到挂载。本人不需要确认。
     const walker = host.walker()
-    if (walker?.active) boxAt('self:luggage','随身行李',walker.position.x,walker.position.z,walker.position.y)
+    const me = walker?.position
+    if (me) {
+      add({id:'self:me',kind:'person',label:'我自己',weightG:MOUNT_WEIGHT.person,
+        x:me.x,y:me.y,z:me.z,self:true})
+      mountSources.self++
+      boxAt('self:luggage','随身行李',me.x,me.z,me.y)
+    }
 
     // 4) 联机真人：列出来，点了之后要本人点「同意」才挂得上。
     if (mpOnline()) {
@@ -1278,7 +1306,8 @@ export function droneMode(host:Host, deps:{
         mountSources.players++
       }
     }
-    return out.sort((a,b) => (a.distance ?? 0) - (b.distance ?? 0)).slice(0,8)
+    // 「我自己」永远排在最前：飞到身边时第一眼就能看到，不用在一堆车/行李里翻。
+    return out.sort((a,b) => a.self === b.self ? (a.distance ?? 0) - (b.distance ?? 0) : a.self ? -1 : 1).slice(0,8)
   }
 
   function scanMountables():MountCandidate[] {
@@ -1292,32 +1321,95 @@ export function droneMode(host:Host, deps:{
       id:item.id,label:item.label,detail:kgText(item.weightG),
       disabled:item.weightG > cap,
       player:!!item.playerId,
+      self:!!item.self,
       kind:item.kind,
       distance:item.distance ?? null,
     })), mounted ? {label:mounted.label,detail:kgText(mounted.weightG)} : null,
     pendingMount ? `等待 ${roster().players.find(p => p.id === pendingMount!.playerId)?.name ?? '对方'} 确认挂载…` : null,
     {radius:MOUNT_SCAN,lifter:cap > 0,count:mountables.length})
+    refreshFishUI()
   }
 
   function applyMount(item:MountCandidate) {
     if (!flight) return
     const cap = flight.spec.payloadG ?? 0
     if (item.weightG > cap) { rc?.toast(`超重：${kgText(item.weightG)} > ${kgText(cap)} 载荷`); return }
+    // 换挂别的载荷时，先把上一次吊着的「我自己」放回地面。
+    if (selfCarried && !item.self) endCarry()
     mounted = item
     pendingMount = null
     flight.load = item.weightG
     attachLoad()
+    // 挂的是本人：每帧把步行角色吊在机腹下，跟着飞机一起走（ Flying self = 真被运走）。
+    if (item.self) { selfCarried = true; carrySelf() }
     refreshMountUI()
-    rc?.toast(`已挂载 ${item.label} · ${kgText(item.weightG)}`)
+    rc?.toast(item.self ? `已挂载我自己 · 飞到河边可空中垂钓` : `已挂载 ${item.label} · ${kgText(item.weightG)}`)
   }
 
   function unmount() {
     if (!mounted) return
+    endCarry()
     detachLoad()
     mounted = null
     if (flight) flight.load = 0
     refreshMountUI()
     rc?.toast('已卸下载荷')
+  }
+
+  // --- 运载「我自己」：把 walk 的角色搬到吊钩下，卸载/退出时落到飞机正下方的地面。
+  /** 吊钩在机腹下约 3 m；RC 期间物理冻结，直接 setTranslation 不会被重力拉回。 */
+  function carrySelf() {
+    if (!flight || !selfCarried) return
+    host.walker()?.carry?.({x:flight.pos.x,y:flight.pos.y - 3.1,z:flight.pos.z})
+  }
+  function endCarry() {
+    if (!selfCarried) return
+    selfCarried = false
+    const walker = host.walker()
+    if (walker?.carry && flight) {
+      const ground = deps.groundAt(flight.pos.x,flight.pos.z)
+      walker.carry({x:flight.pos.x,y:Number.isFinite(ground) ? ground : flight.pos.y - 3.1,z:flight.pos.z})
+      walker.carry(null)
+    }
+    stopAirFish()
+    refreshFishUI()
+  }
+
+  // --- 空中垂钓：把飞机位置借给钓鱼会话，RC 里给一个开关按钮。
+  function publishAirFish() {
+    if (!flight) return
+    setAirFishPose(airFishOn ? {x:flight.pos.x,y:flight.pos.y,z:flight.pos.z,
+      heading:flight.yaw + Math.PI,active:true} : null)
+  }
+  function refreshFishUI() {
+    if (!rc || !flight) return
+    const available = !!mounted?.self && !!deps.fishingAt?.(flight.pos.x,flight.pos.z)
+    rc.setFish({available,on:airFishOn,carrying:selfCarried})
+    // 飞离水面上空就自动收竿，别让钓鱼会话悬在空中判定失败。
+    if (airFishOn && !available) { stopAirFish(); droneToast('离开水面上空，已收竿') }
+  }
+  function stopAirFish() {
+    if (!airFishOn) return
+    airFishOn = false
+    setAirFishPose(null)
+    delete document.body.dataset.airFishing
+    if (document.body.dataset.fishing === 'on') {
+      window.dispatchEvent(new Event('fishing:slot'))   // 让 hotbar 退回上一个槽位
+      window.dispatchEvent(new Event('fishing:cancel')) // 兜底：同步清 UI，会话加载是微任务
+    }
+    refreshFishUI()
+  }
+  function toggleAirFish() {
+    if (!flight || !mounted?.self) { droneToast('先挂载「我自己」才能空中垂钓'); return }
+    if (airFishOn) { stopAirFish(); droneToast('已收竿'); return }
+    if (!deps.fishingAt?.(flight.pos.x,flight.pos.z)) { droneToast('飞到河边钓点上空再开竿'); return }
+    airFishOn = true
+    publishAirFish()
+    document.body.dataset.airFishing = 'on'
+    // walk 层监听独立事件懒加载钓鱼会话并强制开竿；空中模式由 air-fish pose 接管位置/岸上判定。
+    window.dispatchEvent(new Event('glol:air-fish'))
+    refreshFishUI()
+    droneToast('空中垂钓 · 悬停飞机就能抛竿')
   }
 
   function requestMount(id:string) {
@@ -1533,6 +1625,9 @@ export function droneMode(host:Host, deps:{
     lastObstacle = obstacle
 
     if (rcActive && rc) {
+      // 挂的是本人：玩家本体吊在机腹下跟着飞；空中垂钓的钓位也跟着飞机更新。
+      if (selfCarried) carrySelf()
+      publishAirFish()
       lensPose(flight,lens)
       host.camera.position.copy(lens.pos)
       // IDOK-526: the 傻瓜式 remote is the only one steered by the mouse/finger — add its look offset.
@@ -1555,6 +1650,8 @@ export function droneMode(host:Host, deps:{
         marks:navMarks(),target:currentTarget(),
         // IDOK-527: 穿越机看得远（观光直升机常在 500 m 外的停机坪），普通航拍机量程收一点。
         radar:fpvView,range:fpvView ? 1000 : 400,auto:navAuto,
+        // 导航盘改成真实地图底图；扫描扇面照旧保留。
+        paintMap:deps.paintMap,
       })
       // IDOK-529: 返航时中间出现绿色返航条 + 距离，同时机身下面那条绿色弧线一起走。
       rc.setReturning(returning ? Math.hypot(flight.pos.x - flight.home.x,flight.pos.z - flight.home.z) : null)
@@ -1654,8 +1751,24 @@ export function droneMode(host:Host, deps:{
     // IDOK-653: 不挪飞机，在任意世界坐标跑一次真实扫描，验证交通/停放/外卖箱数据源都接上了。
     debugScanAt: (x:number,y:number,z:number) => scanMountablesAt(new THREE.Vector3(x,y,z)).map(item => ({
       id:item.id,kind:item.kind,label:item.label,weightG:item.weightG,distance:item.distance,
-      overload:item.weightG > (flight?.spec.payloadG ?? 0),
+      self:!!item.self,overload:item.weightG > (flight?.spec.payloadG ?? 0),
     })),
+    debugMountSelf: () => {
+      if (!flight) return false
+      applyMount({id:'self:me',kind:'person',label:'我自己',weightG:MOUNT_WEIGHT.person,
+        x:flight.pos.x,y:flight.pos.y,z:flight.pos.z,self:true})
+      return selfCarried
+    },
+    debugFlyTo: (x:number,y:number,z:number) => {
+      if (!flight) return false
+      flight.pos.set(x,y,z); flight.vel.set(0,0,0)
+      safePos = flight.pos.clone()
+      return true
+    },
+    debugAirFish: (on:boolean) => {
+      if (on !== airFishOn) toggleAirFish()
+      return airFishOn
+    },
     debugCrash: (cause:DamageCause = '撞击') => { crash(cause); return !!wreck },
     debugRepair: (seconds:number) => {
       if (!wreck) return null
@@ -1665,7 +1778,10 @@ export function droneMode(host:Host, deps:{
     },
     debugState: () => ({placed,rc:rcActive,load:mounted?.kind ?? 'none',attached:loadAttached,money:getState().money,mesh:mesh?.root.name ?? null,
       model:mesh ? {source:mesh.root.userData.source ?? 'procedural',props:mesh.props.map(node => node.name),gimbal:mesh.gimbal.name,lens:mesh.lens.name,gear:mesh.gear?.name ?? null,cargoBox:mesh.root.getObjectByName('cargo_box')?.visible ?? null} : null,
-      mounts:mountables.map(item => ({id:item.id,kind:item.kind,label:item.label,weightG:item.weightG,player:!!item.playerId,distance:item.distance ?? null})),
+      mounts:mountables.map(item => ({id:item.id,kind:item.kind,label:item.label,weightG:item.weightG,player:!!item.playerId,self:!!item.self,distance:item.distance ?? null})),
+      carry:{self:selfCarried,airFish:airFishOn,mountedSelf:!!mounted?.self,
+        player:(() => {const p=host.walker()?.position;return p?{x:p.x,y:p.y,z:p.z}:null})(),
+        fishingAt:flight ? !!deps.fishingAt?.(flight.pos.x,flight.pos.z) : false},
       mountScan:{radius:MOUNT_SCAN,maxDrop:MOUNT_MAX_DROP,sources:{...mountSources}},
       payload:payload ? {kind:mounted?.kind ?? 'none',parts:payload.rig.children.length,figure:payload.rig.children.some(node => node.userData.dronePayloadFigure)} : null,flight:flight ? {...telemetry(flight),x:flight.pos.x,y:flight.pos.y,z:flight.pos.z} : null,recording:!!recording,
       // IDOK-526: simple-mode drag look offsets, so tests can see the camera actually turned.
@@ -1703,6 +1819,9 @@ export function droneMode(host:Host, deps:{
     window.droneAddMount = api.debugAddMount
     window.droneSetLoad = api.debugSetLoad
     window.droneScanAt = api.debugScanAt
+    window.droneMountSelf = api.debugMountSelf
+    window.droneFlyTo = api.debugFlyTo
+    window.droneAirFish = api.debugAirFish
     window.droneWrecks = api.wrecks
     window.droneCrash = api.debugCrash
     window.droneRepair = api.debugRepair
@@ -1735,6 +1854,9 @@ declare global {
     droneAddMount?:(kind:Exclude<LoadKind,'none'>) => boolean
     droneSetLoad?:(grams:number) => number
     droneScanAt?:(x:number,y:number,z:number) => Record<string,unknown>[]
+    droneMountSelf?:() => boolean
+    droneFlyTo?:(x:number,y:number,z:number) => boolean
+    droneAirFish?:(on:boolean) => boolean
     droneWrecks?:() => DroneWreck[]
     droneCrash?:(cause?:DamageCause) => boolean
     droneRepair?:(seconds:number) => number|null
