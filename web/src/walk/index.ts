@@ -29,6 +29,7 @@ import * as THREE from 'three'
 import {passengerTop} from './passenger-height'
 import {passengerArms} from '../helicopter/arms'
 import {openWellAt,tunnelFloor,underpassFloor} from '../tunnels'
+import {findStairwellHazard,isUnsafeStairwellSpot,shouldPersistSpot} from '../safe-spot'
 import {getCarFreeAt} from '../game/car-free'
 import {CAR_SCALE} from '../drive/scale'
 import R from '@dimforge/rapier3d-compat'
@@ -2079,7 +2080,35 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           return {x:body?.x??figure.position.x,y:body?body.y-cfg.height/2:figure.position.y+combat.drop,z:body?.z??figure.position.z,
           passenger:document.body.dataset.helicopter?true:undefined,foot:!rides?.bike&&!rides?.car&&!rides?.boat&&!document.body.dataset.helicopter,yaw:figure.rotation.y,v:rc?0:poseSpeed(),gr:Number(grounded),
           sc:cigarette.wire,sb:Math.round(cigarette.length*1800),sp:puffSeq,br:brandIndex(cigarette.brand),sd:dropSeq,ss:cigarette.strength,sr:cigarette.remaining,
-          bike:rides?.bike?'bike':'',bx:rides?.bike?.position.x??0,bz:rides?.bike?.position.z??0,byaw:rides?.heading??0}},()=>currentAvatar()??profile,camera,currentActivity,combat.receive,(x,y,z)=>{
+          bike:rides?.bike?'bike':'',bx:rides?.bike?.position.x??0,bz:rides?.bike?.position.z??0,byaw:rides?.heading??0}},()=>currentAvatar()??profile,camera,currentActivity,combat.receive,(rawX,rawY,rawZ,code)=>{
+            let x=rawX,y=rawY,z=rawZ
+            if(code==='resume_position'){
+              const hazard=findStairwellHazard(x,z)
+              sim.sync(x,z,true)
+              const terrain=sim.surface(x,z,'ground')
+              const curFoot=y-combat.drop
+              const dirty=Boolean(
+                hazard
+                || openWellAt(x,z,curFoot)
+                || underpassFloor(manifest.groundCutouts,manifest.shizijieUnderpass,x,z,curFoot)!==undefined
+                || sim.insideHouse(x,z,curFoot+.4)
+                || sim.isBlockedAt(x,curFoot+cfg.height/2+.08,z)
+                || (terrain&&curFoot<terrain.y-1.6)
+              )
+              if(dirty){
+                const target=hazard?.safeLanding
+                // IDOK-634: 联机重连救援严格约束在 14.5m 内（低于服务端 15m resyncAllowed 容差），避免跨区触发 setback。
+                const candidates=[
+                  target&&sim.findWalkableSpawn(target.x,target.z,false),
+                  sim.findFlatGround(x,z),
+                ]
+                const rescued=candidates.find(c=>c&&Math.hypot(c.x-x,c.z-z)<=14.5)
+                if(rescued){
+                  x=rescued.x; y=rescued.y-cfg.height/2+combat.drop; z=rescued.z
+                  window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'检测到上次停留位置异常，已自动移回附近安全地面',ms:3200}}))
+                }
+              }
+            }
             const checkDutyOutOfShift=(px:number,py:number,pz:number)=>{
               if(trafficDutyRef&&trafficDutyRef.getSnapshot().phase==='active'){
                 const dutyZoneId=trafficDutyRef.getSnapshot().zoneId
@@ -2121,7 +2150,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
             const footY=y-combat.drop,dest={x,y:footY+cfg.height/2,z}
             sim.sync(x,z);sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.safeStep('mp:setback')
             safe.set(x,dest.y,z);figure.position.set(x,footY,z)
-            external=null;vx=0;vz=0;velocity=0;accumulator=0;coyoteTimer=0;jumpTimer=0;grounded=false;jumpStage='none'
+            external=null;vx=0;vz=0;velocity=0;accumulator=0;coyoteTimer=0;jumpTimer=0;grounded=false;wasLandmarkHit=false;jumpStage='none'
             crashSession=null;standUpSession=null;pickupSession=null;bikeObstacle='';knockdown.reset();syncKnockdownDomState(false);resetAirTracker(footY)
             resetPoseSpeed()
             checkDutyOutOfShift(x,footY,z)
@@ -2130,15 +2159,18 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
             rides?.clearBoatPose(figure);rides?.dismount()
             window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'此处无法使用载具，已回到步行',ms:2400}}))
           },async(x,savedY,z,valid)=>{
-            const target=new THREE.Vector3(x,savedY,z),tile=sim.tileAt(x,z),until=performance.now()+10000
+            // IDOK-634: 联机重连坐标若落在地下楼梯井挖空区，直接按入口外开阔路面采样，避免在地面挖洞处苦等 10s 超时。
+            const hazard=findStairwellHazard(x,z)
+            const sx=hazard?hazard.safeLanding.x:x, sz=hazard?hazard.safeLanding.z:z
+            const target=new THREE.Vector3(sx,savedY,sz),tile=sim.tileAt(sx,sz),until=performance.now()+10000
             if(!tile)throw Error('missing landing tile')
             while(valid()&&performance.now()<until){
-              stream.prioritize(x,z);stream.tick(target)
-              if(stream.loaded.has(tile)&&vehicleCollisionReady(x,savedY,z)){
-                sim.sync(x,z,true)
-                const terrain=sim.surface(x,z,'ground'),support=sim.groundSurface(x,z,savedY)
+              stream.prioritize(sx,sz);stream.tick(target)
+              if(stream.loaded.has(tile)&&vehicleCollisionReady(sx,savedY,sz)){
+                sim.sync(sx,sz,true)
+                const terrain=sim.surface(sx,sz,'ground'),support=sim.groundSurface(sx,sz,savedY)
                 if(terrain){
-                  if(support&&(support.kind!=='landmark'||isInBridgeDutyBounds({x,y:support.y,z})))return support.y+.055
+                  if(support&&(support.kind!=='landmark'||isInBridgeDutyBounds({x:sx,y:support.y,z:sz})))return support.y+.055
                   return terrain.y+.055
                 }
               }
@@ -3230,10 +3262,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       velocity+=(velocity>0?cfg.gravity:cfg.fallGravity)*step
       const stepDx=(wasCar?vx:aboardGround?wish.x*bikeSpeed:vx)*step, stepDz=(wasCar?vz:aboardGround?wish.y*bikeSpeed:vz)*step
       const foot=pos.y-cfg.height/2
-      const surfLm=!wasCar&&sim.surface(pos.x,pos.z,'landmark',foot+.25,.7)
+      const inOpenWell=openWellAt(pos.x,pos.z,foot)
+      const surfLm=!wasCar&&!inOpenWell&&sim.surface(pos.x,pos.z,'landmark',foot+.25,.7)
       const flushRoad=!wasCar&&!surfLm&&sim.surface(pos.x,pos.z,'road',foot+.25,.45)
       const overheadRoad=!wasCar&&!surfLm&&!flushRoad&&sim.surface(pos.x,pos.z,'road',foot+2.2,1.4)
-      const onLandmark=!wasCar&&(!!surfLm||(wasLandmarkHit&&(!flushRoad||Math.abs(flushRoad.y-foot)>.28))||(!!overheadRoad&&overheadRoad.y>foot+.8))
+      const onLandmark=!wasCar&&!inOpenWell&&(!!surfLm||(wasLandmarkHit&&(!flushRoad||Math.abs(flushRoad.y-foot)>.28))||(!!overheadRoad&&overheadRoad.y>foot+.8))
       const filterRoad=onLandmark?(coll:import('@dimforge/rapier3d-compat').Collider)=>sim.kinds.get(coll.handle)!=='road':undefined
       const horzDist=Math.hypot(stepDx,stepDz)
       const spatialSubs=aboardGround&&horzDist>.14?Math.min(6,Math.ceil(horzDist/.14)):1
@@ -3357,10 +3390,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(nextTile&&!stream.loaded.has(nextTile)){next.x=pos.x;next.z=pos.z;vx=vz=0;rides?.stop();bikeSpeed=0}
       const nextFoot=next.y-cfg.height/2
       const boreFloor=tunnelFloor(manifest.tunnels,next.x,next.z,nextFoot)
-      const inBore=boreFloor!==undefined||underpassFloor(manifest.groundCutouts,manifest.shizijieUnderpass,next.x,next.z,nextFoot)!==undefined
+      const wellFloor=underpassFloor(manifest.groundCutouts,manifest.shizijieUnderpass,next.x,next.z,nextFoot)
+      const inBore=boreFloor!==undefined||wellFloor!==undefined
       // The shared bridge landing clips its duplicate road collider. The
       // deck under the player's feet also supports travel across this seam.
-      let ground=(inBore?sim.surface(next.x,next.z,'road',next.y+1,5):sim.surface(next.x,next.z,'ground'))
+      let ground=(inBore?sim.surface(next.x,next.z,'road',next.y+1,6.5):sim.surface(next.x,next.z,'ground'))
         ?? sim.surface(next.x,next.z,'deck',nextFoot+.45,1.25)
       // A vertical ray can miss both adjoining road triangles on their seam.
       // Require real road support on opposite sides, at the baked bore elevation.
@@ -3372,6 +3406,16 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
             ground=left
             break
           }
+        }
+      }
+      if(!ground&&wellFloor!==undefined&&nextFoot>=wellFloor-.8&&nextFoot<=wellFloor+2.5){
+        for(const [dx,dz] of [[.06,0],[0,.06],[-.06,0],[0,-.06],[.16,0],[0,.16],[-.16,0],[0,-.16]]){
+          const hit=sim.surface(next.x+dx,next.z+dz,'road',next.y+1,6.5)
+          if(hit&&hit.y>=wellFloor-1.2&&hit.y<=wellFloor+1.2){ground=hit;break}
+        }
+        if(!ground){
+          const lm=sim.surface(next.x,next.z,'landmark',next.y+1,6.5)
+          if(lm&&lm.y>=wellFloor-1.2)ground=lm
         }
       }
       if(!ground||next.y-cfg.height/2<ground.y-3){if(place(safe.x,safe.z,'rescue'))resets++;break}
@@ -3624,7 +3668,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           }
         }
       }
-      traveled+=Math.hypot(next.x-pos.x,next.z-pos.z);sim.body.setNextKinematicTranslation(next);sim.safeStep('walk:tick');if(grounded&&!blockedWater)safe.set(next.x,next.y,next.z)
+      traveled+=Math.hypot(next.x-pos.x,next.z-pos.z);sim.body.setNextKinematicTranslation(next);sim.safeStep('walk:tick');if(grounded&&!blockedWater&&!isUnsafeStairwellSpot(next.x,next.z,.25))safe.set(next.x,next.y,next.z)
     }
     physicsMs+=performance.now()-before
     const clampedFrameDt=Math.min(.12,Math.max(0,dt))
@@ -4320,6 +4364,28 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       return {aim:{...holdAim},blend:camHoldBlend,hand:[holdEffector.x,holdEffector.y,holdEffector.z],target:[holdTarget.x,holdTarget.y,holdTarget.z]}
     },
     lastEnterFailure(){return lastEnterFailureCause},
+    isSafeToPersistSpot(opts?:{requireGrounded?:boolean}){
+      if(!active||held||rides?.boat||crashSession||standUpSession||pickupSession||knockdown.isDown||combat.f.down)return false
+      const p=sim.body.translation()
+      const footY=p.y-cfg.height/2
+      const terrain=sim.surface(p.x,p.z,'ground')
+      const inUnderground=openWellAt(p.x,p.z,footY)
+        || underpassFloor(manifest.groundCutouts,manifest.shizijieUnderpass,p.x,p.z,footY)!==undefined
+        || (terrain!==null&&terrain!==undefined&&footY<terrain.y-1.6)
+      const wet=sim.wet(p.x,p.z)&&!sim.surface(p.x,p.z,'deck',footY+.6,1.6)&&!sim.surface(p.x,p.z,'landmark',footY+.6,1.6)
+      const insideHouse=sim.insideHouse(p.x,p.z,footY+.4)
+      const blocked=sim.overlaps('building')||sim.overlaps('peak')
+      return shouldPersistSpot({
+        x:p.x,
+        z:p.z,
+        isIndoor:false,
+        grounded:opts?.requireGrounded===false?true:grounded,
+        wet,
+        insideHouse,
+        blocked,
+        inUnderground,
+      })
+    },
     get position(){const pos=rides?.boat?.position??sim.body.translation();return posOut.set(pos.x,pos.y,pos.z)},
     get footPosition(){const pos=rides?.boat?.position??sim.body.translation();return footOut.set(pos.x,rides?.boat?pos.y:pos.y-cfg.height/2,pos.z)}}
 }

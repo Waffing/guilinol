@@ -7,6 +7,7 @@ import {
   getStairwell,
   indoorToStairLocal,
   indoorToWorld,
+  stairLanding,
   stairLocalToIndoor,
   validateSzjLayout,
   worldToIndoor,
@@ -338,7 +339,7 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
   }
 
   const look = createIndoorLook(
-    () => machine.getState() === 'inside',
+    () => machine.getState() === 'inside' && !isOverlayBlockingHud(),
     (dx, dy) => {
       playerYaw = normalizeAngleRad(playerYaw - dx * LOOK_SENSITIVITY_RAD_PER_PX)
       playerPitch = clampSzjPitch(collisionWorld, playerPitch - dy * LOOK_SENSITIVITY_RAD_PER_PX)
@@ -540,6 +541,7 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
   /** The street walker was moved elsewhere (teleport, vehicle, flight): drop the indoor view, hand nothing back. */
   function abandon(): void {
     if (machine.getState() !== 'inside' || !machine.transitionTo('exiting')) return
+    pressedKeys.clear()
     look.reset()
     setBodyFlags(false)
     sendViewBlend(null)
@@ -599,10 +601,13 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
     if (pressedKeys.has('KeyS') || pressedKeys.has('ArrowDown')) forwardAxis -= 1
     if (pressedKeys.has('KeyD')) strafeAxis += 1
     if (pressedKeys.has('KeyA')) strafeAxis -= 1
-    forwardAxis -= thumbStick.y
-    strafeAxis += thumbStick.x
+    const hudBlocked = isOverlayBlockingHud()
+    if (!hudBlocked) {
+      forwardAxis -= thumbStick.y
+      strafeAxis += thumbStick.x
+    }
 
-    const isRunning = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight') || thumbStick.mag > STICK_RUN_MAG
+    const isRunning = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight') || (!hudBlocked && thumbStick.mag > STICK_RUN_MAG)
     // Running keeps the street pace on a landing so the swap never brakes the walker.
     const baseSpeed = isRunning
       ? SZJ_PLAYER.runSpeed + (SZJ_PLAYER.streetRunSpeed - SZJ_PLAYER.runSpeed) * landingMatch()
@@ -778,6 +783,26 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
     return activeStairId ? null : detectActiveSzjShop(layout, playerX, playerZ)
   }
 
+  function abortToSurface(): { x: number; z: number; yaw: number } | null {
+    const st = machine.getState()
+    if (st !== 'entering' && st !== 'inside' && st !== 'exiting') return null
+    const targetId: SzjStairId = activeStairId ?? machine.getActiveStairId() ?? 'nw'
+    const landing = stairLanding(getStairwell(targetId))
+    look.reset()
+    pressedKeys.clear()
+    setBodyFlags(false)
+    sendViewBlend(null)
+    if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('.szj-veil').forEach(el => el.remove())
+    }
+    resetDoors()
+    machine.resetToIdle()
+    activeStairId = null
+    activeShopId = null
+    trackedInteractiveStairId = null
+    return landing
+  }
+
   function dispose(): void {
     if (machine.getState() === 'disposed') return
     sendViewBlend(null)
@@ -808,6 +833,7 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
     abandon,
     step,
     renderFrame,
+    abortToSurface,
     getMetrics,
     getPlayerSnapshot,
     getCrowdMetrics: () => (contentHandle ? contentHandle.crowd.getMetrics() : null),

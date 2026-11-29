@@ -161,13 +161,20 @@ function overlayElementPresent(doc: Document, baseOnly: boolean): boolean {
   return present
 }
 
+export function isUiInteractiveTarget(target: EventTarget | null): boolean {
+  if (!target || typeof (target as Element).closest !== 'function') return false
+  return !!(target as Element).closest(
+    `button,a,[role="button"],${TEXT_INPUT_SELECTOR},${TOUCH_UI_SELECTOR},${MODAL_OVERLAY_SELECTOR}`,
+  )
+}
+
 export function isGlobalHotkeyBlocked(
   target: EventTarget | null,
-  options?: {allowPhoto?: boolean; doc?: Document},
+  options?: {allowPhoto?: boolean; ignoreIndoor?: boolean; doc?: Document},
 ): boolean {
   const doc = options?.doc ?? document
   if (isTextInputTarget(target)) return true
-  if (isModalOrOverlayOpen(doc)) return true
+  if (isModalOrOverlayOpen(doc, {ignoreIndoor: options?.ignoreIndoor})) return true
   if (!options?.allowPhoto && doc.body.dataset.photo === 'on') return true
   return false
 }

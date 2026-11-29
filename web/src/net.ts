@@ -25,7 +25,7 @@ let subCount=0
  *  计数放在模块级：地图可能比 socket 先打开，联网后要补发订阅。 */
 export function requestRoster(on:boolean){subCount=Math.max(0,subCount+(on?1:-1));rosterRequester?.()}
 
-export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,getAvatar:()=>Avatar,camera:Camera,getActivity?:()=>ActivityReport,onCombat?:(p:CombatPacket,self:string)=>void,onSetback?:(x:number,y:number,z:number)=>void,getCaptureContext?:()=>CaptureClientContext,getMobility?:()=>MobilityState,onMountRejected?:(reason:string)=>void,restoreHeight?:(x:number,y:number,z:number,valid:()=>boolean)=>Promise<number>) {
+export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,getAvatar:()=>Avatar,camera:Camera,getActivity?:()=>ActivityReport,onCombat?:(p:CombatPacket,self:string)=>void,onSetback?:(x:number,y:number,z:number,code?:string)=>void,getCaptureContext?:()=>CaptureClientContext,getMobility?:()=>MobilityState,onMountRejected?:(reason:string)=>void,restoreHeight?:(x:number,y:number,z:number,valid:()=>boolean)=>Promise<number>) {
   const peers=players(scene,clips,camera)
   let travelReply:((reply:TravelReply)=>void)|undefined
   let arrival:'restore'|'travel'|'resume'='restore'
@@ -163,7 +163,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
                 try{floor=await restoreHeight(x,y,z,valid)}catch{floor=y}
                 if(!valid())return
               }
-              onSetback?.(x,floor,z);if(code)rejectTravel(code)}
+              onSetback?.(x,floor,z,code);if(code&&code!=='resume_position')rejectTravel(code)}
             welcomed=true;arrival='resume'
             // 续连（CDN 掐断后原地接管）：对账而不是清空重建，否则每 44 秒所有人的模型都会销毁再克隆一遍
             if(msg.me?.resumed){const keep=new Set((msg.players as {id:string}[]).map(p=>p.id))

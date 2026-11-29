@@ -1,4 +1,5 @@
 import {inRegion} from '../../../lib/play-region'
+import {isUnsafeStairwellSpot} from '../safe-spot'
 import neHall from '../../../pipeline/landmarks/central_square_ne_hall.json'
 import R from '@dimforge/rapier3d-compat'
 import * as THREE from 'three'
@@ -490,12 +491,21 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
           const x0=vertices[i0*3],y0=vertices[i0*3+1],z0=vertices[i0*3+2]
           const x1=vertices[i1*3],y1=vertices[i1*3+1],z1=vertices[i1*3+2]
           const x2=vertices[i2*3],y2=vertices[i2*3+1],z2=vertices[i2*3+2]
-          const hi=Math.max(y0,y1,y2)
+          const hi=Math.max(y0,y1,y2),lo=Math.min(y0,y1,y2)
           if(!keepLowSlab&&hi<=slabCap){
             const e1x=x1-x0,e1y=y1-y0,e1z=z1-z0,e2x=x2-x0,e2y=y2-y0,e2z=z2-z0
             const nx=e1y*e2z-e1z*e2y,ny=e1z*e2x-e1x*e2z,nz=e1x*e2y-e1y*e2x,len=Math.hypot(nx,ny,nz)
-            if(len>1e-6&&ny/len>=.7)lowSlabs.push(i0,i1,i2)
-            continue
+            if(len>1e-6&&ny/len>=.7){lowSlabs.push(i0,i1,i2);continue}
+            // IDOK-634: 仅在 central_square 地下楼梯井范围内保留严格位于地下的非水平面（B1 门垛/门框），
+            // 严禁纳入地面路缘裙边与朝下底面，确保全城其余地标零回归。
+            const keepSubgradeWellWall=
+              entry.id==='central_square'
+              && len>1e-6
+              && Math.abs(ny)/len<.7
+              && hi<root.position.y-.5
+              && lo<root.position.y-.6
+              && isUnsafeStairwellSpot((x0+x1+x2)/3,(z0+z1+z2)/3,.6)
+            if(!keepSubgradeWellWall)continue
           }
           if(x0<minX)minX=x0;if(x0>maxX)maxX=x0;if(z0<minZ)minZ=z0;if(z0>maxZ)maxZ=z0
           if(x1<minX)minX=x1;if(x1>maxX)maxX=x1;if(z1<minZ)minZ=z1;if(z1>maxZ)maxZ=z1
@@ -850,7 +860,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     const offsets=override?[candidates[0]]:candidates
     if(preferY!==undefined&&Number.isFinite(preferY)&&landmarks.size){
       for(const {dx,dz} of offsets){const x=east+dx,z=south+dz,tile=tileAt(x,z)
-        if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||(dryOnly&&wet(x,z)))continue
+        if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||(dryOnly&&wet(x,z))||(!override&&isUnsafeStairwellSpot(x,z)))continue
         let inBox=false
         for(const b of landmarkBounds.values()){if(x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ){inBox=true;break}}
         if(!inBox)continue
@@ -859,7 +869,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       }
     }
     for(const {dx,dz} of offsets){const x=east+dx,z=south+dz,tile=tileAt(x,z)
-      const unavailable=!withinBounds(x,z)?'outside-bounds':!tile||!stream.loaded.has(tile)?'missing-tile':dryOnly&&wet(x,z)?'wet':insideHouse(x,z)?'inside-house':null
+      const unavailable=!withinBounds(x,z)?'outside-bounds':!tile||!stream.loaded.has(tile)?'missing-tile':dryOnly&&wet(x,z)?'wet':insideHouse(x,z)?'inside-house':(!override&&isUnsafeStairwellSpot(x,z))?'stairwell-hazard':null
       if(unavailable){reject?.(unavailable,x,z);continue}
       const deck=surface(x,z,'deck'),support=deck??surface(x,z,'sidewalk')??surface(x,z,'road')??surface(x,z,'ground')
       if(!support){reject?.(tile&&regions.has(tile)?'ray-miss':'missing-collision',x,z);continue}
@@ -882,7 +892,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     for(const {dx,dz} of unstuckCandidates){const d=Math.hypot(dx,dz);if(d<2)continue
       if(best&&d>=best.score)break
       const x=east+dx,z=south+dz,tile=tileAt(x,z)
-      if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||insideHouse(x,z))continue
+      if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||insideHouse(x,z)||isUnsafeStairwellSpot(x,z,.85))continue
       const deck=surface(x,z,'deck'),walk=deck??surface(x,z,'sidewalk'),paved=walk??surface(x,z,'road'),support=paved??surface(x,z,'ground')
       if(!support||support.slope>cfg.slope||(!deck&&wet(x,z)))continue
       const peak=surface(x,z,'peak');if(peak&&peak.y>support.y+.05)continue

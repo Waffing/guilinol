@@ -27,10 +27,10 @@ export function stairwellFloor(s:GroundStairwell,lz:number){
 export function floorAt(x:number,z:number,foot:number){
   for(const s of stairwells){
     const [lx,lz]=local(s,x,z)
-    if(Math.abs(lx)>s.halfWidth+.06||lz<(s.land??s.zBack)-.05||lz>s.zTop+.25)continue
+    if(Math.abs(lx)>s.halfWidth+.14||lz<(s.land??s.zBack)-.12||lz>s.zTop+.45)continue
     const floor=stairwellFloor(s,lz)
-    // Generous headroom: a jump inside the open well must stay on the ramp, not fall back to the cut terrain.
-    if(foot>=floor-.95&&foot<=s.grade+3)return floor
+    // Generous headroom: a jump or wall-hug inside the open well must stay on the ramp, not fall back to the cut terrain.
+    if(foot>=floor-1.2&&foot<=s.grade+3)return floor
   }
   return undefined
 }
@@ -64,16 +64,24 @@ export function tileWells(tile:Tile){
     cuts.push(cut(s,tile))
     const cos=Math.cos(s.yaw),sin=Math.sin(s.yaw),cx=s.x-tile.x,cz=s.z-tile.z
     const at=(x:number,y:number,z:number):Point=>[cx+x*cos+z*sin,y,cz-x*sin+z*cos],fw=s.halfWidth+.12
-    const foot=s.zTop+s.tread/2-s.depth*s.tread/s.riser,low=s.grade-s.depth,end=s.land??s.zBack-.4
+    const foot=s.zTop+s.tread/2-s.depth*s.tread/s.riser,low=s.grade-s.depth,end=s.land??s.zBack
     const profile:[number,number][]=[[s.zTop+.6,s.grade-.01],[s.zTop+s.tread/2,s.grade],[foot,low],[end,low]]
     for(let i=1;i<profile.length;i++){
       const [z0,y0]=profile[i-1],[z1,y1]=profile[i]
       quads.push([at(-fw,y0,z0),at(fw,y0,z0),at(fw,y1,z1),at(-fw,y1,z1)])
     }
-    if(s.land===undefined)continue
-    const w=s.halfWidth+.03,z0=s.zTop+1,y0=low-.2,y1=s.grade+1.1
-    for(const x of [-w,w])quads.push([at(x,y0,z0),at(x,y0,end),at(x,y1,end),at(x,y1,z0)])
-    quads.push([at(-w,y0,end),at(w,y0,end),at(w,low+3,end),at(-w,low+3,end)])
+    const w=s.halfWidth+.03,y0=low-.2
+    if(s.land!==undefined){
+      const z0=s.zTop+1,y1=s.grade+1.1
+      for(const x of [-w,w])quads.push([at(x,y0,z0),at(x,y0,end),at(x,y1,end),at(x,y1,z0)])
+      quads.push([at(-w,y0,end),at(w,y0,end),at(w,low+3,end),at(-w,low+3,end)])
+    }else{
+      // IDOK-634: seal the bottom doorway and below-grade side liners for open landmark wells (e.g. 小香港),
+      // so a walker or vehicle reaching the B1 door before an indoor swap can never slip past into the sub-plaza void.
+      const z0=s.zTop,y1=s.grade-.04
+      for(const x of [-w,w])quads.push([at(x,y0,z0),at(x,y0,end),at(x,y1,end),at(x,y1,z0)])
+      quads.push([at(-w,y0,end),at(w,y0,end),at(w,low+3,end),at(-w,low+3,end)])
+    }
   }
   return {cuts,quads}
 }
