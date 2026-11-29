@@ -3,6 +3,7 @@ import {spots} from '../play/spots'
 import {listMissionsForUi, type MissionRunnerEngine} from './missions'
 import {getActiveSaveSnapshot as getSaveSnapshot} from './save'
 import {getState, onEvent, onState, type GameState} from './state'
+import {MISSION_NAV_EVENT, MISSION_NAV_LINES, missionLine, missionNavEnabled} from '../play/mission-nav'
 
 /** 共享电车理赔入账（= walk/shared-ebike-logic.ts SHARED_EBIKE_COMPENSATION_REASON）；钱包只对这一笔做跳动反馈 */
 const COMPENSATION_REASON = 'shared_ebike_compensation'
@@ -36,6 +37,7 @@ export function mountMissionUi(
         <span class="st-line"></span>
         <b class="st-step"></b>
         <time class="st-timer" hidden></time>
+        <button type="button" class="mission-nav-btn" aria-pressed="true" title="任务导航" hidden>导航</button>
         <button type="button" class="gl-mission-abandon">放弃</button>
       </header>
       <div class="st-meter" hidden><span>汤</span><i><em></em></i></div>
@@ -62,6 +64,16 @@ export function mountMissionUi(
   const stepEl = hud.querySelector<HTMLElement>('.st-step')!
   const timerEl = hud.querySelector<HTMLElement>('.st-timer')!
   const abandonBtn = hud.querySelector<HTMLButtonElement>('.gl-mission-abandon')!
+  // IDOK-619: 任务导航开关（导航对象在 play/index.ts，经事件切换；开关存在 localStorage glol.missionNav）
+  const navBtn = hud.querySelector<HTMLButtonElement>('.mission-nav-btn')!
+  const syncNavBtn = () => {
+    const on = missionNavEnabled()
+    navBtn.setAttribute('aria-pressed', String(on))
+    navBtn.title = on ? '任务导航已开 · 点按关闭' : '任务导航已关 · 点按开启'
+  }
+  navBtn.onclick = () => window.dispatchEvent(new CustomEvent('game:mission-nav-toggle'))
+  window.addEventListener(MISSION_NAV_EVENT, syncNavBtn)
+  syncNavBtn()
   const meterEl = hud.querySelector<HTMLElement>('.st-meter')!
   const meterLabelEl = meterEl.querySelector<HTMLElement>('span')!
   const meterFillEl = meterEl.querySelector<HTMLElement>('em')!
@@ -146,6 +158,7 @@ export function mountMissionUi(
     hud.hidden = !m
     if (m) {
       lineEl.textContent = m.title
+      navBtn.hidden = !m.target || !(MISSION_NAV_LINES as readonly string[]).includes(missionLine(m.id))
       stepEl.textContent = m.step
       if (m.timer !== undefined) {
         const mins = Math.floor(m.timer / 60)
@@ -232,6 +245,7 @@ export function mountMissionUi(
     dispose() {
       off()
       offWallet()
+      window.removeEventListener(MISSION_NAV_EVENT, syncNavBtn)
       clearTimeout(bounceTimer)
       clearTimeout(deltaTimer)
       deltaTag?.remove()

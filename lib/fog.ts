@@ -60,3 +60,26 @@ export function fogReveal(x:number, z:number, out:Set<number>, radius = FOG_REVE
 
 /** 一格多少平方公里（地图图例里的「已探明 N km²」用它换算）。 */
 export const FOG_CELL_KM2 = FOG_CELL * FOG_CELL / 1e6
+
+/**
+ * IDOK-619：点 (x,z) 是否落在「已点亮区再向外扩 pad 米」之内——联机模式下导航路线只露出这一圈。
+ * 判定按格子矩形到点的最近距离：所在 8 m 格已点亮，或任一已点亮格离它 ≤ pad 米。最多查 (2·⌈pad/8⌉+1)² 格。
+ */
+export function fogNear(x:number, z:number, cells:{has(key:number):boolean}, pad = 10):boolean {
+  const fx = (x - FOG_ORIGIN) / FOG_CELL, fz = (z - FOG_ORIGIN) / FOG_CELL
+  const cx = Math.floor(fx), cz = Math.floor(fz)
+  if (cx >= 0 && cz >= 0 && cx < FOG_AXIS && cz < FOG_AXIS && cells.has(cz * FOG_AXIS + cx)) return true
+  if (pad <= 0) return false
+  const minX = Math.max(0, Math.floor((x - pad - FOG_ORIGIN) / FOG_CELL)), maxX = Math.min(FOG_AXIS - 1, Math.floor((x + pad - FOG_ORIGIN) / FOG_CELL))
+  const minZ = Math.max(0, Math.floor((z - pad - FOG_ORIGIN) / FOG_CELL)), maxZ = Math.min(FOG_AXIS - 1, Math.floor((z + pad - FOG_ORIGIN) / FOG_CELL))
+  const r2 = pad * pad
+  for (let iz = minZ; iz <= maxZ; iz += 1) {
+    const z0 = FOG_ORIGIN + iz * FOG_CELL, dz = z < z0 ? z0 - z : z > z0 + FOG_CELL ? z - z0 - FOG_CELL : 0
+    if (dz * dz > r2) continue
+    for (let ix = minX; ix <= maxX; ix += 1) {
+      const x0 = FOG_ORIGIN + ix * FOG_CELL, dx = x < x0 ? x0 - x : x > x0 + FOG_CELL ? x - x0 - FOG_CELL : 0
+      if (dx * dx + dz * dz <= r2 && cells.has(iz * FOG_AXIS + ix)) return true
+    }
+  }
+  return false
+}

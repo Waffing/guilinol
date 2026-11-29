@@ -118,7 +118,11 @@ function bounds(rings:number[][]):[number,number,number,number] {
 export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HTMLElement; stamps:Set<string>;
   goPoint(x:number,z:number,name:string):void; goSpot(spot:Spot):void; goDock(dock:WaterDock):void; goShop?:(shop:ShopTriggerDef)=>void
   /** IDOK-350: route planner hooks — told whenever the nav target changes; returns the remaining route polyline */
-  onNav?:(target:{x:number,z:number,name:string}|null)=>void; navPath?:()=>number[]|null
+  onNav?:(target:{x:number,z:number,name:string}|null)=>void; navPath?:()=>number[][]|null
+  /** IDOK-619: the live nav target (also set by missions), fog hint, and who owns the route */
+  navTarget?:()=>{x:number,z:number,name:string}|null
+  navFog?:()=>{exit:{x:number,z:number,dir:[number,number]},to:{x:number,z:number}}|null
+  navSource?:()=>'map'|'mission'
   /** IDOK-613: 损坏待修的无人机 —— 地图上画残骸标记，点开可以导航过去。 */
   droneWrecks?:()=>DroneWreck[]}) {
   // Index the footprints citywide; create canvas paths when they enter the map viewport.
@@ -397,22 +401,34 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       }
     }
     paintFog(g,w,h,dpr,cx,cz,scale,mini)
-    if(navTarget) {
+    const routeTarget = ui.navTarget ? ui.navTarget() : navTarget
+    if(routeTarget) {
+      const navTarget = routeTarget
       // IDOK-350: the road route (漓江青, dark casing so it reads on both palettes); straight dashed line only
       // while planning or when no connected road was found.
-      const nx = sx(navTarget.x), ny = sz(navTarget.z), path = ui.navPath?.()
+      const nx = sx(navTarget.x), ny = sz(navTarget.z), runs = ui.navPath?.(), fogHint = ui.navFog?.() ?? null
       const navLm = activeLandmarks.find(m=>Math.hypot(m.x-navTarget!.x,m.z-navTarget!.z)<2)
       const navSpot = !navLm ? spots.find(s=>Math.hypot(s.x-navTarget!.x,s.z-navTarget!.z)<2) : undefined
       const ringR = mini ? 10 : 14
       g.save(); g.lineCap = g.lineJoin = 'round'
-      if(path&&path.length>=4) {
-        const line = new Path2D(); line.moveTo(sx(path[0]),sz(path[1]))
-        for(let i=2;i<path.length;i+=2) line.lineTo(sx(path[i]),sz(path[i+1]))
+      if(runs) {
+        // IDOK-619: in 联机模式 the route comes as runs clipped to explored ground (+10 m); tour mode = one run
+        const line = new Path2D()
+        for(const path of runs){line.moveTo(sx(path[0]),sz(path[1])); for(let i=2;i<path.length;i+=2) line.lineTo(sx(path[i]),sz(path[i+1]))}
         g.strokeStyle = 'rgba(8,40,37,.55)'; g.lineWidth = mini?6:7.5; g.stroke(line)
         g.strokeStyle = C.route; g.lineWidth = mini?3.6:4.5; g.stroke(line)
-        // last leg from the road to an off-road target (peak, lake) stays dashed
-        const ex = sx(path[path.length-2]), ey = sz(path[path.length-1])
-        if(Math.hypot(ex-nx,ey-ny)>3){g.setLineDash([4,4]); g.lineWidth = 2; g.beginPath(); g.moveTo(ex,ey); g.lineTo(nx,ny); g.stroke(); g.setLineDash([])}
+        const last = runs[runs.length-1]
+        if(fogHint) {
+          // into the fog: a short straight hint from the last visible point toward the target (≤ 60 m)
+          const {exit,to} = fogHint, d = Math.min(60,Math.hypot(to.x-exit.x,to.z-exit.z))
+          let ux = to.x-exit.x, uz = to.z-exit.z; const ul = Math.hypot(ux,uz)||1; ux /= ul; uz /= ul
+          g.globalAlpha = .9; g.setLineDash([3,4]); g.lineWidth = mini?2:2.4
+          g.beginPath(); g.moveTo(sx(exit.x),sz(exit.z)); g.lineTo(sx(exit.x+ux*d),sz(exit.z+uz*d)); g.stroke(); g.setLineDash([]); g.globalAlpha = 1
+        } else if(last&&last.length>=4) {
+          // last leg from the road to an off-road target (peak, lake) stays dashed
+          const ex = sx(last[last.length-2]), ey = sz(last[last.length-1])
+          if(Math.hypot(ex-nx,ey-ny)>3){g.setLineDash([4,4]); g.lineWidth = 2; g.beginPath(); g.moveTo(ex,ey); g.lineTo(nx,ny); g.stroke(); g.setLineDash([])}
+        }
       } else {
         const dx = nx-hx, dy = ny-hy, len = Math.hypot(dx,dy)
         const trim = (navLm||navSpot) && len>ringR+12 ? ringR : 0
@@ -445,10 +461,14 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     const missionTarget = getPlayMode()==='solo' && getState().mission?.target
     if(missionTarget) {
       const tx = sx(missionTarget[0]), ty = sz(missionTarget[1])
+      // IDOK-619: when navigation follows the mission the route above replaces the straight dashed line
+      const following = !!routeTarget && ui.navSource?.()==='mission' && Math.hypot(routeTarget.x-missionTarget[0],routeTarget.z-missionTarget[1])<1
       g.save()
-      g.strokeStyle = '#20d6c1'; g.lineWidth = mini ? 2 : 2.5; g.setLineDash([5,4])
-      g.beginPath(); g.moveTo(hx,hy); g.lineTo(tx,ty); g.stroke()
-      g.setLineDash([])
+      if(!following) {
+        g.strokeStyle = '#20d6c1'; g.lineWidth = mini ? 2 : 2.5; g.setLineDash([5,4])
+        g.beginPath(); g.moveTo(hx,hy); g.lineTo(tx,ty); g.stroke()
+        g.setLineDash([])
+      }
       if(tx > -24 && ty > -24 && tx < w + 24 && ty < h + 24) {
         g.fillStyle = 'rgba(32,214,193,.28)'; g.beginPath(); g.arc(tx,ty,mini?10:15,0,Math.PI*2); g.fill()
         g.fillStyle = '#ffc53d'; g.strokeStyle = '#101216'; g.lineWidth = 2

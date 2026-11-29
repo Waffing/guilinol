@@ -21,6 +21,7 @@ import {hotbarSlot,mountHotbar,riding,showHotbar} from '../ui/hotbar'
 import {setCameraShown} from '../gear/hand'
 import {droneMode} from '../drone'
 import {navigation} from './nav'
+import {createMissionNav,MISSION_NAV_EVENT} from './mission-nav'
 import {namedChild} from '../scene-named'
 import {fogAreaKm2,fogBoot,fogCount,fogRevealAt,fogWalk} from '../walk/fog'
 
@@ -167,7 +168,8 @@ export function play(host:Host) {
   let mapLoading:Promise<ReturnType<typeof mapView>|undefined>|undefined
   const ensureMap = (background=false)=>{if(mapLoading)return mapLoading;const done=inlineBusy(slot,'载入地图',{quiet:background});return mapLoading = import('../map/atlas').then(m=>m.loadAtlas(host.manifest)).then(loaded=>{
     atlas = loaded; return map = mapView(host,loaded,{slot,buttons,stamps,goPoint:(x,z,n)=>void goPoint(x,z,n),goSpot:s=>void goTo(s),goDock:d=>void goDock(d),goShop:sh=>void goShop(sh),
-      onNav:target=>nav.set(target),navPath:()=>nav.path(),droneWrecks:()=>drone.wrecks()})
+      onNav:target=>{nav.set(target,{source:'map'}); missionNav.mapNav(target)},navPath:()=>nav.path(),
+      navTarget:()=>nav.target,navFog:()=>nav.fogExit&&nav.straightTo?{exit:nav.fogExit,to:nav.straightTo}:null,navSource:()=>nav.source,droneWrecks:()=>drone.wrecks()})
   }).catch(error=>{console.warn('atlas',error); mapLoading = undefined
     // IDOK-204: a failed load used to leave the minimap gone for the rest of the session. Retry with backoff, and
     // ask whether the site was redeployed under us (old chunks 404 after a release) so the player can refresh.
@@ -348,7 +350,17 @@ export function play(host:Host) {
   })
   drone.mountEntry(buttons)
   // IDOK-350: 街景导航（路网寻路 + 场景路线 + 转向提示）；入口仍是地图面板的「标记导航」。
-  const nav = navigation(host,{visible:()=>!photo.active&&!drone.active&&document.body.dataset.photo!=='on',onEnd:()=>map?.setNavTarget(null,false)})
+  // IDOK-619: in 联机模式 the route only shows where the map fog is lifted (+10 m); 个人模式 (soloOffline) has no fog, so no clipping
+  const nav = navigation(host,{visible:()=>!photo.active&&!drone.active&&document.body.dataset.photo!=='on',
+    onEnd:source=>{map?.setNavTarget(null,false); missionNav.navEnded(source)},clip:()=>getPlayMode()==='solo'&&!soloOffline()})
+  // IDOK-619: noodle / taxi missions drive the navigation target (step switches re-target quietly)
+  const missionNav = createMissionNav(nav,{solo:()=>getPlayMode()==='solo'})
+  onState((s,changed)=>{if(changed.has('mission')) missionNav.update(s.mission)})
+  onPlayMode(()=>missionNav.update(getState().mission))
+  window.addEventListener(MISSION_NAV_EVENT,()=>missionNav.sync())
+  window.addEventListener('game:mission-nav-toggle',()=>missionNav.toggle())
+  window.addEventListener('storage',e=>{if(e.key==='glol.missionNav') missionNav.sync()})
+  ;(window as unknown as {missionNav?:unknown}).missionNav = missionNav
   bindKeyPShortcuts({
     isAdmin: () => isCurrentUserAdmin() || isAdminUserFromDom(document),
     isDroneActive: () => drone.active,
