@@ -155,3 +155,43 @@ export async function recoverFromChunkError(
   }
   return false
 }
+
+export interface GuardedChunkLoader {
+  readonly state: 'idle' | 'loading' | 'loaded' | 'failed'
+  maybeLoad(): boolean
+}
+
+/**
+ * One-shot hot-path dynamic chunk loader (e.g. post.ts loadHigh()).
+ * Moves idle -> loading -> loaded | failed and never resets back to idle after failure,
+ * preventing 60fps retry/log storms when a chunk 404s or the user is offline.
+ */
+export function createGuardedChunkLoader<T>(options: {
+  load: () => Promise<T>
+  onLoaded: (value: T) => void
+  onChunkError?: (error: unknown) => void
+  onError?: (error: unknown) => void
+}): GuardedChunkLoader {
+  let state: 'idle' | 'loading' | 'loaded' | 'failed' = 'idle'
+  return {
+    get state() { return state },
+    maybeLoad() {
+      if (state !== 'idle') return false
+      state = 'loading'
+      void options.load().then(
+        value => {
+          state = 'loaded'
+          options.onLoaded(value)
+        },
+        error => {
+          state = 'failed'
+          if (isChunkLoadError(error)) {
+            options.onChunkError?.(error)
+          }
+          options.onError?.(error)
+        },
+      )
+      return true
+    },
+  }
+}

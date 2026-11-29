@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
   StaleChunkModuleError,
   assertModuleExports,
+  createGuardedChunkLoader,
   fetchLiveBuildSha,
   isChunkLoadError,
   runChunkRecovery,
@@ -156,6 +158,66 @@ test('FRONTEND-3: missing preloadWalk export throws StaleChunkModuleError and tr
   assert.equal(recoveredOffline, true)
   assert.equal(pills.length, 1)
   assert.equal(toasts.length, 1)
+})
+
+test('createGuardedChunkLoader stops hot-path retries after failure and routes chunk errors to recovery once', async () => {
+  // 1) Stale/404 chunk failure: triggers onChunkError once, then 60 subsequent render frames do NOT re-invoke load().
+  let loadCalls = 0
+  const chunkErrors = []
+  const errors = []
+  const staleErr = new TypeError('Failed to fetch dynamically imported module: https://glol.rcpd.cc/assets/gfx-high-abc.js')
+  const loader = createGuardedChunkLoader({
+    async load() {
+      loadCalls++
+      throw staleErr
+    },
+    onLoaded() { assert.fail('should not resolve') },
+    onChunkError(err) { chunkErrors.push(err) },
+    onError(err) { errors.push(err) },
+  })
+
+  assert.equal(loader.maybeLoad(), true)
+  assert.equal(loader.state, 'loading')
+  // Concurrent frame while in flight must not start a second load.
+  assert.equal(loader.maybeLoad(), false)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(loader.state, 'failed')
+  assert.equal(loadCalls, 1)
+  assert.equal(chunkErrors.length, 1)
+  assert.equal(chunkErrors[0], staleErr)
+  assert.equal(errors.length, 1)
+
+  // Simulate 60 subsequent render frames on high quality: zero retries, zero extra warnings.
+  for (let frame = 0; frame < 60; frame++) {
+    assert.equal(loader.maybeLoad(), false)
+  }
+  assert.equal(loadCalls, 1)
+  assert.equal(chunkErrors.length, 1)
+  assert.equal(errors.length, 1)
+
+  // 2) Non-chunk error: also stops retries, does NOT trigger onChunkError.
+  let otherLoads = 0
+  let otherChunkRecoveries = 0
+  const otherLoader = createGuardedChunkLoader({
+    async load() {
+      otherLoads++
+      throw new Error('WebGL shader unsupported')
+    },
+    onLoaded() {},
+    onChunkError() { otherChunkRecoveries++ },
+  })
+  assert.equal(otherLoader.maybeLoad(), true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(otherLoader.state, 'failed')
+  for (let frame = 0; frame < 10; frame++) assert.equal(otherLoader.maybeLoad(), false)
+  assert.equal(otherLoads, 1)
+  assert.equal(otherChunkRecoveries, 0)
+
+  // 3) Structural check on web/src/look/post.ts: uses createGuardedChunkLoader, triggers recoverFromChunkError(error, {force:true}), no loading=false reset.
+  const postSrc = readFileSync(new URL('../web/src/look/post.ts', import.meta.url), 'utf8')
+  assert.ok(postSrc.includes('createGuardedChunkLoader('))
+  assert.ok(postSrc.includes('recoverFromChunkError(error,{force:true})'))
+  assert.equal(postSrc.includes('loading=false'), false)
 })
 
 test('FRONTEND-3 root cause: update-check.ts must NOT preventDefault() on vite:preloadError (which resolves import() to undefined)', async () => {

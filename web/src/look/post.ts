@@ -1,3 +1,4 @@
+import {assertModuleExports,createGuardedChunkLoader,recoverFromChunkError} from '../lib/chunk-recovery'
 import * as THREE from 'three'
 import {Effect,EffectComposer,RenderPass,EffectPass,BloomEffect,SMAAEffect,SMAAPreset,HueSaturationEffect,BrightnessContrastEffect,BlendFunction} from 'postprocessing'
 import {N8AOPostPass} from 'n8ao'
@@ -41,19 +42,22 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
   const grade=new EffectPass(camera,decodeScene(decodeInGrade),saturation,contrast), aa=new EffectPass(camera,new SMAAEffect({preset:SMAAPreset.LOW}))
   for(const pass of [scenePass,decode,ao,glow,grade,aa])composer.addPass(pass)
   let high:ReturnType<typeof import('./gfx-high').highEffects>|undefined
-  let loading=false
-  async function loadHigh(){
-    loading=true
-    try{
+  const highLoader=createGuardedChunkLoader({
+    async load(){
       const mod=await import('./gfx-high')
-      const {assertModuleExports}=await import('../lib/chunk-recovery')
-      high=assertModuleExports<typeof import('./gfx-high')>(mod,'./gfx-high',['highEffects']).highEffects(light,camera)
+      return assertModuleExports<typeof import('./gfx-high')>(mod,'./gfx-high',['highEffects']).highEffects(light,camera)
+    },
+    onLoaded(loaded){
+      high=loaded
       composer.addPass(high.rays,composer.passes.indexOf(glow));composer.addPass(high.focus,composer.passes.indexOf(aa))
-    }catch(error){
-      loading=false
-      throw error
-    }
-  }
+    },
+    onChunkError(error){
+      void recoverFromChunkError(error,{force:true})
+    },
+    onError(error){
+      console.warn('High effects unavailable',error)
+    },
+  })
   let lastTier:Tier|undefined, width=0,height=0,config=state.config,hour=NaN,options=sample(config,env.hour),density=-1
   return {render(focus:THREE.Vector3,cabin=false){
     const canvas=renderer.domElement
@@ -67,7 +71,7 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
       try{renderer.render(scene,camera)}finally{renderer.toneMapping=THREE.NoToneMapping}
       return 0
     }
-    if(quality==='high'&&!loading)void loadHigh().catch(error=>console.warn('High effects unavailable',error))
+    if(quality==='high')highLoader.maybeLoad()
     if(lastTier!==quality){
       lastTier=quality;ao.configuration.halfRes=quality!=='high';ao.setQualityMode(quality==='high'?'Low':'Performance')
       if(quality==='low'){ao.configuration.aoSamples=4;ao.configuration.denoiseIterations=1}
