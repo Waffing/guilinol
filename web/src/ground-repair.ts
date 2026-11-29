@@ -30,7 +30,7 @@ export interface BridgeRepairResult {
 export type KeepoutZone = readonly [number, number, number]
 
 // Landmark bridges that supply their own custom GLB geometry over procedural collision strips.
-const LANDMARK_BRIDGE_IDS = new Set(['jiefang_bridge', 'guanyi_bridge', 'lize_bridge', 'huaqiao'])
+const LANDMARK_BRIDGE_IDS = new Set(['jiefang_bridge', 'guanyi_bridge', 'lize_bridge', 'huaqiao', 'xinyi_bridge'])
 let bridgeKeepouts: KeepoutZone[] = []
 
 export function setBridgeRepairKeepouts(
