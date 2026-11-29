@@ -1,6 +1,6 @@
 import {nearestPlayable} from '../../../lib/play-region'
-import {FOG_AXIS, FOG_CELL, FOG_ORIGIN} from '../../../lib/fog'
-import {fogAreaKm2, fogCells} from '../walk/fog'
+import {FOG_AXIS, FOG_CELL, FOG_ORIGIN, fogNear} from '../../../lib/fog'
+import {fogAreaKm2, fogCells, fogVersion} from '../walk/fog'
 import {getPlayMode} from '../game/play-mode'
 import {operation} from '../telemetry'
 import {safeSetPointerCapture} from '../lib/dom-guards'
@@ -12,6 +12,7 @@ import {mapLandmarks, LANDMARK_KIND_LABEL, type LandmarkKind, type MapLandmark} 
 import fishShores from '../fishing/shores.json'
 import {isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {builtBoundary,loadRegional,northwest as regionNW,southeast as regionSE} from '../map/regional'
+import {loadBuildingMarks,type BuildingMarks} from '../map/building-marks'
 import {ll2xz} from '../../../lib/projection'
 import {getState} from '../game/state'
 import {listShops, type ShopTriggerDef} from '../game/shops'
@@ -30,9 +31,8 @@ const C = {paper:'#efe8d8', green:'#d3dcc0', water:'#a6c9c1', waterEdge:'#86ada5
   lmHub:'#2c4257', lmScenic:'#2f5d4b', lmCivic:'#8c5a2b', lmCampus:'#5c4569', lmFill:'rgba(244,239,226,.94)',
   shop:'#d9822b', shopText:'#9c4e0e', route:'#20d6c1', peer:'#2f7d70',
   halo:'rgba(239,232,216,.92)', roadHalo:'rgba(252,250,243,.95)',
-  // IDOK-620：未探索区域只蒙一层半透明薄雾（Rock：不要全部遮住），街道、水系、地标都看得见，走过的地方更清亮。
-  fog:'rgba(104,116,122,.42)', fogVeil:'rgba(84,98,105,.12)',
-  fogMini:'rgba(120,128,132,.38)'}
+  // IDOK-620：未探索区域盖一层 50% 的雾，底下的路网、水系、建筑轮廓都要看得清。
+  fog:'rgba(104,116,122,.5)'}
 // Phase 2 街头 palette (docs/style.md 第二期 · 小地图): night-asphalt ground, grey roads, white arterials, jade water.
 const STREET:typeof C = {paper:'#1b1f25', green:'#1f3329', water:'#17414c', waterEdge:'#245866', building:'#2a2f37', buildingEdge:'#353b45',
   road:'#7d838c', casing:'#14171b', major:'#e9e6de', majorCasing:'#0d0f12', path:'#4c525b', ink:'#f6f4ef', inkSoft:'#c9ccd2',
@@ -40,7 +40,7 @@ const STREET:typeof C = {paper:'#1b1f25', green:'#1f3329', water:'#17414c', wate
   lmHub:'#66b2ff', lmScenic:'#4bd4a0', lmCivic:'#e8b058', lmCampus:'#b896e8', lmFill:'rgba(27,31,37,.92)',
   shop:'#f5b841', shopText:'#ffd166', route:'#20d6c1', peer:'#8fe3ff',
   halo:'rgba(16,18,22,.9)', roadHalo:'rgba(16,18,22,.9)',
-  fog:'rgba(64,76,84,.45)', fogVeil:'rgba(102,116,124,.14)', fogMini:'rgba(56,62,68,.42)'}
+  fog:'rgba(64,76,84,.5)'}
 function landmarkColor(kind:LandmarkKind){
   return kind==='hub'?C.lmHub:kind==='scenic'?C.lmScenic:kind==='civic'?C.lmCivic:C.lmCampus
 }
@@ -153,6 +153,10 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     loadRegional(file).then(map=>{if(file==='overview.bin')regional=map;else edge=map;redraw()}).catch(error=>{console.warn(error); setTimeout(()=>pending.delete(file),10000)})
   }
 
+  let marks:BuildingMarks|undefined
+  const loadMarks = (file:string)=>{loadBuildingMarks(file).then(loaded=>{marks = loaded; redraw()}).catch(error=>{console.warn('map buildings',error); setTimeout(()=>loadMarks(file),15000)})}
+  if(host.manifest.distantBuildings) loadMarks(host.manifest.distantBuildings.file)
+
   function heading() {
     const w = host.walker()
     if(w?.active) return Math.atan2(-Math.sin(w.yaw),-Math.cos(w.yaw))
@@ -166,38 +170,29 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   // 离屏画布比屏幕大一圈（FOG_PAD），这样高斯模糊的边缘落在屏幕外，不会在四边漏出透明缝。
   const FOG_PAD = 16
   const fogLayer = document.createElement('canvas')
-  /** 世界坐标上的稳定伪随机（同一块云每次重画都在同一个位置，不会闪）。 */
-  const cloudHash = (ix:number, iz:number) => {
-    const value = Math.sin(ix * 12.9898 + iz * 78.233) * 43758.5453
-    return value - Math.floor(value)
+  /** 离路多近算「这个地标已解锁」：地标记的是中心点，人走在路边，比点亮半径放宽一些。 */
+  const UNLOCK_PAD = 48
+  const unlockCache = new Map<string,boolean>()
+  let unlockVersion = -1
+  /** IDOK-620：地标、景册、商铺、钓点、地名只在走到过的地方显示；个人模式全图已开。 */
+  function unlocked(x:number, z:number) {
+    if(soloOffline()) return true
+    if(unlockVersion!==fogVersion()) {unlockVersion = fogVersion(); unlockCache.clear()}
+    const key = `${x},${z}`; let on = unlockCache.get(key)
+    if(on===undefined) {on = fogNear(x,z,fogCells(),UNLOCK_PAD); unlockCache.set(key,on)}
+    return on
   }
-  function paintFog(g:CanvasRenderingContext2D, w:number, h:number, dpr:number, cx:number, cz:number, scale:number, mini:boolean) {
+  function paintFog(g:CanvasRenderingContext2D, w:number, h:number, dpr:number, cx:number, cz:number, scale:number) {
     // IDOK-629: 个人模式整张图默认全开；联机虽然也跑在 solo 玩法层上，迷雾照画。
     if(soloOffline()) return
     const pw = Math.max(1,Math.round(w*dpr)), ph = Math.max(1,Math.round(h*dpr)), pad = Math.round(FOG_PAD*dpr)
     if(fogLayer.width!==pw+pad*2||fogLayer.height!==ph+pad*2){fogLayer.width = pw+pad*2; fogLayer.height = ph+pad*2}
     const mg = fogLayer.getContext('2d'); if(!mg) return
     mg.setTransform(1,0,0,1,0,0); mg.globalCompositeOperation = 'source-over'
-    mg.fillStyle = mini ? C.fogMini : C.fog; mg.fillRect(0,0,fogLayer.width,fogLayer.height)
+    // 必须先清：底色是半透明的，不清就会一次次叠上去，缩放/拖动几下就成了实心（IDOK-620）。
+    mg.clearRect(0,0,fogLayer.width,fogLayer.height)
+    mg.fillStyle = C.fog; mg.fillRect(0,0,fogLayer.width,fogLayer.height)
     const reach = 1/scale
-    // 云斑：按 220 m 的世界网格撒，位置跟着相机走（不是贴在屏幕上的一层脏点）。
-    // 小地图一屏只有 160 m 见方，云斑在这个尺度上只会变成脏点 —— 小地图只留纯雾。
-    if(!mini) {
-      const grid = 220
-      const gx0 = Math.floor((cx-reach*w/2)/grid), gx1 = Math.floor((cx+reach*w/2)/grid)
-      const gz0 = Math.floor((cz-reach*h/2)/grid), gz1 = Math.floor((cz+reach*h/2)/grid)
-      const veilFade = C.fogVeil.replace(/,([\d.]+)\)$/,',0)')
-      for(let gz = gz0; gz <= gz1; gz++) for(let gx = gx0; gx <= gx1; gx++) {
-        const h1 = cloudHash(gx,gz), h2 = cloudHash(gx+91,gz-37)
-        const wx = (gx+.5+(h1-.5)*1.7)*grid, wz = (gz+.5+(h2-.5)*1.7)*grid
-        const sxp = pad+(w/2+(wx-cx)*scale)*dpr, syp = pad+(h/2+(wz-cz)*scale)*dpr
-        const rp = Math.max(6, grid*(.5+h1*.95)*scale*dpr)
-        if(sxp+rp<0||syp+rp<0||sxp-rp>fogLayer.width||syp-rp>fogLayer.height) continue
-        const grad = mg.createRadialGradient(sxp,syp,0,sxp,syp,rp)
-        grad.addColorStop(0,C.fogVeil); grad.addColorStop(1,veilFade)
-        mg.fillStyle = grad; mg.beginPath(); mg.arc(sxp,syp,rp,0,Math.PI*2); mg.fill()
-      }
-    }
     const cells = fogCells()
     if(cells.size) {
       mg.globalCompositeOperation = 'destination-out'; mg.fillStyle = '#000'
@@ -243,6 +238,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     g.fillStyle = C.green; for(const it of green(x0,z0,x1,z1)) g.fill(drawPath(it),'evenodd')
     g.fillStyle = C.water; g.strokeStyle = C.waterEdge; g.lineWidth = px(1.1)
     for(const it of water(x0,z0,x1,z1)){g.fill(drawPath(it),'evenodd'); g.stroke(drawPath(it))}
+    if(scale>.14&&marks) {g.fillStyle = C.building; g.strokeStyle = C.buildingEdge; g.lineWidth = px(1); marks.draw(g,x0,z0,x1,z1,scale>.35)}
     if(scale>.18) {g.fillStyle = C.building; g.strokeStyle = C.buildingEdge; g.lineWidth = px(.6)
       for(const it of buildings(x0,z0,x1,z1)){g.fill(drawPath(it)); if(scale>.5) g.stroke(drawPath(it))}}
     const visible = [...roads(x0,z0,x1,z1)], zoom = Math.min(1.7,Math.max(.55,scale/.7))
@@ -265,6 +261,8 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       g.fillStyle = C.peak; g.beginPath(); g.moveTo(x-r,y+r*.45); g.quadraticCurveTo(x-r*.7,y-r*1.15,x,y-r*1.1); g.quadraticCurveTo(x+r*.7,y-r*1.15,x+r,y+r*.45); g.closePath(); g.fill()
       g.fillStyle = C.peakDark; g.beginPath(); g.moveTo(x-r,y+r*.45); g.quadraticCurveTo(x-r*.7,y-r*1.15,x-r*.05,y-r*1.1); g.quadraticCurveTo(x-r*.45,y-r*.2,x-r*.1,y+r*.45); g.closePath(); g.fill()
     }
+    // 雾压在路网/建筑之上、图标文字之下：已解锁的地标不会被旁边的雾盖住。
+    paintFog(g,w,h,dpr,cx,cz,scale)
     const text = (s:string,x:number,y:number,size:number,color:string,weight='')=>{
       g.font = `${weight} ${size}px ${SERIF}`; const bw = g.measureText(s).width
       if(!free(x-bw/2-2,y-size/2-2,bw+4,size+4)) return false
@@ -272,18 +270,18 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     g.textAlign = 'center'; g.textBaseline = 'middle'
     // Spots, regional landmarks, shops and the player go into `taken` first so labels never cover them.
     taken.push([hx-12,hy-12,hx+12,hy+12])
-    const seals = spots.map(s=>({s,x:sx(s.x),y:sz(s.z)})).filter(o=>o.x>-20&&o.y>-20&&o.x<w+20&&o.y<h+20)
+    const seals = spots.filter(s=>unlocked(s.x,s.z)).map(s=>({s,x:sx(s.x),y:sz(s.z)})).filter(o=>o.x>-20&&o.y>-20&&o.x<w+20&&o.y<h+20)
     const sealSize = mini?13:20
     for(const o of seals) taken.push([o.x-sealSize/2,o.y-sealSize/2,o.x+sealSize/2,o.y+sealSize/2])
-    const visibleLandmarks = activeLandmarks
+    const visibleLandmarks = activeLandmarks.filter(m=>unlocked(m.x,m.z))
       .map(m=>({m,x:sx(m.x),y:sz(m.z),s:mini?(m.tier===1?11:9.5):(m.tier===1?19:16)}))
       .filter(o=>o.x>-24&&o.y>-24&&o.x<w+24&&o.y<h+24)
     for(const o of visibleLandmarks) taken.push([o.x-o.s/2-1,o.y-o.s/2-1,o.x+o.s/2+1,o.y+o.s/2+1])
-    const shopPins = listShops().map(shop=>({shop,x:sx(shop.triggerPos[0]),y:sz(shop.triggerPos[2])})).filter(o=>o.x>-24&&o.y>-24&&o.x<w+24&&o.y<h+24)
+    const shopPins = listShops().filter(shop=>unlocked(shop.triggerPos[0],shop.triggerPos[2])).map(shop=>({shop,x:sx(shop.triggerPos[0]),y:sz(shop.triggerPos[2])})).filter(o=>o.x>-24&&o.y>-24&&o.x<w+24&&o.y<h+24)
     const shopSize = mini?14:21
     // 钓点（IDOK-336）：中景缩放不压地标，拉近到滨水层级（scale >= 0.22）再显现圆印与钓点名
     const showFish = mini || scale >= .22
-    const fishPins = showFish ? fishShores.map(f=>({f,x:sx(f.spot.x),y:sz(f.spot.z)})).filter(o=>o.x>-20&&o.y>-20&&o.x<w+20&&o.y<h+20) : []
+    const fishPins = showFish ? fishShores.filter(f=>unlocked(f.spot.x,f.spot.z)).map(f=>({f,x:sx(f.spot.x),y:sz(f.spot.z)})).filter(o=>o.x>-20&&o.y>-20&&o.x<w+20&&o.y<h+20) : []
     const fishSize = mini?11:17
     for(const o of shopPins) taken.push([o.x-shopSize/2-2,o.y-shopSize/2-2,o.x+shopSize/2+2,o.y+shopSize/2+2])
     if(scale>=.24) for(const o of fishPins) taken.push([o.x-fishSize/2-2,o.y-fishSize/2-2,o.x+fishSize/2+2,o.y+fishSize/2+2])
@@ -293,8 +291,8 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       for(const o of visibleLandmarks) if(o.m.tier===1) text(scale<.13?(o.m.short??o.m.name):o.m.name,o.x,o.y+o.s*.5+10,12.5,landmarkColor(o.m.kind),'600')
       for(const o of visibleLandmarks) if(o.m.tier===2) text(scale<.16?(o.m.short??o.m.name):o.m.name,o.x,o.y+o.s*.5+9,11.5,landmarkColor(o.m.kind),'600')
       if(scale>=.24) for(const o of fishPins) text(o.f.name.replace('漓江·','')+' 钓点',o.x,o.y+fishSize*.5+10,12,'#1d7f74','600')
-      for(const p of peaks) if(p.name&&scale>.14) text(p.name,sx(p.x),sz(p.z)+12,12,C.peakDark)
-      if(scale>.24) for(const p of placeLabels) {const x = sx(p.x), y = sz(p.z); if(x>0&&y>0&&x<w&&y<h) text(p.n,x,y,11.5,C.inkSoft)}
+      for(const p of peaks) if(p.name&&scale>.14&&unlocked(p.x,p.z)) text(p.name,sx(p.x),sz(p.z)+12,12,C.peakDark)
+      if(scale>.24) for(const p of placeLabels) {const x = sx(p.x), y = sz(p.z); if(x>0&&y>0&&x<w&&y<h&&unlocked(p.x,p.z)) text(p.n,x,y,11.5,C.inkSoft)}
     }
     // Road names along the longest segment.
     if(scale>(mini?.28:.25)) for(const r of visible) {
@@ -334,6 +332,8 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       g.restore()
     }
     g.restore()
+    }else{
+      g.save(); g.clip(built.path,'evenodd'); paintFog(g,w,h,dpr,cx,cz,scale); g.restore()
     }
     g.fillStyle=style.getPropertyValue('--region-mask');g.fill(mask,'evenodd')
     g.strokeStyle=style.getPropertyValue('--region-boundary');g.lineWidth=px(parseFloat(style.getPropertyValue('--region-boundary-width')));g.stroke(built.path)
@@ -359,14 +359,14 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
         return null
       }
       for(const m of activeLandmarks) {
-        if(m.tier!==1) continue
+        if(m.tier!==1||!unlocked(m.x,m.z)) continue
         const x = sx(m.x), y = sz(m.z)
         if(x<-20||y<-20||x>w+20||y>h+20) continue
         const label = m.short??m.name, ly = place(x,y,label,farBadgeSize/2+3)
         if(ly!==null) farMarks.push({m,x,y,label,ly})
       }
       for(const s of spots) {
-        if(!built.contains(s.x,s.z)) continue
+        if(!built.contains(s.x,s.z)||!unlocked(s.x,s.z)) continue
         const x = sx(s.x), y = sz(s.z)
         if(x<-20||y<-20||x>w+20||y>h+20) continue
         const ly = place(x,y,s.name,16)
@@ -374,7 +374,9 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       }
       g.restore()
     }
-    const skipRegional = (x:number,z:number)=>{
+    const skipRegional = (x:number,z:number,kind:string)=>{
+      // 城区/乡镇名是路网底图的一部分，留着认方向；山名等地名走到了才显示。
+      if(kind!=='district'&&!unlocked(x,z)) return true
       if(!far) return built.contains(x,z)
       if(!built.contains(x,z)) return false
       const rx = sx(x), ry = sz(z)
@@ -400,7 +402,6 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
         g.fillStyle = done?C.paperText:C.seal; g.font = `600 ${Math.round(farBadgeSize*.6)}px ${SERIF}`; g.fillText(o.s.seal,0,farBadgeSize*.04); g.restore()
       }
     }
-    paintFog(g,w,h,dpr,cx,cz,scale,mini)
     const routeTarget = ui.navTarget ? ui.navTarget() : navTarget
     if(routeTarget) {
       const navTarget = routeTarget
@@ -702,9 +703,9 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     if(moved<6&&pointers.size===0) {
       const r = canvas.getBoundingClientRect(), x = view.x+(e.clientX-r.left-r.width/2)/view.scale, z = view.z+(e.clientY-r.top-r.height/2)/view.scale
       const r2 = (o:{x:number,z:number})=>Math.hypot(o.x-x,o.z-z)*view.scale
-      const nearShop = built.contains(x,z)&&listShops().find(s=>built.contains(s.triggerPos[0],s.triggerPos[2])&&Math.hypot(s.triggerPos[0]-x,s.triggerPos[2]-z)*view.scale<18)
-      const near = !nearShop&&built.contains(x,z)&&spots.filter(s=>built.contains(s.x,s.z)&&r2(s)<16).sort((a,b)=>r2(a)-r2(b))[0]
-      const nearLandmark = !nearShop&&!near&&built.contains(x,z)&&activeLandmarks.filter(m=>(m.tier===1||view.scale>=.09)&&r2(m)<16).sort((a,b)=>r2(a)-r2(b))[0]
+      const nearShop = built.contains(x,z)&&listShops().find(s=>built.contains(s.triggerPos[0],s.triggerPos[2])&&unlocked(s.triggerPos[0],s.triggerPos[2])&&Math.hypot(s.triggerPos[0]-x,s.triggerPos[2]-z)*view.scale<18)
+      const near = !nearShop&&built.contains(x,z)&&spots.filter(s=>built.contains(s.x,s.z)&&unlocked(s.x,s.z)&&r2(s)<16).sort((a,b)=>r2(a)-r2(b))[0]
+      const nearLandmark = !nearShop&&!near&&built.contains(x,z)&&activeLandmarks.filter(m=>unlocked(m.x,m.z)&&(m.tier===1||view.scale>=.09)&&r2(m)<16).sort((a,b)=>r2(a)-r2(b))[0]
       const nearPeer = roster().players.filter(p=>r2(p)<14).sort((a,b)=>r2(a)-r2(b))[0]
       const nearWreck = ui.droneWrecks?.().find(w=>Math.hypot(w.x-x,w.z-z)*view.scale<18)
       if(nearWreck) setPin({x:nearWreck.x,z:nearWreck.z,name:nearWreck.label,wreck:nearWreck})

@@ -448,7 +448,10 @@ export function createVehicleControls(opts: VehicleControlsOptions): VehicleCont
     kickDown = typeof ov.kickstand === 'boolean' ? ov.kickstand : !!state.kickstandDown
     const maxKmh = Math.round(state.maxKmh)
 
+    const effectiveParkLocked = !bicycle && !sharedNow && !!state.parkLocked
     if (bicycle) {
+      w.hide(r.park, true)
+      w.attr(r.park, 'aria-hidden', 'true')
       w.attr(r.type, 'data-kind', 'bicycle'); w.text(r.type, '单车')
       w.text(r.gear, state.gearLabel || '2挡')
       w.attr(r.gear, 'title', `单车 · 本挡限速 ${maxKmh} km/h（1-3 / Q·E 换挡）`)
@@ -457,18 +460,20 @@ export function createVehicleControls(opts: VehicleControlsOptions): VehicleCont
       w.attr(r.horn, 'aria-label', '车铃')
       w.cls(r.horn, 'on', !!state.hornActive)
     } else {
+      w.hide(r.park, sharedNow)
+      w.attr(r.park, 'aria-hidden', sharedNow ? 'true' : null)
       w.attr(r.type, 'data-kind', state.vehicleType); w.text(r.type, state.vehicleBadge)
-      w.text(r.gear, state.parkLocked ? 'P' : state.gearLabel)
-      w.attr(r.gear, 'title', state.parkLocked
-        ? `${state.vehicleLabel} · P档驻车（${sharedNow ? '轻捏刹车(S) / 按 P / 按 K 解锁' : '按 0/P/K 或 E 解除'}）`
+      w.text(r.gear, effectiveParkLocked ? 'P' : state.gearLabel)
+      w.attr(r.gear, 'title', effectiveParkLocked
+        ? `${state.vehicleLabel} · P档驻车（按 0/P/K 或 E 解除）`
         : sharedNow
-          ? `${state.vehicleLabel} · 单档限速 ${maxKmh} km/h（不可调档）`
+          ? `${state.vehicleLabel} · 单档限速 ${maxKmh} km/h（一扭即走 · 不可调档）`
           : `${state.vehicleLabel} · 本挡限速 ${maxKmh} km/h（1-4 / Q·E 换挡）`)
       w.text(r.keys, sharedNow
-        ? '0/P驻车 · K撑 · Z/X/B · H喇叭 · U定速 · 单档限25(禁调档/禁切远近光)'
+        ? 'K撑 · Z/X/B · H喇叭 · U定速 · 单档限25(无P挡/禁调档/禁切远近光)'
         : '0/P驻车 · K撑 · L灯 · Z/X/B · H喇叭 · U定速 · G改 · Shift压弯')
-      w.cls(r.park, 'on', !!state.parkLocked)
-      w.attr(r.park, 'aria-pressed', String(!!state.parkLocked))
+      w.cls(r.park, 'on', effectiveParkLocked)
+      w.attr(r.park, 'aria-pressed', String(effectiveParkLocked))
       paintLight(lightMode, sharedNow)
       w.cls(r.turnLeft, 'on', !!state.leftSignalLit)
       w.cls(r.turnLeft, 'armed', state.turnSignal === 'left')
@@ -505,7 +510,7 @@ export function createVehicleControls(opts: VehicleControlsOptions): VehicleCont
       w.hide(btn, !label)
       if (label) {
         w.text(btn, label)
-        const active = !state.parkLocked && state.gear === i + 1
+        const active = !effectiveParkLocked && state.gear === i + 1
         w.cls(btn, 'on', active)
         w.attr(btn, 'aria-pressed', String(active))
       }
@@ -537,7 +542,7 @@ export function createVehicleControls(opts: VehicleControlsOptions): VehicleCont
         if (wheelieLabel) w.text(wheelieLabel, wheelieBlocked ? '禁翘头' : '翘头')
         w.cls(wheelieBtn, 'on', !wheelieBlocked && !!o?.wheelieHeld)
       }
-      if (kind === 'bike' && state.parkLocked) st(state.kickstandDown ? 'P档 · 边撑已放' : 'P档驻车')
+      if (effectiveParkLocked) st(state.kickstandDown ? 'P档 · 边撑已放' : 'P档驻车')
       else if (state.kickstandDown) st('边撑放下 · 按K收起')
       else if (kind === 'bike' && state.batteryDepleted) st(state.maxKmh > 0 ? `电量耗尽 · 限速 ${maxKmh}` : '电量耗尽', true)
       else if (kind === 'bike' && state.criticalBattery) st(`极低电 · 限速 ${maxKmh}`, true)

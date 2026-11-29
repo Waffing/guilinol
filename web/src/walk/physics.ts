@@ -6,7 +6,7 @@ import type {PeakColliderData, PeaksGroup} from '../peaks'
 import type {Stream} from '../stream'
 import {fetchAsset,type Manifest,type Tile} from '../world'
 import {look} from '../look/config'
-import {walkConfig as cfg} from './config'
+import {bikeConfig, walkConfig as cfg} from './config'
 import {probeCarDismount, probeCarMount} from './car'
 import {trafficPushGuard} from './traffic-push'
 import {probeLocalDismount, probeLocalMount} from './ride'
@@ -29,6 +29,26 @@ type Outline = import('../buildings').Building
 type Kind = 'ground'|'overview'|'road'|'deck'|'deckThin'|'building'|'peak'|'tree'|'rail'|'sidewalk'|'landmark'
 type Detail = Awaited<ReturnType<typeof import('../world').detail>>
 type Region = {data:Detail|undefined,colliders:R.Collider[],barrierColliders:R.Collider[],rings:Outline[],surfaces?:Generator<boolean>}
+
+export interface BikeHullProbeInput {
+  prevX: number
+  prevZ: number
+  x: number
+  z: number
+  footY: number
+  heading: number
+  pitch?: number
+  dirSign: -1 | 0 | 1
+  kind?: 'bike' | 'bicycle'
+}
+
+export interface BikeHullProbeResult {
+  blocked: boolean
+  reason: '' | 'building' | 'collision'
+  normalX: number
+  normalZ: number
+  wasOverlapping: boolean
+}
 const identity = {x:0,y:0,z:0,w:1}, down = {x:0,y:-1,z:0}, up = {x:0,y:1,z:0}
 const candidates = [{dx:0,dz:0}]
 for(let dx=-cfg.search;dx<=cfg.search;dx+=2) for(let dz=-cfg.search;dz<=cfg.search;dz+=2)
@@ -654,6 +674,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   const hullFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='landmark'||k==='peak'||k==='rail'||k==='building'}
   const carWallFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='building'||k==='rail'||k==='peak'||k==='tree'}
   const bikeWallFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='landmark'||k==='peak'||k==='rail'||k==='building'||k==='tree'}
+  const bikeRayWallFilter=(coll:R.Collider)=>{if(bridgeSurfaces.has(coll.handle))return false;const k=kinds.get(coll.handle);return k==='landmark'||k==='peak'||k==='rail'||k==='building'||k==='tree'}
   const canTrafficPush=trafficPushGuard(world,capsule,bikeWallFilter,insideHouse)
   const landmarkFilter=(coll:R.Collider)=>kinds.get(coll.handle)==='landmark'
   const bridgeSurfaceFilter=(coll:R.Collider)=>bridgeSurfaces.has(coll.handle)
@@ -926,5 +947,169 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       return k==='building'||k==='rail'||k==='peak'||k==='tree'||k==='landmark'
     })
   }
-  return {world,body,capsule,controller,kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera}
+  const bikeMaxClimbCos=Math.cos(bikeConfig.maxSlope)
+  function isPavedAt(east:number,south:number,refFootY?:number){
+    const isPavedKind=(k:Kind|undefined,slope:number)=>
+      k==='road'||k==='sidewalk'||k==='deck'||k==='deckThin'||(k==='landmark'&&slope<=cfg.slope)
+    if(refFootY!==undefined&&Number.isFinite(refFootY)){
+      const origin=refFootY+.35
+      surfaceRay.origin.x=east;surfaceRay.origin.y=origin;surfaceRay.origin.z=south
+      const hit=world.castRayAndGetNormal(surfaceRay,.95,false,undefined,undefined,capsule,undefined,walkableFilter)
+      if(hit){
+        const k=kinds.get(hit.collider.handle)
+        const slope=Math.acos(Math.min(1,Math.abs(hit.normal.y)))
+        if(bridgeSurfaces.has(hit.collider.handle)||isPavedKind(k,slope))return true
+      }
+      // Guard tiny trimesh seams where bare terrain peaks within 1-2 cm of a road/cycleway/bridge surface.
+      const roadHit=surface(east,south,'road',origin,.75)
+      if(roadHit&&roadHit.slope<=cfg.slope+.12)return true
+      const deckHit=surface(east,south,'deck',origin,.75)
+      if(deckHit&&deckHit.slope<=cfg.slope+.12)return true
+      const swHit=surface(east,south,'sidewalk',origin,.75)
+      if(swHit&&swHit.slope<=cfg.slope+.12)return true
+      return false
+    }
+    surfaceRay.origin.x=east;surfaceRay.origin.y=4000;surfaceRay.origin.z=south
+    const hit=world.castRayAndGetNormal(surfaceRay,6000,false,undefined,undefined,capsule,undefined,walkableFilter)
+    if(!hit)return false
+    const k=kinds.get(hit.collider.handle)
+    const slope=Math.acos(Math.min(1,Math.abs(hit.normal.y)))
+    return bridgeSurfaces.has(hit.collider.handle)||isPavedKind(k,slope)
+  }
+  function isWetSurfaceAt(east:number,south:number,refFootY:number){
+    if(!wet(east,south))return false
+    const tile=tileAt(east,south),data=tile&&stream.loaded.get(tile)
+    if(!tile||!data)return false
+    const at=Math.round((south-tile.z)/4)*65+Math.round((east-tile.x)/4)
+    const rawWater=data.water[at]
+    if(rawWater===-32768)return false
+    const waterY=rawWater/10
+    if(refFootY>=waterY+.15){
+      const origin=refFootY+.45
+      const dryDeck=surface(east,south,'deck',origin,1.2)
+      if(dryDeck&&dryDeck.y>=waterY+.10)return false
+      const dryLm=surface(east,south,'landmark',origin,1.2)
+      if(dryLm&&dryLm.slope<=cfg.slope&&dryLm.y>=waterY+.10)return false
+      const dryRoad=surface(east,south,'road',origin,1.2)
+      if(dryRoad&&dryRoad.y>=waterY+.10)return false
+      const drySw=surface(east,south,'sidewalk',origin,1.2)
+      if(drySw&&drySw.y>=waterY+.10)return false
+    }
+    return true
+  }
+  function probeBikeHull(params:BikeHullProbeInput):BikeHullProbeResult{
+    const {prevX,prevZ,x,z,footY,heading,dirSign}=params
+    const isBicycle=params.kind==='bicycle'
+    const halfW=isBicycle?.30:.34
+    const frontL=isBicycle?.78:.86
+    const rearL=isBicycle?.74:.80
+    const fwdX=-Math.sin(heading),fwdZ=-Math.cos(heading)
+    const rightX=Math.cos(heading),rightZ=-Math.sin(heading)
+    const sign: -1|1=dirSign<0?-1:1
+    const leadL=sign>0?frontL:rearL
+    const leadDirX=fwdX*sign,leadDirZ=fwdZ*sign
+    const pitchSin=Math.sin(params.pitch??0)
+    const tipLift=Math.max(-.22,Math.min(.28,sign*leadL*pitchSin))
+    const boxHalfH=.46
+    const boxCy=footY+.88+tipLift*.5
+    const boxHalfL=dirSign===0?(frontL+rearL)*.5:(leadL+.08)*.5
+    const boxShift=dirSign===0?(frontL-rearL)*.5:(leadL-.08)*.5
+    const boxKey=`bike:${halfW.toFixed(2)},${boxHalfL.toFixed(2)}`
+    let box=hullBoxes.get(boxKey)
+    if(!box){box=new R.Cuboid(halfW,boxHalfH,boxHalfL);hullBoxes.set(boxKey,box)}
+    const halfYaw=heading*.5
+    const rot={x:0,y:Math.sin(halfYaw),z:0,w:Math.cos(halfYaw)}
+    const cornerW=halfW
+    const checkHouse=(cx:number,cz:number)=>{
+      const hy=footY+.85
+      const tipX=cx+leadDirX*leadL,tipZ=cz+leadDirZ*leadL
+      const corX=cx+leadDirX*(leadL-.04),corZ=cz+leadDirZ*(leadL-.04)
+      return insideHouse(tipX,tipZ,hy)
+        ||insideHouse(corX-rightX*halfW,corZ-rightZ*halfW,hy)
+        ||insideHouse(corX+rightX*halfW,corZ+rightZ*halfW,hy)
+        ||insideHouse(cx-rightX*halfW,cz-rightZ*halfW,hy)
+        ||insideHouse(cx+rightX*halfW,cz+rightZ*halfW,hy)
+    }
+    const checkCuboid=(cx:number,cz:number):''|'building'|'collision'=>{
+      const hit=world.intersectionWithShape(
+        {x:cx+leadDirX*boxShift,y:boxCy,z:cz+leadDirZ*boxShift},
+        rot,box,undefined,undefined,capsule,undefined,carWallFilter,
+      )
+      if(!hit)return ''
+      return kinds.get(hit.handle)==='building'?'building':'collision'
+    }
+    const houseHit=checkHouse(x,z)
+    const cuboidHit=checkCuboid(x,z)
+    const rayState: {reason: ''|'building'|'collision'; bestDist: number; bestNx: number; bestNz: number} = {
+      reason: '',
+      bestDist: Infinity,
+      bestNx: 0,
+      bestNz: 0,
+    }
+    const yLow=footY+.48+tipLift*.5,yHigh=footY+.96+tipLift*.5
+    const castSwept=(ox:number,oz:number,tx:number,tz:number,ry:number,normalOnly=false)=>{
+      const dx=tx-ox,dz=tz-oz,len=Math.hypot(dx,dz)
+      if(len<1e-4)return
+      segmentRay.origin.x=ox;segmentRay.origin.y=ry;segmentRay.origin.z=oz
+      segmentRay.dir.x=dx/len;segmentRay.dir.y=0;segmentRay.dir.z=dz/len
+      const hit=world.castRayAndGetNormal(segmentRay,len,true,undefined,undefined,capsule,undefined,bikeRayWallFilter)
+      if(!hit||hit.normal.y>=bikeMaxClimbCos)return
+      const k=kinds.get(hit.collider.handle)
+      if(!k)return
+      if(!normalOnly){
+        const r: 'building'|'collision'=k==='building'?'building':'collision'
+        if(r==='building'||!rayState.reason)rayState.reason=r
+      }
+      const nLen=Math.hypot(hit.normal.x,hit.normal.z)
+      if(hit.timeOfImpact<rayState.bestDist&&nLen>1e-3){
+        rayState.bestDist=hit.timeOfImpact
+        rayState.bestNx=hit.normal.x/nLen
+        rayState.bestNz=hit.normal.z/nLen
+      }
+    }
+    for(const ry of [yLow,yHigh]){
+      for(const lat of [0,-cornerW,cornerW]){
+        const lx=rightX*lat,lz=rightZ*lat
+        castSwept(prevX+lx,prevZ+lz,x+leadDirX*leadL+lx,z+leadDirZ*leadL+lz,ry)
+      }
+      // Lateral handlebar whiskers match exact hull halfW (no inflated clearance that would snag oblique wall-slides).
+      castSwept(x,z,x-rightX*halfW,z-rightZ*halfW,ry)
+      castSwept(x,z,x+rightX*halfW,z+rightZ*halfW,ry)
+    }
+    if(!houseHit&&!cuboidHit&&!rayState.reason){
+      return {blocked:false,reason:'',normalX:0,normalZ:0,wasOverlapping:false}
+    }
+    const reason: 'building'|'collision'=houseHit||cuboidHit==='building'||rayState.reason==='building'?'building':'collision'
+    const wasOverlapping=checkHouse(prevX,prevZ)||!!checkCuboid(prevX,prevZ)
+    if(rayState.bestNx===0&&rayState.bestNz===0){
+      // Cuboid or house footprint hit without a swept ray hit: fan out normal-only probes from prev center to recover true wall normal for smooth wall-slide.
+      const probeLen=leadL+.14
+      const sideProbe=halfW+.18
+      for(const ry of [yLow,yHigh]){
+        castSwept(prevX,prevZ,prevX+leadDirX*probeLen,prevZ+leadDirZ*probeLen,ry,true)
+        castSwept(prevX,prevZ,prevX+leadDirX*probeLen-rightX*sideProbe,prevZ+leadDirZ*probeLen-rightZ*sideProbe,ry,true)
+        castSwept(prevX,prevZ,prevX+leadDirX*probeLen+rightX*sideProbe,prevZ+leadDirZ*probeLen+rightZ*sideProbe,ry,true)
+        castSwept(prevX,prevZ,prevX-rightX*sideProbe,prevZ-rightZ*sideProbe,ry,true)
+        castSwept(prevX,prevZ,prevX+rightX*sideProbe,prevZ+rightZ*sideProbe,ry,true)
+      }
+    }
+    let {bestNx,bestNz}=rayState
+    if(bestNx===0&&bestNz===0){
+      const mdx=x-prevX,mdz=z-prevZ,mLen=Math.hypot(mdx,mdz)
+      if(mLen>1e-4){
+        bestNx=-mdx/mLen;bestNz=-mdz/mLen
+      }else{
+        bestNx=-leadDirX;bestNz=-leadDirZ
+      }
+    }
+    // Anti-stuck escape: if bike was already grazing an obstacle at prevPos and moves strictly outward without entering a house, let it escape.
+    if(wasOverlapping&&!houseHit){
+      const outDot=(x-prevX)*bestNx+(z-prevZ)*bestNz
+      if(outDot>.002&&!cuboidHit){
+        return {blocked:false,reason:'',normalX:0,normalZ:0,wasOverlapping:true}
+      }
+    }
+    return {blocked:true,reason,normalX:bestNx,normalZ:bestNz,wasOverlapping}
+  }
+  return {world,body,capsule,controller,kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera}
 }

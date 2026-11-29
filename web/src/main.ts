@@ -6,6 +6,10 @@ import {installGeolocation} from './geolocation'
 import {identifyWorld,instrument,operation,record} from './telemetry'
 import {createExpectedAbort,isAbortError} from './lib/error-normalize'
 import * as THREE from 'three'
+import {createViewportSync} from './viewport'
+import {compactTextures} from './compact-textures'
+import {armCrashGuard,takeCrash} from './crash-guard'
+import {captureSignal} from './sentry'
 import {createWebGLContextGuard,isRendererContextLost,landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
 import {vehicleModel} from './walk/vehicle-model'
 import {bytes, fetchAsset, measureFirstWorldBytes, openingTerrain, startOverview, type Manifest} from './world'
@@ -23,6 +27,8 @@ import {helicopter} from './helicopter/runtime'
 import {isDeepLink} from './deeplink'
 import {readLastView, saveLastView, consumeRestore, applyLastView} from './lastview'
 import {readMpSpot, saveMpSpot} from './mp-spot'
+import {pushSpot, SOLO_SPOT_KEY} from './spot-sync'
+import {safeStore} from './lib/compat'
 import {mpEnabled} from './ui/mp-pref'
 import {walkConfig} from './walk/config'
 import {atmo, env, evaluate, setFogMetrics} from './look/time'
@@ -106,7 +112,16 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   armOrientationGate()
   loadLocalSave(undefined, Date.now(), getPlayMode() === 'solo')
   const params = new URLSearchParams(location.search)
-  const rangeStore = new RenderRangeStore(loadRenderConfig(params))
+  const crash = compactTextures && !params.has('verify') ? takeCrash(sessionStorage) : null
+  const renderConfig = loadRenderConfig(params)
+  // The page was killed for memory: come back with the short range, unless the player chose one.
+  const reducedRange = !!crash?.reduced && renderConfig.source === 'default'
+  const rangeStore = new RenderRangeStore(reducedRange ? {preset:'fast',radius:256,source:'default'} : renderConfig)
+  if (crash) armCrashGuard(sessionStorage, {
+    get hidden() { return document.hidden },
+    on(type, run) { if (type === 'hide') addEventListener('pagehide', run); else document.addEventListener('visibilitychange', run) },
+  })
+  if (crash?.crashed) captureSignal('Page reloaded after a foreground crash', {radius:rangeStore.getMetrics().radius,dpr:devicePixelRatio})
   const initialMetrics = rangeStore.getMetrics()
   setFogMetrics(initialMetrics)
 
@@ -169,6 +184,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       walkProgramsReady = false
       hideContextLostBanner()
       onResizeReady?.()
+      openingStream?.batches.restore()
       previous = 0
       notifyToast?.('画面已恢复', 2400)
       console.info('[webgl] context restored; rendering resumed')
@@ -215,7 +231,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const soloStart = getPlayMode() === 'solo'
   const opening = soloStart ? null : forcedSlot !== null
     ? spawnPool.find(slot => slot.id === forcedSlot) ?? spawnPool[0]
-    : isDeepLink(openParams) ? null : consumeRestore() ? readLastView() ?? pickSpawn() : pickSpawn()
+    : isDeepLink(openParams) ? null : consumeRestore() ? readLastView(safeStore) ?? pickSpawn() : pickSpawn()
   const hasDowntown = left<=-2304 && top<=-2560 && left+width>=1280 && top+depth>=3328
   const framing = hasDowntown ? [-2304,-2560,3584,5888] : bounds.extent
   const [viewX,viewZ,viewWidth,viewDepth] = framing
@@ -269,6 +285,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     currentDpr = rounded
     renderer.setPixelRatio(currentDpr)
   }
+  const viewportSize=new THREE.Vector2()
   function resize() {
     const {min, max} = dprBounds()
     currentDpr = Math.min(max, Math.max(min, currentDpr))
@@ -276,6 +293,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix()
   }
   onResizeReady=resize
+  // IDOK-480: iOS Safari can resume or rotate with a stale innerWidth/innerHeight on the resize
+  // event (or none at all), leaving a portrait canvas in a landscape page. Re-check every frame.
+  const viewport=createViewportSync({
+    size:()=>({width:innerWidth,height:innerHeight,zoom:window.visualViewport?.scale??1}),
+    applied:()=>renderer.getSize(viewportSize),resize
+  })
   resize(); window.addEventListener('resize',resize)
   const clock = skyClock(params)
   // IDOK-502: start the全服 clock calibration early so the opening frame is already on world time.
@@ -309,6 +332,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       let rendered=false
       glGuard.setLoop(now=>{
         if(glGuard.lost)return
+        viewport.sync()
         if(rendered && !first){
           markFirstFrame()
           document.querySelector('output')!.value='正在载入街区…'
@@ -505,7 +529,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const gate = walkConfig.gate
     const fresh = initial && !isDeepLink(openParams)
     // IDOK-566: 联机模式回到上次站的位置；落不下去再走广场 → 出生门。
-    const resume = !mpEnabled()&&(!initial||fresh)?readMpSpot(localStorage,Date.now(),'glol.soloSpot'):null
+    const resume = !mpEnabled()&&(!initial||fresh)?readMpSpot(safeStore,Date.now(),SOLO_SPOT_KEY):null
     if(resume&&await walkTo(resume.x,resume.z,resume.yaw,'solo-resume'))return
     titleTransition?.signal.throwIfAborted()
     const point = !initial||fresh||mpEnabled() ? plazaSpawn : gate
@@ -581,6 +605,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(text)showToast(text,typeof detail==='object'&&detail?.ms?detail.ms:2600)})
   modeButton.onclick=()=>void toggle().then(showMode);document.body.append(modeButton);void touch
   notifyToast=showToast
+  if(crash?.crashed&&reducedRange)showToast('上次页面意外中断，已切到「极速」视野 · 点「视野」可调',4200)
   showMode()
   // IDOK-221: 按键卡 + 玩法指南 + 首次进城的新手引导（测试和分享/反馈链接不自动弹引导，?tour 强制）。
   mountGuide({autoTour:params.has('tour')||!(params.has('verify')||params.has('view')||params.has('debug'))})
@@ -640,9 +665,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
   }
   const tourCamera=camera.clone()
-  function saveSolo(){if(!mpEnabled()&&walker?.active&&!switching&&!heli.active&&!szj.isIndoor()&&!xxg.isIndoor())saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},localStorage,Date.now(),'glol.soloSpot')}
+  function saveSolo(exit=false){if(!mpEnabled()&&walker?.active&&!switching&&!heli.active&&!szj.isIndoor()&&!xxg.isIndoor()){saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY);pushSpot('solo',exit)}}
   leaveLocation=(remember=true)=>{
-    if(remember){if(getPlayMode()==='tour')tourCamera.copy(camera);else saveSolo()}
+    if(remember){if(getPlayMode()==='tour')tourCamera.copy(camera);else saveSolo(true)}
     if(walker?.active)walker.leave()
   }
   enterLocation=async()=>{if(getPlayMode()==='solo')await landSolo(false);else {camera.position.copy(tourCamera.position);camera.quaternion.copy(tourCamera.quaternion);camera.fov=tourCamera.fov;camera.updateProjectionMatrix()}}
@@ -710,6 +735,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         },
         walkTo,
         wallet: pay.mainGameDrinkWallet,
+        staffCreditor: pay.mainGameStaffCreditor,
       })
       drinks = mounted
       walker?.setDrinksBridge?.({
@@ -1031,8 +1057,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const write = (force = false) => {
       if (!force && Date.now() - lastWrite < 15000) return
       lastWrite = Date.now()
-      if(getPlayMode()==='tour')void host.lastView().then(view=>{if(getPlayMode()==='tour')saveLastView(view)}).catch(()=>{})
-      else saveSolo()
+      if(getPlayMode()==='tour')void host.lastView().then(view=>{if(getPlayMode()==='tour'){saveLastView(view,safeStore);pushSpot('tour',force)}}).catch(()=>{})
+      else saveSolo(force)
     }
     addEventListener('pagehide', () => write(true))
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') write(true) })
@@ -1067,8 +1093,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const start=profiling?performance.now():0
     let streamMs=0
     geoTick()
+    // Resizing clears the canvas, so a resized frame still renders while paused.
+    const resized=viewport.sync()
     if(getPlayMode()==='solo'&&!walker?.active)return
-    if((paused||tour?.map?.active)&&frame>2){previous=0;return}
+    if((paused||tour?.map?.active)&&frame>2){previous=0;if(!resized)return}
     const elapsed = previous?now-previous:0;previous=now
     gfx.frame(elapsed)
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()

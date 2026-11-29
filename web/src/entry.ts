@@ -13,6 +13,9 @@ import {home} from './ui/home'
 import {accountEntry, consumeCreatorSpawn, onUser, requireUser} from './ui/account'
 import {isDeepLink} from './deeplink'
 import {cancelRestore} from './lastview'
+import {pullSpots} from './spot-sync'
+import {polyfillRoundRect} from './lib/compat'
+polyfillRoundRect()
 import {fullLoader,veil,inlineBusy,type FullLoader,type Veil} from './ui/loading'
 import {recoverFromChunkError,watchForUpdates} from './ui/update-check'
 import {registerPrecache} from './precache'
@@ -49,6 +52,7 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
   try {
     if (!harness) {
       const user = await requireUser()
+      if (user) await pullSpots(user.id)
       if (!user) { cancelRestore(); if (!title.shown) title.open(started); return }
     }
     // The title camera dives on the press; let it play before the loader covers it (~0.8 s, 0 without a live cover).

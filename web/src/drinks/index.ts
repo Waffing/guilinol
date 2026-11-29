@@ -77,6 +77,13 @@ import {
 } from './site.ts'
 import { mountDrinksOrderPanel, type DrinksOrderPanelController } from './ui/order-panel.ts'
 import { mountDrinksPickupHud, type DrinksPickupHudController } from './ui/pickup-hud.ts'
+import {
+  createDrinksStaffController,
+  type DrinksStaffController,
+  type DrinksStaffProbe,
+  type DrinksStaffSnapshot,
+  type StaffRewardCreditor,
+} from './staff/index.ts'
 
 export {
   DEFAULT_DRINKS_SITE_ID,
@@ -149,6 +156,7 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined' && 'CSS' in
   }
   void import('./ui/order-panel.css').catch(onCssFail('order-panel.css'))
   void import('./hold/drink-action.css').catch(onCssFail('drink-action.css'))
+  void import('./staff/hud.css').catch(onCssFail('staff/hud.css'))
 }
 
 export const DRINKS_VOLUME_ID = 'wangcheng_drinks_shop'
@@ -185,6 +193,7 @@ export interface DrinksInteractCandidate {
   readonly hasReadyOrder: boolean
   readonly readyOrderId: string | null
   readonly insideShop?: boolean
+  readonly actionLabel?: string
 }
 
 export interface DrinksWalkerLike extends Walker {
@@ -216,6 +225,7 @@ export interface DrinksMountContext {
   site?: DrinksSiteCandidate
   skin?: DrinksShopSkinConfig
   wallet?: DrinkWalletBackend
+  staffCreditor?: StaffRewardCreditor
   lod?: DrinksLodConfig
   seed?: number | string
   open24h?: boolean
@@ -258,12 +268,14 @@ export interface DrinksProbeState {
   pickupHudVisible: boolean
   holdHudVisible: boolean
   audioStats: DrinksAudioStats
+  staff: DrinksStaffSnapshot
 }
 
 export interface DrinksDebugProbe {
   readonly site: DrinksSiteCandidate
   readonly sim: DrinksSim
   readonly holdSession: DrinkHoldSession
+  readonly staff: DrinksStaffProbe
   getState(): DrinksProbeState
   getFrameContract(): DrinksFrameContract
   getMountSlots(): DrinksMountSlots
@@ -301,6 +313,7 @@ export interface DrinksShopHandle {
   readonly orderPanel: DrinksOrderPanelController | null
   readonly pickupHud: DrinksPickupHudController | null
   readonly holdHud: DrinkHoldHudController | null
+  readonly staff: DrinksStaffController
   step(dtSec: number): void
   fastForward(seconds: number): void
   isVisualActive(): boolean
@@ -785,6 +798,31 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     })
   }
 
+  const staff = createDrinksStaffController({
+    parent: staffSlot,
+    workZones: shop.workZones,
+    sim,
+    audio,
+    camera: ctx.camera,
+    getHour: readHour,
+    sampleLocalGroundY,
+    container: uiContainer,
+    creditor: ctx.staffCreditor,
+    onDutyChange(onDuty) {
+      if (onDuty) {
+        orderPanel?.close()
+        if (pickupHud) {
+          lastPickupVisible = false
+          pickupHud.setVisible(false)
+        }
+      }
+      registerObstacleContributor('drinks_staff_gate', { staffGateOpen: onDuty })
+      setPlayerStaffMode(onDuty)
+    },
+  })
+  // 默认顾客不可穿行东侧吧台员工通道门禁；应聘值班后自动开门
+  registerObstacleContributor('drinks_staff_gate', { staffGateOpen: false })
+
   function findReadyPlayerOrder(): OrderSnapshot | null {
     const snap = sim.getSnapshot()
     return snap.orders.find(o => o.source === 'player' && o.status === 'ready_for_pickup') ?? null
@@ -821,9 +859,24 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
   function getInteractCandidate(): DrinksInteractCandidate | null {
     if (disposed || !lastNearInteract) return null
     if (orderPanel?.isOpen()) return null
+    const staffSnap = staff.getSnapshot()
+    if (staffSnap.craftingOpen || staffSnap.settlingOpen) return null
     const walker = ctx.getWalker?.()
     if (walker && walker.vehicle && walker.vehicle !== 'foot') return null
     const ready = findReadyPlayerOrder()
+    const staffIntent = staff.getInteractIntent()
+    if (staffIntent && (!ready || staffIntent.kind === 'craft')) {
+      return {
+        shopId: DRINKS_VOLUME_ID,
+        brandName: interactBrandName,
+        distanceM: lastDistanceM,
+        hasReadyOrder: false,
+        readyOrderId: null,
+        insideShop: indoorView.isInside(),
+        actionLabel: staffIntent.label,
+      }
+    }
+    if (staffSnap.onDuty) return null
     return {
       shopId: DRINKS_VOLUME_ID,
       brandName: interactBrandName,
@@ -837,6 +890,9 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
   function interact(): boolean {
     const cand = getInteractCandidate()
     if (!cand) return false
+    if (cand.actionLabel) {
+      return staff.interact()
+    }
     if (cand.hasReadyOrder) {
       return Boolean(collectReady()?.ok)
     }
@@ -917,8 +973,21 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     syncPlayerPresence(playerPos, distM, walker)
 
     const canShowHud = Boolean(playerPos) && !photoOn && !shopOpen && !homeOpen && !stowedForRide
+    const playerLocalXZ = playerPos ? worldToShopLocal(site, playerPos.x, playerPos.z) : null
+    staff.update({
+      dtSec,
+      playerLocalX: playerLocalXZ ? playerLocalXZ.x : null,
+      playerLocalZ: playerLocalXZ ? playerLocalXZ.z : null,
+      distanceM: distM,
+      insideShop: indoorView.isInside(),
+      figure: walker?.figure ?? null,
+      hudAllowed: canShowHud,
+    })
+
+    const staffSnap = staff.getSnapshot()
     const lodState = lod.update(distM, hasActivePlayerOrder(), canShowHud)
     lastNearInteract = lodState.nearInteract
+    const showPickupHud = lodState.showPickupHud && !staffSnap.onDuty
 
     if (lodState.shouldCloseOrderPanel && orderPanel?.isOpen()) {
       orderPanel.close()
@@ -942,12 +1011,12 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     }
 
     if (pickupHud) {
-      if (lastPickupVisible !== lodState.showPickupHud) {
-        lastPickupVisible = lodState.showPickupHud
-        pickupHud.setVisible(lodState.showPickupHud)
+      if (lastPickupVisible !== showPickupHud) {
+        lastPickupVisible = showPickupHud
+        pickupHud.setVisible(showPickupHud)
       }
       hudSyncAccum += dtSec
-      if (lodState.showPickupHud && (hadEvents || hudSyncAccum >= 0.5)) {
+      if (showPickupHud && (hadEvents || hudSyncAccum >= 0.5)) {
         hudSyncAccum = 0
         pickupHud.sync()
       }
@@ -1030,6 +1099,7 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
       pickupHudVisible: Boolean(pickupHud && !pickupHud.root.hidden),
       holdHudVisible: Boolean(holdHud && !holdHud.root.hidden),
       audioStats: audio.getStats(),
+      staff: staff.getSnapshot(),
     }
   }
 
@@ -1091,6 +1161,7 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     site,
     sim,
     holdSession,
+    staff: staff.getProbe(),
     getState: getProbeState,
     getFrameContract,
     getMountSlots: () => slots,
@@ -1135,6 +1206,7 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     orderPanel,
     pickupHud,
     holdHud,
+    staff,
     step,
     fastForward,
     isVisualActive: () => lod.isVisualActive(),
@@ -1170,6 +1242,7 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
       orderPanel?.dispose()
       pickupHud?.dispose()
       holdHud?.dispose()
+      staff.dispose()
       holdVisual.dispose()
       holdSession.discard()
       npc.dispose()
@@ -1181,6 +1254,9 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
         delete document.body.dataset.drinksUiOpen
         delete document.body.dataset.drinksHold
         delete document.body.dataset.drinksIndoor
+        delete document.body.dataset.drinksStaff
+        delete document.body.dataset.drinksCraft
+        delete document.body.dataset.drinksSettling
       }
     },
   }

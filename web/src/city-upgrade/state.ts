@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import {compactTextures} from '../compact-textures'
 
 export interface BuildingOverride {
   h: number
@@ -49,7 +50,9 @@ export interface CityUpgradeShard {
   walls?: [number, number, number, number, number, number, number][]
 }
 
-const LAYER_SIZE = 512
+// Phones sample the facade library at half size: three 512² × 12 RGBA arrays are 36 MB of JS memory plus
+// 48 MB on the GPU, a large share of what iOS Safari grants a page (IDOK-481).
+const LAYER_SIZE = compactTextures ? 256 : 512
 const LAYER_COUNT = 12
 const BASE_URL = './city-upgrade'
 
@@ -359,6 +362,15 @@ export function releaseUnusedShards(keepKeys: Set<string>): string[] {
   return released
 }
 
+// One draw per layer: scaling the strip as a whole would blend neighbouring layers at their seams.
+function drawLayers(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, bitmap: ImageBitmap) {
+  const side = bitmap.height / LAYER_COUNT
+  ctx.imageSmoothingQuality = 'high'
+  for (let layer = 0; layer < LAYER_COUNT; layer++) {
+    ctx.drawImage(bitmap, 0, layer * side, bitmap.width, side, 0, layer * LAYER_SIZE, LAYER_SIZE, LAYER_SIZE)
+  }
+}
+
 async function loadStripAsArrayTexture(
   url: string,
   anisotropy: number,
@@ -383,7 +395,7 @@ async function loadStripAsArrayTexture(
   if (typeof OffscreenCanvas !== 'undefined') {
     const canvas = new OffscreenCanvas(w, h)
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-    ctx.drawImage(bitmap, 0, 0, w, h)
+    drawLayers(ctx, bitmap)
     const img = ctx.getImageData(0, 0, w, h)
     rgba = new Uint8Array(new ArrayBuffer(img.data.byteLength))
     rgba.set(img.data)
@@ -392,7 +404,7 @@ async function loadStripAsArrayTexture(
     canvas.width = w
     canvas.height = h
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-    ctx.drawImage(bitmap, 0, 0, w, h)
+    drawLayers(ctx, bitmap)
     const img = ctx.getImageData(0, 0, w, h)
     rgba = new Uint8Array(new ArrayBuffer(img.data.byteLength))
     rgba.set(img.data)

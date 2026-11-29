@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "check:layout": "sh scripts/check-layout.sh",
-    "verify:fishing": "node --import tsx --test scripts/test-fishing-grades.mjs scripts/test-fishing-inventory.mjs && node scripts/verify-fishing.mjs",
+    "verify:fishing": "node --import tsx --test scripts/test-fishing-grades.mjs scripts/test-fishing-inventory.mjs scripts/test-fishing-shore.mjs && node scripts/verify-fishing.mjs",
     "world:dev": "node scripts/world-dev.mjs",
     "refpack": "uv run --locked python pipeline/fetch_city_ref.py",
     "verify:mp": "node scripts/verify-mp.mjs",
@@ -87,6 +87,9 @@
     "verify:modes": "node scripts/verify-modes.mjs",
     "verify:home": "node scripts/verify-home-mp.mjs",
     "verify:qq": "node scripts/verify-qq-entry.mjs",
+    "test:memory": "node --import tsx --test scripts/test-memory.mjs",
+    "perf:memory": "node scripts/perf-memory.mjs",
+    "test:viewport": "node --import tsx --test scripts/test-viewport-sync.mjs",
     "verify:hud": "node scripts/verify-hud-extras.mjs",
     "verify:hud-layout": "npm run build && node scripts/verify-hud-layout.mjs && node scripts/verify-hud-layout.mjs --duty && node scripts/verify-hud-layout.mjs --menu && node scripts/verify-hud-layout.mjs --drinks",
     "verify:camera": "node --import tsx --test scripts/test-walk-camera-obstruction.mjs && node --experimental-strip-types --test scripts/camera-hold-test.mjs && node scripts/verify-camera.mjs",
