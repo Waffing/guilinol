@@ -49,6 +49,7 @@ class LandmarkModel(Model):
     def __init__(self, detail, flood_roof=False, night_glow=False):
         super().__init__(detail)
         self.curbs=[]
+        self.roads=[]
         self.planters=[]
         self.lamps=[]
         self.lit_tiles=[]
@@ -83,6 +84,9 @@ class LandmarkModel(Model):
         if isinstance(color,str) and color=='curb':
             super().mesh(vertices,faces,'granite',collide)
             self.curbs.append((self.visible.pop(),self.uv.pop()))
+        elif isinstance(color,str) and color=='road':
+            super().mesh(vertices,faces,'tile',collide)
+            self.roads.append((self.visible.pop(),self.uv.pop()))
         elif isinstance(color, str) and color in ('planter_frame', 'planter_soil'):
             swatch = 'granite' if color=='planter_frame' else 'earth'
             super().mesh(vertices, faces, swatch, collide)
@@ -553,6 +557,9 @@ def generate(name='xiaoyao_tower', build=tower, folder='E', lift=None, colors=No
         if model.curbs:
             faces,uvs=zip(*model.curbs)
             add(faces,uvs,Image.new('RGB',(1,1),'#aaa9a6'),'curb')
+        if model.roads:
+            faces,uvs=zip(*model.roads)
+            add(faces,uvs,Image.new('RGB',(1,1),'#4c535b'),'road')
         if model.planters:
             faces, uvs = zip(*model.planters)
             finish = Image.new('RGB', (256, 128))
