@@ -8,6 +8,7 @@ import {loadStreetGeometry} from './street-loader'
 import type {StationPavingStyle,Streets} from './street-worker'
 import {bridgeGeometry} from './look/bridge'
 import {approachDecor,openYangqiaoChannel,yangqiaoDeck} from './yangqiao-deck'
+import {dropRoadFootways,dropStairSlabs,isJiefangStairTile} from './jiefang-stairs'
 import {look} from './look/config'
 import {nightGround} from './look/night'
 import {countryside,setupCountryside,touchesCountryside} from './look/countryside'
@@ -378,12 +379,14 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const positions = new Int16Array(buffer,offset,vertices*3); offset+=vertices*6
   const normals = new Int8Array(buffer,offset,vertices*3); offset+=vertices*3
   const indices = new Uint32Array(buffer.slice(offset,offset+count*4)); offset+=count*4
-  const [solids,paths,thinIndices=[],asphalt=[],rails=[],signs=[],railCuts=[],walkFloors=[]]:[Building[],Streets,number[]?,number[]?,import('./railways').RailSection[]?,import('./railways').CrossingSign[]?,[number,number][]?,Building[]?]=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,collision))); offset+=collision
+  const [solids,paths,thinIndices=[],packedAsphalt=[],rails=[],signs=[],railCuts=[],walkFloors=[]]:[Building[],Streets,number[]?,number[]?,import('./railways').RailSection[]?,import('./railways').CrossingSign[]?,[number,number][]?,Building[]?]=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,collision))); offset+=collision
   const rings=Array.isArray(walkFloors) && walkFloors.length ? solids.concat(walkFloors) : solids
-  const thin=new Set(thinIndices)
   const end = offset+imageBytes, tail = end+triangles*18, extra = buffer.byteLength-tail
   if(extra!==0 && extra!==8450) throw Error('Invalid GL04 sections')
-  const deck = Float32Array.from(new Int16Array(buffer.slice(end,tail)),value=>value/100)
+  const packedDeck = Float32Array.from(new Int16Array(buffer.slice(end,tail)),value=>value/100)
+  const stairTile=isJiefangStairTile(tile.x,tile.z)
+  if(stairTile)dropRoadFootways(paths[0],paths[11])
+  const {deck,thin,asphalt}=stairTile?dropStairSlabs(packedDeck,new Set(thinIndices),packedAsphalt):{deck:packedDeck,thin:new Set(thinIndices),asphalt:packedAsphalt}
   const underlay = extra ? new Int16Array(buffer.slice(tail)) : terrain
   if(isRenminTile(tile.x,tile.z))shoulderGrades.set(tile,gradeRenminShoulder(tile.x,tile.z,terrain,underlay,water,paths[5],solids))
   if(isWangchengTerrainTile(tile.x,tile.z))shoulderGrades.set(tile,gradeWangchengShoulder(tile.x,tile.z,terrain,underlay,water))

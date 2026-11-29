@@ -2,9 +2,9 @@ from pathlib import Path
 import sys
 
 import numpy as np
-from shapely.geometry import LineString
+from shapely.geometry import LineString, Point
 
-from jiefang_layout import deck_level
+from jiefang_layout import EAST_STAIRS, OSM, deck_level
 from shop_lettering import letters
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -22,8 +22,12 @@ def portal_furniture(model, frame):
         direction=tangent@rotation
         floor=frame.ground(*local)-deck_level(local[0])
         return local,direction,floor
+    flights=[LineString(OSM[way]) for way in EAST_STAIRS]
     for side in (-1,1):
         for station in np.arange(80,159,1.):
+            # Leave the wall open where a stair comes down onto the pavement.
+            middle=Point(site(station+.5,side*9.275)[0])
+            if any(flight.distance(middle)<2.1 for flight in flights): continue
             corners=[]
             for along in (station,station+1):
                 for across in (side*9,side*9.55):
