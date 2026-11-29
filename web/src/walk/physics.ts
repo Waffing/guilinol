@@ -476,9 +476,16 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
             const e1x=x1-x0,e1y=y1-y0,e1z=z1-z0,e2x=x2-x0,e2y=y2-y0,e2z=z2-z0
             const nx=e1y*e2z-e1z*e2y,ny=e1z*e2x-e1x*e2z,nz=e1x*e2y-e1y*e2x,len=Math.hypot(nx,ny,nz)
             if(len>1e-6&&ny/len>=.7){lowSlabs.push(i0,i1,i2);continue}
-            // IDOK-634: keep below-grade vertical walls/door frames/glass doors (e.g. 小香港 B1 stairwell doors)
-            // instead of discarding them with low surface curb skirts.
-            if(lo>=root.position.y-.6)continue
+            // IDOK-634: 仅在 central_square 地下楼梯井范围内保留严格位于地下的非水平面（B1 门垛/门框），
+            // 严禁纳入地面路缘裙边与朝下底面，确保全城其余地标零回归。
+            const keepSubgradeWellWall=
+              entry.id==='central_square'
+              && len>1e-6
+              && Math.abs(ny)/len<.7
+              && hi<root.position.y-.5
+              && lo<root.position.y-.6
+              && isUnsafeStairwellSpot((x0+x1+x2)/3,(z0+z1+z2)/3,.6)
+            if(!keepSubgradeWellWall)continue
           }
           if(x0<minX)minX=x0;if(x0>maxX)maxX=x0;if(z0<minZ)minZ=z0;if(z0>maxZ)maxZ=z0
           if(x1<minX)minX=x1;if(x1>maxX)maxX=x1;if(z1<minZ)minZ=z1;if(z1>maxZ)maxZ=z1

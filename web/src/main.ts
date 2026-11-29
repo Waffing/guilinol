@@ -422,17 +422,20 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   function loadWalker():Promise<Walker>{return loadingWalker??=prefetchWalk().then(module=>module.walk(scene,camera,renderer.domElement,manifest,stream,peaks,params.has('verify'))).then(player=>{walker=player;player.setDrinksBridge?.(drinks?{getCandidate:()=>drinks!.getInteractCandidate(),interact:()=>drinks!.interact()}:null);player.setTrafficDuty?.(trafficDuty??null);return player}).catch(error=>{loadingWalker=undefined;throw error})}
   let checkedCards=false
   let landingQueue=Promise.resolve()
+  let surfaceTransitCount=0
   let exitIndoorForSurface: () => { x: number; z: number; yaw: number } | null = () => null
   function walkTo(x:number,z:number,yaw:number,reason:string,name?:string,request?:AbortSignal,targetY?:number){
     if(heli.active){showToast('直升机飞行中无法传送');return Promise.resolve(false)}
+    surfaceTransitCount++
     const parent=titleTransition
     const result=landingQueue.then(()=>request?.aborted?false:land(x,z,yaw,reason,name,parent,request,targetY))
+      .finally(()=>{surfaceTransitCount=Math.max(0,surfaceTransitCount-1)})
     landingQueue=result.then(()=>{},()=>{})
     return result
   }
   async function land(x:number,z:number,yaw:number,reason:string,name:string|undefined,transition:typeof titleTransition,request?:AbortSignal,targetY?:number){
-    exitIndoorForSurface()
     switching=true
+    exitIndoorForSurface()
     const start=performance.now()
     let completed=false
     const controller=new AbortController(),signal=AbortSignal.any([controller.signal,...(transition?[transition.signal]:[]),...(request?[request]:[])])
@@ -456,6 +459,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
           : undefined
       completed=await enterLanding(reason,x,z,()=>{signal.throwIfAborted();return player.enter(x,z,yaw,reason,false,signal,cover.progress,desiredY)})
       if(!completed)return false
+      // IDOK-634: 落地到地面后再兜底清一次室内态与视角混合，杜绝 450ms 转场期间任何室内残留。
+      exitIndoorForSurface()
+      player.setViewBlend(null)
       const activeDutyZoneId=trafficDuty?.getSnapshot().phase==='active'?trafficDuty.getSnapshot().zoneId:null
       const stillInDuty=
         activeDutyZoneId==='shizijie'
@@ -651,25 +657,30 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       showToast(`复位会把${what}留在原地，3 秒内再点一次「复位」或按 ${bindingLabel('unstuck')} 确认`,3000);return
     }
     disarmUnstuck()
-    const indoorLanding=exitIndoorForSurface()
-    const p=player.position
-    const stairwellHazard=!indoorLanding?findStairwellHazard(p.x,p.z,0.85):null
-    const preferred=indoorLanding??stairwellHazard?.safeLanding??null
-    let landed=false
-    if(preferred){
-      landed=await walkTo(preferred.x,preferred.z,preferred.yaw,'unstuck','地面安全位置')
-    }
-    if(!landed){
-      const spot=player.findUnstuck()
-      if(spot)landed=await walkTo(spot.x,spot.z,player.yaw,'unstuck','最近的平地')
-    }
-    if(!landed){
-      landed=await walkTo(plazaSpawn.x,plazaSpawn.z,plazaSpawn.yaw,'unstuck','中心广场')
-    }
-    if(!landed){showToast('附近没找到能站稳的平地，打开地图（M）换个地方');return}
-    if(!mpEnabled()&&walker?.active){
-      saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
-      pushSpot('solo',true)
+    surfaceTransitCount++
+    try{
+      const indoorLanding=exitIndoorForSurface()
+      const p=player.position
+      const stairwellHazard=!indoorLanding?findStairwellHazard(p.x,p.z,0.85):null
+      const preferred=indoorLanding??stairwellHazard?.safeLanding??null
+      let landed=false
+      if(preferred){
+        landed=await walkTo(preferred.x,preferred.z,preferred.yaw,'unstuck','地面安全位置')
+      }
+      if(!landed){
+        const spot=player.findUnstuck()
+        if(spot)landed=await walkTo(spot.x,spot.z,player.yaw,'unstuck','最近的平地')
+      }
+      if(!landed){
+        landed=await walkTo(plazaSpawn.x,plazaSpawn.z,plazaSpawn.yaw,'unstuck','中心广场')
+      }
+      if(!landed){showToast('附近没找到能站稳的平地，打开地图（M）换个地方');return}
+      if(!mpEnabled()&&walker?.active){
+        saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
+        pushSpot('solo',true)
+      }
+    }finally{
+      surfaceTransitCount=Math.max(0,surfaceTransitCount-1)
     }
   }
   unstuckButton.onclick=()=>void unstuck()
@@ -942,8 +953,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       renderer,
       worldCamera: camera,
       getWalker: () => {
+        if (switching || surfaceTransitCount > 0 || !walker?.active || walker.vehicle !== 'foot') return prev = null
         onWalk?.()
-        if (!walker?.active || walker.vehicle !== 'foot') return prev = null
         const p = walker.position, velocity = prev ? { x: p.x - prev.x, z: p.z - prev.z } : { x: 0, z: 0 }
         prev = { x: p.x, z: p.z }
         return { position: { x: p.x, y: p.y - walkConfig.height * 0.5, z: p.z }, velocity, yaw: walker.yaw, pitch: walker.pitch }
@@ -1217,8 +1228,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       dutyOfficers.update(stepDt)
       shizijieSignals.update(walker?.active ? walker.position : camera.position, stepDt)
     }
-    if(!szj.isIndoor())xxg.step(stepDt)
-    if(!xxg.isIndoor())szj.step(stepDt)
+    if(!switching&&surfaceTransitCount===0){
+      if(!szj.isIndoor())xxg.step(stepDt)
+      if(!xxg.isIndoor())szj.step(stepDt)
+    }
     persistView?.()
     const renderStart=profiling?performance.now():0
     draw()

@@ -708,6 +708,10 @@ test('mountLazyXiaoxianggang prefetches on portal proximity, renders Hy1 B1 layo
 test('IDOK-634: abortToSurface exits cleanly with zero residue, touch getMoveInput moves indoors, and UI taps pass through', async () => {
   const cssText = fs.readFileSync(path.join(__dirname, 'xxg-ui.css'), 'utf8')
   assert.equal(/\.btn-unstuck/.test(cssText), false, 'xxg-ui.css must keep .btn-unstuck visible indoors')
+  assert.match(cssText, /body\[data-xxg-active="1"\]\s+\.walk-ui\s*>\s*:not\(\.joystick\)/)
+  assert.match(cssText, /body\[data-xxg-active="1"\]\s+\.cb-ui/)
+  assert.match(cssText, /body\[data-xxg-active="1"\]\s+\.emote-toggle/)
+  assert.match(cssText, /body\[data-xxg-active="1"\]\s+\.vehicle-action/)
 
   const { isUnsafeStairwellSpot } = await import('../../safe-spot.ts')
   const env = createMockDomEnvironment()

@@ -241,6 +241,8 @@ test('mountLazyShizijie exposes clean read-only probe and szj-ui.css obeys theme
   assert.match(cssText, /body\[data-szj-active="1"\]\s+\.sky-ui/)
   assert.match(cssText, /body\[data-szj-active="1"\]\s+\.render-entry/)
   assert.match(cssText, /body\[data-szj-active="1"\]\s+\.dock/)
+  assert.match(cssText, /body\[data-szj-active="1"\]\s+\.walk-ui\s*>\s*:not\(\.joystick\)/)
+  assert.match(cssText, /body\[data-szj-active="1"\]\s+\.cb-ui/)
 
   const worldCamera = new THREE.PerspectiveCamera(55, 16 / 9, 1, 2000)
   const renderer = {

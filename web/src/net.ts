@@ -163,7 +163,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
                 try{floor=await restoreHeight(x,y,z,valid)}catch{floor=y}
                 if(!valid())return
               }
-              onSetback?.(x,floor,z,code);if(code)rejectTravel(code)}
+              onSetback?.(x,floor,z,code);if(code&&code!=='resume_position')rejectTravel(code)}
             welcomed=true;arrival='resume'
             // 续连（CDN 掐断后原地接管）：对账而不是清空重建，否则每 44 秒所有人的模型都会销毁再克隆一遍
             if(msg.me?.resumed){const keep=new Set((msg.players as {id:string}[]).map(p=>p.id))

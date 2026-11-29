@@ -28,7 +28,6 @@ import {mpEnabled} from '../ui/mp-pref'
 import * as THREE from 'three'
 import {passengerTop} from './passenger-height'
 import {passengerArms} from '../helicopter/arms'
-import {plazaSpawn} from '../helicopter/site'
 import {openWellAt,tunnelFloor,underpassFloor} from '../tunnels'
 import {findStairwellHazard,isUnsafeStairwellSpot,shouldPersistSpot} from '../safe-spot'
 import {getCarFreeAt} from '../game/car-free'
@@ -2094,9 +2093,12 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
               )
               if(dirty){
                 const target=hazard?.safeLanding
-                const rescued=(target&&sim.findWalkableSpawn(target.x,target.z,false))
-                  ?? sim.findFlatGround(x,z)
-                  ?? sim.findWalkableSpawn(plazaSpawn.x,plazaSpawn.z,false)
+                // IDOK-634: 联机重连救援严格约束在 14.5m 内（低于服务端 15m resyncAllowed 容差），避免跨区触发 setback。
+                const candidates=[
+                  target&&sim.findWalkableSpawn(target.x,target.z,false),
+                  sim.findFlatGround(x,z),
+                ]
+                const rescued=candidates.find(c=>c&&Math.hypot(c.x-x,c.z-z)<=14.5)
                 if(rescued){
                   x=rescued.x; y=rescued.y-cfg.height/2+combat.drop; z=rescued.z
                   window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'检测到上次停留位置异常，已自动移回附近安全地面',ms:3200}}))
@@ -3378,7 +3380,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       const inBore=boreFloor!==undefined||wellFloor!==undefined
       // The shared bridge landing clips its duplicate road collider. The
       // deck under the player's feet also supports travel across this seam.
-      let ground=(inBore?sim.surface(next.x,next.z,'road',next.y+1,5):sim.surface(next.x,next.z,'ground'))
+      let ground=(inBore?sim.surface(next.x,next.z,'road',next.y+1,6.5):sim.surface(next.x,next.z,'ground'))
         ?? sim.surface(next.x,next.z,'deck',nextFoot+.45,1.25)
       // A vertical ray can miss both adjoining road triangles on their seam.
       // Require real road support on opposite sides, at the baked bore elevation.
@@ -3392,10 +3394,14 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           }
         }
       }
-      if(!ground&&wellFloor!==undefined&&Math.abs(nextFoot-wellFloor)<.55){
-        for(const [dx,dz] of [[.05,0],[0,.05],[-.05,0],[0,-.05]]){
-          const hit=sim.surface(next.x+dx,next.z+dz,'road',next.y+1,5)
-          if(hit&&Math.abs(hit.y-wellFloor)<=.55){ground=hit;break}
+      if(!ground&&wellFloor!==undefined&&nextFoot>=wellFloor-.8&&nextFoot<=wellFloor+2.5){
+        for(const [dx,dz] of [[.06,0],[0,.06],[-.06,0],[0,-.06],[.16,0],[0,.16],[-.16,0],[0,-.16]]){
+          const hit=sim.surface(next.x+dx,next.z+dz,'road',next.y+1,6.5)
+          if(hit&&hit.y>=wellFloor-1.2&&hit.y<=wellFloor+1.2){ground=hit;break}
+        }
+        if(!ground){
+          const lm=sim.surface(next.x,next.z,'landmark',next.y+1,6.5)
+          if(lm&&lm.y>=wellFloor-1.2)ground=lm
         }
       }
       if(!ground||next.y-cfg.height/2<ground.y-3){if(place(safe.x,safe.z,'rescue'))resets++;break}

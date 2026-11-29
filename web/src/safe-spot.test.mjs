@@ -83,6 +83,7 @@ test('resume-side sanitizer automatically rescues dirty solo/mp spots out of XXG
     assert.equal(res.hazard?.id, `xxg-${spec.id}`)
     assert.equal(isUnsafeStairwellSpot(res.spot.x, res.spot.z), false, `${spec.id} relocated spot must be safe`)
     assert.equal(findStairwellHazard(res.spot.x, res.spot.z), null)
+    assert.ok(Math.hypot(res.spot.x - dirty.x, res.spot.z - dirty.z) <= 14.5, `${spec.id} rescue stays within 15m MP tolerance`)
     assert.ok(Number.isFinite(res.spot.yaw))
   }
 
@@ -92,6 +93,7 @@ test('resume-side sanitizer automatically rescues dirty solo/mp spots out of XXG
     assert.equal(res.relocated, true, `szj-${w.id} dirty spot must relocate`)
     assert.equal(res.hazard?.id, `szj-${w.id}`)
     assert.equal(isUnsafeStairwellSpot(res.spot.x, res.spot.z), false)
+    assert.ok(Math.hypot(res.spot.x - dirty.x, res.spot.z - dirty.z) <= 14.5, `szj-${w.id} rescue stays within 15m MP tolerance`)
   }
 
   const normalSpot = { x: -855.2, z: 215.4, yaw: 0.75 }
