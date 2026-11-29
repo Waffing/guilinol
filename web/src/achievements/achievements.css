@@ -1,0 +1,126 @@
+/* 成就（IDOK-643）：面板 + 称号签 + 解锁 toast。纸墨配色，跟景册/地图一致。 */
+.ach-root { position: fixed; inset: 0; pointer-events: none; z-index: 46; font-family: "Noto Sans SC", system-ui, sans-serif; }
+
+/* ── 称号签（HUD 钱数下方） ── */
+.ach-chip {
+  position: absolute; top: 56px; right: 14px; pointer-events: auto;
+  display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 5px;
+  border: 1px solid rgba(46, 32, 20, .32); border-radius: 999px;
+  background: linear-gradient(180deg, rgba(252, 246, 232, .96), rgba(244, 234, 212, .94));
+  color: #3d2f1d; font-size: 13px; line-height: 1.2; cursor: pointer;
+  box-shadow: 0 2px 10px rgba(30, 20, 8, .18);
+}
+.ach-chip:hover { filter: brightness(1.04); }
+.ach-chip-seal {
+  width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center;
+  background: #b23a28; color: #f7ecd7; font-size: 12px; font-weight: 700;
+  box-shadow: inset 0 0 0 1.5px rgba(247, 236, 215, .55);
+}
+.ach-chip b { font-weight: 600; letter-spacing: .04em; }
+.ach-chip i { font-style: normal; color: #8a6d3b; font-size: 12px; }
+.ach-chip i::after { content: " 点"; }
+.ach-chip[data-frame="frame-gold"] { border-color: #c9a227; box-shadow: 0 2px 12px rgba(201, 162, 39, .45); }
+.ach-chip[data-frame="frame-gold"] .ach-chip-seal { background: #c9a227; color: #4a3a08; }
+.ach-chip[data-frame="frame-atlas"] { border-color: #2f7f6e; box-shadow: 0 2px 12px rgba(47, 127, 110, .4); }
+.ach-chip[data-frame="frame-atlas"] .ach-chip-seal { background: #2f7f6e; }
+
+/* ── 面板 ── */
+.ach-panel {
+  position: absolute; inset: 0; pointer-events: auto; display: flex; flex-direction: column;
+  margin: min(6vh, 48px) auto; width: min(760px, 94vw);
+  background: linear-gradient(180deg, #faf3e2, #f2e7cf);
+  border: 1px solid rgba(46, 32, 20, .35); border-radius: 14px; overflow: hidden;
+  box-shadow: 0 18px 60px rgba(24, 16, 6, .38);
+  opacity: 0; transform: translateY(10px); transition: opacity .22s ease, transform .22s ease;
+}
+.ach-panel.show { opacity: 1; transform: none; }
+.ach-head {
+  display: flex; align-items: flex-start; gap: 14px; padding: 16px 18px 10px;
+  border-bottom: 1px solid rgba(46, 32, 20, .18);
+}
+.ach-head-main { flex: 1; min-width: 0; }
+.ach-head h2 { margin: 0; font-size: 20px; color: #33271a; letter-spacing: .12em; }
+.ach-head-main p { margin: 2px 0 0; font-size: 12.5px; color: #6d5b40; }
+.ach-points { text-align: right; color: #6d5b40; }
+.ach-points small { display: block; font-size: 11px; letter-spacing: .2em; }
+.ach-points b { font-size: 26px; color: #b23a28; }
+.ach-points span { font-size: 12px; margin-left: 2px; }
+.ach-close {
+  width: 30px; height: 30px; border-radius: 8px; border: 1px solid rgba(46, 32, 20, .25);
+  background: rgba(255, 252, 244, .8); color: #5b4630; font-size: 17px; cursor: pointer;
+}
+.ach-frames { margin: 8px 18px 0; font-size: 12.5px; color: #6d5b40; }
+.ach-frame {
+  margin-left: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; cursor: pointer;
+  border: 1px solid rgba(46, 32, 20, .3); background: rgba(255, 252, 244, .7); color: #4d3b26;
+}
+.ach-frame.on { background: #b23a28; border-color: #b23a28; color: #f7ecd7; }
+.ach-tabs {
+  display: flex; gap: 6px; padding: 10px 18px 8px; flex-wrap: wrap;
+  border-bottom: 1px solid rgba(46, 32, 20, .14);
+}
+.ach-tab {
+  padding: 4px 12px; border-radius: 999px; font-size: 12.5px; cursor: pointer;
+  border: 1px solid rgba(46, 32, 20, .22); background: rgba(255, 252, 244, .65); color: #54422c;
+}
+.ach-tab.on { background: #3d3122; border-color: #3d3122; color: #f3e8cf; }
+.ach-list {
+  flex: 1; overflow: auto; margin: 0; padding: 10px 18px 18px; list-style: none;
+  display: grid; grid-template-columns: 1fr; gap: 8px;
+}
+.ach-item {
+  display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px;
+  border: 1px solid rgba(46, 32, 20, .16); border-radius: 10px;
+  background: rgba(255, 252, 244, .55);
+}
+.ach-item.done { background: rgba(178, 58, 40, .07); border-color: rgba(178, 58, 40, .35); }
+.ach-item.hidden-ach { background: rgba(46, 32, 20, .05); }
+.ach-seal {
+  flex: none; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center;
+  background: #b23a28; color: #f7ecd7; font-size: 15px; font-weight: 700;
+  box-shadow: inset 0 0 0 2px rgba(247, 236, 215, .5);
+}
+.ach-item:not(.done) .ach-seal { background: #a89a7d; }
+.ach-item.hidden-ach .ach-seal { background: #6b5b43; }
+.ach-body { flex: 1; min-width: 0; }
+.ach-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ach-row b { font-size: 14.5px; color: #33271a; }
+.ach-row em { font-style: normal; font-size: 12px; color: #8a6d3b; }
+.ach-done-tag { font-size: 11.5px; color: #b23a28; border: 1px solid rgba(178, 58, 40, .5); border-radius: 999px; padding: 1px 8px; }
+.ach-pending { font-size: 11.5px; color: #6b5b43; border: 1px solid rgba(107, 91, 67, .5); border-radius: 999px; padding: 1px 8px; }
+.ach-body p { margin: 3px 0 0; font-size: 12.5px; color: #6d5b40; }
+.ach-bar { margin-top: 6px; height: 6px; border-radius: 3px; background: rgba(46, 32, 20, .12); overflow: hidden; }
+.ach-bar i { display: block; height: 100%; background: linear-gradient(90deg, #c96b3a, #b23a28); border-radius: 3px; }
+.ach-progress { display: block; margin-top: 2px; font-size: 11.5px; color: #8a6d3b; }
+.ach-equip {
+  flex: none; align-self: center; padding: 4px 10px; border-radius: 999px; font-size: 12px; cursor: pointer;
+  border: 1px solid rgba(178, 58, 40, .55); background: rgba(178, 58, 40, .1); color: #8c2f20;
+}
+
+/* ── 解锁 toast ── */
+.ach-toasts {
+  position: absolute; top: 12vh; left: 50%; transform: translateX(-50%);
+  display: flex; flex-direction: column; gap: 8px; align-items: center;
+}
+.ach-toast {
+  display: flex; gap: 10px; align-items: center; pointer-events: auto;
+  padding: 10px 16px; border-radius: 12px;
+  background: linear-gradient(180deg, rgba(252, 246, 232, .98), rgba(244, 234, 212, .96));
+  border: 1px solid rgba(178, 58, 40, .4); box-shadow: 0 10px 30px rgba(24, 16, 6, .3);
+  opacity: 0; transform: translateY(-8px); transition: opacity .3s ease, transform .3s ease;
+}
+.ach-toast.show { opacity: 1; transform: none; }
+.ach-toast b { font-size: 14px; color: #33271a; display: block; }
+.ach-toast span { font-size: 12px; color: #8a6d3b; }
+
+/* ── 工具栏「成就」入口：跟册页条目同一套按钮规则，配一枚朱印 ── */
+.dock-buttons>.dock-ach::before {
+  content: "勋"; flex: none; width: var(--ui-ico); height: var(--ui-ico);
+  display: grid; place-items: center; border-radius: 5px;
+  background: #b23a28; color: #f7ecd7; font: 700 11px/1 var(--ui-serif); letter-spacing: 0;
+}
+
+@media (max-width: 560px) {
+  .ach-panel { margin: 0; width: 100vw; height: 100dvh; border-radius: 0; }
+  .ach-chip { top: auto; bottom: 84px; right: 12px; }
+}

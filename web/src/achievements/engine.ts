@@ -1,0 +1,429 @@
+/**
+ * 成就引擎（IDOK-643）：累计统计、监听玩法事件、达成即发成就点 + toast，落盘走主存档。
+ * 引擎不碰 three 场景：位置/车辆/飞行由 main.ts 每帧通过 tick() 喂进来。
+ */
+import {flushThrottledSave, getActiveSaveSnapshot, scheduleThrottledSave} from '../game/save'
+import {getPlayMode} from '../game/play-mode'
+import {getState, onEvent} from '../game/state'
+import {ACHIEVEMENTS, EXPLORE_LANDMARKS, EXPLORE_REGIONS, byId, isNight, type AchievementDef} from './catalog'
+import {emptyAchievements, mergeAchievements, readAchievements, type AchievementSave, type AchievementStats} from './store'
+
+export interface TickInfo {
+  dt: number
+  /** 步行坐标（未落地时就是相机，里程只算步行载体，所以这个值始终喂人） */
+  x: number
+  z: number
+  /** 步行载体：foot / bike / bicycle / car / boat */
+  vehicle: string
+  hour: number
+  weather: string
+  /** 无人机：在飞时给机身坐标与高度 */
+  drone: {x: number; y: number; z: number; active: boolean} | null
+  /** 直升机：在飞时给机身坐标与高度 */
+  heli: {x: number; y: number; z: number; active: boolean} | null
+  /** 摔倒了（骑行） */
+  bikeDown: boolean
+}
+
+export interface PhotoInfo {
+  aerial: boolean
+  landmark: string | null
+}
+
+type Listener = (save: AchievementSave) => void
+
+let save: AchievementSave = emptyAchievements()
+let listeners = new Set<Listener>()
+let dirty = false
+let saveAt = 0
+let evaluateAt = 0
+let booted = false
+
+// tick 运行态（不落盘）
+let lastX = 0
+let lastZ = 0
+let hasLast = false
+let droneWas = false
+let droneLast: {x: number; z: number} | null = null
+let droneSession = 0
+let heliWas = false
+let heliLast: {x: number; z: number} | null = null
+let heliSession = 0
+let downWas = false
+let lostAnchor: {x: number; z: number} | null = null
+let lostWander = 0
+let lostTravel = 0
+let fishAwaiting = false
+let fishEmptyStreak = 0
+let smokeTimes: number[] = []
+/** 最近一帧的小时：事件回调里判断夜间用（钓鱼/拍照不在 tick 线程里算时间）。 */
+let currentHour = 12
+
+const isIframe = typeof window !== 'undefined'
+
+function clone(source: AchievementSave): AchievementSave {
+  return {
+    version: 1,
+    points: source.points,
+    unlocked: {...source.unlocked},
+    stats: {...source.stats, fishSpecies: [...source.stats.fishSpecies], foods: [...source.stats.foods], regions: [...source.stats.regions],
+      landmarks: [...source.stats.landmarks], nightRegions: [...source.stats.nightRegions], photoLandmarks: [...source.stats.photoLandmarks]},
+    title: source.title,
+    frames: [...source.frames],
+    frame: source.frame,
+  }
+}
+
+/**
+ * 把一份存档块写进引擎持有的对象（原地赋值，不替换 stats 引用）。
+ * boot() 里事件回调持有 `save.stats` 的引用，替换整个 save 会让回调写到旧对象上。
+ */
+function applySave(next: AchievementSave) {
+  save.points = next.points
+  save.unlocked = next.unlocked
+  Object.assign(save.stats, next.stats)
+  save.title = next.title
+  save.frames = next.frames
+  save.frame = next.frame
+}
+
+/** 引擎持有的存档块以主存档为准；外部合并/读档后调用。 */
+export function loadAchievements(): AchievementSave {
+  applySave(readAchievements(getActiveSaveSnapshot().achievements))
+  return save
+}
+
+/** 主存档读档后，把云/本地合并结果与内存统计再并一次，避免联机同步把成就冲掉。 */
+function mergeLoadedSave() {
+  applySave(mergeAchievements(save, readAchievements(getActiveSaveSnapshot().achievements)))
+  notify()
+  persist(false)
+}
+
+/** main.ts 启动时显式挂一次事件钩子（不依赖首帧 tick）。 */
+export function bootAchievements() {
+  if (!booted) boot()
+}
+
+function notify() {
+  for (const listener of [...listeners]) listener(save)
+}
+
+function persist(immediate: boolean) {
+  const base = getActiveSaveSnapshot()
+  const block = clone(save)
+  if (immediate) {
+    // 成就解锁/装备要求立刻落盘：先更新 activeSave，再绕过 1.5 s 节流同步写一次。
+    scheduleThrottledSave({...base, achievements: block, updatedAt: Date.now()})
+    flushThrottledSave()
+    dirty = false
+  } else {
+    dirty = true
+    if (performance.now() - saveAt > 20000) {
+      saveAt = performance.now()
+      dirty = false
+      scheduleThrottledSave({...base, achievements: block, updatedAt: Date.now()})
+    }
+  }
+}
+
+/** 每帧喂数据；间隔内统计 + 探索判定 + 解锁评估。 */
+export function tick(info: TickInfo) {
+  if (!booted) boot()
+  const s = save.stats
+  const hour = info.hour
+  currentHour = hour
+  const night = isNight(hour)
+
+  // 联机时长
+  if (getPlayMode() === 'tour') s.onlineMs += info.dt * 1000
+
+  // 里程：只算步行载体，载具之间跳转时用距离上限防传送给。
+  // frameStep 必须在更新 lastX/lastZ 之前算，迷路计时也用它（早先这里恒为 0）。
+  const frameStep = hasLast ? Math.hypot(info.x - lastX, info.z - lastZ) : 0
+  if (hasLast && frameStep > 0.01 && frameStep < 40) {
+    if (info.vehicle === 'bike' || info.vehicle === 'bicycle') s.bikeM += frameStep
+    else if (info.vehicle === 'car') { s.carM += frameStep; if (night) s.carNightM += frameStep }
+  }
+  lastX = info.x
+  lastZ = info.z
+  hasLast = true
+
+  // 迷路：同一锚点 120 m 内一直动，绕满 10 分钟；位移超过 120 m 就重置。
+  if (!lostAnchor) { lostAnchor = {x: info.x, z: info.z}; lostWander = 0; lostTravel = 0 }
+  const spread = Math.hypot(info.x - lostAnchor.x, info.z - lostAnchor.z)
+  if (spread > 120) { lostAnchor = {x: info.x, z: info.z}; lostWander = 0; lostTravel = 0 }
+  else {
+    const step = frameStep
+    if (step > 0.2) lostTravel += info.dt
+    else lostTravel = Math.max(0, lostTravel - info.dt)
+    lostWander = Math.max(lostWander, lostTravel)
+    s.lostMs = Math.max(s.lostMs, Math.round(lostWander * 1000))
+  }
+
+  // 无人机：起飞次数、时长（含单次）、里程、最高高度。
+  const drone = info.drone
+  if (drone?.active) {
+    if (!droneWas) { s.droneFlights += 1; droneSession = 0 }
+    s.droneMs += info.dt * 1000
+    s.flightMs += info.dt * 1000
+    if (night) s.flightNightMs += info.dt * 1000
+    droneSession += info.dt
+    s.droneSessionMs = Math.max(s.droneSessionMs, Math.round(droneSession * 1000))
+    if (droneLast) {
+      const step = Math.hypot(drone.x - droneLast.x, drone.z - droneLast.z)
+      if (step > 0.01 && step < 60) s.droneM += step
+    }
+    droneLast = {x: drone.x, z: drone.z}
+    s.droneMaxAlt = Math.max(s.droneMaxAlt, Math.round(drone.y))
+  } else if (droneWas) { droneSession = 0; droneLast = null }
+  droneWas = !!drone?.active
+
+  // 直升机。
+  const heli = info.heli
+  if (heli?.active) {
+    if (!heliWas) { s.heliFlights += 1; heliSession = 0 }
+    s.heliMs += info.dt * 1000
+    s.flightMs += info.dt * 1000
+    if (night) s.flightNightMs += info.dt * 1000
+    heliSession += info.dt
+    s.heliSessionMs = Math.max(s.heliSessionMs, Math.round(heliSession * 1000))
+    if (heliLast) {
+      const step = Math.hypot(heli.x - heliLast.x, heli.z - heliLast.z)
+      if (step > 0.01 && step < 80) s.heliM += step
+    }
+    heliLast = {x: heli.x, z: heli.z}
+    s.droneMaxAlt = Math.max(s.droneMaxAlt, Math.round(heli.y))
+  } else if (heliWas) { heliSession = 0; heliLast = null }
+  heliWas = !!heli?.active
+
+  // 骑行摔倒计数（上升沿）。
+  if (info.bikeDown && !downWas) s.bikeFalls += 1
+  downWas = info.bikeDown
+
+  // 凌晨 2–4 点在线。
+  if (hour >= 2 && hour < 4) s.nightOwl = 1
+
+  // 探索区域/地标：步行与飞行都算（人站在哪、飞到哪里都算探索）。
+  const px = drone?.active ? drone.x : info.x
+  const pz = drone?.active ? drone.z : info.z
+  for (const region of EXPLORE_REGIONS) {
+    if (Math.hypot(px - region.x, pz - region.z) <= region.r && !s.regions.includes(region.id)) {
+      s.regions.push(region.id)
+      if (night && !s.nightRegions.includes(region.id)) s.nightRegions.push(region.id)
+    }
+  }
+  for (const lm of EXPLORE_LANDMARKS) {
+    if (lm.pending || s.landmarks.includes(lm.id)) continue
+    if (lm.night && !night) continue
+    if (Math.hypot(px - lm.x, pz - lm.z) <= lm.r) s.landmarks.push(lm.id)
+  }
+
+  // 月光族：余额 < 10 且累计收入 > 10000。
+  if (s.earned > 10000 && getState().money < 10) s.richPoor = 1
+
+  // 连吸判定：10 分钟内 3 支 → 烟霞上头。
+  if (smokeTimes.length >= 3) {
+    const windowMs = 10 * 60 * 1000
+    if (smokeTimes[smokeTimes.length - 1] - smokeTimes[smokeTimes.length - 3] < windowMs) s.smokeFaint = 1
+  }
+
+  evaluate()
+  persist(false)
+}
+
+export function evaluate(force = false) {
+  if (!booted) return
+  const now = Date.now()
+  if (!force && now < evaluateAt) return
+  evaluateAt = now + 300
+  for (const def of ACHIEVEMENTS) {
+    if (save.unlocked[def.id]) continue
+    const progress = def.progress(save.stats, save)
+    if (progress + 1e-6 >= def.goal) unlock(def)
+  }
+}
+
+function unlock(def: AchievementDef) {
+  if (save.unlocked[def.id]) return
+  save.unlocked[def.id] = Date.now()
+  save.points += def.points
+  if (def.decorId && !save.frames.includes(def.decorId)) save.frames.push(def.decorId)
+  // 第一个称号/装饰直接装备上，玩家立刻看到变化；之后自己在面板里换。
+  if (def.title && !save.title) save.title = def.id
+  if (def.decorId && !save.frame) save.frame = def.decorId
+  notify()
+  persist(true)
+  if (isIframe) {
+    window.dispatchEvent(new CustomEvent('glol:achievement-unlock', {
+      detail: {id: def.id, name: def.name, points: def.points, title: def.title ?? null, decor: def.decor ?? null},
+    }))
+  }
+}
+
+export function onAchievements(fn: Listener): () => void {
+  listeners.add(fn)
+  return () => { listeners.delete(fn) }
+}
+
+export function achievementsState(): AchievementSave { return save }
+
+/** 面板用：某个成就当前进度与达成线。 */
+export function achievementProgress(def: AchievementDef): {value: number; goal: number; done: boolean; unlocked: boolean; title: string | null; decor: string | null} {
+  const unlocked = !!save.unlocked[def.id]
+  const value = Math.min(def.progress(save.stats, save), def.goal)
+  return {value, goal: def.goal, done: unlocked, unlocked, title: def.title ?? null, decor: def.decor ?? null}
+}
+
+export function equipTitle(id: string | null) {
+  save.title = id
+  notify()
+  persist(true)
+}
+
+export function equipFrame(id: string | null) {
+  if (id && !save.frames.includes(id)) return
+  save.frame = id
+  notify()
+  persist(true)
+}
+
+// ── 事件钩子（main.ts 启动时挂一次） ──
+function boot() {
+  booted = true
+  loadAchievements()
+  const s = save.stats
+  s.logins += 1
+
+  // 云存档同步 / 读档后把两侧成就合并，避免主存档覆盖掉内存里刚攒的统计。
+  onEvent(event => {
+    if (event.type === 'save:loaded' || event.type === 'save:synced') mergeLoadedSave()
+  })
+
+  // 收入 / 消费 / 交易：money:change 正向记收入、负向记消费；achievement 自身不发钱。
+  onEvent(event => {
+    if (event.type !== 'money:change') return
+    if (!Number.isFinite(event.delta) || event.delta === 0) return
+    s.trades += 1
+    if (event.delta > 0) s.earned += event.delta
+    else s.spent += -event.delta
+    evaluate(true)
+    persist(false)
+  })
+
+  // 钓鱼：上钩记数（夜间另计），大物记最大重量，物种集齐；空军 = 抛竿后没上鱼。
+  window.addEventListener('fishing:catch', event => {
+    const detail = (event as CustomEvent<{speciesId?: string; weight?: number; name?: string}>).detail ?? {}
+    s.fish += 1
+    fishAwaiting = false
+    fishEmptyStreak = 0
+    if (isNight(currentHour)) s.fishNight += 1
+    if (Number.isFinite(detail.weight) && (detail.weight ?? 0) > 0) {
+      s.fishWeightG = Math.max(s.fishWeightG, Math.round((detail.weight as number) * 1000))
+    }
+    if (detail.speciesId && !s.fishSpecies.includes(detail.speciesId)) s.fishSpecies.push(detail.speciesId)
+    evaluate(true)
+    persist(false)
+  })
+  window.addEventListener('fishing:cast', () => {
+    if (fishAwaiting) fishEmptyStreak += 1
+    fishAwaiting = true
+    s.fishEmptyMax = Math.max(s.fishEmptyMax, fishEmptyStreak)
+    persist(false)
+  })
+
+  // 聊天：发送成功计数；含 emoji 的消息计表情。
+  window.addEventListener('glol:chat-sent', event => {
+    const text = String((event as CustomEvent<{text?: string}>).detail?.text ?? '')
+    s.chats += 1
+    const emoji = text.match(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu)
+    if (emoji) s.chatEmojis += emoji.length
+    evaluate(true)
+    persist(false)
+  })
+
+  // 拍照：主层在 onCapture 里带上航拍/地标上下文。
+  window.addEventListener('glol:photo-saved', event => {
+    const info = (event as CustomEvent<PhotoInfo & {night?: boolean; rain?: boolean; sunrise?: boolean}>).detail ?? {}
+    s.photos += 1
+    if (info.night) s.photoNight += 1
+    if (info.rain) s.photoRain += 1
+    if (info.sunrise) s.photoSunrise += 1
+    if (info.aerial) s.photoAerial += 1
+    if (info.landmark && !s.photoLandmarks.includes(info.landmark)) s.photoLandmarks.push(info.landmark)
+    evaluate(true)
+    persist(false)
+  })
+
+  // 吸烟：点烟计数；连吸窗口由 tick 判定。
+  window.addEventListener('glol:smoke-lit', () => {
+    s.cigarettes += 1
+    smokeTimes.push(Date.now())
+    if (smokeTimes.length > 12) smokeTimes = smokeTimes.slice(-12)
+    evaluate(true)
+    persist(false)
+  })
+
+  // 无人机：起飞/撞击/落水/维修。
+  window.addEventListener('glol:drone-crash', event => {
+    const detail = (event as CustomEvent<{cause?: string; damage?: number}>).detail ?? {}
+    if (detail.cause === '落水') s.droneSwims += 1
+    if ((detail.damage ?? 0) >= 30 || detail.cause) s.droneCrashesHard += 1
+    evaluate(true)
+    persist(false)
+  })
+  window.addEventListener('glol:drone-repair', () => {
+    s.droneRepairs += 1
+    evaluate(true)
+    persist(false)
+  })
+
+  // 汽车喇叭。
+  window.addEventListener('glol:vehicle-ui:action', event => {
+    const detail = (event as CustomEvent<{action?: string; value?: unknown}>).detail ?? {}
+    if (detail.action === 'car-horn' && detail.value === true) {
+      s.carHorns += 1
+      evaluate(true)
+      persist(false)
+    }
+  })
+
+  // 反馈提交成功。
+  window.addEventListener('glol:feedback-submitted', () => {
+    s.feedbacks += 1
+    evaluate(true)
+    persist(false)
+  })
+
+  // 吃鱼/吃粉等美食（当前接「嗦粉」：米粉店嗦一碗记 1 碗）。
+  window.addEventListener('glol:noodle-eaten', () => {
+    s.noodles += 1
+    if (!s.foods.includes('mifen')) s.foods.push('mifen')
+    evaluate(true)
+    persist(false)
+  })
+
+  // 首次登录 + 存量统计补发：读档后立刻评估一次，并把登录数尽快落盘。
+  evaluate(true)
+  notify()
+  persist(true)
+}
+
+/** 测试钩子：直接写统计并立即评估。 */
+export function debugAddStats(patch: Partial<AchievementStats>) {
+  Object.assign(save.stats, patch)
+  evaluate(true)
+  notify()
+  persist(true)
+  return save
+}
+
+export function debugResetAchievements() {
+  applySave(emptyAchievements())
+  booted = true
+  notify()
+  persist(true)
+  return save
+}
+
+export const debugDef = (id: string) => byId.get(id)

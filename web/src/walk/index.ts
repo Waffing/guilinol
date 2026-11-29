@@ -530,6 +530,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       return
     }
     smoking??=smokeVisual(scene,figure,camera)
+    window.dispatchEvent(new CustomEvent('glol:smoke-lit',{detail:{brand:pack?.brand}}))
   }
   function smokeAction(){
     if(isDutyScopeActive()){

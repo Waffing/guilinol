@@ -442,6 +442,8 @@ export function mountTianyuanMifen(ctx: MifenMountContext): MifenController {
       return { hour: ctx.clock.hour, reputation: s.reputation, shopLevel: s.shopLevel, streak: s.streak, inventory: s.inventory }
     },
     onComplete(result) {
+      // IDOK-643: 出餐一碗即记一碗嗦粉（当前版本没有独立的「自己吃」按钮，客人吃粉由出餐触发）。
+      window.dispatchEvent(new CustomEvent('glol:noodle-eaten'))
       if (economyHud.isDeliveryTicket(result.ticketId)) {
         economyHud.settleDelivery(result.ticketId, result.stars)
       } else {

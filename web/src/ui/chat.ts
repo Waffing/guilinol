@@ -211,7 +211,7 @@ async function submit() {
   sending = true; paintInput()
   const ack: ChatAck = await chatStore.send(channel, text)
   sending = false
-  if (ack.ok) { input.value = ''; grow(); notice.hidden = true }
+  if (ack.ok) { input.value = ''; grow(); notice.hidden = true; dispatchEvent(new CustomEvent('glol:chat-sent', {detail: {text}})) }
   else if (ack.code === 'pending') { input.value = ''; grow(); say(ACK_TEXT.pending, 'ok') }
   else say(ack.code === 'blocked' && ack.msg ? ack.msg : ACK_TEXT[ack.code ?? 'error'] ?? ACK_TEXT.error)
   paintInput()

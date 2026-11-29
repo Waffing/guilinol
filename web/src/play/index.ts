@@ -24,6 +24,8 @@ import {navigation} from './nav'
 import {createMissionNav,MISSION_NAV_EVENT} from './mission-nav'
 import {namedChild} from '../scene-named'
 import {fogAreaKm2,fogBoot,fogCount,fogRevealAt,fogWalk} from '../walk/fog'
+import {openAchievements} from '../achievements'
+import {isNight,isSunriseSet} from '../achievements/catalog'
 
 const KEY = 'glol.stamps', ARRIVE = 12, REARM = 40, MARK_LAYER = 2
 const ease = (t:number)=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2
@@ -221,6 +223,10 @@ export function play(host:Host) {
   mountSettingsEntry(buttons)
   // IDOK-182: 相机包（换机身），打开时冻住移动，跟拍照模式一样。
   mountRackEntry(buttons)
+  // IDOK-643: 成就库入口（个人/联机都在工具栏里）。
+  const achEntry = button('成就','成就','dock-ach')
+  achEntry.onclick = () => openAchievements()
+  buttons.append(achEntry)
   bindRackGuard(on=>{const walker = host.walker(); if(!walker?.active) return; walker.hold(on); if(!on) walker.hold(false)})
 
   // --- Card
@@ -312,7 +318,21 @@ export function play(host:Host) {
     if(changed){save(); refreshCount()}
   })
 
+  // IDOK-643: 快门落片时把时辰/天气/航拍/最近地标喂给成就引擎（地标集齐 10 个）。
+  function photoLandmarkId():string|null {
+    const p = host.walker()?.active?host.walker()!.position:host.camera.position
+    let best:{id:string;d:number}|null = null
+    for(const s of spots){const d = Math.hypot(s.x-p.x,s.z-p.z); if(d<90&&(!best||d<best.d))best = {id:s.id,d}}
+    for(const m of mapLandmarks){const d = Math.hypot(m.x-p.x,m.z-p.z); if(d<160&&(!best||d<best.d))best = {id:m.id,d}}
+    return best?.id ?? null
+  }
   const photo = photoMode(host,()=>nearestName(),()=>{
+    const hour = host.clock.hour
+    window.dispatchEvent(new CustomEvent('glol:photo-saved',{detail:{
+      aerial: document.body.dataset.drone === 'rc' || (!host.walker()?.active && host.camera.position.y > 30),
+      landmark: photoLandmarkId(),
+      night: isNight(hour), rain: host.clock.weather === 'rain', sunrise: isSunriseSet(hour),
+    }}))
     const w = host.walker()
     if(!w?.active) return
     const p = w.position
@@ -476,6 +496,8 @@ export function play(host:Host) {
     if(summit&&host.camera.position.distanceTo(summit.eye)>220) leaveSummit()
     photo.tick(); nav.tick(dt); map?.tick(dt); drone.tick(dt)
   }
-  return {tick, spots, goTo, goPoint, openBook, photo, stamps, nav, get map(){return map}}
+  return {tick, spots, goTo, goPoint, openBook, photo, stamps, nav, get map(){return map},
+    // IDOK-643: 成就引擎读无人机飞行姿态（含高度），不直接依赖遥控模块。
+    get dronePose(){return drone.flightPose()}}
 }
 import {registerPageUI} from '../capture-page'
