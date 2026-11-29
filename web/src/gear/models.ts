@@ -347,15 +347,10 @@ function buildThumb(body: CameraBody): T.Group {
   return root
 }
 
+// 机身表只保留 GLI 单反 / Pocket 两台，各用对应的程序化占位（或 glTF 高模）。
 const builders: Record<CameraBody['id'], (body: CameraBody) => T.Group> = {
   mirrorless: buildMirrorless,
-  action: buildAction,
   pocket: buildPocket,
-  thumb: buildThumb,
-  // IDOK-188：三台新机身先复用同类外形（尺寸/配色按机身表走），等 sg claude 的 glTF 到货自动替换。
-  a7r2: buildMirrorless,
-  action6: buildAction,
-  pocket4pro: buildPocket,
 }
 
 /** 程序化机身：origin = 握持点（子节点整体偏移），lens 朝 -Z。 */

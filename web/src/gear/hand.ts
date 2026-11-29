@@ -36,12 +36,7 @@ function detach() {
 /** 各机身在掌心挂点（attach_hand_r，+X 右侧手柄、+Y 顶面、-Z 镜头朝前）内的微调偏移与俯仰。 */
 const HAND_SEAT: Record<BodyId, {pos: readonly [number, number, number]; rot: readonly [number, number, number]}> = {
   mirrorless: {pos: [0.006, 0.001, 0.002], rot: [-0.04, 0, 0]},
-  a7r2: {pos: [0.006, 0.001, 0.002], rot: [-0.04, 0, 0]},
-  action: {pos: [-0.020, 0.023, -0.030], rot: [-0.03, 0, 0]},
-  action6: {pos: [-0.020, 0.023, -0.030], rot: [-0.03, 0, 0]},
   pocket: {pos: [-0.002, 0.026, -0.009], rot: [-0.02, 0, 0]},
-  pocket4pro: {pos: [-0.002, 0.026, -0.009], rot: [-0.02, 0, 0]},
-  thumb: {pos: [-0.015, 0.031, -0.030], rot: [-0.03, 0, 0]},
 }
 
 function attach(root: T.Group, id: BodyId, anchor: T.Object3D) {

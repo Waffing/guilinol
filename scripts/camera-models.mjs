@@ -462,7 +462,7 @@ const check = process.argv.includes('--check')
 const manifest = {}
 let failed = false
 fs.mkdirSync(OUT, { recursive: true })
-for (const make of [mirrorless, action, pocket, thumb]) {
+for (const make of [mirrorless, pocket]) {
   const { model, origin } = make()
   const root = model.build(origin)
   const s = stats(root)
