@@ -1669,8 +1669,9 @@ export async function vehicles(
     get bikeY() { return lastBike?.position.y ?? 0 },
     get carPitch() { return lastCar?.rotation.x ?? 0 },
     get carY() { return lastCar?.position.y ?? 0 },
-    show(on: boolean) {
-      if (!on && getState().garage.activeTestRide) endTestRide('mode_switch')
+    get testRidePosition(): T.Vector3 | null { return activeTestRideMesh?.position ?? null },
+    show(on: boolean, keepTestRide = false) {
+      if (!on && !keepTestRide && getState().garage.activeTestRide) endTestRide('mode_switch')
       reset()
       interactRing.visible = false
       document.body.removeAttribute('data-aboard')
