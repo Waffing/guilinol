@@ -341,7 +341,7 @@ export class Stream {
       const raw=item.cityUpgradeRaw
       if(!raw)continue
       const nextRings=raw.origRings.map(b=>[...b] as Building)
-      const nextWalls=buildingGeometry(raw.positions,raw.normals,raw.indices,nextRings,tile.x,tile.z)
+      const nextWalls=buildingGeometry(raw.positions,raw.normals,raw.indices,nextRings,tile.x,tile.z,raw.foundations)
       let nextMaxY=item.batch.maxY
       for(const [,topLevel] of nextRings)if(topLevel/10+8>nextMaxY)nextMaxY=topLevel/10+8
       item.rings=physicalBuildingRings(tile,nextRings)
