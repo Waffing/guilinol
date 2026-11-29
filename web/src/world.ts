@@ -10,6 +10,7 @@ import type {StationPavingStyle,Streets} from './street-worker'
 import {bridgeGeometry} from './look/bridge'
 import {approachDecor,openYangqiaoChannel,yangqiaoDeck} from './yangqiao-deck'
 import {dropRoadFootways,dropStairSlabs,isJiefangStairTile} from './jiefang-stairs'
+import {isLizeMedianTile,lizeMedian} from './lize-median'
 import {look} from './look/config'
 import {nightGround} from './look/night'
 import {countryside,setupCountryside,touchesCountryside} from './look/countryside'
@@ -440,11 +441,13 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const packedDeck = Float32Array.from(new Int16Array(buffer.slice(end,tail)),value=>value/100)
   const stairTile=isJiefangStairTile(tile.x,tile.z)
   if(stairTile)dropRoadFootways(paths[0],paths[11])
+  const median=isLizeMedianTile(tile.x,tile.z)&&paths[9]?lizeMedian(packedDeck):null
+  if(median)paths[9]=[...paths[9]!,...median.decor]
   const {deck,thin,asphalt}=stairTile?dropStairSlabs(packedDeck,new Set(thinIndices),packedAsphalt):{deck:packedDeck,thin:new Set(thinIndices),asphalt:packedAsphalt}
   const underlay = extra ? new Int16Array(buffer.slice(tail)) : terrain
   if(isRenminTile(tile.x,tile.z))shoulderGrades.set(tile,gradeRenminShoulder(tile.x,tile.z,terrain,underlay,water,paths[5],solids))
   if(isWangchengTerrainTile(tile.x,tile.z))shoulderGrades.set(tile,gradeWangchengShoulder(tile.x,tile.z,terrain,underlay,water))
-  return {vertices,terrain,underlay,water,paths,rings,thin,deck,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
+  return {vertices,terrain,underlay,water,paths,rings,thin,deck,deckLine:median?.line,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
 }
 
 export async function treeGroundGrade(tile:Tile,signal:AbortSignal){
@@ -458,7 +461,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   const buffer=await readDetailBuffer(tile,signal)
   if(parseSlot) await parseSlot()
   signal.throwIfAborted()
-  const {vertices,terrain,underlay,water,paths,rings,thin,deck,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}=unpackDetail(tile,buffer)
+  const {vertices,terrain,underlay,water,paths,rings,thin,deck,deckLine,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}=unpackDetail(tile,buffer)
   const sample = (col:number,row:number)=>{
     const index = row*65+col
     return underlay[index]/10
@@ -480,7 +483,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   for(const [,topLevel] of rings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
   const heights = geometry.getAttribute('position')
   if(paths[9])paths[9]=approachDecor(tile,paths[9])
-  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,tile.roadbeds,[tile.x,tile.z])
+  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,tile.roadbeds,[tile.x,tile.z],deckLine)
   if(tunnels)joinPortalRoads(tile,tunnels,[streets.road,streets.sidewalk,...(streets.surface?[streets.surface.getAttribute('position').array as Float32Array]:[])])
   await groundStairwellsReady
   cutStairwellStreets(tile,streets)
