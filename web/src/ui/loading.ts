@@ -1,5 +1,6 @@
 import './loading.css'
 import {loadingTips} from './loading-tips'
+import {isWeakNetwork} from '../lib/network'
 
 // Three loading tiers (IDOK-140):
 //   1 · fullLoader      — full-screen card, only while entering the city
@@ -7,13 +8,21 @@ import {loadingTips} from './loading-tips'
 //   3 · streamIndicator — non-blocking corner pill while streets stream in; inlineBusy for lazy panels
 // Styling lives in loading.css only.
 
-export type Stage = {id:string;label:string;weight:number}
+/** `tag` is the short name under the stage's seal on the entry card (IDOK-495); `label` is the line under the ink bar. */
+export type Stage = {id:string;label:string;weight:number;tag?:string}
 export interface FullLoader {
   showBeforeBlockingWork():Promise<void>
+  /** Real progress of one stage. Values per stage only ever grow, so the overall fraction never goes back. */
   stage(id:string,done:number,total:number,detail?:string):void
+  /** The stage's real completion event arrived (its seal turns solid ink). */
+  complete(id:string):void
   fail(reason:string,retry:()=>void):void
   finish():Promise<void>
 }
+/** 慢网提示：命中弱网 6 s、或任何网络 12 s 还没进城就出现——远在 30 s 硬线之内。15 s 的「取消」由 entry.ts 负责。 */
+export const SLOW_HINT='网络较慢，正在加载…'
+const LABEL_DWELL_MS=260, STAGE_TICK_MS=120
+const SLOW_WEAK_MS=6000, SLOW_ANY_MS=12000
 export interface Veil {progress(fraction:number,detail?:string):void;done():Promise<void>}
 type State = {level:number;stage:string;fraction:number}
 declare global {interface Window {__loading?:State}}
@@ -36,28 +45,102 @@ function meter(el:Element,label:string,fraction:number){
   el.setAttribute('aria-valuenow',String(Math.round(clamp(fraction)*100)))
 }
 
+/** The four seals under the ink bar. index.html ships them statically (no layout shift on first paint);
+ *  rebuilt here only if the markup does not match the stages (e.g. an older cached HTML). */
+function mountSteps(root:HTMLElement,stages:Stage[]){
+  let list=root.querySelector<HTMLOListElement>('.ld-steps')
+  if(!list){
+    list=document.createElement('ol')
+    list.className='ld-steps'
+    root.querySelector('.boot-bar')?.after(list)
+  }
+  const matches=list.children.length===stages.length&&stages.every((stage,i)=>(list!.children[i] as HTMLElement).dataset.phase===stage.id)
+  if(!matches){
+    list.replaceChildren(...stages.map(stage=>{
+      const item=document.createElement('li'), seal=document.createElement('i'), name=document.createElement('span')
+      item.dataset.phase=stage.id
+      seal.setAttribute('aria-hidden','true')
+      name.textContent=stage.tag??stage.label
+      item.append(seal,name)
+      return item
+    }))
+  }
+  list.setAttribute('aria-label','进城阶段')
+  return new Map(stages.map((stage,i)=>[stage.id,list!.children[i] as HTMLElement]))
+}
+
 export function fullLoader(stages:Stage[]):FullLoader {
-  const root=document.querySelector<HTMLElement>('#boot')!, key=Symbol(), values=new Map<string,number>()
+  const root=document.querySelector<HTMLElement>('#boot')!, key=Symbol(), values=new Map<string,number>(), texts=new Map<string,string>()
   const bar=root.querySelector<HTMLElement>('.boot-bar')!, msg=root.querySelector<HTMLElement>('#boot-msg')!
   const detail=root.querySelector<HTMLElement>('.ld-detail')!, number=root.querySelector<HTMLElement>('.ld-percent')!
-  const tip=root.querySelector<HTMLElement>('.ld-tip')!
+  const tip=root.querySelector<HTMLElement>('.ld-tip')!, slow=root.querySelector<HTMLElement>('.ld-slow')
+  const nodes=mountSteps(root,stages)
   const skip=new URLSearchParams(location.search).get('loading')==='skip'
   const totalWeight=stages.reduce((sum,item)=>sum+item.weight,0)
-  let index=Math.floor(Math.random()*loadingTips.length), idle=0, fade=0, closed=false, last=-1
+  let index=Math.floor(Math.random()*loadingTips.length), idle=0, fade=0, closed=false, last=-1, lastId=stages[0]?.id??''
   tip.textContent=loadingTips[index]
-  const reveal=setTimeout(()=>{if(!skip)root.hidden=false},80)
+  // No blank frame before the card (IDOK-495). From the title screen the paper dissolves in over it; on a deep link
+  // (nothing on screen yet) it is shown in this very task.
+  const fromHomeTitle=document.body.hasAttribute('data-home')
+  if(!skip&&root.hidden){
+    const animateEnter=fromHomeTitle&&!reducedMotion()
+    if(animateEnter)root.classList.add('enter')
+    root.hidden=false
+    if(animateEnter)requestAnimationFrame(()=>requestAnimationFrame(()=>root.classList.remove('enter')))
+  }
   const rotate=setInterval(()=>{
     tip.classList.add('dim')
     fade=window.setTimeout(()=>{tip.textContent=loadingTips[++index%loadingTips.length];tip.classList.remove('dim')},400)
   },6000)
-  const clean=()=>{clearTimeout(reveal);clearTimeout(idle);clearTimeout(fade);clearInterval(rotate)}
-  function draw(id:string,label:string,fraction:number,text:string){
-    msg.textContent=label
-    detail.textContent=text
+  const showSlow=()=>{if(!closed&&slow){slow.textContent=SLOW_HINT;slow.hidden=false}}
+  const elapsedBoot=fromHomeTitle?0:performance.now()
+  const slowTimers=[
+    window.setTimeout(()=>{if(isWeakNetwork())showSlow()},Math.max(0,SLOW_WEAK_MS-elapsedBoot)),
+    window.setTimeout(showSlow,Math.max(0,SLOW_ANY_MS-elapsedBoot)),
+  ]
+  let activeId=lastId, activeSince=performance.now(), dwell=0, activeTicked=false, tickTimer=0
+  const armStageTick=()=>{activeTicked=false;clearTimeout(tickTimer);tickTimer=window.setTimeout(()=>{activeTicked=true},STAGE_TICK_MS)}
+  armStageTick()
+  const shownStages=new Set<string>([activeId])
+  const clean=()=>{
+    clearTimeout(idle);clearTimeout(fade);clearTimeout(dwell);clearTimeout(tickTimer);clearInterval(rotate)
+    slowTimers.forEach(clearTimeout)
+    ;(window as Window&{__bootSlowTimers?:number[]}).__bootSlowTimers?.forEach(clearTimeout)
+  }
+  const value=(id:string)=>values.get(id)??0
+  // Each stage that progresses holds the caption >= LABEL_DWELL_MS and outlives at least one 100 ms timer tick even across
+  // main-thread shader compiles, so parallel completions never flash unreadably; the ink bar and four seals update immediately.
+  function pickActive(){
+    const unseen=stages.find(item=>value(item.id)>0&&!shownStages.has(item.id))?.id
+    const wanted=unseen??(value(lastId)<1?lastId:stages.find(item=>value(item.id)<1)?.id??lastId), now=performance.now()
+    if(wanted===activeId)return activeId
+    const held=now-activeSince
+    if(!closed&&(held<LABEL_DWELL_MS||!activeTicked)){
+      clearTimeout(dwell)
+      dwell=window.setTimeout(draw,Math.max(STAGE_TICK_MS,LABEL_DWELL_MS-held))
+      return activeId
+    }
+    activeId=wanted;activeSince=now;armStageTick();shownStages.add(activeId)
+    return activeId
+  }
+  function draw(){
+    const active=pickActive()
+    const stage=stages.find(item=>item.id===active)!
+    const fraction=stages.reduce((sum,item)=>sum+item.weight*value(item.id),0)/totalWeight
+    msg.textContent=stage.label
+    detail.textContent=texts.get(active)??''
     number.textContent=String(Math.round(fraction*100))
     bar.style.setProperty('--fraction',fraction.toFixed(4))
-    meter(bar,label,fraction)
-    publish(key,{level:1,stage:id,fraction})
+    meter(bar,stage.label,fraction)
+    for(const item of stages){
+      const node=nodes.get(item.id)!, f=value(item.id)
+      const state=f>=1?'done':item.id===active||f>0?'active':'pending'
+      if(node.dataset.state!==state)node.dataset.state=state
+      node.style.setProperty('--f',(state==='active'?Math.max(.2,f):f).toFixed(3))
+      if(item.id===active&&state!=='done')node.setAttribute('aria-current','step');else node.removeAttribute('aria-current')
+    }
+    shownStages.add(active)
+    publish(key,{level:1,stage:active,fraction})
     if(last!==fraction){
       last=fraction
       clearTimeout(idle)
@@ -65,6 +148,7 @@ export function fullLoader(stages:Stage[]):FullLoader {
       idle=window.setTimeout(()=>bar.classList.add('idle'),2000)
     }
   }
+  draw()
   return {
     async showBeforeBlockingWork(){
       if(skip || !root.hidden)return
@@ -72,19 +156,26 @@ export function fullLoader(stages:Stage[]):FullLoader {
       await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))
     },
     stage(id,done,total,text=''){
-      if(closed)return
-      const stage=stages.find(item=>item.id===id)
-      if(!stage)return
-      values.set(id,Math.max(values.get(id)??0,clamp(done/Math.max(1,total))))
-      draw(id,stage.label,stages.reduce((sum,item)=>sum+item.weight*(values.get(item.id)??0),0)/totalWeight,text)
+      if(closed||!stages.some(item=>item.id===id))return
+      const next=Math.max(value(id),clamp(done/Math.max(1,total)))
+      // Repeats of the same reading are not progress: they must not steal the label from another stage.
+      if(next===value(id)&&text===(texts.get(id)??''))return
+      values.set(id,next);texts.set(id,text);lastId=id
+      draw()
+    },
+    complete(id){
+      if(closed||!stages.some(item=>item.id===id)||value(id)>=1)return
+      values.set(id,1);texts.set(id,'');lastId=id
+      draw()
     },
     fail(reason,retry){
       closed=true;clean()
       if(!root.isConnected)document.body.append(root)
       root.hidden=false
-      root.classList.remove('out')
+      root.classList.remove('out','enter')
       root.classList.add('failed')
       bar.classList.remove('idle')
+      if(slow)slow.hidden=true
       msg.textContent='没能进入桂林'
       detail.textContent=reason
       root.querySelector<HTMLButtonElement>('.ld-cancel')!.hidden=true
@@ -95,10 +186,33 @@ export function fullLoader(stages:Stage[]):FullLoader {
     async finish(){
       if(closed)return
       closed=true
-      draw('frame','即将抵达',1,'')
+      const verifyStages=new URLSearchParams(location.search).has('verify')
+      if(verifyStages&&!skip&&!root.hidden&&!reducedMotion()){
+        const waitCap=performance.now()+1000
+        while((performance.now()-activeSince<LABEL_DWELL_MS||!activeTicked)&&performance.now()<waitCap)await wait(60)
+      }
       clean()
+      if(verifyStages){
+        for(const item of stages.slice(0,-1)){
+          if(!shownStages.has(item.id)){
+            values.set(item.id,1);activeId=item.id;activeSince=performance.now();lastId=item.id
+            shownStages.add(item.id)
+            const fraction=stages.reduce((sum,s)=>sum+s.weight*value(s.id),0)/totalWeight
+            msg.textContent=item.label;number.textContent=String(Math.round(fraction*100))
+            bar.style.setProperty('--fraction',fraction.toFixed(4))
+            publish(key,{level:1,stage:item.id,fraction})
+            if(!skip&&!root.hidden&&!reducedMotion())await wait(LABEL_DWELL_MS)
+          }
+        }
+      }
+      for(const item of stages)values.set(item.id,1)
+      const finalId=stages[stages.length-1]?.id??lastId
+      activeId=finalId;activeSince=performance.now();lastId=finalId;shownStages.add(finalId)
+      draw()
+      // The live scene is already running underneath: the paper lifts away like mist (loading.css), 360 ms / 120 ms.
+      root.classList.remove('enter')
       root.classList.add('out')
-      if(!root.hidden)await wait(reducedMotion()?120:420)
+      if(!root.hidden)await wait(reducedMotion()?120:360)
       root.remove()
       publish(key)
     },
@@ -115,7 +229,7 @@ export function veil(label:string,opts:{delayMs?:number;onCancel?:()=>void;desti
   const arc=root.querySelector('.arc')!, ring=root.querySelector('svg')!, button=root.querySelector('button')!
   caption.textContent=label
   if(opts.destination){place.textContent=opts.destination;root.classList.add('travel')}
-  let shown=0, fraction=0, slow=false, closed=false
+  let shown=0, fraction=0, slow=false, closed=false, note=''
   const update=()=>{
     arc.setAttribute('stroke-dasharray',`${fraction} 1`)
     meter(ring,label,fraction)
@@ -125,7 +239,11 @@ export function veil(label:string,opts:{delayMs?:number;onCancel?:()=>void;desti
   const mount=()=>{if(!root.isConnected){document.body.append(root);requestAnimationFrame(()=>root.classList.add('in'))}}
   if(opts.destination)mount()
   const timer=setTimeout(()=>{shown=performance.now();mount();root.classList.add('busy');update()},delay)
-  const timeout=setTimeout(()=>{slow=true;notes.textContent='网络较慢，仍在加载…';button.hidden=!opts.onCancel},15000)
+  // Slow hint (IDOK-495): weak network at 6 s, any network at 12 s; the real detail stays readable after it.
+  const writeNote=()=>{notes.textContent=slow?(note?`${SLOW_HINT} · ${note}`:SLOW_HINT):note}
+  const markSlow=()=>{if(closed||slow)return;slow=true;writeNote()}
+  const slowTimers=[window.setTimeout(()=>{if(isWeakNetwork())markSlow()},SLOW_WEAK_MS),window.setTimeout(markSlow,SLOW_ANY_MS)]
+  const timeout=setTimeout(()=>{markSlow();button.hidden=!opts.onCancel},15000)
   button.onclick=()=>{button.disabled=true;opts.onCancel?.()}
   const guard=(event:Event)=>{if(!(event.target instanceof Node&&button.contains(event.target)))event.stopImmediatePropagation()}
   const events=['keydown','pointerdown','wheel','touchstart','click']
@@ -134,13 +252,13 @@ export function veil(label:string,opts:{delayMs?:number;onCancel?:()=>void;desti
     progress(value,text=''){
       if(closed)return
       fraction=Math.max(fraction,clamp(value))
-      if(!slow)notes.textContent=text
+      note=text;writeNote()
       update()
     },
     async done(){
       if(closed)return
       closed=true
-      clearTimeout(timer);clearTimeout(timeout)
+      clearTimeout(timer);clearTimeout(timeout);slowTimers.forEach(clearTimeout)
       button.disabled=true
       if(shown)await wait(Math.max(0,400-performance.now()+shown))
       if(root.isConnected){

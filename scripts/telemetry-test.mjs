@@ -183,11 +183,21 @@ test('anonymous session context and event schemas',()=>{
   const context={vid:randomUUID(),firstDay:'2026-11-22',language:'zh',referrer:'search',maxTextureSize:8192,webgl2:1}
   const rows=[{kind:'vitals',cls:0},{kind:'session',total:42,walkMeters:10,walkSeconds:4},{kind:'error',count:1,errorKind:'error',signature:'deadbeef'},
     {kind:'error',count:1,errorKind:'script',signature:'feedface'},
-    {kind:'retry',category:'landmark'},{kind:'failure',category:'chunk'},{kind:'funnel',step:'feedbackSuccess'}]
+    {kind:'retry',category:'landmark'},{kind:'failure',category:'chunk'},{kind:'funnel',step:'feedbackSuccess'},
+    {kind:'funnel',step:'manifestReady',ms:640},{kind:'funnel',step:'landmarkReady',ms:1820},{kind:'funnel',step:'firstChunk',ms:2190}]
   assert.ok(validate({...batch(),context,rows}))
   for(const playMode of ['tour','solo']) assert.ok(validate({...batch(),context,rows:[{kind:'session',total:42,playMode}]}))
-  for(const row of [{kind:'session',total:42,playMode:'other'},{kind:'error',count:1,signature:'main.js:42'},{kind:'funnel',step:'admin@example.test'}])
+  for(const row of [{kind:'session',total:42,playMode:'other'},{kind:'error',count:1,signature:'main.js:42'},{kind:'funnel',step:'admin@example.test'},{kind:'funnel',ms:100},{kind:'funnel',step:'manifestReady',ms:-5}])
     assert.equal(validate({...batch(),context,rows:[row]}),false)
+})
+test('admin funnel returns four loading stages followed by playable and account/feedback steps',async()=>{
+  const {analytics}=await import('../server/admin-analytics.mjs')
+  const db={async query(){return {rows:[{step:'manifestReady',sessions:10},{step:'landmarkReady',sessions:9},{step:'firstChunk',sessions:8},{step:'playable',sessions:7},{step:'loginOpen',sessions:5}]}}}
+  const res=await analytics(db,'admin/funnel',new URLSearchParams({from:'2026-11-28T00:00:00Z',to:'2026-11-29T00:00:00Z'}))
+  assert.equal(res.status,200)
+  const items=await res.json()
+  assert.deepEqual(items.map(r=>r.step),['manifestReady','landmarkReady','firstChunk','playable','loginOpen','loginSuccess','feedbackOpen','feedbackSuccess'])
+  assert.deepEqual(items.slice(0,5).map(r=>r.sessions),[10,9,8,7,5])
 })
 test('postgres read-only queries skip BEGIN and global advisory lock while writes stay serialized',async()=>{
   assert.equal(isReadOnlySql('SELECT id FROM users WHERE id=?'),true)

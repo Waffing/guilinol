@@ -294,6 +294,9 @@ const dimValue: Record<string, Record<string, string>> = {
 const label = (dim: string, value: unknown) =>
   value == null || value === '' || value === 'unknown' ? '未知' : dimValue[dim]?.[String(value)] ?? String(value)
 const funnelText: Record<string, string> = {
+  manifestReady: '读取世界清单',
+  landmarkReady: '载入周边地标',
+  firstChunk: '首个街区上屏',
   playable: '进入可操作',
   loginOpen: '打开登录',
   loginSuccess: '登录成功',
@@ -1278,7 +1281,7 @@ const pages: Record<string, (view: View) => void> = {
       h('div', { class: 'adm-cols' },
         card('访客与会话', trendSlot, { sub: `按${r.bucket === '1d' ? '天' : r.bucket === '5m' ? ' 5 分钟' : '小时'}统计`, className: 'adm-span-2',
           actions: navLink('查看更多趋势 →', { view: 'trends' }, { class: 'adm-link' }) }),
-        card('转化漏斗', funnelSlot, { sub: '按会话去重，百分比为占进入可操作的比例' })))
+        card('转化漏斗', funnelSlot, { sub: '按会话去重，百分比为占首步（读取世界清单）的比例' })))
     async(liveSlot, () => api('admin/live'), (live: any) => {
       const online = num(live.online) ?? 0
       const modes = list<any>(live.modes).map((m) => ({ label: label('mode', m.mode), value: num(m.n) ?? 0 })).sort((a, b) => b.value - a.value)
@@ -1330,15 +1333,16 @@ const pages: Record<string, (view: View) => void> = {
     }, skeleton(5))
     async(funnelSlot, () => api<{ step: string; sessions: unknown }[]>('admin/funnel?' + q), (rows) => {
       const items = list(rows)
-      const first = num(items[0]?.sessions) || 0
+      // 首步是 manifestReady；IDOK-495 之前的旧数据没有它，分母退到各步最大会话数，免得整张漏斗空白。
+      const first = num(items[0]?.sessions) || Math.max(0, ...items.map((r) => num(r.sessions) ?? 0))
       if (!first) return emptyState('还没有会话数据')
       return h('ol', { class: 'adm-funnel' },
         items.map((row, i) => {
           const n = num(row.sessions) ?? 0
           return h('li', null,
-            h('div', { class: 'adm-funnel-bar', style: `width:${Math.max(3, (n / first) * 100).toFixed(1)}%` }),
+            h('div', { class: 'adm-funnel-bar', style: `width:${Math.min(100, Math.max(3, (n / first) * 100)).toFixed(1)}%` }),
             h('span', { class: 'adm-funnel-label' }, funnelText[row.step] ?? row.step),
-            h('span', { class: 'adm-funnel-num' }, fmt.int(n), i ? h('small', { title: '占进入可操作会话的比例' }, ` ${fmt.pct(n / first)}`) : null))
+            h('span', { class: 'adm-funnel-num' }, fmt.int(n), i ? h('small', { title: '占首步会话的比例' }, ` ${fmt.pct(Math.min(1, n / first))}`) : null))
         }))
     }, skeleton(5))
   },

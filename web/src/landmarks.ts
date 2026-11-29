@@ -30,6 +30,15 @@ export interface LandmarkStreamOptions {
   onPendingChange?:()=>void
   getMetrics?: () => RenderRangeMetrics
   isInnerBusy?: () => boolean
+  /** IDOK-495: weak network before playable. While true only collision supports and the nearest core landmarks
+   *  (within min(landmarkLod0, 220) m) load, one request at a time; the rest wait until it turns false. */
+  deferFar?: () => boolean
+}
+
+/** Collision landmarks the stream treats as must-load for an eye at `eye` (same test as the scheduler's nearCollision). */
+export function nearCollisionLandmarks(entries:readonly Landmark[], eye:THREE.Vector3, metrics:RenderRangeMetrics){
+  const guardDist=metrics.spawnRingEdge+48
+  return entries.filter(entry=>entry.collision!=='none'&&landmarkDistance(eye,entry)<=guardDist)
 }
 
 interface MaterialBinding {
@@ -623,10 +632,13 @@ export function landmarkStream(
       return a.distance-b.distance
     })
     const innerBusy=options?.isInnerBusy?.()??false
+    const hold=options?.deferFar?.()??false, nearCore=Math.min(metrics.landmarkLod0,220)
     const inFlight=pending.size-fetchedQueue.length-decodedQueue.length-attachQueue.length-(parsing?1:0)-(compiling?1:0)
     for(const candidate of candidates){
       if(innerBusy&&!candidate.nearCollision)break
-      const maxPending=candidate.nearCollision?4:candidate.distance<=metrics.landmarkLod0?Math.max(metrics.landmarkConcurrency,3):metrics.landmarkConcurrency
+      // Candidates are sorted collision-first, then by distance, so everything after the first far one is far too.
+      if(hold&&!candidate.nearCollision&&candidate.distance>nearCore)break
+      const maxPending=hold?1:candidate.nearCollision?4:candidate.distance<=metrics.landmarkLod0?Math.max(metrics.landmarkConcurrency,3):metrics.landmarkConcurrency
       if(inFlight>=maxPending||pending.size>=maxPending+4)break
       loadEntry(candidate.entry,candidate.nearCollision)
     }

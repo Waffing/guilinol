@@ -37,7 +37,7 @@ function measurement(name){
   const ok=kind==='probe'?" AND (fields->>'status')::int BETWEEN 200 AND 399":''
   return {base:match[1],expr:`(fields->>'${key}')::float`,where:`kind='${kind}'`+(api?` AND fields->>'api'='${api}'`:'')+ok,q:match[2]==='p50'?.5:.95}
 }
-const steps=['playable','loginOpen','loginSuccess','feedbackOpen','feedbackSuccess']
+const steps=['manifestReady','landmarkReady','firstChunk','playable','loginOpen','loginSuccess','feedbackOpen','feedbackSuccess']
 const invalid=()=>Response.json({error:{code:'invalid',message:'无效查询参数'}},{status:400})
 
 export async function analytics(pool,path,params){

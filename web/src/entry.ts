@@ -19,6 +19,7 @@ polyfillRoundRect()
 import {fullLoader,veil,inlineBusy,type FullLoader,type Veil} from './ui/loading'
 import {assertModuleExports,isChunkLoadError} from './lib/chunk-recovery'
 import {mountMpGate} from './ui/mp-gate'
+import {ENGINE_SHARE,LOAD_PHASES,onPhaseProgress,onPhaseStep,phaseProgress} from './loading-phase'
 import {recoverFromChunkError,watchForUpdates} from './ui/update-check'
 import {registerPrecache} from './precache'
 
@@ -56,6 +57,7 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
   const previous=getPlayMode(),initial=!started,controller=new AbortController()
   const wasOnline=mpEnabled(),changed=previous!==mode||wasOnline!==online
   let loader:FullLoader|undefined,cover:Veil|undefined,timer=0,cancelTimer=0
+  const unbind:(()=>void)[]=[]
   let main:typeof import('./main')|undefined
   const cancel=()=>{controller.abort(createExpectedAbort('entry-cancel'));if(initial)location.replace(location.pathname)}
   try {
@@ -68,18 +70,22 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
     await title.launch()
     const creator=consumeCreatorSpawn()
     if(initial){
-      loader=fullLoader([{id:'engine',label:'准备引擎',weight:15},{id:'terrain',label:'载入地形',weight:20},{id:'overview',label:'铺开山水',weight:20},{id:'ring',label:'载入街区',weight:40},{id:'frame',label:'即将抵达',weight:5}]);loader.stage('engine',0,1)
-      const start=performance.now(),chunks=Object.entries<number>(JSON.parse(document.querySelector<HTMLMetaElement>('meta[name=engine-chunks]')?.content??'{}'))
+      // IDOK-495: four real stages (清单 · 地标 · 首瓦片 · 可操作). The resource layer reports through loading-phase;
+      // this card only listens, so the ink bar never moves on a timer.
+      const card=loader=fullLoader([...LOAD_PHASES])
+      unbind.push(onPhaseProgress(event=>card.stage(event.phase,event.done,event.total,event.detail)),onPhaseStep(event=>card.complete(event.phase)))
+      // The engine scripts are the first ~35 % of the 清单 stage (main.ts carries opening.bin + manifest.json bytes on from there).
+      const chunks=Object.entries<number>(JSON.parse(document.querySelector<HTMLMetaElement>('meta[name=engine-chunks]')?.content??'{}'))
       const total=chunks.reduce((sum,[,size])=>sum+size,0)
       timer=window.setInterval(()=>{let done=0
         for(const [path,size] of chunks){const url=new URL(path,document.baseURI);const resource=performance.getEntriesByName(url.href)[0] as PerformanceResourceTiming|undefined
           if(resource?.responseEnd)done+=Math.min(size,resource.decodedBodySize||size)}
-        loader?.stage('engine',done&&total?Math.min(.95,done/total):.9*(1-Math.exp((start-performance.now())/1000)),1)
+        if(total)phaseProgress('manifest',ENGINE_SHARE*Math.min(1,done/total),1,`引擎 ${(done/1048576).toFixed(1)} / ${(total/1048576).toFixed(1)} MB`)
       },100)
       const cancelButton=document.querySelector<HTMLButtonElement>('.ld-cancel')!;cancelButton.onclick=cancel
       cancelTimer=window.setTimeout(()=>cancelButton.hidden=false,15000)
     }else cover=veil(creator?'正在进入桂林':'正在切换模式',{onCancel:cancel})
-    main=await loadEngine();clearInterval(timer);loader?.stage('engine',1,1)
+    main=await loadEngine();clearInterval(timer);if(loader)phaseProgress('manifest',ENGINE_SHARE,1,'')
     main.setTitleTransition({signal:controller.signal,view:cover,cancel})
     controller.signal.throwIfAborted()
     if(started&&changed)main.leaveLocation()
@@ -126,7 +132,7 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
       else window.alert(error instanceof Error ? error.message : '无法进入模式')
     }
   } finally {
-    clearInterval(timer);clearTimeout(cancelTimer);main?.setTitleTransition(undefined);await cover?.done()
+    clearInterval(timer);clearTimeout(cancelTimer);unbind.forEach(off=>off());main?.setTitleTransition(undefined);await cover?.done()
     title.idle()
     entering = false
   }

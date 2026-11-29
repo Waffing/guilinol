@@ -60,9 +60,9 @@ setAssetFailureReporter((info, error) => {
   captureError(error instanceof Error ? error : new Error(summary), { ...info })
 })
 
-export async function fetchAsset(file:string, signal?:AbortSignal,progress?:ByteProgress) {
+export async function fetchAsset(file:string, signal?:AbortSignal,progress?:ByteProgress,retries=2) {
   const data = await fetchValidatedAsset(`./world/${file}`, {
-    retries: 2,
+    retries,
     retryDelayMs: 350,
     signal,
     progress,
@@ -418,7 +418,7 @@ function buildSurfaceLookup(tile:Tile,paths:Streets){
 }
 
 async function readDetailBuffer(tile:Tile,signal:AbortSignal){
-  const compressed = await fetchAsset(tile.file,signal)
+  const compressed = await fetchAsset(tile.file,signal,undefined,0)
   return new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
 }
 
