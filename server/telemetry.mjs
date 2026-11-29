@@ -6,7 +6,7 @@ const numeric = 'cores memory width height dpr rtt downlink ms dns tcp tls ttfb 
 const sessionKeys=['total','visible','grids','teleports','mapOpens',...['walk','menu','fly','drive','map'].flatMap(m=>[m+'Meters',m+'Seconds'])]
 numeric.push(...sessionKeys,'returnVisit','maxTextureSize','webgl2','lcp','inp','cls','fcp')
 const labels = {vid:/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,firstDay:/^\d{4}-\d\d-\d\d$/,language:/^[a-z]{2,8}$/,referrer:/^(direct|internal|social|search|other)$/,
-  signature:/^[a-f0-9]{8}$/,errorKind:/^(error|rejection|webgl|chunk|script)$/,step:/^(manifestReady|landmarkReady|firstChunk|loginOpen|loginSuccess|feedbackOpen|feedbackSuccess)$/,source:/^probe$/,node:/^(cn-gz-tencent-02|cn-sh-tencent-01)$/,target:/^(home|manifest|chunk[1-5]|health)$/,cfCache:/^(|HIT|MISS|BYPASS|EXPIRED|STALE|UPDATING|REVALIDATED|DYNAMIC)$/,device:/^(desktop|mobile)$/,os:/^(Android|iPhone|iPad|Windows|Mac OS X|Linux|other)$/i,browser:/^(Edg|Firefox|Chrome|Safari|other)$/,
+  signature:/^[a-f0-9]{8}$/,message:/^\P{C}{1,160}$/u,stack:/^[\w.-]{1,60}:\d{1,7}:\d{1,7}(?:\|[\w.-]{1,60}:\d{1,7}:\d{1,7}){0,4}$/,errorKind:/^(error|rejection|webgl|chunk|script)$/,step:/^(manifestReady|landmarkReady|firstChunk|loginOpen|loginSuccess|feedbackOpen|feedbackSuccess)$/,source:/^probe$/,node:/^(cn-gz-tencent-02|cn-sh-tencent-01)$/,target:/^(home|manifest|chunk[1-5]|health)$/,cfCache:/^(|HIT|MISS|BYPASS|EXPIRED|STALE|UPDATING|REVALIDATED|DYNAMIC)$/,device:/^(desktop|mobile)$/,os:/^(Android|iPhone|iPad|Windows|Mac OS X|Linux|other)$/i,browser:/^(Edg|Firefox|Chrome|Safari|other)$/,
   playMode:/^(tour|solo)$/,mode:/^(menu|walk|fly|map|drive)$/,grid:/^(|-?\d{1,6},-?\d{1,6})$/,category:/^(manifest|landmark|chunk|basis|other)$/,
   api:/^(feedback|login|other)$/,effectiveType:/^(slow-2g|2g|3g|4g)$/,quality:/^default$/,build:/^[a-f0-9]{40}$/,world:/^[a-f0-9]{64}$/,
   missingLandmarks:/^(?:[a-zA-Z0-9_-]{1,64}(?:,[a-zA-Z0-9_-]{1,64}){0,11})?$/,
@@ -23,7 +23,7 @@ const eventFields = {
   probe:['target','dns','tcp','tls','ttfb','total','status'],
   navigation:['dns','tcp','tls','ttfb','dcl','load'],resource:['category','count','bytes','cache','p50','p95','cfCache'],
   window:['fps','frameP95','longFrames','calls','triangles','geometries','textures','chunks','heap'],
-  api:['ms','api'],error:['count','signature','errorKind'],contextLost:['count']
+  api:['ms','api'],error:['count','signature','errorKind','message','stack'],contextLost:['count']
 }
 for(const kind of ['firstFrame','playable','chunk','teleport','switch','mapOpen'])eventFields[kind]=['ms']
 function validRow(row) {

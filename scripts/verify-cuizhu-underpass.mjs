@@ -8,7 +8,7 @@ import {floorLevel,stationRoofDepth} from '../web/src/station-tunnels.ts'
 import {walkConfig} from '../web/src/walk/config.ts'
 import {browserOptions} from './qa-browser.mjs'
 
-const world=path.resolve(process.env.WORLD_DIR??'dist/world')
+const world=path.resolve(process.env.WORLD_DIR??'public/world')
 const manifest=JSON.parse(await readFile(path.join(world,'manifest.json')))
 const start={x:-2455,z:1937.5},yaw=-Math.PI/2
 const height=manifest.tunnels.filter(section=>section.way===265411001)

@@ -187,6 +187,10 @@ test('anonymous session context and event schemas',()=>{
     {kind:'funnel',step:'manifestReady',ms:640},{kind:'funnel',step:'landmarkReady',ms:1820},{kind:'funnel',step:'firstChunk',ms:2190}]
   assert.ok(validate({...batch(),context,rows}))
   for(const playMode of ['tour','solo']) assert.ok(validate({...batch(),context,rows:[{kind:'session',total:42,playMode}]}))
+  const error={kind:'error',count:1,errorKind:'error',signature:'deadbeef'}
+  assert.ok(validate({...batch(),context,rows:[{...error,message:'TypeError: 无法读取 x',stack:'main-a1.js:1:2|stream-b.js:30:4'}]}))
+  for(const bad of [{message:'a\nb'},{message:'\ud800'},{message:'x'.repeat(161)},{stack:'at f (https://x/a.js:1:2)'},{stack:Array(6).fill('a.js:1:2').join('|')}])
+    assert.equal(validate({...batch(),context,rows:[{...error,...bad}]}),false)
   for(const row of [{kind:'session',total:42,playMode:'other'},{kind:'error',count:1,signature:'main.js:42'},{kind:'funnel',step:'admin@example.test'},{kind:'funnel',ms:100},{kind:'funnel',step:'manifestReady',ms:-5}])
     assert.equal(validate({...batch(),context,rows:[row]}),false)
 })

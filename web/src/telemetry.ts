@@ -17,6 +17,15 @@ const percentile = (sorted: number[], p: number) => sorted[Math.max(0, Math.ceil
 type State = {mode:string;x:number;z:number;chunks:number}
 let currentState:(()=>State)|undefined
 const session=enabled?sessionMetrics(()=>currentState?.()):undefined
+/** Message and the first five frames as file:line:column (IDOK-627). Query strings and addresses are left out, and the
+ *  length keeps any single row well inside the 4 KB request limit. */
+function faultDetail(reason:unknown):Fields {
+  if(reason===undefined||reason===null)return {}
+  const text=reason instanceof Error?[reason.name,reason.message].filter(Boolean).join(': '):describeRejectionReason(reason).summary
+  const message=Array.from(text.replace(/\p{C}+/gu,' ').replace(/[?#][^\s"')]*/g,'').replace(/\S+@\S+/g,'…').trim()).slice(0,160).join('')
+  const frames=reason instanceof Error?Array.from((reason.stack??'').matchAll(/([\w.-]{1,60}):(\d{1,7}):(\d{1,7})\)?$/gm),([,file,line,column])=>`${file}:${line}:${column}`).slice(0,5):[]
+  return {...(message?{message}:{}),...(frames.length?{stack:frames.join('|')}:{})}
+}
 export function fault(errorKind:string,filename='',line=0,reason?:unknown) {
   if(!enabled)return
   let signatureSource=''
@@ -29,7 +38,7 @@ export function fault(errorKind:string,filename='',line=0,reason?:unknown) {
   const key=file?file+':'+line:(signatureSource||':0')
   let hash=2166136261
   for(const c of key) hash=Math.imul(hash^c.charCodeAt(0),16777619)
-  record('error',{count:1,errorKind,signature:(hash>>>0).toString(16).padStart(8,'0')})
+  record('error',{count:1,errorKind,signature:(hash>>>0).toString(16).padStart(8,'0'),...faultDetail(reason)})
 }
 export function record(kind: string, fields: Fields) {
   if (!enabled || queue.length>=512)return

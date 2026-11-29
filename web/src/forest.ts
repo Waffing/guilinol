@@ -5,6 +5,7 @@ import {applyTreeVariant, setTreeFar, sharedProxyAssets, TREE_SPECIES_COUNT, tre
 import {look} from './look/config'
 import {fetchAsset,treeGroundGrade,type Tile} from './world'
 import {groundStairwellsReady,treeBlocked} from './tunnels'
+import {tilePart} from './world-parts'
 import {isOuterOsmanthus} from './outer-osmanthus'
 import {onOldSouthSlope,slopeStart,slopeRatio,yueyaShoulderHeight} from './yueya-slope'
 import {freezeStatic} from './static-freeze'
@@ -59,6 +60,8 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
   const data=new DataView(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
   if(data.byteLength%12)throw Error('Invalid vegetation payload')
   await groundStairwellsReady
+  // treeBlocked() needs the bores' full grade lines.
+  if(tile.stationPaving?.tunnels)await tilePart(tile.stationPaving)
   const grade=await treeGroundGrade(tile,signal)
   const trees:Tree[]=[],up=new THREE.Vector3(0,1,0),nVec=new THREE.Vector3()
   // Two matrices and two RGB triples per tree, packed directly at GPU
