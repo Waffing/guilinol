@@ -66,6 +66,35 @@ export interface AchievementStats {
   nightOwl: number
   lostMs: number
   richPoor: number
+  // 任务与打工
+  missionsStarted: number
+  missionsDone: number
+  missionsFailed: number
+  missionsAbandoned: number
+  missionFirstClear: number
+  missionReward: number
+  drinksServed: number
+  cookingStages: number
+  // 装扮与座驾
+  purchases: number
+  drinkBuys: number
+  outfits: number
+  avatarChanges: number
+  garageSummons: number
+  garageMods: number
+  garageServices: number
+  testRides: number
+  // 市井百态
+  fines: number
+  finesAmount: number
+  crashes: number
+  punches: number
+  ebikeTipovers: number
+  boatLights: number
+  hails: number
+  crowdBumps: number
+  bagFull: number
+  knockdownMas: number
 }
 
 export interface AchievementSave {
@@ -97,6 +126,12 @@ export const EMPTY_STATS: AchievementStats = {
   photos: 0, photoNight: 0, photoRain: 0, photoSunrise: 0, photoAerial: 0, photoLandmarks: [],
   chats: 0, chatEmojis: 0, onlineMs: 0, feedbacks: 0, feedbackAccepted: 0, friends: 0,
   bikeFalls: 0, carHorns: 0, nightOwl: 0, lostMs: 0, richPoor: 0,
+  missionsStarted: 0, missionsDone: 0, missionsFailed: 0, missionsAbandoned: 0,
+  missionFirstClear: 0, missionReward: 0, drinksServed: 0, cookingStages: 0,
+  purchases: 0, drinkBuys: 0, outfits: 0, avatarChanges: 0,
+  garageSummons: 0, garageMods: 0, garageServices: 0, testRides: 0,
+  fines: 0, finesAmount: 0, crashes: 0, punches: 0, ebikeTipovers: 0,
+  boatLights: 0, hails: 0, crowdBumps: 0, bagFull: 0, knockdownMas: 0,
 }
 
 export function emptyAchievements(): AchievementSave {

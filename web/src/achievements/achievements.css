@@ -120,7 +120,36 @@
   background: #b23a28; color: #f7ecd7; font: 700 11px/1 var(--ui-serif); letter-spacing: 0;
 }
 
+/* ── 增量：等级 / 搜索筛选排序 / 空态 / toast 限流 ── */
+.ach-rank { color: #8a6d3b !important; font-size: 12px !important; }
+.ach-tools {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 9px 18px;
+  border-bottom: 1px solid rgba(46, 32, 20, .12); background: rgba(255, 252, 244, .35);
+}
+.ach-tools input, .ach-tools select {
+  font: inherit; font-size: 12.5px; color: #4d3b26; padding: 5px 9px;
+  border: 1px solid rgba(46, 32, 20, .24); border-radius: 8px;
+  background: rgba(255, 252, 244, .85);
+}
+.ach-tools input { flex: 1; min-width: 160px; }
+.ach-tools input::placeholder { color: #9a8869; }
+.ach-tools input:focus, .ach-tools select:focus { outline: 2px solid rgba(178, 58, 40, .35); outline-offset: 1px; }
+.ach-tools select { cursor: pointer; }
+.ach-count { margin-left: auto; font-size: 11.5px; color: #8a6d3b; white-space: nowrap; }
+.ach-tabs { max-height: 86px; overflow-y: auto; }
+.ach-empty {
+  list-style: none; text-align: center; padding: 32px 12px; font-size: 13px; color: #8a6d3b;
+  border: 1px dashed rgba(46, 32, 20, .2); border-radius: 10px;
+}
+.ach-toast-more { border-color: rgba(178, 58, 40, .75); }
+.ach-toast-more .ach-seal { background: #8a6d3b; }
+.ach-chip[data-frame="frame-snow"] { border-color: #d23b2e; box-shadow: 0 2px 12px rgba(210, 59, 46, .42); }
+.ach-chip[data-frame="frame-snow"] .ach-chip-seal { background: #d23b2e; }
+
 @media (max-width: 560px) {
   .ach-panel { margin: 0; width: 100vw; height: 100dvh; border-radius: 0; }
   .ach-chip { top: auto; bottom: 84px; right: 12px; }
+  .ach-tools { padding: 8px 12px; gap: 6px; }
+  .ach-tools input { min-width: 100%; }
+  .ach-count { margin-left: 0; }
 }

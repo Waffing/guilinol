@@ -1,11 +1,12 @@
 /**
- * 成就目录（IDOK-643）：一套 84 个。奖励格式 = +成就点 / 称号或装饰。
+ * 成就目录（IDOK-643）：一套 128 个（原 84 + 增量 44）。奖励格式 = +成就点 / 称号或装饰。
  * 标 hidden 的是隐藏成就：未解锁时玩家只看到「？？？」与线索。
  * pending 的成就所属系统/区域还没开放：面板如实标「待开放」，达成逻辑保留。
+ * 增量修订：修正「百公里 / 两小时」类 goal 的单位错误，并把任务、商店、装扮、座驾、市井等玩法事件接入统计。
  */
 import type {AchievementSave, AchievementStats} from './store'
 
-export type AchievementCategory = 'start' | 'travel' | 'flight' | 'life' | 'wealth' | 'explore' | 'photo' | 'social' | 'hidden'
+export type AchievementCategory = 'start' | 'travel' | 'flight' | 'life' | 'wealth' | 'explore' | 'photo' | 'social' | 'quest' | 'style' | 'city' | 'hidden'
 
 export const CATEGORY_LABEL: Record<AchievementCategory, string> = {
   start: '新手与首次',
@@ -16,9 +17,12 @@ export const CATEGORY_LABEL: Record<AchievementCategory, string> = {
   explore: '探索与地标',
   photo: '拍照摄影',
   social: '社交与反馈',
+  quest: '任务与打工',
+  style: '装扮与座驾',
+  city: '市井百态',
   hidden: '隐藏趣味',
 }
-export const CATEGORY_ORDER: AchievementCategory[] = ['start', 'travel', 'flight', 'life', 'wealth', 'explore', 'photo', 'social', 'hidden']
+export const CATEGORY_ORDER: AchievementCategory[] = ['start', 'travel', 'flight', 'life', 'wealth', 'explore', 'photo', 'social', 'quest', 'style', 'city', 'hidden']
 
 export interface AchievementDef {
   id: string
@@ -63,22 +67,22 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
 
   // ── 二、交通出行（7） ──
   {id: 'bike_10km', name: '骑行十公里', category: 'travel', desc: '累计骑行 ≥ 10 公里', points: 20, title: '漓江骑手', goal: 10000, unit: '米', progress: c('bikeM')},
-  {id: 'bike_100km', name: '百里行者', category: 'travel', desc: '累计骑行 ≥ 100 公里', points: 40, title: '百里行者', goal: 100000, unit: '公里', progress: s => c('bikeM')(s) / 1000},
+  {id: 'bike_100km', name: '百里行者', category: 'travel', desc: '累计骑行 ≥ 100 公里', points: 40, title: '百里行者', goal: 100, unit: '公里', progress: s => c('bikeM')(s) / 1000},
   {id: 'bike_20000li', name: '两万里骑行', category: 'travel', desc: '累计骑行 ≥ 20000 里（约 10000 公里）', points: 100, title: '两万里骑士', decor: '自行车涂装', decorId: 'bike-livery', goal: 10000, unit: '公里', progress: s => c('bikeM')(s) / 1000},
   {id: 'car_10km', name: '汽车十公里', category: 'travel', desc: '累计驾驶汽车 ≥ 10 公里', points: 20, title: '城市司机', goal: 10000, unit: '米', progress: c('carM')},
-  {id: 'car_100km', name: '汽车百公里', category: 'travel', desc: '累计驾驶汽车 ≥ 100 公里', points: 40, title: '老司机', goal: 100000, unit: '公里', progress: s => c('carM')(s) / 1000},
+  {id: 'car_100km', name: '汽车百公里', category: 'travel', desc: '累计驾驶汽车 ≥ 100 公里', points: 40, title: '老司机', goal: 100, unit: '公里', progress: s => c('carM')(s) / 1000},
   {id: 'car_night', name: '夜游桂林', category: 'travel', desc: '夜间驾驶汽车 ≥ 5 公里', points: 20, title: '夜游神', goal: 5000, unit: '米', progress: c('carNightM')},
   {id: 'vehicle_all', name: '全能交通员', category: 'travel', desc: '自行车、汽车、直升机、无人机均体验过', points: 30, title: '全能交通员', goal: 4, unit: '种', progress: s => (s.bikeM > 0 ? 1 : 0) + (s.carM > 0 ? 1 : 0) + (s.heliFlights > 0 ? 1 : 0) + (s.droneFlights > 0 ? 1 : 0)},
 
   // ── 三、飞行挑战（10） ──
   {id: 'drone_10min', name: '无人机十分钟', category: 'flight', desc: '单次无人机飞行 ≥ 10 分钟', points: 20, title: '稳定飞手', goal: 600, unit: '秒', progress: s => c('droneSessionMs')(s) / 1000},
-  {id: 'drone_100km', name: '无人机百公里', category: 'flight', desc: '无人机累计飞行 ≥ 100 公里', points: 40, title: '长空无人机', goal: 100000, unit: '公里', progress: s => c('droneM')(s) / 1000},
+  {id: 'drone_100km', name: '无人机百公里', category: 'flight', desc: '无人机累计飞行 ≥ 100 公里', points: 40, title: '长空无人机', goal: 100, unit: '公里', progress: s => c('droneM')(s) / 1000},
   {id: 'drone_10000m', name: '万米高空', category: 'flight', desc: '任意飞行器最高高度 ≥ 10000 米', points: 50, title: '万米之上', goal: 10000, unit: '米', progress: c('droneMaxAlt')},
   {id: 'drone_crash', name: '炸机初体验', category: 'flight', desc: '无人机碰撞导致损伤 ≥ 30% 或损毁', points: 15, title: '炸机选手', goal: 1, hidden: true, hint: '飞得太自信，总会付出代价', progress: c('droneCrashesHard')},
   {id: 'drone_repair', name: '维修师傅', category: 'flight', desc: '累计修复无人机 3 次', points: 20, title: '维修师傅', goal: 3, unit: '次', progress: c('droneRepairs')},
   {id: 'heli_10min', name: '直升机十分钟', category: 'flight', desc: '单次直升机飞行 ≥ 10 分钟', points: 20, title: '螺旋桨熟手', goal: 600, unit: '秒', progress: s => c('heliSessionMs')(s) / 1000},
-  {id: 'heli_100km', name: '直升机百公里', category: 'flight', desc: '直升机累计飞行 ≥ 100 公里', points: 40, title: '空中司机', goal: 100000, unit: '公里', progress: s => c('heliM')(s) / 1000},
-  {id: 'flight_2h', name: '长空两小时', category: 'flight', desc: '累计飞行操控 ≥ 7200 秒', points: 50, title: '长空飞手', goal: 7200, unit: '小时', progress: s => c('flightMs')(s) / 3600000},
+  {id: 'heli_100km', name: '直升机百公里', category: 'flight', desc: '直升机累计飞行 ≥ 100 公里', points: 40, title: '空中司机', goal: 100, unit: '公里', progress: s => c('heliM')(s) / 1000},
+  {id: 'flight_2h', name: '长空两小时', category: 'flight', desc: '累计飞行操控 ≥ 2 小时', points: 50, title: '长空飞手', goal: 2, unit: '小时', progress: s => c('flightMs')(s) / 3600000},
   {id: 'flight_10h', name: '长空十小时', category: 'flight', desc: '累计飞行操控 ≥ 10 小时', points: 80, title: '天空常客', goal: 10, unit: '小时', progress: s => c('flightMs')(s) / 3600000},
   {id: 'flight_night', name: '夜航', category: 'flight', desc: '夜间飞行累计 ≥ 10 分钟', points: 20, title: '夜航员', goal: 600, unit: '秒', progress: s => c('flightNightMs')(s) / 1000},
 
@@ -148,6 +152,58 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   {id: 'rich_poor', name: '月光族', category: 'hidden', desc: '当前余额 < 10 且累计收入 > 10000', points: 15, title: '月光族', goal: 1, hidden: true, hint: '赚得多，不一定留得住', progress: c('richPoor')},
   {id: 'drone_swim', name: '无人机潜水', category: 'hidden', desc: '无人机落水', points: 10, title: '潜水无人机', goal: 1, hidden: true, hint: '它想看看漓江底下', progress: c('droneSwims')},
   {id: 'heli_tree', name: '树梢惊魂', category: 'hidden', desc: '直升机擦树但未坠毁', points: 15, title: '树梢惊魂', goal: 1, hidden: true, hint: '差一点就成为树的一部分', pending: true, progress: () => 0},
+
+  // ── 增量一：原九类补低门槛引导档（15） ──
+  {id: 'first_mission_start', name: '接活儿了', category: 'start', desc: '首次接取任务', points: 10, title: '跑腿新人', goal: 1, unit: '次', progress: c('missionsStarted')},
+  {id: 'first_drink', name: '第一杯奶茶', category: 'start', desc: '首次购买奶茶饮品', points: 10, title: '奶茶新客', goal: 1, unit: '杯', progress: c('drinkBuys')},
+  {id: 'bike_1km', name: '骑行一公里', category: 'travel', desc: '累计骑行 ≥ 1 公里', points: 5, title: '两轮起步', goal: 1000, unit: '米', progress: c('bikeM')},
+  {id: 'car_1km', name: '驾驶一公里', category: 'travel', desc: '累计驾驶汽车 ≥ 1 公里', points: 5, title: '上路了', goal: 1000, unit: '米', progress: c('carM')},
+  {id: 'drone_1min', name: '无人机一分钟', category: 'flight', desc: '单次无人机飞行 ≥ 1 分钟', points: 10, title: '起飞了', goal: 60, unit: '秒', progress: s => c('droneSessionMs')(s) / 1000},
+  {id: 'heli_1min', name: '直升机一分钟', category: 'flight', desc: '单次直升机飞行 ≥ 1 分钟', points: 10, title: '离地了', goal: 60, unit: '秒', progress: s => c('heliSessionMs')(s) / 1000},
+  {id: 'fish_3', name: '三条鱼', category: 'life', desc: '累计钓到 3 条鱼', points: 5, title: '开竿', goal: 3, unit: '条', progress: c('fish')},
+  {id: 'noodle_3', name: '嗦粉三碗', category: 'life', desc: '累计吃 3 碗桂林米粉', points: 5, title: '米粉客', goal: 3, unit: '碗', progress: c('noodles')},
+  {id: 'earn_10', name: '十元小账', category: 'wealth', desc: '累计收入 ≥ 10 元', points: 5, title: '有进账', goal: 10, unit: '元', progress: c('earned')},
+  {id: 'spend_100', name: '百元消费', category: 'wealth', desc: '累计消费 ≥ 100 元', points: 5, title: '会花钱', goal: 100, unit: '元', progress: c('spent')},
+  {id: 'explore_3', name: '走马观花', category: 'explore', desc: '发现 3 个地图区域', points: 10, title: '走马观花', goal: 3, unit: '个', progress: setSize('regions')},
+  {id: 'landmark_all_city', name: '城中六景', category: 'explore', desc: '到齐当前开放的 6 个桂林地标', points: 40, title: '城中六景', goal: 6, unit: '个', progress: setSize('landmarks')},
+  {id: 'photo_3', name: '三张留影', category: 'photo', desc: '累计拍照并保存 3 张', points: 5, title: '留影人', goal: 3, unit: '张', progress: c('photos')},
+  {id: 'chat_10', name: '十句寒暄', category: 'social', desc: '联机累计发送 10 条聊天消息', points: 10, title: '爱搭话', goal: 10, unit: '条', progress: c('chats')},
+  {id: 'down_mash', name: '倒地也要起来', category: 'hidden', desc: '倒地后连打起身 5 次', points: 10, title: '不服输', goal: 5, unit: '次', hidden: true, hint: '倒下也要爬起来', progress: c('knockdownMas')},
+
+  // ── 增量二、十、任务与打工（10） ──
+  {id: 'mission_first', name: '首单达成', category: 'quest', desc: '首次完成任务', points: 10, title: '跑腿熟手', goal: 1, unit: '次', progress: c('missionsDone')},
+  {id: 'mission_10', name: '任务熟手', category: 'quest', desc: '累计完成 10 次任务', points: 25, title: '任务熟手', goal: 10, unit: '次', progress: c('missionsDone')},
+  {id: 'mission_50', name: '桂林万事通', category: 'quest', desc: '累计完成 50 次任务', points: 60, title: '桂林万事通', goal: 50, unit: '次', progress: c('missionsDone')},
+  {id: 'mission_first_clear', name: '头一份彩头', category: 'quest', desc: '首次拿到任务首通奖励', points: 15, title: '首通玩家', goal: 1, unit: '次', progress: c('missionFirstClear')},
+  {id: 'mission_fail', name: '出师不利', category: 'quest', desc: '首次任务失败', points: 10, title: '出师不利', goal: 1, unit: '次', hidden: true, hint: '不是每一次都顺风顺水', progress: c('missionsFailed')},
+  {id: 'mission_abandon', name: '说走就走', category: 'quest', desc: '累计放弃任务 3 次', points: 10, title: '随性跑腿', goal: 3, unit: '次', hidden: true, hint: '有些活儿，接了才知道', progress: c('missionsAbandoned')},
+  {id: 'mission_reward_10k', name: '跑腿致富', category: 'quest', desc: '任务累计奖励 ≥ 10000 元', points: 30, title: '跑腿致富', goal: 10000, unit: '元', progress: c('missionReward')},
+  {id: 'drink_serve_10', name: '奶茶学徒', category: 'quest', desc: '蜜雪冰城累计出杯 10 杯', points: 15, title: '奶茶学徒', goal: 10, unit: '杯', progress: c('drinksServed')},
+  {id: 'drink_serve_100', name: '雪王搭档', category: 'quest', desc: '蜜雪冰城累计出杯 100 杯', points: 50, title: '雪王搭档', decor: '雪王头像框', decorId: 'frame-snow', goal: 100, unit: '杯', progress: c('drinksServed')},
+  {id: 'mifen_cook_20', name: '灶台熟手', category: 'quest', desc: '米粉店完成 20 次烹饪工序', points: 20, title: '灶台熟手', goal: 20, unit: '次', progress: c('cookingStages')},
+
+  // ── 增量三、十一、装扮与座驾（9） ──
+  {id: 'first_buy', name: '开张顾客', category: 'style', desc: '首次在商店购买商品', points: 10, title: '开张顾客', goal: 1, unit: '件', progress: c('purchases')},
+  {id: 'buy_20', name: '购物达人', category: 'style', desc: '累计购买 20 件商品', points: 30, title: '购物达人', goal: 20, unit: '件', progress: c('purchases')},
+  {id: 'outfit_first', name: '新衣裳', category: 'style', desc: '首次换装', points: 10, title: '新衣裳', goal: 1, unit: '次', progress: c('outfits')},
+  {id: 'outfit_20', name: '衣橱常客', category: 'style', desc: '累计换装 20 次', points: 25, title: '衣橱常客', goal: 20, unit: '次', progress: c('outfits')},
+  {id: 'avatar_change', name: '改头换面', category: 'style', desc: '累计更换头像 3 次', points: 10, title: '改头换面', goal: 3, unit: '次', progress: c('avatarChanges')},
+  {id: 'garage_summon', name: '一键召唤', category: 'style', desc: '车库召唤车辆 10 次', points: 20, title: '召唤师', goal: 10, unit: '次', progress: c('garageSummons')},
+  {id: 'garage_mod', name: '改装玩家', category: 'style', desc: '改装车辆 5 次', points: 20, title: '改装玩家', goal: 5, unit: '次', progress: c('garageMods')},
+  {id: 'garage_service', name: '爱车保养', category: 'style', desc: '保养车辆 5 次', points: 15, title: '爱车人士', goal: 5, unit: '次', progress: c('garageServices')},
+  {id: 'testride', name: '试驾员', category: 'style', desc: '累计试驾 3 次', points: 15, title: '试驾员', goal: 3, unit: '次', progress: c('testRides')},
+
+  // ── 增量四、十二、市井百态（10） ──
+  {id: 'fine_first', name: '第一张罚单', category: 'city', desc: '首次被开罚单', points: 10, title: '有故事的司机', goal: 1, unit: '张', hidden: true, hint: '桂林的交警也很认真', progress: c('fines')},
+  {id: 'fine_10', name: '罚单常客', category: 'city', desc: '累计被开 10 张罚单', points: 25, title: '罚单常客', goal: 10, unit: '张', progress: c('fines')},
+  {id: 'fine_amount', name: '千金一罚', category: 'city', desc: '累计罚款 ≥ 1000 元', points: 20, title: '千金一罚', goal: 1000, unit: '元', progress: c('finesAmount')},
+  {id: 'crash_10', name: '磕磕碰碰', category: 'city', desc: '累计撞车 10 次', points: 15, title: '保险杠诗人', goal: 10, unit: '次', hidden: true, hint: '路上的故事都写在保险杠上', progress: c('crashes')},
+  {id: 'punch_50', name: '街头拳手', category: 'city', desc: '出拳命中 50 次', points: 20, title: '街头拳手', goal: 50, unit: '次', progress: c('punches')},
+  {id: 'ebike_tipover', name: '两轮也有脾气', category: 'city', desc: '电动车侧翻 3 次', points: 10, title: '扶车高手', goal: 3, unit: '次', hidden: true, hint: '两轮也有脾气', progress: c('ebikeTipovers')},
+  {id: 'boat_light', name: '夜航灯', category: 'city', desc: '开船灯 5 次', points: 10, title: '夜航灯', goal: 5, unit: '次', progress: c('boatLights')},
+  {id: 'hail_10', name: '打车达人', category: 'city', desc: '招手打车 10 次', points: 15, title: '打车达人', goal: 10, unit: '次', progress: c('hails')},
+  {id: 'crowd_bump', name: '人潮擦肩', category: 'city', desc: '撞到行人 20 次', points: 10, title: '人潮中人', goal: 20, unit: '次', hidden: true, hint: '热闹的街，难免擦肩', progress: c('crowdBumps')},
+  {id: 'bag_full', name: '鱼篓爆满', category: 'city', desc: '鱼篓装满 3 次', points: 15, title: '满载而归', goal: 3, unit: '次', progress: c('bagFull')},
 ]
 
 export const ACHIEVEMENT_COUNT = ACHIEVEMENTS.length

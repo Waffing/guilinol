@@ -1042,6 +1042,10 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
       if (mapped) {
         audio.play(mapped.soundId, { volume: mapped.volume })
       }
+      // 成就（IDOK-643）：门店完成一杯就派发一次，由成就引擎累计「出杯」。
+      if (ev.type === 'order_completed' && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('glol:drink-served', {detail: {itemName: ev.itemName ?? ''}}))
+      }
     }
     updateVisualAndUi(safeDt, events.length > 0)
   }

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import {chromium} from 'playwright'
 import {preview} from 'vite'
 
-// IDOK-643 成就库回归：84 个定义 / 分类 / 隐藏「？？？」/ 奖励格式 / 称号装饰装备 /
-// 累计收入口径 / 事件钩子 / 存档持久化 / 工具栏入口。
+// IDOK-643 成就库回归：128 个定义 / 12 分类 / 隐藏「？？？」/ 奖励格式 / 称号装饰装备 /
+// 累计收入口径 / 事件钩子（含 GameEvent 与 window 事件）/ 搜索筛选排序 / 存档持久化 / 工具栏入口。
 const start = performance.now()
 const server = await preview({plugins: [telemetryPreview], root: 'web', configFile: 'web/vite.config.ts', preview: {host: '127.0.0.1', port: 0}})
 const base = `http://127.0.0.1:${server.httpServer.address().port}`
@@ -45,11 +45,11 @@ try {
       ids: new Set(d.defs.map(x => x.id)).size}
   })
   console.log('catalog', JSON.stringify(catalog))
-  assert.equal(catalog.count, 84, 'achievement library has 84 entries')
-  assert.equal(catalog.ids, 84, 'achievement ids are unique')
-  assert.deepEqual(catalog.byCat, {start: 12, travel: 7, flight: 10, life: 11, wealth: 9, explore: 14, photo: 7, social: 7, hidden: 7})
-  assert.equal(catalog.points, 2825, 'achievement point total')
-  assert.ok(catalog.hidden >= 7 && catalog.pending >= 7, 'hidden + pending definitions exist')
+  assert.equal(catalog.count, 128, 'achievement library has 128 entries')
+  assert.equal(catalog.ids, 128, 'achievement ids are unique')
+  assert.deepEqual(catalog.byCat, {start: 14, travel: 9, flight: 12, life: 13, wealth: 11, explore: 16, photo: 8, social: 8, quest: 10, style: 9, city: 10, hidden: 8})
+  assert.equal(catalog.points, 3520, 'achievement point total')
+  assert.ok(catalog.hidden >= 17 && catalog.pending >= 9, 'hidden + pending definitions exist')
 
   // 首登成就在 boot 里就该补发，称号签自动装备。
   const boot = await page.evaluate(() => ({
@@ -67,7 +67,7 @@ try {
   assert.ok(boot.chip && !boot.chip.hidden && boot.chip.text.includes('初来乍到'), `title chip shows the title: ${JSON.stringify(boot.chip)}`)
   assert.equal(boot.panelHidden, true, 'panel starts closed')
 
-  // 工具栏「成就」入口打开面板；84 条、9 个分类 + 全部。
+  // 工具栏「成就」入口打开面板；128 条、12 个分类 + 全部。
   await page.waitForFunction(() => {
     const more = document.querySelector('.dock-more')
     if (!(more instanceof HTMLElement)) return false
@@ -90,21 +90,67 @@ try {
     pendingCard: (() => { const li = document.querySelector('.ach-pending'); return li ? li.textContent : null })(),
     reward: (() => { const em = document.querySelector('.ach-item em'); return em ? em.textContent : null })(),
     firstRow: (() => { const li = document.querySelector('.ach-item'); return li ? li.textContent : null })(),
+    tabAll: (document.querySelector('.ach-tab')?.textContent ?? '').trim(),
+    rank: (document.querySelector('.ach-rank')?.textContent ?? '').trim(),
+    tools: !!document.querySelector('.ach-tools'),
+    count: (document.querySelector('.ach-count')?.textContent ?? '').trim(),
   }))
   console.log('panel', JSON.stringify({items: panel.items, tabs: panel.tabs, total: panel.total, points: panel.points, reward: panel.reward}))
-  assert.equal(panel.items, 84, 'panel renders all 84 achievements')
-  assert.equal(panel.tabs, 10, '全部 + 九类 tabs')
-  assert.match(panel.total, /已达成 \d+ \/ 84/, 'header shows progress out of 84')
+  assert.equal(panel.items, 128, 'panel renders all 128 achievements')
+  assert.equal(panel.tabs, 13, '全部 + 十二类 tabs')
+  assert.match(panel.tabAll, /全部 \d+\/128/, 'category tabs show completion counts')
+  assert.match(panel.total, /已达成 \d+ \/ 128/, 'header shows progress out of 128')
   assert.match(panel.reward, /\+5 成就点/, 'reward starts with achievement points')
   assert.ok(panel.hiddenCard && panel.hiddenCard.includes('？？？') && panel.hiddenCard.includes('线索'), `hidden shows ??? + hint: ${panel.hiddenCard}`)
   assert.ok(panel.pendingCard && panel.pendingCard.includes('待开放'), 'pending achievements are marked')
   assert.ok(panel.firstRow && panel.firstRow.includes('称号'), 'title rewards are listed')
+  assert.ok(panel.tools, 'search/filter/sort toolbar is present')
+  assert.match(panel.rank, /成就等级/, 'achievement rank shown')
+  assert.match(panel.count, /显示 \d+ \/ 128/, 'result count shown')
   await page.screenshot({path: 'captures/achievements-panel.png'})
+
+  // 增量：修好的目标值单位（百公里 = 100 公里、两小时 = 2 小时）。
+  const fixed = await page.evaluate(() => {
+    const d = window.achievementsDebug
+    const pick = id => { const x = d.defs.find(y => y.id === id); return {goal: x.goal, unit: x.unit} }
+    return {bike: pick('bike_100km'), car: pick('car_100km'), drone: pick('drone_100km'), heli: pick('heli_100km'), f2h: pick('flight_2h')}
+  })
+  for (const [key, val] of Object.entries(fixed)) {
+    const expected = key === 'f2h' ? 2 : 100
+    assert.equal(val.goal, expected, `${key} goal uses the unit shown in the panel`)
+  }
+
+  // 增量：搜索 / 状态筛选 / 排序 / 空态确实生效。
+  const ui = await page.evaluate(() => {
+    const p = document.querySelector('.ach-panel')
+    const search = p.querySelector('.ach-search')
+    const fire = (el, type) => el.dispatchEvent(new Event(type, {bubbles: true}))
+    search.value = '象鼻山'; fire(search, 'input')
+    const searched = document.querySelectorAll('.ach-list .ach-item').length
+    search.value = '__no_such_achievement__'; fire(search, 'input')
+    const empty = !!document.querySelector('.ach-empty')
+    search.value = ''; fire(search, 'input')
+    const status = p.querySelector('.ach-status')
+    status.value = 'hidden'; fire(status, 'change')
+    const items = [...document.querySelectorAll('.ach-list .ach-item')]
+    const hiddenOnly = items.length > 0 && items.every(li => li.classList.contains('hidden-ach'))
+    status.value = 'all'; fire(status, 'change')
+    const sort = p.querySelector('.ach-sort')
+    sort.value = 'points'; fire(sort, 'change')
+    const topReward = (document.querySelector('.ach-item em')?.textContent ?? '').trim()
+    sort.value = 'default'; fire(sort, 'change')
+    return {searched, empty, hiddenOnly, hiddenCount: items.length, topReward}
+  })
+  console.log('ui', JSON.stringify(ui))
+  assert.ok(ui.searched > 0 && ui.searched < 128, 'search narrows the list')
+  assert.ok(ui.empty, 'no-result state renders')
+  assert.ok(ui.hiddenOnly && ui.hiddenCount >= 17, 'hidden filter shows only hidden achievements')
+  assert.match(ui.topReward, /\+200 成就点/, 'points sort puts the 200-point achievement first')
 
   // 分类切换只显示该类。
   await page.evaluate(() => document.querySelector('.ach-tab[data-cat="wealth"]')?.click())
   const wealthCount = await page.evaluate(() => document.querySelectorAll('.ach-list .ach-item').length)
-  assert.equal(wealthCount, 9, 'category filter shows 9 wealth achievements')
+  assert.equal(wealthCount, 11, 'category filter shows 11 wealth achievements')
   await page.evaluate(() => document.querySelector('.ach-tab[data-cat="all"]')?.click())
 
   // 累计收入：花钱不扣 earned，收入类成就按 earned 解锁。
@@ -155,6 +201,60 @@ try {
   assert.equal(st.photoSunrise, 1); assert.equal(st.photoAerial, 1); assert.ok(st.photoLandmarks.includes('elephant'))
   assert.equal(st.carHorns, 1); assert.equal(st.droneSwims, 1); assert.equal(st.droneCrashesHard, 1); assert.equal(st.droneRepairs, 1)
   assert.ok(events.state.unlocked.drone_swim, 'hidden 无人机潜水 unlocked by 落水')
+
+  // 增量：GameEvent（任务/罚单/撞车/商店/装扮/车库/试驾）与 window 事件型成就。
+  const extra = await page.evaluate(() => {
+    const d = window.achievementsDebug
+    d.reset()
+    document.querySelectorAll('.ach-toasts .ach-toast').forEach(n => n.remove())
+    const emit = e => d.emit(e)
+    const fire = (name, detail) => window.dispatchEvent(new CustomEvent(name, {detail}))
+    emit({type: 'mission:start', id: 'taxi-01', title: '出租车'})
+    emit({type: 'mission:done', id: 'taxi-01', reward: 500, firstClear: true})
+    emit({type: 'mission:fail', id: 'race-01', reason: 'timeout'})
+    emit({type: 'mission:abandon', id: 'race-02'})
+    emit({type: 'fine', amount: 200, reason: 'speeding'})
+    emit({type: 'crash', severity: 1})
+    emit({type: 'shop:buy', shopId: 'wangcheng', itemType: 'drink_item', itemId: 'milk-tea', price: 12, txId: 't1'})
+    emit({type: 'outfit:equip', equipped: {}})
+    emit({type: 'garage:summon', vehicleId: 'ebike', pos: [0, 0, 0], yaw: 0})
+    emit({type: 'garage:mod', vehicleId: 'ebike', upgrades: {}, visual: {}})
+    emit({type: 'garage:service', vehicleId: 'ebike', batteryPct: 100, durabilityPct: 100, cost: 20})
+    emit({type: 'testride:start', shopId: 's', modelId: 'm', expiresAt: Date.now() + 1000})
+    fire('combat:hit', {dmg: 10})
+    fire('fishing:bag-full', {})
+    fire('walk:ebike-tipover', {})
+    fire('walk:boat-light', {})
+    fire('walk:hail', {})
+    fire('crowd:bump', {})
+    fire('walk:knockdown-mash', {})
+    fire('mifen:cooking-stage', {})
+    fire('glol:avatar-change', {})
+    fire('glol:drink-served', {itemName: '珍珠奶茶'})
+    const state = JSON.parse(JSON.stringify(d.state()))
+    return {state, toasts: document.querySelectorAll('.ach-toasts .ach-toast').length}
+  })
+  const xs = extra.state.stats
+  console.log('extra', JSON.stringify({missionsDone: xs.missionsDone, missionReward: xs.missionReward,
+    fines: xs.fines, purchases: xs.purchases, drinkBuys: xs.drinkBuys, drinksServed: xs.drinksServed,
+    punches: xs.punches, cookingStages: xs.cookingStages, toasts: extra.toasts,
+    unlocked: Object.keys(extra.state.unlocked).length}))
+  assert.equal(xs.missionsStarted, 1); assert.equal(xs.missionsDone, 1)
+  assert.equal(xs.missionFirstClear, 1); assert.equal(xs.missionReward, 500)
+  assert.equal(xs.missionsFailed, 1); assert.equal(xs.missionsAbandoned, 1)
+  assert.equal(xs.fines, 1); assert.equal(xs.finesAmount, 200)
+  assert.equal(xs.crashes, 1); assert.equal(xs.purchases, 1); assert.equal(xs.drinkBuys, 1)
+  assert.equal(xs.outfits, 1); assert.equal(xs.garageSummons, 1)
+  assert.equal(xs.garageMods, 1); assert.equal(xs.garageServices, 1); assert.equal(xs.testRides, 1)
+  assert.equal(xs.punches, 1); assert.equal(xs.bagFull, 1); assert.equal(xs.ebikeTipovers, 1)
+  assert.equal(xs.boatLights, 1); assert.equal(xs.hails, 1); assert.equal(xs.crowdBumps, 1)
+  assert.equal(xs.knockdownMas, 1); assert.equal(xs.cookingStages, 1)
+  assert.equal(xs.avatarChanges, 1); assert.equal(xs.drinksServed, 1)
+  assert.ok(extra.state.unlocked.mission_first, '任务成就由 GameEvent 解锁')
+  assert.ok(extra.state.unlocked.fine_first, '罚单隐藏成就由 GameEvent 解锁')
+  assert.ok(extra.state.unlocked.first_buy, '购买成就由 shop:buy 解锁')
+  assert.ok(extra.state.unlocked.first_drink, '奶茶购买成就解锁')
+  assert.ok(extra.toasts <= 4, `一次批量解锁 toast 限流到 4 张以内，实际 ${extra.toasts}`)
 
   // tick 喂飞行姿态：起飞次数 / 高度 / 区域探索 / 里程累计。
   const flown = await page.evaluate(() => {

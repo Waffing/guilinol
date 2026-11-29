@@ -6,7 +6,7 @@ import {flushThrottledSave, getActiveSaveSnapshot, scheduleThrottledSave} from '
 import {getPlayMode} from '../game/play-mode'
 import {getState, onEvent} from '../game/state'
 import {ACHIEVEMENTS, EXPLORE_LANDMARKS, EXPLORE_REGIONS, byId, isNight, type AchievementDef} from './catalog'
-import {emptyAchievements, mergeAchievements, readAchievements, type AchievementSave, type AchievementStats} from './store'
+import {EMPTY_STATS, emptyAchievements, mergeAchievements, readAchievements, type AchievementSave, type AchievementStats} from './store'
 
 export interface TickInfo {
   dt: number
@@ -62,12 +62,16 @@ let currentHour = 12
 const isIframe = typeof window !== 'undefined'
 
 function clone(source: AchievementSave): AchievementSave {
+  // 遍历 EMPTY_STATS 自动复制数组字段；早先手写列表，新增数组统计时容易漏掉导致引用共享。
+  const stats = {...source.stats}
+  for (const key of Object.keys(EMPTY_STATS) as (keyof AchievementStats)[]) {
+    if (Array.isArray(source.stats[key])) (stats[key] as string[]) = [...(source.stats[key] as string[])]
+  }
   return {
     version: 1,
     points: source.points,
     unlocked: {...source.unlocked},
-    stats: {...source.stats, fishSpecies: [...source.stats.fishSpecies], foods: [...source.stats.foods], regions: [...source.stats.regions],
-      landmarks: [...source.stats.landmarks], nightRegions: [...source.stats.nightRegions], photoLandmarks: [...source.stats.photoLandmarks]},
+    stats,
     title: source.title,
     frames: [...source.frames],
     frame: source.frame,
@@ -237,28 +241,35 @@ export function evaluate(force = false) {
   const now = Date.now()
   if (!force && now < evaluateAt) return
   evaluateAt = now + 300
+  const fresh: AchievementDef[] = []
   for (const def of ACHIEVEMENTS) {
     if (save.unlocked[def.id]) continue
     const progress = def.progress(save.stats, save)
-    if (progress + 1e-6 >= def.goal) unlock(def)
+    if (progress + 1e-6 >= def.goal) {
+      markUnlocked(def)
+      fresh.push(def)
+    }
+  }
+  // 老玩家首次接入时可能一次补发几十个成就：只通知一次、只落盘一次，
+  // 避免每个解锁都同步写一遍 localStorage。toast 在 UI 侧限流。
+  if (fresh.length) {
+    notify()
+    persist(true)
+    if (isIframe) for (const def of fresh) {
+      window.dispatchEvent(new CustomEvent('glol:achievement-unlock', {
+        detail: {id: def.id, name: def.name, points: def.points, title: def.title ?? null, decor: def.decor ?? null},
+      }))
+    }
   }
 }
 
-function unlock(def: AchievementDef) {
-  if (save.unlocked[def.id]) return
+function markUnlocked(def: AchievementDef) {
   save.unlocked[def.id] = Date.now()
   save.points += def.points
   if (def.decorId && !save.frames.includes(def.decorId)) save.frames.push(def.decorId)
   // 第一个称号/装饰直接装备上，玩家立刻看到变化；之后自己在面板里换。
   if (def.title && !save.title) save.title = def.id
   if (def.decorId && !save.frame) save.frame = def.decorId
-  notify()
-  persist(true)
-  if (isIframe) {
-    window.dispatchEvent(new CustomEvent('glol:achievement-unlock', {
-      detail: {id: def.id, name: def.name, points: def.points, title: def.title ?? null, decor: def.decor ?? null},
-    }))
-  }
 }
 
 export function onAchievements(fn: Listener): () => void {
@@ -295,18 +306,43 @@ function boot() {
   const s = save.stats
   s.logins += 1
 
-  // 云存档同步 / 读档后把两侧成就合并，避免主存档覆盖掉内存里刚攒的统计。
+  // 主存档事件总线：读档合并 + 钱 + 任务/罚单/撞车/商店/装扮/车库/试驾。
+  // 一个监听器按 type 分派，新增玩法只加 case，不用再挂一个 onEvent。
   onEvent(event => {
-    if (event.type === 'save:loaded' || event.type === 'save:synced') mergeLoadedSave()
-  })
-
-  // 收入 / 消费 / 交易：money:change 正向记收入、负向记消费；achievement 自身不发钱。
-  onEvent(event => {
-    if (event.type !== 'money:change') return
-    if (!Number.isFinite(event.delta) || event.delta === 0) return
-    s.trades += 1
-    if (event.delta > 0) s.earned += event.delta
-    else s.spent += -event.delta
+    switch (event.type) {
+      case 'save:loaded':
+      case 'save:synced':
+        // 云存档同步 / 读档后把两侧成就合并，避免主存档覆盖掉内存里刚攒的统计。
+        mergeLoadedSave()
+        return
+      case 'money:change':
+        // 收入 / 消费 / 交易：正向记收入、负向记消费；achievement 自身不发钱。
+        if (!Number.isFinite(event.delta) || event.delta === 0) return
+        s.trades += 1
+        if (event.delta > 0) s.earned += event.delta
+        else s.spent += -event.delta
+        break
+      case 'mission:start': s.missionsStarted += 1; break
+      case 'mission:done':
+        s.missionsDone += 1
+        if (event.firstClear) s.missionFirstClear += 1
+        if (Number.isFinite(event.reward)) s.missionReward += Math.max(0, event.reward)
+        break
+      case 'mission:fail': s.missionsFailed += 1; break
+      case 'mission:abandon': s.missionsAbandoned += 1; break
+      case 'fine': s.fines += 1; s.finesAmount += Math.max(0, event.amount); break
+      case 'crash': s.crashes += 1; break
+      case 'shop:buy':
+        s.purchases += 1
+        if (event.itemType === 'drink_item') s.drinkBuys += 1
+        break
+      case 'outfit:equip': s.outfits += 1; break
+      case 'garage:summon': s.garageSummons += 1; break
+      case 'garage:mod': s.garageMods += 1; break
+      case 'garage:service': s.garageServices += 1; break
+      case 'testride:start': s.testRides += 1; break
+      default: return
+    }
     evaluate(true)
     persist(false)
   })
@@ -402,6 +438,27 @@ function boot() {
     evaluate(true)
     persist(false)
   })
+
+  // 增量玩法事件：只计次数，表驱动注册，避免为每个事件复制一段监听代码。
+  const counters: Array<[string, (v: AchievementStats) => void]> = [
+    ['combat:hit', v => { v.punches += 1 }],
+    ['fishing:bag-full', v => { v.bagFull += 1 }],
+    ['walk:ebike-tipover', v => { v.ebikeTipovers += 1 }],
+    ['walk:boat-light', v => { v.boatLights += 1 }],
+    ['walk:hail', v => { v.hails += 1 }],
+    ['crowd:bump', v => { v.crowdBumps += 1 }],
+    ['walk:knockdown-mash', v => { v.knockdownMas += 1 }],
+    ['mifen:cooking-stage', v => { v.cookingStages += 1 }],
+    ['glol:avatar-change', v => { v.avatarChanges += 1 }],
+    ['glol:drink-served', v => { v.drinksServed += 1 }],
+  ]
+  for (const [name, bump] of counters) {
+    window.addEventListener(name, () => {
+      bump(s)
+      evaluate(true)
+      persist(false)
+    })
+  }
 
   // 首次登录 + 存量统计补发：读档后立刻评估一次，并把登录数尽快落盘。
   evaluate(true)

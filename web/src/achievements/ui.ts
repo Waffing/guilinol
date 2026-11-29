@@ -11,7 +11,24 @@ let panel: HTMLElement | null = null
 let chip: HTMLElement | null = null
 let toastBox: HTMLElement | null = null
 let activeCategory: AchievementCategory | 'all' = 'all'
+let query = ''
+let statusFilter: 'all' | 'todo' | 'done' | 'hidden' | 'pending' = 'all'
+let sortBy: 'default' | 'near' | 'points' = 'default'
 let off: (() => void) | null = null
+
+/** 成就点段位：给「攒点数」一个可见的成长目标。 */
+const RANKS: Array<[number, string]> = [
+  [0, '初入桂林'], [200, '小有名气'], [600, '桂林熟客'],
+  [1200, '山水名士'], [2000, '一方传奇'], [3000, '桂林之魂'],
+]
+function rankOf(points: number): {name: string; next: number | null} {
+  let name = RANKS[0][1]
+  let next: number | null = RANKS[1]?.[0] ?? null
+  for (let i = 0; i < RANKS.length; i++) {
+    if (points >= RANKS[i][0]) { name = RANKS[i][1]; next = RANKS[i + 1]?.[0] ?? null }
+  }
+  return {name, next}
+}
 
 const fmtValue = (def: AchievementDef, value: number): string => {
   if (def.unit === '公里') return `${value.toFixed(value >= 10 ? 0 : 1)} / ${def.goal.toLocaleString('zh-CN')} 公里`
@@ -26,7 +43,41 @@ function renderList() {
   if (!panel) return
   const list = panel.querySelector<HTMLElement>('.ach-list')!
   const unlockedSet = new Set(Object.keys(achievementsState().unlocked))
-  const defs = ACHIEVEMENTS.filter(def => activeCategory === 'all' || def.category === activeCategory)
+  const q = query.trim().toLowerCase()
+  let defs = ACHIEVEMENTS.filter(def => activeCategory === 'all' || def.category === activeCategory)
+  defs = defs.filter(def => {
+    const unlocked = unlockedSet.has(def.id)
+    if (statusFilter === 'todo' && unlocked) return false
+    if (statusFilter === 'done' && !unlocked) return false
+    if (statusFilter === 'hidden' && !def.hidden) return false
+    if (statusFilter === 'pending' && !def.pending) return false
+    if (q) {
+      // 未解锁的隐藏成就只按线索匹配，不把名字泄进搜索里。
+      const hidden = !!def.hidden && !unlocked
+      const hay = [def.id, hidden ? '' : def.name, hidden ? def.hint ?? '' : def.desc,
+        def.title ?? '', def.decor ?? '', CATEGORY_LABEL[def.category]].join(' ').toLowerCase()
+      if (!hay.includes(q)) return false
+    }
+    return true
+  })
+  if (sortBy === 'near') {
+    defs = [...defs].sort((a, b) => {
+      const ua = unlockedSet.has(a.id) ? 1 : 0
+      const ub = unlockedSet.has(b.id) ? 1 : 0
+      if (ua !== ub) return ua - ub // 未达成优先
+      const ra = achievementProgress(a).value / Math.max(1, a.goal)
+      const rb = achievementProgress(b).value / Math.max(1, b.goal)
+      return rb - ra // 越接近达成越靠前
+    })
+  } else if (sortBy === 'points') {
+    defs = [...defs].sort((a, b) => b.points - a.points || a.id.localeCompare(b.id))
+  }
+  const count = panel.querySelector<HTMLElement>('.ach-count')
+  if (count) count.textContent = `显示 ${defs.length} / ${ACHIEVEMENT_COUNT}`
+  if (!defs.length) {
+    list.innerHTML = '<li class="ach-empty">没有符合条件的成就，换个关键词或筛选试试。</li>'
+    return
+  }
   list.innerHTML = defs.map(def => {
     const prog = achievementProgress(def)
     const unlocked = prog.unlocked
@@ -64,10 +115,14 @@ function renderHead() {
   const save = achievementsState()
   const unlocked = Object.keys(save.unlocked).length
   const title = titleOf(save.title)
-  const frame = decorOf(save.frame)
   panel.querySelector<HTMLElement>('.ach-points b')!.textContent = `${save.points}`
   panel.querySelector<HTMLElement>('.ach-total')!.textContent = `已达成 ${unlocked} / ${ACHIEVEMENT_COUNT}`
   panel.querySelector<HTMLElement>('.ach-title-now')!.textContent = title ? `称号「${title}」` : '未装备称号'
+  const rank = rankOf(save.points)
+  const rankEl = panel.querySelector<HTMLElement>('.ach-rank')
+  if (rankEl) rankEl.textContent = rank.next === null
+    ? `成就等级 · ${rank.name}（已满级）`
+    : `成就等级 · ${rank.name}（距「${rankOf(rank.next).name}」还差 ${rank.next - save.points} 点）`
   const frames = panel.querySelector<HTMLElement>('.ach-frames')!
   if (save.frames.length) {
     frames.hidden = false
@@ -77,7 +132,19 @@ function renderHead() {
     })
   } else frames.hidden = true
   const tabs = panel.querySelectorAll<HTMLButtonElement>('.ach-tab')
-  tabs.forEach(tab => tab.classList.toggle('on', tab.dataset.cat === activeCategory))
+  tabs.forEach(tab => {
+    const cat = tab.dataset.cat as AchievementCategory | 'all'
+    tab.classList.toggle('on', cat === activeCategory)
+    const scope = ACHIEVEMENTS.filter(def => cat === 'all' || def.category === cat)
+    const done = scope.filter(def => !!save.unlocked[def.id]).length
+    tab.textContent = `${cat === 'all' ? '全部' : CATEGORY_LABEL[cat]} ${done}/${scope.length}`
+  })
+  const search = panel.querySelector<HTMLInputElement>('.ach-search')
+  if (search && search.value !== query) search.value = query
+  const statusSel = panel.querySelector<HTMLSelectElement>('.ach-status')
+  if (statusSel) statusSel.value = statusFilter
+  const sortSel = panel.querySelector<HTMLSelectElement>('.ach-sort')
+  if (sortSel) sortSel.value = sortBy
   renderList()
   paintChip()
 }
@@ -135,12 +202,29 @@ export function mountAchievements() {
       <div class="ach-head-main">
         <h2>成就</h2>
         <p class="ach-total"></p>
+        <p class="ach-rank"></p>
         <p class="ach-title-now"></p>
       </div>
       <div class="ach-points"><small>成就点</small><b>0</b><span>/ ${ACHIEVEMENT_POINTS_TOTAL}</span></div>
       <button type="button" class="ach-close" aria-label="关闭">×</button>
     </header>
     <p class="ach-frames" hidden></p>
+    <div class="ach-tools">
+      <input type="search" class="ach-search" placeholder="搜索成就 / 称号 / 线索" aria-label="搜索成就">
+      <select class="ach-status" aria-label="状态筛选">
+        <option value="all">全部状态</option>
+        <option value="todo">未达成</option>
+        <option value="done">已达成</option>
+        <option value="hidden">隐藏成就</option>
+        <option value="pending">待开放</option>
+      </select>
+      <select class="ach-sort" aria-label="排序">
+        <option value="default">默认排序</option>
+        <option value="near">即将达成</option>
+        <option value="points">成就点最高</option>
+      </select>
+      <span class="ach-count"></span>
+    </div>
     <nav class="ach-tabs" aria-label="成就分类">
       <button type="button" class="ach-tab on" data-cat="all">全部</button>
       ${CATEGORY_ORDER.map(cat => `<button type="button" class="ach-tab" data-cat="${cat}">${CATEGORY_LABEL[cat]}</button>`).join('')}
@@ -151,6 +235,18 @@ export function mountAchievements() {
   panel.querySelectorAll<HTMLButtonElement>('.ach-tab').forEach(tab => {
     tab.onclick = () => { activeCategory = (tab.dataset.cat as AchievementCategory | 'all') ?? 'all'; renderHead() }
   })
+  panel.querySelector<HTMLInputElement>('.ach-search')!.oninput = event => {
+    query = (event.target as HTMLInputElement).value
+    renderList()
+  }
+  panel.querySelector<HTMLSelectElement>('.ach-status')!.onchange = event => {
+    statusFilter = (event.target as HTMLSelectElement).value as typeof statusFilter
+    renderList()
+  }
+  panel.querySelector<HTMLSelectElement>('.ach-sort')!.onchange = event => {
+    sortBy = (event.target as HTMLSelectElement).value as typeof sortBy
+    renderList()
+  }
   panel.addEventListener('keydown', event => { if (event.code === 'Escape') closeAchievements() })
 
   toastBox = document.createElement('div')
@@ -159,6 +255,23 @@ export function mountAchievements() {
   window.addEventListener('glol:achievement-unlock', event => {
     const detail = (event as CustomEvent<{id: string; name: string; points: number; title: string | null; decor: string | null}>).detail
     if (!toastBox) return
+    // 一次补发几十个成就时限流：最多 3 张明细，其余合并成一条汇总，避免刷屏。
+    if (toastBox.querySelectorAll('.ach-toast:not(.ach-toast-more)').length >= 3) {
+      let more = toastBox.querySelector<HTMLElement>('.ach-toast-more')
+      if (!more) {
+        more = document.createElement('div')
+        more.className = 'ach-toast ach-toast-more'
+        more.innerHTML = '<span class="ach-seal">印</span><div><b>成就连达成</b><span class="ach-toast-more-count"></span></div>'
+        toastBox.append(more)
+        requestAnimationFrame(() => more!.classList.add('show'))
+        setTimeout(() => { more!.classList.remove('show'); setTimeout(() => more!.remove(), 400) }, 5200)
+      }
+      const n = Number(more.dataset.n ?? 0) + 1
+      more.dataset.n = String(n)
+      const label = more.querySelector<HTMLElement>('.ach-toast-more-count')
+      if (label) label.textContent = `另有 ${n} 项成就达成`
+      return
+    }
     const card = document.createElement('div')
     card.className = 'ach-toast'
     card.innerHTML = `<span class="ach-seal">印</span><div><b>成就达成 · ${detail.name}</b><span>+${detail.points} 成就点${detail.title ? ` · 称号「${detail.title}」` : ''}${detail.decor ? ` · 装饰「${detail.decor}」` : ''}</span></div>`
