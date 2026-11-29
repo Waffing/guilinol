@@ -35,6 +35,7 @@ try{
   async function drive(points,kind='route'){
     return page.evaluate(async({points,kind,fixedStep})=>{
       const {walk,stats,stream}=window.viewer
+      walk.stamina?.setUnlimited?.(true)
       let min=Infinity,frames=0,wetFrames=0,last=null
       for(const [x,z] of points){const start=window.checkedProbe(kind);const limit=5+Math.hypot(x-start.x,z-start.z)/3
         do{

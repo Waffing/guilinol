@@ -128,14 +128,14 @@ function streetWorker(){
   return worker
 }
 
-export async function loadStreetGeometry(paths:Streets,step:number,heights:THREE.BufferAttribute|THREE.InterleavedBufferAttribute,rails?:StreetRequest['rails'],signs?:StreetRequest['signs'],railCuts?:StreetRequest['railCuts'],paving?:StreetRequest['paving'],roadbeds?:number[],origin?:readonly [number,number]){
+export async function loadStreetGeometry(paths:Streets,step:number,heights:THREE.BufferAttribute|THREE.InterleavedBufferAttribute,rails?:StreetRequest['rails'],signs?:StreetRequest['signs'],railCuts?:StreetRequest['railCuts'],paving?:StreetRequest['paving'],roadbeds?:number[],origin?:readonly [number,number],deckLine?:StreetRequest['deckLine']){
   const [elevations,roadGraph]=await Promise.all([
     Promise.resolve(Float32Array.from({length:heights.count},(_,i)=>heights.getY(i))),
     loadTileRoadGraph(origin),
   ])
   const target=streetWorker(), id=nextId++
   const data=await new Promise<StreetData>((resolve,reject)=>{
-    target.postMessage({id,paths,step,elevations,rails,signs,railCuts,paving,roadbeds,origin,roadGraph} satisfies StreetRequest,[elevations.buffer])
+    target.postMessage({id,paths,step,elevations,rails,signs,railCuts,paving,roadbeds,origin,roadGraph,deckLine} satisfies StreetRequest,[elevations.buffer])
     pending.set(id,{resolve,reject})
   })
   const {positions,normals,colors,kinds,along,fencePositions,fenceNormals,fenceColors,fenceAlong,...instances}=data

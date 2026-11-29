@@ -122,7 +122,7 @@
 body[data-home] [data-bus-ui],body[data-photo="on"] [data-bus-ui]{display:none!important}
 /* 乘车全程（上车 / 就座 / 下车）收起步行摇杆、跳跃 / 视角键、载具提示、物品栏、步行按键卡，
    以及任务接活牌 / 任务条、气血条 / 战斗键（同 mifen-ui.css / szj-ui.css 室内规范）：刷卡余额回执已在报站签里，不再叠一枚钱包接活牌 */
-body[data-bus] :is(.joystick,.btn-jump,.btn-view,.walk-ui,.vehicle-action,.hotbar,.keys-card,.gl-mission-entry,.gl-mission-hud,.cb-hp,.cb-controls){display:none!important}
+body[data-bus] :is(.joystick,.btn-jump,.btn-view,.walk-ui,.vehicle-action,.hotbar,.keys-card,.gl-mission-entry,.gl-mission-hud,.cb-vitals,.cb-controls){display:none!important}
 /* 数据署名：宽屏仍靠右，抬到工具牌正上方（贴底 20 + 牌高 --ui-h+10 + 间隙 6，桌面 = 74px），让开左下读数条与 ?debug 输出；
    触屏平板的顶边题签同样落下来，不再和报站签抢顶边 */
 @media (min-width:601px){

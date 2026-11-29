@@ -3,6 +3,8 @@
  * with Guilin street-level fidelity and triangle-draping over rendered road surfaces.
  */
 
+import { ALIGNED_CROSSINGS, CROSSING_DIR } from './aligned-crossings.ts'
+
 export interface RoadMarkingNode {
   id: number
   x: number
@@ -938,6 +940,16 @@ function hasMedianDecorNear(
   return false
 }
 
+interface MappedOpening { x: number; z: number; ux: number; uz: number }
+
+/** Distance along `e` of an opening in the fence on its left, or null when the opening belongs to another road. */
+function openingOnEdge(o: MappedOpening, e: GraphEdge, nomW: number): number | null {
+  if (!e.forwardOnly || Math.abs(o.ux * e.ux + o.uz * e.uz) < 0.97) return null
+  const dx = o.x - e.ax, dz = o.z - e.az
+  const perp = dx * e.rx + dz * e.rz
+  return perp < -1.5 && perp > -(nomW * 0.5 + 4.0) ? dx * e.ux + dz * e.uz : null
+}
+
 function collectDecor10Boxes(
   decor: readonly number[][],
   origin: readonly [number, number],
@@ -1702,6 +1714,9 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
   const { nodeMap, edges, allOutByNode, allInByNode, signalNodes, signalGroupByNode } = buildGraphEdges(origin, roadGraph)
   const legacyClusters = extractLegacyCrosswalks(legacyKind2, origin, shouldSuppressCrosswalk)
   const junctionCores = buildJunctionCores(origin, roadGraph, nodeMap, allInByNode, allOutByNode, signalNodes, legacyClusters)
+  const openings: MappedOpening[] = ALIGNED_CROSSINGS
+    .filter(c => c.tile[0] === origin[0] && c.tile[1] === origin[1])
+    .map(c => ({ x: c.median[0] - origin[0], z: c.median[1] - origin[1], ux: CROSSING_DIR[0], uz: CROSSING_DIR[1] }))
   const consumedClusters = new Uint8Array(legacyClusters.length)
   const candBuf: number[] = []
   const placedStopZones: { x: number; z: number }[] = []
@@ -1879,6 +1894,19 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
         if (coreHasRightArm(e, c, 0.5 * (hit[0] + hit[1]))) curbOuterSkipZones.push(hit)
       }
     }
+    for (const o of openings) {
+      const at = openingOnEdge(o, e, nomW)
+      if (at === null || at < -6.4 || at > e.len + 6.4) continue
+      // Approach lanes also keep clear of the stop line behind the zebra; exit lanes start right after it.
+      const approach = junctionCores.some(c => {
+        const ahead = (c.cx - o.x) * e.ux + (c.cz - o.z) * e.uz
+        return ahead > 0 && ahead < c.r + 14 && hypot2(c.cx - o.x, c.cz - o.z) < c.r + 14
+      })
+      const zone: [number, number] = [Math.max(0, at - (approach ? 4.2 : 2.5)), Math.min(e.len, at + 2.5)]
+      if (zone[1] - zone[0] < 0.1) continue
+      skipZones.push(zone)
+      curbOuterSkipZones.push(zone)
+    }
     for (let gi = 0; gi < goreZones.length; gi++) {
       const hit = lineCircleInterval(e.ax, e.az, e.ux, e.uz, e.len, goreZones[gi].cx, goreZones[gi].cz, goreZones[gi].r)
       if (hit) {
@@ -1983,12 +2011,25 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
         }
       }
 
+      // Divided arm: the zebra belongs on the fence opening made for its mapped crossing, which is usually a graph
+      // node, so it may sit on the very start of this edge and its stop line on the straight edge before it.
+      let snapped = false
+      if (atEnd && !preserveLegacyCluster && sb.crossDist > 0) {
+        for (const o of openings) {
+          const s = openingOnEdge(o, e, nomW)
+          if (s === null || s < -1.0 || s > sCross + 1.0 || s < sCross - 12.0) continue
+          sCross = s
+          snapped = true
+          break
+        }
+      }
+
       const sStop = !ctrl.isMinorYieldOnly && sb.crossDist > 0
         ? (atEnd ? sCross - (cwDepth * 0.5 + 2.3) : sCross + (cwDepth * 0.5 + 2.3))
         : (atEnd ? e.len - sb.stopDist : sb.stopDist)
 
       // Emit or preserve crosswalk (avoiding duplicate placement across tightly split node pairs)
-      if (!ctrl.isMinorYieldOnly && sb.crossDist > 0 && sCross > 1 && sCross < e.len - 1) {
+      if (!ctrl.isMinorYieldOnly && sb.crossDist > 0 && (snapped || sCross > 1) && sCross < e.len - 1) {
         const cwPt = midP(sCross)
         const nearExistingCW = placedCrossZones.some(z => hypot2(z.x - cwPt[0], z.z - cwPt[1]) < 13.5)
         if (preserveLegacyCluster && !nearExistingCW) {
@@ -2062,7 +2103,7 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
         if (!hitCoreCtrl || coreHasRightArm(e, hitCoreCtrl, sCross)) curbOuterSkipZones.push(stopEndSkip)
       }
 
-      if (sStop > 1.5 && sStop < e.len - 1.5) {
+      if ((snapped || sStop > 1.5) && sStop < e.len - 1.5) {
         const samp = interpAt(sStop)
         const sp = midP(sStop)
         if (!placedStopZones.some(z => hypot2(z.x - sp[0], z.z - sp[1]) < 3.5)) {

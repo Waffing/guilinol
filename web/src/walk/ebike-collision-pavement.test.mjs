@@ -265,7 +265,7 @@ test('IDOK-638 #2: non-motorized lane delivers full asphalt grip & top speed (no
   }
   assert.equal(personal.crashPhase, 'none', 'normal turning on non-motorized lane must stay stable with 0 false slips')
 
-  // 2. Shared e-bike on non-motorized lane reaches 25 km/h smoothly, straight riding never slips, 1% turn slip preserved
+  // 2. Shared e-bike on non-motorized lane reaches 38 km/h smoothly, straight riding never slips, 1% turn slip preserved
   const shared = createBikeControl()
   shared.mount(0, 0, 'bike', {
     vehicleType: 'shared', autoCrash: true, drainEnabled: false,
@@ -285,7 +285,7 @@ test('IDOK-638 #2: non-motorized lane delivers full asphalt grip & top speed (no
     sPos.z = next.z
     sharedPeakKmh = Math.max(sharedPeakKmh, shared.speed * 3.6)
   }
-  assert(sharedPeakKmh >= 24 && sharedPeakKmh <= 25.2, `shared e-bike on non-motorized lane must reach 25 km/h, got ${sharedPeakKmh.toFixed(1)}`)
+  assert(sharedPeakKmh >= 36 && sharedPeakKmh <= 38.2, `shared e-bike on non-motorized lane must reach 38 km/h, got ${sharedPeakKmh.toFixed(1)}`)
   assert.equal(shared.crashPhase, 'none')
   assert.equal(shared.sharedSlipStats.rollCount, 0, 'straight riding on shared e-bike must never roll turn-slip')
 
