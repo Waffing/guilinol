@@ -410,25 +410,28 @@ export function computeStreetQuota(input: StreetQuotaInput): StreetQuotaResult {
 
   let motorTarget = 0
   if (!input.isWalkGraphOnly && input.motorLenM > 0 && clsFactor.motor > 0) {
-    const rawMotor = baseCar * 1.45 * motorLenScale * clsFactor.motor * heat.motorBoost * motorTide * anonPenalty * deviceScale
-    const motorCap = isAnon ? (input.mobile ? 3 : 4) : (input.mobile ? 8 : 14)
+    const rawMotor = baseCar * 1.24 * motorLenScale * clsFactor.motor * heat.motorBoost * motorTide * anonPenalty * deviceScale
+    const motorCap = isAnon ? (input.mobile ? 2 : 3) : (input.mobile ? 7 : 12)
     motorTarget = Math.max(1, Math.min(motorCap, Math.round(rawMotor)))
   }
 
   let pedTarget = 0
   if (input.walkLenM > 0 && clsFactor.ped > 0) {
-    const rawPed = basePed * 1.15 * walkLenScale * clsFactor.ped * heat.pedBoost * pedTide * anonPenalty * deviceScale
+    const isAlleyWalk = input.street.startsWith('@walk:alley:')
+    const rawPed = basePed * (isAlleyWalk ? 0.52 : 0.88) * walkLenScale * clsFactor.ped * heat.pedBoost * pedTide * anonPenalty * deviceScale
     const rainCapScale = input.weather === 'rain' ? 0.65 : input.weather === 'mist' ? 0.9 : 1.0
-    const basePedCap = input.isWalkGraphOnly
-      ? heat.inPedestrianCore
-        ? (input.mobile ? 12 : 24)
-        : (input.mobile ? 3 : 6)
-      : isAnon
-        ? (input.mobile ? 3 : 5)
-        : (input.mobile ? 10 : 18)
+    const basePedCap = isAlleyWalk
+      ? (input.mobile ? 2 : 3)
+      : input.isWalkGraphOnly
+        ? heat.inPedestrianCore
+          ? (input.mobile ? 10 : 20)
+          : (input.mobile ? 2 : 4)
+        : isAnon
+          ? (input.mobile ? 2 : 4)
+          : (input.mobile ? 8 : 14)
     const pedCap = Math.max(1, Math.round(basePedCap * rainCapScale))
-    const minPed = input.isWalkGraphOnly && !heat.inPedestrianCore
-      ? (rawPed >= 0.65 ? 1 : 0)
+    const minPed = (input.isWalkGraphOnly && !heat.inPedestrianCore) || isAlleyWalk
+      ? (rawPed >= 0.55 ? 1 : 0)
       : (rawPed >= 0.45 ? 1 : 0)
     pedTarget = Math.max(minPed, Math.min(pedCap, Math.round(rawPed)))
   }

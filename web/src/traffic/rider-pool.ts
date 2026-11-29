@@ -100,6 +100,8 @@ export interface RiderBudgetOptions<T extends TwoWheelActorLike = TwoWheelActorL
   readonly active?: { readonly has: (actor: T) => boolean }
   readonly nearOmniRadius?: number
   readonly hysteresisM?: number
+  /** Tighter max distance (m) for non-duty visible riders; duty violators always keep full 60 m range. */
+  readonly visibleRange?: number
 }
 
 /**
@@ -120,6 +122,7 @@ export function selectWithinSkeletonBudget<T extends TwoWheelActorLike>(
   const activeSet = options?.active
   const omniR = options?.nearOmniRadius ?? 16
   const hyst = options?.hysteresisM ?? 6
+  const visRange = options?.visibleRange ?? Math.sqrt(MAX_RIDER_DIST_SQ)
   const isDutyPriority = (a: T): boolean =>
     a.dutyState === 'pulled_over' ||
     a.dutyState === 'pulling_over' ||
@@ -145,7 +148,10 @@ export function selectWithinSkeletonBudget<T extends TwoWheelActorLike>(
     }
     const vis = isVisible(a)
     if (vis) {
-      candidates.push({actor: a, tier: 1, score: Math.sqrt(distSq) - (isActive ? hyst : 0)})
+      const maxVis = Math.min(Math.sqrt(MAX_RIDER_DIST_SQ), visRange + (isActive ? hyst : 0))
+      if (distSq < maxVis * maxVis) {
+        candidates.push({actor: a, tier: 1, score: Math.sqrt(distSq) - (isActive ? hyst : 0)})
+      }
     } else {
       const maxOmni = omniR + (isActive ? hyst * 0.5 : 0)
       if (distSq < maxOmni * maxOmni) {
@@ -748,7 +754,7 @@ export function riderPool(
         camera.position,
         mobile,
         a => getActorMeta(a).fourOnOverload,
-        isVisible ? {isVisible, active, nearOmniRadius: 16, hysteresisM: 6} : undefined,
+        isVisible ? {isVisible, active, nearOmniRadius: 16, hysteresisM: 6, visibleRange: mobile ? 34 : 44} : undefined,
       )
       const keep = new Set<TwoWheelActorLike>(near)
       for (const [actor, view] of active) {

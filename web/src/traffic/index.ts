@@ -45,7 +45,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const mobile=touchUi()
   const actorCap=cityFlowEnabled?(mobile?FLOW_MOBILE_ACTORS:FLOW_DESKTOP_ACTORS):(mobile?MOBILE_ACTORS:MAX_ACTORS)
   const flowOptions:CityFlowOptions=cityFlowEnabled
-    ?{enabled:true,walkGraph:false,initialHour:env.hour,initialWeather:env.weather}
+    ?{enabled:true,walkGraph:true,initialHour:env.hour,initialWeather:env.weather}
     :{enabled:false}
   const index=await fetch('/world/roads/cells.json')
   if(!index.ok)throw Error(`traffic cells: ${index.status}`)
@@ -256,7 +256,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
           street:actor.track.street,cls:actor.track.cls,x:actor.x,y:actor.y,z:actor.z,speed:actor.speed,dodge:actor.dodge,
           laneCompliant:actor.laneCompliant!==false,encroachmentKind:actor.encroachmentKind??'none',
           waitingForSignal:Boolean(actor.waitingForSignal),onCrossing:Boolean(actor.track.painted),
-          hitsMotor:sim!.hitsMotorLane(actor.x,actor.z,.35),betweenMotors:s.betweenMotors,
+          hitsMotor:sim!.hitsMotorLane(actor.x,actor.z,.35),
+          hitsActiveMotor:sim!.hitsActiveMotorLane(actor.x,actor.z,.35),betweenMotors:s.betweenMotors,
           surface:surfaceAt?.(actor.x,actor.z)??null,
         })
       }

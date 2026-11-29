@@ -206,12 +206,12 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
   const mobile=touchUi()
   // IDOK-253 + IDOK-640 1-C: keep rigged cap fixed (28 desktop / 12 mobile) while prioritizing camera frustum
   // + 12 m omnidirectional ring, pooling released clones, and culling off-frustum SkinnedMesh roots.
-  const LIMIT=mobile?12:28,RANGE=mobile?80:140,VISIBLE_RANGE=mobile?55:90,NEAR_OMNI=12,HYSTERESIS=6,POOL=mobile?10:20,PREWARM=6
+  const LIMIT=mobile?12:28,RANGE=mobile?80:140,VISIBLE_RANGE=mobile?52:76,NEAR_OMNI=12,HYSTERESIS=6,POOL=mobile?10:20,PREWARM=mobile?6:10
   const MAX_CLONES_PER_SELECT=3,MAX_FREE_POOL=LIMIT+6
   const templates:(Promise<Template>|undefined)[]=new Array(POOL),ready:(Template|undefined)[]=new Array(POOL)
   const assigned=new WeakMap<object,number>(),active=new Map<Walker,View>()
   const freePool:View[][]=Array.from({length:POOL},()=>[])
-  let freeTotal=0
+  let freeTotal=0,fallbackCursor=0
   const frustum=new THREE.Frustum(),proj=new THREE.Matrix4(),bound=new THREE.Sphere()
   let seed=0x2290
   const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/2**32}
@@ -245,9 +245,16 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
     let bucket=freePool[preferredIndex]
     let chosenIdx=preferredIndex
     if(!bucket?.length){
-      chosenIdx=freePool.findIndex(list=>list.length>0)
+      // Only borrow another template from pool when preferred template is still loading or pool is saturated,
+      // and rotate across buckets so streets never fill with identical twin outfits.
+      if(ready[preferredIndex]&&freeTotal<LIMIT)return undefined
+      const start=(preferredIndex+fallbackCursor++)%POOL
+      chosenIdx=-1
+      for(let step=0;step<POOL;step++){
+        const idx=(start+step)%POOL
+        if(freePool[idx].length>0){chosenIdx=idx;bucket=freePool[idx];break}
+      }
       if(chosenIdx<0)return undefined
-      bucket=freePool[chosenIdx]
     }
     const view=bucket.pop()!
     freeTotal--
@@ -282,8 +289,12 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
     if(!allowClone)return {cloned:false}
     let t=template(index)
     if(!t){
-      const readyIdx=ready.findIndex(Boolean)
-      if(readyIdx>=0){index=readyIdx;assigned.set(walker,index);t=ready[readyIdx]}
+      const readyIndices:number[]=[]
+      for(let i=0;i<POOL;i++)if(ready[i])readyIndices.push(i)
+      if(readyIndices.length){
+        const pickIdx=readyIndices[(index+fallbackCursor++)%readyIndices.length]
+        index=pickIdx;assigned.set(walker,index);t=ready[pickIdx]
+      }
     }
     if(!t)return {cloned:false}
     const root=new THREE.Group(),gait=passerbyInstance(t,walker.speed)
