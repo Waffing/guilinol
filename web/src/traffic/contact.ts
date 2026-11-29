@@ -27,6 +27,7 @@ export const nearStatic=(x:number,z:number)=>pickups.hasNearby(x,z)||curbside.ha
 export const staticSolids:Visit=(x,z,callback)=>{pickups.near(x,z,callback);curbside.near(x,z,callback)}
 let visit:Visit|undefined
 export function useTrafficSolids(source?:Visit){visit=source}
+export const visitTrafficSolids:Visit=(x,z,callback)=>{visit?.(x,z,callback)}
 export const contactSamples:number[]=[]
 let sampling=false,sampleIndex=0
 export function sampleContacts(enabled:boolean){sampling=enabled}
