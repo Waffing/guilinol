@@ -473,7 +473,8 @@ test('重复挂载与 dispose 完整释放：无场景节点/DOM/事件监听器
         assert.equal(slot.position.z, 0)
         assert.equal(slot.rotation.y, 0)
       }
-      assert.equal(dom.body.children.length, baseDomChildren + 3)
+      // 4 个挂载节点：orderPanel + pickupHud + pickupHud aria-live 播报区 + holdHud
+      assert.equal(dom.body.children.length, baseDomChildren + 4)
 
       handle.orderPanel.open()
       assert.equal(dom.body.dataset.drinksUiOpen, '1')
@@ -800,6 +801,20 @@ test('Stage 1 单一父节点锚点契约、进店自动第一人称/出门恢�
     assert.equal(outerKept.length, z.maxInOuter)
     assert.equal(outerHidden.length, 4 - z.maxInOuter, 'excess outer walkers must be hidden from BatchedMesh')
     assert.equal(sel.near.some(w => w.id === 'far1'), true)
+
+    // 4b. 员工在岗模式（IDOK-315/316）与降密上限接线验证
+    assert.equal(handle.isPlayerStaffMode(), false)
+    assert.equal(handle.getProbe().getState().playerOnDuty, false)
+    handle.setPlayerStaffMode(true)
+    assert.equal(handle.isPlayerStaffMode(), true, 'setPlayerStaffMode(true) must apply synchronously')
+    handle.step(0.05)
+    assert.equal(handle.isPlayerStaffMode(), true)
+    assert.equal(handle.getProbe().getState().playerOnDuty, true)
+    assert.ok(handle.getProbe().getState().npcMetrics.activeTotal <= 13)
+    handle.setPlayerStaffMode(false)
+    assert.equal(handle.isPlayerStaffMode(), false, 'setPlayerStaffMode(false) must clear presence.onDuty synchronously')
+    handle.step(0.05)
+    assert.equal(handle.isPlayerStaffMode(), false)
 
     // 5. dispose 期间自动退出室内第一人称并清理降密区
     handle.dispose()
