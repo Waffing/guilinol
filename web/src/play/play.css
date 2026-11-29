@@ -419,3 +419,7 @@ body>.photo-exit:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);o
   :root .dock .minimap{width:68px;height:68px}
   :root .sky-ui{max-width:calc(100vw - 104px);padding:4px 6px}
 }
+/* 竖屏手机：滤镜、落款等小键收窄并保持一行一词，不再折成竖排（IDOK-616） */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:520px) and (min-height:501px){
+  .photo-bar .chips button{padding-inline:5px;font-size:12px;letter-spacing:0;white-space:nowrap}
+}

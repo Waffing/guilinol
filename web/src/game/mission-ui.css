@@ -397,6 +397,7 @@ dialog.mission-board::backdrop {
   font-size: var(--ui-fs-lg);
   font-weight: 600;
   letter-spacing: var(--ui-track-title);
+  white-space: nowrap;
 }
 .mb-wallet {
   display: inline-flex;
@@ -435,6 +436,7 @@ dialog.mission-board::backdrop {
   color: var(--ui-text);
   font: 500 13px/1 var(--ui-serif);
   letter-spacing: var(--ui-track);
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--ui-fast), border-color var(--ui-fast);
 }
@@ -594,6 +596,11 @@ dialog.mission-board::backdrop {
   box-shadow: none;
   outline: 1.5px solid var(--ui-paper);
   outline-offset: -6px;
+}
+
+@media (max-width: 420px) {
+  .mb-head { gap: 6px; }
+  .mb-head h2 { font-size: 17px; letter-spacing: .04em; }
 }
 
 /* Portrait phone (390x844) & narrow viewports: park on middle-left below .render-entry and above .joystick */

@@ -287,6 +287,26 @@ function ensureOverride(id: MobileControlId): ControlCustomOverride {
   return created
 }
 
+type Box = {left: number; top: number; right: number; bottom: number}
+
+function placeBadge(r: DOMRect, w: number, h: number, taken: Box[], preferBelow: boolean): Box {
+  const cx = r.left + (r.width - w) / 2
+  const cy = r.top + (r.height - h) / 2
+  const above = [cx, r.top - h - 2]
+  const below = [cx, r.bottom + 2]
+  const spots = preferBelow ? [below, above] : [above, below]
+  spots.push([r.left - w - 4, cy], [r.right + 4, cy])
+  const boxes = spots.map(([x, y]): Box => {
+    const left = clamp(x, 2, Math.max(2, innerWidth - w - 2))
+    const top = clamp(y, 2, Math.max(2, innerHeight - h - 2))
+    return {left, top, right: left + w, bottom: top + h}
+  })
+  const covered = (b: Box) => taken.reduce((sum, t) => sum +
+    Math.max(0, Math.min(b.right, t.right) - Math.max(b.left, t.left)) *
+    Math.max(0, Math.min(b.bottom, t.bottom) - Math.max(b.top, t.top)), 0)
+  return boxes.reduce((best, b) => covered(b) < covered(best) ? b : best)
+}
+
 function paintGuidesAndBadges(): void {
   const edgePx = draftConfig.edgeOffsetPx
   if (leftGuide) {
@@ -297,24 +317,22 @@ function paintGuidesAndBadges(): void {
     rightGuide.style.setProperty('--ml-edge-px', `${edgePx}px`)
     rightGuide.dataset.zero = edgePx <= 0 ? '1' : '0'
   }
-  for (const id of MOBILE_CONTROL_IDS) {
-    const el = getControlElement(id)
+  // Name tags take the first free side (below for jump/crouch, otherwise above) so none covers a control or another tag.
+  const controls = MOBILE_CONTROL_IDS.map(id => ({id, el: getControlElement(id)}))
+    .filter((c): c is {id: typeof c.id; el: HTMLElement} => Boolean(c.el))
+    .map(c => ({...c, r: c.el.getBoundingClientRect()}))
+  const taken: Box[] = controls.filter(c => c.r.width > 1 && c.r.height > 1).map(c => c.r)
+  for (const {id, el, r} of controls) {
     const badge = badges.get(id)
-    if (!el || !badge) continue
+    if (!badge) continue
     el.dataset.mlSelected = selectedId === id ? '1' : '0'
-    const r = el.getBoundingClientRect()
-    if (r.width > 1 && r.height > 1) {
-      const below = id === 'jump' || id === 'crouch' || id === 'hail'
-      badge.hidden = false
-      badge.dataset.pos = below ? 'below' : 'above'
-      badge.style.left = `${Math.round(r.left + r.width / 2)}px`
-      badge.style.top = below
-        ? `${Math.min(Math.max(18, innerHeight - 16), Math.round(r.bottom + 2))}px`
-        : `${Math.max(18, Math.round(r.top - 4))}px`
-      badge.dataset.selected = selectedId === id ? '1' : '0'
-    } else {
-      badge.hidden = true
-    }
+    badge.hidden = !(r.width > 1 && r.height > 1)
+    if (badge.hidden) continue
+    const box = placeBadge(r, badge.offsetWidth, badge.offsetHeight, taken, id === 'jump' || id === 'crouch')
+    taken.push(box)
+    badge.style.left = `${Math.round(box.left)}px`
+    badge.style.top = `${Math.round(box.top)}px`
+    badge.dataset.selected = selectedId === id ? '1' : '0'
   }
 }
 

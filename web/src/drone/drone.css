@@ -248,7 +248,8 @@
      crosses 退出 above or the right stick below. */
   .rc .rc-gimbal{bottom:calc(174px + env(safe-area-inset-bottom));padding:6px 4px;gap:4px}
   .rc .rc-gimbal span{display:none}
-  .rc .rc-gimbal input{height:86px}
+  /* 滑杆跟屏高收短：360 高的手机上也站在「退出」下面（IDOK-616） */
+  .rc .rc-gimbal input{height:clamp(44px,calc(100dvh - 292px),86px)}
   .rc .rc-hint{display:none!important}
   /* IDOK-527: 矮屏把导航盘挪到画面中上偏左（左右摇杆列都占着），并收窄一档。 */
   .rc .rc-nav{left:calc(50% - 210px);top:calc(86px + env(safe-area-inset-top));width:104px;padding:5px;gap:4px}
@@ -272,6 +273,8 @@
 @media (max-width:520px) and (orientation:portrait){
   /* Two-line top bar needs more room than the 44px the landscape layout assumes. */
   .rc .rc-rail{top:calc(74px + env(safe-area-inset-top))}
+  .rc .rc-topbar{padding-inline:calc(10px + env(safe-area-inset-left)) calc(10px + env(safe-area-inset-right));gap:8px}
+  .rc .rc-topbar>*{gap:7px;min-width:0}
   .rc .rc-rail{gap:6px}
   .rc .rc-side{width:44px;height:44px}
   .rc .rc-status{display:none}
@@ -321,7 +324,7 @@ body[data-drone="rc"] :is(output,.hint,footer,.sky-ui,.walk-ui,.dock,.toast,.spo
 .drone-card dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 8px;margin:6px 0 2px;font-size:11px}
 .drone-card dl>div{display:flex;gap:5px;min-width:0}
 .drone-card dt{opacity:.55;flex:none}
-.drone-card dd{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drone-card dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .drone-card .drone-load{font-size:10.5px;opacity:.8}
 .drone-card .drone-loads{display:flex;gap:5px;flex-wrap:wrap;margin:2px 0 4px}
 .drone-card .drone-loads i{font-style:normal;font-size:10px;padding:2px 7px;border-radius:var(--ui-r-xs);
