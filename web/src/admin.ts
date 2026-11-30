@@ -4334,14 +4334,19 @@ const traceErrors: Record<string, string> = {
   image_too_small: '图片尺寸过小（至少需要 200×150 像素），请重截完整画面后重试',
   decoder_timeout: '识别超时，请裁小截图区域或换较低分辨率重试',
   decoder_crashed: '解码线程异常中断，请换一张截图重试；若持续失败请查看服务端日志',
+  busy: '当前已有截图正在识别中，请稍候几秒后重试',
+  job_not_found: '识别任务已过期或服务已重启，请重新上传截图',
   decode_unavailable: '识别服务暂不可用，请稍后再试', disabled: '截图溯源未开启',
   invalid_action: '参数不完整', not_found: '账号不存在', protected_account: '不能处置管理员或你自己',
   account_ban_requires_permanent_duration: '账户封禁只支持永久', mp_ban_failed: '联机封禁失败',
 }
+const traceErrorMessage = (code: unknown, fallback: string) =>
+  typeof code === 'string' && Object.hasOwn(traceErrors, code) ? traceErrors[code]! : fallback
 async function traceFetch(path: string, init: RequestInit) {
   const response = await fetch(`/api/${path}`, init)
-  const data = await response.json().catch(() => ({}))
+  const parsed = await response.json().catch(() => null)
   if (response.status === 401) { denied(401); throw new Error('登录已过期') }
+  const data = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, any> : null
   return { response, data }
 }
 function screenshotTrace(refresh: () => Promise<void>) {
@@ -4387,7 +4392,7 @@ function screenshotTrace(refresh: () => Promise<void>) {
     upload.disabled = true
     void (async () => {
       const kind = await sniffImage(image)
-      if (picked !== image || seq !== traceSeq) return
+      if (picked !== image || seq !== traceSeq || !form.isConnected) return
       const problem = !kind ? '只支持 PNG 或 JPEG（请传原图，不要改扩展名）' : image.size > maxBytes ? '截图超过 12 MiB' : ''
       upload.disabled = !!problem
       if (problem) result.replaceChildren(note('换一张截图', problem, true))
@@ -4407,14 +4412,35 @@ function screenshotTrace(refresh: () => Promise<void>) {
     if (!picked || upload.disabled) return
     const seq = ++traceSeq, image = picked
     upload.disabled = true; upload.classList.add('is-busy')
-    result.replaceChildren(h('p', { class: 'adm-sub' }, '识别中…'))
+    const statusLine = h('p', { class: 'adm-sub' }, '识别中…')
+    result.replaceChildren(statusLine)
     try {
-      const { response, data } = await traceFetch('admin/trace', { method: 'POST', body: image })
-      if (seq !== traceSeq) return
-      if (!response.ok) throw new Error(traceErrors[data.error] ?? `识别失败（${response.status}）`)
-      result.replaceChildren(data.ok ? traceHit(data, refresh) : note('没有识别到来源', '只有登录状态下的画面带来源标记；过度裁切或压缩也会读不出。'))
+      let { response, data } = await traceFetch('admin/trace?async=1', { method: 'POST', body: image })
+      if (seq !== traceSeq || !form.isConnected) return
+      const startedAt = Date.now()
+      const maxPollMs = 60_000
+      while (response.status === 202) {
+        if (data?.status !== 'decoding' || typeof data?.jobId !== 'string' || !data.jobId.trim()) {
+          throw new Error(traceErrors.decode_unavailable)
+        }
+        const elapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000))
+        statusLine.textContent = `解码中…（已耗时 ${elapsedSec} 秒，无水印截图完整扫描约需 20 秒）`
+        if (Date.now() - startedAt > maxPollMs) throw new Error(traceErrors.decoder_timeout)
+        await new Promise((resolve) => window.setTimeout(resolve, 1200))
+        if (seq !== traceSeq || !form.isConnected) return
+        ;({ response, data } = await traceFetch(`admin/trace?job=${encodeURIComponent(data.jobId)}`, { method: 'GET', cache: 'no-store' }))
+        if (seq !== traceSeq || !form.isConnected) return
+      }
+      if (!response.ok) throw new Error(traceErrorMessage(data?.error, `识别失败（${response.status}）`))
+      if (data?.ok === true && Number.isFinite(data?.uid)) {
+        result.replaceChildren(traceHit(data, refresh))
+      } else if (data?.ok === false && data?.confidence === 'none') {
+        result.replaceChildren(note('未检出有效水印', '该截图可能来自创建角色页等未启用溯源的界面，或处于未登录状态、被过度裁切压缩。'))
+      } else {
+        throw new Error(traceErrorMessage(data?.error, traceErrors.decode_unavailable))
+      }
     } catch (error) {
-      if (seq !== traceSeq) return
+      if (seq !== traceSeq || !form.isConnected) return
       result.replaceChildren(note('识别失败', error instanceof Error ? error.message : String(error), true))
     } finally {
       if (seq === traceSeq) { upload.disabled = !picked; upload.classList.remove('is-busy') }
@@ -4452,7 +4478,7 @@ function traceHit(data: any, refresh: () => Promise<void>) {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ uid: data.uid, scope, minutes: Number(minutes.value), reason: text }),
         })
-        if (!response.ok || !state.ok) throw new Error(state.accountApplied ? '账户已封禁，但联机封禁失败' : traceErrors[state.error] ?? `操作失败（${response.status}）`)
+        if (!response.ok || !state?.ok) throw new Error(state?.accountApplied ? '账户已封禁，但联机封禁失败' : traceErrorMessage(state?.error, `操作失败（${response.status}）`))
         finished = true
         notice.textContent = `已执行「${label}」`
         toast(`UID ${data.uid} 已${label}`)
