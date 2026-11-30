@@ -28,12 +28,12 @@ const privateStubPlugin = {
   name: 'stub-private-modules',
   setup(b) {
     b.onResolve(
-      {filter: /(?:capture-page|session-mark|session-mark-pass|cheat-capture|fingerprint|combat-config\.json|travel-sites\.json)$/},
+      {filter: /(?:capture-page|session-mark|session-mark-pass|session-mark-dom|cheat-capture|fingerprint|combat-config\.json|travel-sites\.json)$/},
       args => ({path: args.path, namespace: 'private-stub'}),
     )
     b.onLoad({filter: /.*/, namespace: 'private-stub'}, () => ({
       contents:
-        'export default {}; export const registerPageUI = () => {}; export const updatePageUI = () => {};',
+        'export default {}; export const registerPageUI = () => {}; export const updatePageUI = () => {}; export const sessionMarkPass = () => null; export const mountMarkOverlay = () => () => {};',
       loader: 'js',
     }))
   },
