@@ -1,10 +1,12 @@
 // Wire IDs are permanent. Append new entries without renumbering existing ones.
-// Keep `emotes` limited to the 3 wheel gestures expected by `scripts/emote-test.mjs`;
+// `emotes` are the wheel gestures checked by `scripts/emote-test.mjs`; `hold` ones stay up until the player ends them.
 // duty gestures live in `dutyEmotes` and are resolved together by `emoteById`.
 export const emotes = [
   {id: 1, key: 'thumbs_up', label: '点赞', duration: 4},
   {id: 2, key: 'yixia_fanshang', label: '以下犯上', duration: 3},
   {id: 3, key: 'naiwa_laugh', label: '奶蛙笑', duration: 4.25},
+  {id: 7, key: 'salute', label: '敬礼', duration: 1.2, hold: true},
+  {id: 8, key: 'pioneer_salute', label: '少先队礼', duration: 2.1, hold: true},
 ] as const
 
 export const dutyEmotes = [
@@ -17,6 +19,14 @@ export type DutyEmoteKey = (typeof dutyEmotes)[number]['key']
 export const allEmotes = [...emotes, ...dutyEmotes] as const
 export type EmoteEntry = (typeof allEmotes)[number]
 
+/** How long a held gesture is shown to others who never saw it end; same as rt/emote.mjs. */
+const HOLD_SECONDS = 600
+export const holds = (entry: EmoteEntry | undefined) => !!entry && 'hold' in entry
+/** Seconds a gesture is visible on the wire. */
+export const emoteSpan = (id: number) => {
+  const entry = emoteById(id)
+  return holds(entry) ? HOLD_SECONDS : (entry?.duration ?? 0)
+}
 export const emoteById = (id: number) => allEmotes.find((item) => item.id === id)
 export const dutyEmoteByKey = (key: DutyEmoteKey) => dutyEmotes.find((item) => item.key === key)
 

@@ -1,9 +1,10 @@
 import * as T from 'three'
-import {emoteById} from './emotes.ts'
+import {emoteById, holds} from './emotes.ts'
 import {sampleDuty} from './duty.ts'
 import {emoteFace, faceAt, type FaceCue} from './face.ts'
 import {laugh} from './laugh.ts'
 import {identity, type Target} from './rig.ts'
+import {militarySalute, pioneerSalute} from './salute.ts'
 import {seal} from './seal.ts'
 import {thumbsUp} from './thumbs-up.ts'
 import type {Choreo, Extras} from './presets.ts'
@@ -13,7 +14,7 @@ import type {Choreo, Extras} from './presets.ts'
 // bind-space (+Z forward, +X character left), converted to joint-local rotations and
 // baked once; each character's mixer then interpolates them on a private pose buffer.
 
-const CHOREO: Partial<Record<number, Choreo>> = {1: thumbsUp, 2: seal, 3: laugh}
+const CHOREO: Partial<Record<number, Choreo>> = {1: thumbsUp, 2: seal, 3: laugh, 7: militarySalute, 8: pioneerSalute}
 const NO_FACE: readonly FaceCue[] = []
 
 // Side channels baked next to the clip: yaw, pelvis offset xyz, seal squeeze, core weight.
@@ -163,7 +164,8 @@ export function emotePlayback(root: T.Object3D, onChange?: (id: number) => void,
     action: T.AnimationAction | undefined,
     meta: Baked | undefined,
     weight = 0,
-    stand = -1
+    stand = -1,
+    fade = 0.24
   let targets: Joint[] = []
 
   function reset() {
@@ -201,18 +203,19 @@ export function emotePlayback(root: T.Object3D, onChange?: (id: number) => void,
     active = entry
     weight = 0
     stand = -1
+    fade = holds(entry) ? 0.5 : 0.24
     face.rescan()
     action = mixer.clipAction(meta.clip, buffer).reset().setLoop(T.LoopOnce, 1)
     action.clampWhenFinished = true
-    action.time = elapsed
+    action.time = Math.min(elapsed, entry.duration)
     action.play()
     onChange?.(next)
   }
   function tick(dt: number, moving: boolean) {
     if (!action || !meta) return
     if (!characterMixer) mixer.update(dt)
-    if (active && action.time >= active.duration) stop()
-    weight = T.MathUtils.clamp(weight + ((active ? 1 : -1) * dt) / 0.24, 0, 1)
+    if (active && !holds(active) && action.time >= active.duration) stop()
+    weight = T.MathUtils.clamp(weight + (active ? dt / 0.24 : -dt / fade), 0, 1)
     // Standing share of the lower body, eased so starting to walk mid-laugh never pops.
     const goal = moving ? 0 : 1
     stand = stand < 0 ? goal : stand + T.MathUtils.clamp(goal - stand, -dt / 0.25, dt / 0.25)
@@ -282,6 +285,10 @@ export function emotePlayback(root: T.Object3D, onChange?: (id: number) => void,
     tick,
     get id() {
       return active?.id ?? 0
+    },
+    /** A held gesture (敬礼) is up and waits for 礼毕. */
+    get holding() {
+      return holds(active)
     },
     get clip() {
       return active ? action?.getClip().name : ''

@@ -11,6 +11,7 @@ import {cameraHoldLayer, DEFAULT_CAMERA_HOLD_AIM} from './camera-hold'
 import {PoseInterpolator, type InterpolatedPose} from './pose-interp'
 import {emoteWheel} from '../emote/wheel'
 import {emotePlayback} from '../emote/playback'
+import {ceremonyButton} from '../flag/dock'
 import {createTicketHandover, bindTicketHandover} from '../emote/ticket-handover'
 import {interrupted,emotesEnabled,dutyEmoteByKey} from '../emote/emotes'
 import {createDutyProps} from '../gear/duty-props'
@@ -1736,8 +1737,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const ticketHandover=createTicketHandover(figure)
   bindTicketHandover(ticketHandover)
   const canEmote=()=>active&&!isPassengerRiding()&&!combat.f.down&&!combat.f.helping&&!rides?.bike&&!rides?.boat&&!rides?.car&&!cigarette.active&&!isFirstPerson()&&!isModalOrOverlayOpen()&&!knockdown.isDown
-  const wheel=emoteWheel(canEmote,id=>emote.play(id))
-  canvas.addEventListener('pointerdown',event=>{if(event.pointerType==='mouse'&&event.button===0)emote.stop()})
+  const wheel=emoteWheel(canEmote,id=>emote.play(id),{active:()=>emote.holding,release:()=>emote.stop()})
+  const saluteEnd=ceremonyButton('礼毕','G',()=>emote.stop())
+  canvas.addEventListener('pointerdown',event=>{if(event.pointerType==='mouse'&&event.button===0&&!emote.holding)emote.stop()})
   let vx=0,vz=0,velocity=0,grounded=false,wasGroundedFoot=true,crouching=false,jumpStage:'none'|'start'|'air'|'land'='none',jumpStageTimer=0,snapEnabled=true,coyoteTimer=0,jumpTimer=0,accumulator=0
   const stamina=createStaminaController({runSpeed:cfg.run,walkSpeed:cfg.walk})
   let staminaUnlimited=false
@@ -4221,6 +4223,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     const emoteMoving=!!(keys.right||keys.forward||external?.x||external?.z)
     if(emote.id&&interrupted(emote.id,emoteMoving,!emotesEnabled()||!canEmote()||keys.jump||!grounded))emote.stop()
     emote.tick(dt,emoteMoving)
+    saluteEnd.show(emote.holding)
     ticketHandover.tick(dt)
     if(dutyGearState.hasWhistle||dutyGearState.hasFlag||dutyProps.getProbe().printerVisible||ticketHandover.active){
       const cdt=Math.min(.12,Math.max(0,dt))

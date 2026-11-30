@@ -1,0 +1,77 @@
+/* 升旗 / 礼毕（IDOK-713）：叠在上车键上方，不与它抢位置 */
+.ceremony-dock {
+  position: fixed;
+  z-index: 12;
+  left: 50%;
+  bottom: calc(156px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.ceremony-action {
+  min-height: 40px;
+  padding: 0 20px;
+  border: 1px solid rgba(244, 239, 226, 0.4);
+  border-radius: var(--ui-r-md);
+  background: #a63a2c;
+  color: #f8f1e1;
+  box-shadow: 0 4px 14px rgba(3, 8, 11, 0.35);
+  font: 600 15px/1 var(--ui-serif);
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.ceremony-action[hidden] {
+  display: none;
+}
+.ceremony-action:disabled {
+  background: rgba(24, 40, 37, 0.88);
+  cursor: default;
+}
+.ceremony-action:not(:disabled):active {
+  transform: scale(0.96);
+}
+body:is([data-home], [data-photo='on'], [data-aboard]) .ceremony-dock {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .ceremony-action:not(:disabled):hover {
+    background: #bb4636;
+  }
+  .ceremony-action:not(:disabled)::before {
+    content: attr(aria-keyshortcuts);
+    display: inline-grid;
+    place-items: center;
+    box-sizing: border-box;
+    min-width: var(--ui-key);
+    height: var(--ui-key);
+    margin-right: 0.6em;
+    border-radius: var(--ui-r-xs);
+    color: var(--ui-ink);
+    background: var(--ui-paper);
+    font: 600 var(--ui-fs-key)/1 var(--ui-num);
+    letter-spacing: 0;
+    vertical-align: 1px;
+  }
+}
+@media (pointer: coarse) and (not (any-pointer: fine)) {
+  .ceremony-dock {
+    bottom: calc(282px + env(safe-area-inset-bottom));
+  }
+}
+@media (pointer: coarse) and (not (any-pointer: fine)) and (max-height: 500px) {
+  .ceremony-dock {
+    left: calc(50% - 32px);
+    bottom: calc(124px + env(safe-area-inset-bottom));
+  }
+  .ceremony-action {
+    min-height: 36px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+}

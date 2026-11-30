@@ -5,7 +5,7 @@ import {Fighter} from './combat/state'
 import {pose as combatPose} from './combat/poses'
 import {config,type CombatPacket} from './combat/net'
 import {emotePlayback} from './emote/playback'
-import {emoteById,emotesEnabled} from './emote/emotes'
+import {emoteSpan,emotesEnabled} from './emote/emotes'
 import {smokeEnabled} from './citizen/use-item'
 import {RemoteSmoke} from './smoke/session'
 import {smokeVisual} from './smoke/visual'
@@ -131,7 +131,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       bounds.center.set(player.x,player.y+.9,player.z)
       const eligible=enabled&&view.root.visible&&inRange&&frustum.intersectsSphere(bounds)&&performance.now()<(player.expires??0)
       if(view.emote){
-        if(eligible&&player.em&&view.played!==player.es){view.emote.play(player.em,Math.max(0,(emoteById(player.em)?.duration??0)-((player.expires??0)-performance.now())/1000));view.played=player.es??0}
+        if(eligible&&player.em&&view.played!==player.es){view.emote.play(player.em,Math.max(0,emoteSpan(player.em)-((player.expires??0)-performance.now())/1000));view.played=player.es??0}
         if(!eligible||!player.em){view.emote.stop();view.played=-1}
       }
       const name=seated||player.bike?'sit':!player.gr?'jump':player.v>3?'run':player.v>.12?'walk':'idle'
@@ -179,9 +179,9 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
   }
   function helping(id:string,target:string,progress=0){const f=fighters.get(id);if(f){f.helping=target;f.assistProgress=progress}}
   function reveal(id:string){const f=fighters.get(id);if(f)f.hpShownUntil=performance.now()+config.overheadBarHideSeconds*1000}
-  return {tick,clear,remove,combat,helping,reveal,list:()=>[...records.values()],add(player:Player){remove(player.id);const f=new Fighter();fighters.set(player.id,f);f.receive(player as CombatPacket,performance.now());records.set(player.id,{...player,expires:performance.now()+(emoteById(player.em??0)?.duration??0)*1000})},
+  return {tick,clear,remove,combat,helping,reveal,list:()=>[...records.values()],add(player:Player){remove(player.id);const f=new Fighter();fighters.set(player.id,f);f.receive(player as CombatPacket,performance.now());records.set(player.id,{...player,expires:performance.now()+emoteSpan(player.em??0)*1000})},
     emote(id:string,em:number,es:number){const p=records.get(id);if(!p||es<=(p.es??0))return
-      Object.assign(p,{em,es,expires:performance.now()+(emoteById(em)?.duration??0)*1000})},
+      Object.assign(p,{em,es,expires:performance.now()+emoteSpan(em)*1000})},
     reconcile(player:Player){const f=fighters.get(player.id);f?.receive(player as CombatPacket,performance.now())},
     move(id:string,pose:Pose){const player=records.get(id);if(!player)return
       if(Math.hypot(pose.x-player.x,pose.z-player.z)>25)visible.get(id)?.root.position.set(pose.x,pose.y,pose.z)

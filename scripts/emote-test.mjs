@@ -10,11 +10,13 @@ test('stable registry and interruptions', () => {
       [1, 'thumbs_up'],
       [2, 'yixia_fanshang'],
       [3, 'naiwa_laugh'],
+      [7, 'salute'],
+      [8, 'pioneer_salute'],
     ],
   )
   for (const {id} of emotes) {
     assert.equal(interrupted(id, false, false), false)
-    assert.equal(interrupted(id, true, false), id !== 3)
+    assert.equal(interrupted(id, true, false), id === 1 || id === 2)
     assert.equal(interrupted(id, false, true), true)
   }
 })

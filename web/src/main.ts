@@ -1425,7 +1425,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         targetHour:snap.hour,targetWeather:snap.weather,remainingMs:snap.remainingMs}},
     /** IDOK-502: force a calibration now (used by scripts/verify-world-time.mjs). */
     calibrateWorldClock:()=>calibrateWorldClock({force:true}),
-    get tour(){return tour},get walk(){return walker},...(params.has('verify')?{heli}:{}),...(cityBus.probe?{bus:cityBus.probe}:{}),
+    get tour(){return tour},get walk(){return walker},get flag(){return squareFlag},...(params.has('verify')?{heli}:{}),...(cityBus.probe?{bus:cityBus.probe}:{}),
     flight: takeFlight,
     setPreset(name:string){if(getPlayMode()==='solo')return {ok:false,code:'FLIGHT_DISABLED_IN_SOLO'}
       setPreset(camera,name,manifest.bbox);camera.updateMatrixWorld();return stats.frame},
@@ -1576,6 +1576,17 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }})
   }
   const trafficOverride=params.get('traffic')
+  // IDOK-713: the national flag on 中心广场, loaded when the camera first comes within sight of it.
+  let squareFlag:ReturnType<typeof import('./flag').centralSquareFlag>|undefined, flagRequested=false
+  function flagTick(dt:number){
+    if(!flagRequested&&Math.hypot(camera.position.x+869.4,camera.position.z-223)<900){
+      flagRequested=true
+      void import('./flag').then(mod=>{squareFlag=assertModuleExports<typeof import('./flag')>(mod,'./flag',['centralSquareFlag']).centralSquareFlag(scene,params.has('verify'))})
+        .catch(error=>{console.warn('Flag unavailable',error);void recoverFromChunkError(error,{force:isChunkLoadError(error)})})
+    }
+    const onFoot=!!walker?.active&&walker.vehicle==='foot'&&!heli.active&&!cityBus.active&&!xxg.isIndoor()&&!szj.isIndoor()
+    squareFlag?.tick(dt,walker?.active?walker.footPosition:undefined,camera.position,onFoot)
+  }
   function animate(now:number){
     if(glGuard.lost)return
     const start=performance.now()
@@ -1588,6 +1599,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const elapsed = previous?now-previous:0;previous=now
     gfx.frame(elapsed)
     leaveIndoorIfMoved()
+    flagTick(elapsed/1000)
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()
     if(!switching&&!anyIndoor){if(walker?.active&&!heli.active&&!cityBus.active)walker.tick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000);cityBus.tick(elapsed/1000)}
     cabinCruise=heli.first&&heli.phase==='cruise'
