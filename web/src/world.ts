@@ -9,6 +9,7 @@ import {loadStreetGeometry} from './street-loader'
 import type {StationPavingStyle,Streets} from './street-worker'
 import {bridgeGeometry} from './look/bridge'
 import {alignCrossings} from './aligned-crossings'
+import {closeVergeNotches} from './verge-notches'
 import {approachDecor,openYangqiaoChannel,yangqiaoDeck} from './yangqiao-deck'
 import {dropRoadFootways,dropStairSlabs,isJiefangStairTile} from './jiefang-stairs'
 import {xinyiAsphalt} from './xinyi-bridge'
@@ -520,7 +521,8 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   })
   for(const [,topLevel] of rings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
   const heights = geometry.getAttribute('position')
-  const aligned=alignCrossings(tile,paths[0],paths[9])
+  const closed=closeVergeNotches(tile,paths[0],paths[9])
+  const aligned=alignCrossings(tile,closed.paths,closed.decor)
   paths[0]=aligned.paths
   if(aligned.decor)paths[9]=aligned.decor
   if(paths[9])paths[9]=approachDecor(tile,paths[9])
