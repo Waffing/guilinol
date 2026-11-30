@@ -19,7 +19,7 @@ export const DEFAULT_PREFS: Prefs = {
   stats: {fps: true, net: true, online: true},
   view: 'third',
   keys: {},
-  gear: {equipped: 'mirrorless', owned: ['mirrorless', 'action', 'pocket', 'thumb']},
+  gear: {equipped: 'mirrorless', owned: ['mirrorless', 'pocket']},
   thumb: {layout: 'arc', scale: 1, mirror: false},
 }
 

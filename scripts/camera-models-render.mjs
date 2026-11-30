@@ -76,7 +76,7 @@ try {
   page.on('pageerror', e => console.error('pageerror', e))
   await page.goto(`http://127.0.0.1:${server.address().port}/`)
   await page.waitForFunction('window.ready')
-  const LABELS = { mirrorless: '微单 mirrorless', action: '运动相机 action', pocket: '云台相机 pocket', thumb: '拇指相机 thumb' }
+  const LABELS = { mirrorless: 'GLI 单反 mirrorless', pocket: 'GLI Pocket 口袋云台' }
   const results = []
   for (const id of Object.keys(LABELS)) {
     const s = await page.evaluate(([id, l]) => window.render(id, l), [id, LABELS[id]])
