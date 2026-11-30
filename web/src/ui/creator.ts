@@ -4,17 +4,43 @@ import {
   hairColors,
   hairNames,
   hairStyles,
-  lookNames,
   faceNames,
   browNames,
   eyeNames,
-  looks,
   skinTones,
+  starterOutfit,
   type Avatar,
 } from '../../../lib/avatar'
+import {
+  DEFAULT_EQUIPPED_OUTFIT,
+  OUTFIT_ITEMS_BY_ID,
+  type EquippedOutfit,
+  type OutfitItemDef,
+  type OutfitPresetDef,
+  type OutfitSlot,
+} from '../game/catalog'
+import {resolveAvatarOutfit} from '../walk/character'
 import {creatorStage, type CreatorShot} from './creator-stage'
 import {creatorPresets, matchesPreset} from './creator-presets'
+import {
+  CREATOR_SLOT_GLYPHS,
+  CREATOR_SLOT_LABELS,
+  formatOutfitSummary,
+  getCreatorOutfitCatalog,
+  lookFromOutfit,
+  lookFromPresetId,
+  pickRandomCreatorOutfit,
+  presetSwatchTokensOf,
+  sameEquippedOutfit,
+  swatchTokensOf,
+} from './outfit-catalog'
 import './creator.css'
+
+export interface CreateCharacterOptions {
+  initialOutfit?: EquippedOutfit
+  ownedItemIds?: readonly string[]
+  ownedPresetIds?: readonly string[]
+}
 
 const SHOTS: CreatorShot[] = ['body', 'face', 'hair', 'outfit', 'confirm']
 const STEP_ICONS = [
@@ -29,22 +55,67 @@ const DICE = icon(
   '<rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="8.6" cy="8.6" r="1.25"/><circle cx="15.4" cy="8.6" r="1.25"/><circle cx="12" cy="12" r="1.25"/><circle cx="8.6" cy="15.4" r="1.25"/><circle cx="15.4" cy="15.4" r="1.25"/>',
 )
 const UNDO = icon('<path d="M5 12a7 7 0 1 0 2.2-5.1M5 4.5V9h4.5"/>')
+/** 交叉换位的两道线：只换衣服，不动脸和发型。 */
+const SHUFFLE = icon(
+  '<path d="M3.5 7.5h2.8c1.9 0 3.1.9 4.2 2.6l3 4.8c1.1 1.7 2.3 2.6 4.2 2.6h2.8M3.5 16.5h2.8c1.3 0 2.3-.4 3.1-1.2M14.6 8.7c.8-.8 1.8-1.2 3.1-1.2h2.8M18 5l2.5 2.5L18 10M18 14l2.5 2.5L18 19"/>',
+)
 const SKIN_NAMES = ['浅暖', '暖米', '自然', '小麦', '深麦']
 const HAIR_COLOR_NAMES = ['自然黑', '深棕', '栗棕', '灰棕']
 
 /** 预设半身像只拍一次（同一会话里重开捏人页直接复用）。 */
 const presetShots = new Map<string, string>()
+let creatorSeq = 0
+
+/** 工艺色卡：主色 + 面料纹样 + 撞色角 + 内圈明线，颜色直读 catalog（与商店同一套 token）。 */
+function craftSwatch(variant?: 'dot' | 'set' | 'tag') {
+  const s = document.createElement('span')
+  s.className = 'creator-craft' + (variant ? ' creator-craft--' + variant : '')
+  s.setAttribute('aria-hidden', 'true')
+  return s
+}
+function paintItem(el: HTMLElement, item: OutfitItemDef | undefined, slot: OutfitSlot) {
+  const t = swatchTokensOf(item)
+  el.dataset.fabric = t.fabric
+  el.style.setProperty('--craft-base', t.base)
+  el.style.setProperty('--craft-accent', t.accent)
+  el.style.setProperty('--craft-stitch', t.stitch)
+  if (t.fabric === 'none') el.dataset.glyph = CREATOR_SLOT_GLYPHS[slot]
+  else delete el.dataset.glyph
+  return el
+}
+function paintSet(el: HTMLElement, items: Readonly<EquippedOutfit>) {
+  const t = presetSwatchTokensOf(items)
+  el.dataset.fabric = t.fabric
+  el.style.setProperty('--craft-base', t.base)
+  el.style.setProperty('--craft-accent', t.accent)
+  el.style.setProperty('--set-bottom', t.bottom)
+  el.style.setProperty('--set-shoes', t.shoes)
+  return el
+}
+const text = (value: string, className?: string) => {
+  const s = document.createElement('span')
+  if (className) s.className = className
+  s.textContent = value
+  return s
+}
 
 export async function createCharacter(
   nickname: string,
   initial: Avatar | undefined,
-  save: (a: Avatar, equipStarter: boolean) => Promise<void>,
+  save: (a: Avatar, equipStarter: boolean, equipped: EquippedOutfit) => Promise<void>,
+  config?: CreateCharacterOptions,
 ) {
-  let draft = {...(initial ?? defaultAvatar())},
+  // 穿搭目录 100% 来自 catalog：免费单品 + 已购单品，新增 defaultOwned 单品会自动出现在这里。
+  const catalog = getCreatorOutfitCatalog(config?.ownedItemIds, config?.ownedPresetIds)
+  let draft: Avatar = {...(initial ?? defaultAvatar())},
+    draftOutfit: EquippedOutfit = config?.initialOutfit ? {...config.initialOutfit} : resolveAvatarOutfit(draft),
     step = 0,
     busy = false,
     roll = 0,
-    equipStarter = !initial
+    equipStarter = !initial,
+    activeSlot: OutfitSlot = 'top'
+  draft.outfit = {...draftOutfit}
+  const uid = 'creator-' + ++creatorSeq
   const reduced = matchMedia('(prefers-reduced-motion:reduce)').matches
   const dialog = document.createElement('dialog')
   dialog.className = 'creator'
@@ -120,8 +191,19 @@ export async function createCharacter(
     return b
   })
 
-  /** Option buttons on screen and how to tell whether each is the current choice. */
+  /** 穿搭写回：draftOutfit 是唯一真相，draft.outfit / draft.look 跟着它走。 */
+  function setOutfit(outfit: Readonly<EquippedOutfit>, look: Avatar['look']) {
+    draftOutfit = {...outfit}
+    draft = {...draft, look, outfit: {...draftOutfit}}
+    equipStarter = true
+  }
+
+  /**
+   * Option buttons on screen and how to tell whether each is the current choice; `live` repaints
+   * anything else that follows the draft (slot tabs and their colour chips) without rebuilding the DOM.
+   */
   let pressed: [HTMLElement, () => boolean][] = [],
+    live: (() => void)[] = [],
     built = ''
   function render() {
     steps.forEach((b, i) => {
@@ -129,13 +211,17 @@ export async function createCharacter(
       b.classList.toggle('is-done', i < step)
     })
     next.textContent = step === 4 ? (initial ? '保存外形' : '进入桂林') : '下一步'
-    const signature = step + draft.body + (step === 4 ? JSON.stringify(draft) : '')
+    // 穿搭步只建一次：换单品、换整套、随机都只改选中态，滚动位置与横滑位置原地不动。
+    const signature =
+      step === 3 ? '3' : step + draft.body + (step === 4 ? JSON.stringify(draft) + JSON.stringify(draftOutfit) : '')
     if (signature !== built) build(signature)
     for (const [b, on] of pressed) b.setAttribute('aria-pressed', String(on()))
+    for (const paint of live) paint()
   }
   function build(signature: string) {
     built = signature
     pressed = []
+    live = []
     options.replaceChildren()
     const section = (title?: string) => {
       const s = document.createElement('section')
@@ -169,10 +255,7 @@ export async function createCharacter(
         } else {
           const pic = document.createElement('i')
           pic.style.backgroundImage = 'url(./avatar/creator-options.webp)'
-          const row =
-            key === 'body'
-              ? 0
-              : (draft.body === 'm' ? 1 : 6) + ['face', 'brows', 'eyes', 'hair', 'look'].indexOf(key)
+          const row = key === 'body' ? 0 : (draft.body === 'm' ? 1 : 6) + ['face', 'brows', 'eyes', 'hair'].indexOf(key)
           pic.style.backgroundPosition = (i * 100) / 11 + '% ' + row * 10 + '%'
           const label = document.createElement('span')
           label.textContent = names[i]
@@ -181,13 +264,11 @@ export async function createCharacter(
         b.onclick = () => {
           if (busy) return
           roll++
-          if (key === 'body' || key === 'look') equipStarter = true
-          if (key !== 'look' && draft[key] === v) return
+          if (key === 'body') equipStarter = true
+          if (draft[key] === v) return
           draft[key] = v
-          if (key === 'body') {
-            draft.hair = hairStyles[draft.body][0]
-            draft.look = 'basic'
-          }
+          // 换体型只换默认发型，玩家已经搭好的衣服原样保留。
+          if (key === 'body') draft.hair = hairStyles[draft.body][0]
           void update(key)
           render()
         }
@@ -204,7 +285,7 @@ export async function createCharacter(
         b.type = 'button'
         b.dataset.preset = String(i)
         b.setAttribute('aria-label', p.name)
-        pressed.push([b, () => matchesPreset(draft, p.look)])
+        pressed.push([b, () => matchesPreset(draft, p.look, draftOutfit)])
         const pic = document.createElement('span'),
           label = document.createElement('span')
         pic.className = 'creator-preset-pic'
@@ -216,8 +297,9 @@ export async function createCharacter(
           if (busy) return
           roll++
           equipStarter = true
-          if (matchesPreset(draft, p.look)) return
-          draft = {...draft, ...p.look}
+          if (matchesPreset(draft, p.look, draftOutfit)) return
+          draftOutfit = starterOutfit(p.look.look)
+          draft = {...draft, ...p.look, outfit: {...draftOutfit}}
           void update('preset')
           render()
         }
@@ -234,8 +316,155 @@ export async function createCharacter(
       group('发型', 'hair', hairStyles[draft.body], hairNames[draft.body])
       group('发色', 'hairColor', [0, 1, 2, 3], HAIR_COLOR_NAMES, hairColors)
     }
-    if (step === 3) group(undefined, 'look', looks, lookNames)
+    if (step === 3) wardrobe()
     if (step === 4) options.append(card())
+
+    /** 穿搭：整套横滑条 → 槽位栏 + 混搭 → 单品工艺色卡。 */
+    function wardrobe() {
+      if (catalog.presets.length) {
+        const strip = document.createElement('div')
+        strip.className = 'creator-sets'
+        strip.setAttribute('role', 'group')
+        strip.setAttribute('aria-label', '整套')
+        section('整套').append(strip)
+        const buttons = catalog.presets.map(setButton)
+        strip.append(...buttons)
+        // 进来时把正穿着的那一套滑到条中间（只动横向，不牵动外层竖滚）；还是出厂常服时从头看起
+        const worn = catalog.presets.findIndex((p) => sameEquippedOutfit(draftOutfit, p.items)),
+          current = worn >= 0 && catalog.presets[worn].id !== 'outfit_default' ? buttons[worn] : undefined
+        if (current && strip.scrollWidth > strip.clientWidth)
+          strip.scrollLeft = current.offsetLeft - (strip.clientWidth - current.offsetWidth) / 2
+      }
+
+      if (!catalog.visibleSlots.includes(activeSlot)) activeSlot = 'top'
+      const pieces = section()
+      pieces.classList.add('creator-wardrobe')
+      const bar = document.createElement('div'),
+        tabs = document.createElement('div'),
+        grid = document.createElement('div')
+      bar.className = 'creator-slotbar'
+      bar.dataset.slots = String(catalog.visibleSlots.length)
+      tabs.className = 'creator-slots'
+      tabs.setAttribute('role', 'tablist')
+      tabs.setAttribute('aria-label', '单品')
+      grid.className = 'creator-pieces'
+      grid.id = uid + '-pieces'
+      grid.setAttribute('role', 'tabpanel')
+      const tabFor = new Map<OutfitSlot, HTMLButtonElement>()
+      for (const slot of catalog.visibleSlots) {
+        const tab = document.createElement('button'),
+          chip = craftSwatch('dot'),
+          count = catalog.slots[slot].filter((item) => !item.id.endsWith('_none')).length
+        tab.type = 'button'
+        tab.id = uid + '-tab-' + slot
+        tab.dataset.slot = slot
+        tab.setAttribute('role', 'tab')
+        tab.setAttribute('aria-controls', grid.id)
+        tab.append(chip, text(CREATOR_SLOT_LABELS[slot]), text(String(count), 'creator-slot-count'))
+        tab.onclick = () => selectSlot(slot)
+        live.push(() => {
+          const on = slot === activeSlot
+          tab.setAttribute('aria-selected', String(on))
+          tab.tabIndex = on ? 0 : -1
+          paintItem(chip, OUTFIT_ITEMS_BY_ID[draftOutfit[slot]], slot)
+        })
+        tabFor.set(slot, tab)
+        tabs.append(tab)
+      }
+      tabs.onkeydown = (e) => {
+        const list = catalog.visibleSlots,
+          i = list.indexOf(activeSlot)
+        const moves: Record<string, number> = {ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: list.length - 1}
+        const j: number | undefined = moves[e.key]
+        if (j === undefined) return
+        e.preventDefault()
+        const slot = list[(j + list.length) % list.length]
+        selectSlot(slot)
+        tabFor.get(slot)?.focus()
+      }
+
+      const mix = document.createElement('button')
+      mix.type = 'button'
+      mix.className = 'creator-mix'
+      mix.dataset.outfitRandom = ''
+      mix.setAttribute('aria-label', '随机混搭')
+      mix.title = '随机混搭'
+      mix.innerHTML = SHUFFLE + '<span>混搭</span>'
+      mix.onclick = () => {
+        if (busy) return
+        roll++
+        const outfit = pickRandomCreatorOutfit(catalog, draftOutfit)
+        setOutfit(outfit, lookFromOutfit(outfit, draft.look))
+        if (!reduced)
+          mix.querySelector('svg')?.animate(
+            [{transform: 'none'}, {transform: 'translateX(2.5px)'}, {transform: 'translateX(-1.5px)'}, {transform: 'none'}],
+            {duration: 360, easing: 'cubic-bezier(.2,.8,.2,1)'},
+          )
+        void update('outfit')
+        render()
+      }
+      bar.append(tabs, mix)
+      pieces.append(bar, grid)
+      fillPieces()
+
+      function fillPieces() {
+        grid.replaceChildren()
+        grid.setAttribute('aria-labelledby', uid + '-tab-' + activeSlot)
+        for (const item of catalog.slots[activeSlot]) grid.append(pieceButton(item))
+      }
+      function selectSlot(slot: OutfitSlot) {
+        if (busy || slot === activeSlot) return
+        activeSlot = slot
+        const top = options.scrollTop
+        pressed = pressed.filter(([b]) => b.dataset.itemId === undefined)
+        fillPieces()
+        render()
+        options.scrollTop = top
+        if (!reduced)
+          grid.animate([{opacity: 0, transform: 'translateY(6px)'}, {opacity: 1, transform: 'none'}], {
+            duration: 240,
+            easing: 'cubic-bezier(.2,.8,.2,1)',
+          })
+      }
+    }
+    function setButton(preset: OutfitPresetDef) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.dataset.presetId = preset.id
+      b.setAttribute('aria-label', preset.name)
+      b.append(paintSet(craftSwatch('set'), preset.items), text(preset.name))
+      pressed.push([b, () => sameEquippedOutfit(draftOutfit, preset.items)])
+      b.onclick = () => {
+        if (busy) return
+        roll++
+        equipStarter = true
+        if (sameEquippedOutfit(draftOutfit, preset.items)) return
+        setOutfit(preset.items, lookFromPresetId(preset.id, draft.look))
+        void update('look')
+        render()
+      }
+      return b
+    }
+    function pieceButton(item: OutfitItemDef) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.dataset.slot = item.slot
+      b.dataset.itemId = item.id
+      b.setAttribute('aria-label', item.name)
+      b.append(paintItem(craftSwatch(), item, item.slot), text(item.name))
+      pressed.push([b, () => draftOutfit[item.slot] === item.id])
+      b.onclick = () => {
+        if (busy) return
+        roll++
+        equipStarter = true
+        if (draftOutfit[item.slot] === item.id) return
+        const outfit: EquippedOutfit = {...draftOutfit, [item.slot]: item.id}
+        setOutfit(outfit, lookFromOutfit(outfit, draft.look))
+        void update(item.slot)
+        render()
+      }
+      return b
+    }
   }
   function portraitImage(src: string) {
     const img = new Image()
@@ -254,33 +483,45 @@ export async function createCharacter(
     seal.textContent = '桂林'
     const name = document.createElement('h2')
     name.textContent = nickname
-    const rows: [string, string, string?][] = [
-      ['体型', draft.body === 'm' ? '男' : '女'],
-      ['肤色', SKIN_NAMES[draft.skin], skinTones[draft.skin]],
-      ['样貌', [faceNames[draft.face], browNames[draft.brows], eyeNames[draft.eyes]].join(' · ')],
-      [
-        '发型',
-        hairNames[draft.body][hairStyles[draft.body].findIndex((h) => h === draft.hair)] +
-          ' · ' +
-          HAIR_COLOR_NAMES[draft.hairColor],
-        hairColors[draft.hairColor],
-      ],
-      ['穿搭', lookNames[looks.indexOf(draft.look)]],
-    ]
     const list = document.createElement('dl')
-    for (const [term, value, color] of rows) {
-      const row = document.createElement('div'),
+    const row = (term: string, ...content: (string | Node)[]) => {
+      const r = document.createElement('div'),
         dt = document.createElement('dt'),
         dd = document.createElement('dd')
       dt.textContent = term
-      if (color) {
-        const dot = document.createElement('i')
-        dot.style.backgroundColor = color
-        dd.append(dot)
+      dd.append(...content)
+      r.append(dt, dd)
+      list.append(r)
+      return r
+    }
+    const dot = (color: string) => {
+      const i = document.createElement('i')
+      i.style.backgroundColor = color
+      return i
+    }
+    // 体型 / 肤色都是短值：手机端并排成一行（creator-card-half），给穿搭腾出首屏
+    row('体型', draft.body === 'm' ? '男' : '女').classList.add('creator-card-half')
+    row('肤色', dot(skinTones[draft.skin]), SKIN_NAMES[draft.skin]).classList.add('creator-card-half')
+    row('样貌', [faceNames[draft.face], browNames[draft.brows], eyeNames[draft.eyes]].join(' · '))
+    row(
+      '发型',
+      dot(hairColors[draft.hairColor]),
+      hairNames[draft.body][hairStyles[draft.body].findIndex((h) => h === draft.hair)] +
+        ' · ' +
+        HAIR_COLOR_NAMES[draft.hairColor],
+    )
+    const outfit = formatOutfitSummary(draftOutfit)
+    if (outfit.presetName) {
+      row('穿搭', paintSet(craftSwatch('tag'), draftOutfit), text(outfit.presetName, 'creator-card-name'))
+    } else {
+      const pieces = document.createElement('ul')
+      for (const piece of outfit.pieces) {
+        const li = document.createElement('li'),
+          chip = paintItem(craftSwatch('dot'), OUTFIT_ITEMS_BY_ID[draftOutfit[piece.slot]], piece.slot)
+        li.append(chip, text(piece.name, 'creator-card-name'))
+        pieces.append(li)
       }
-      dd.append(value)
-      row.append(dt, dd)
-      list.append(row)
+      row('穿搭', pieces).classList.add('creator-card-outfit')
     }
     const rule = document.createElement('hr')
     root.append(seal, name, rule, list)
@@ -290,7 +531,7 @@ export async function createCharacter(
     for (const p of creatorPresets) {
       if (presetShots.has(p.name)) continue
       stage
-        .portrait({...defaultAvatar(1), ...p.look})
+        .portrait({...defaultAvatar(1), ...p.look}, starterOutfit(p.look.look))
         .then((src) => {
           presetShots.set(p.name, src)
           const i = creatorPresets.indexOf(p),
@@ -304,7 +545,7 @@ export async function createCharacter(
   }
   async function update(key = '') {
     try {
-      await stage.apply({...draft}, key)
+      await stage.apply({...draft, outfit: {...draftOutfit}}, key, {...draftOutfit})
       status.textContent = ''
       return true
     } catch {
@@ -337,9 +578,11 @@ export async function createCharacter(
     try {
       if (useDefault) {
         draft = defaultAvatar()
+        draftOutfit = {...DEFAULT_EQUIPPED_OUTFIT}
+        draft.outfit = {...draftOutfit}
       }
       if (!await update()) throw Error('外形加载失败，请重试')
-      await save(draft, equipStarter)
+      await save({...draft, outfit: {...draftOutfit}}, equipStarter, {...draftOutfit})
       // 收起面板，人物回到画面中央，挥手 → 相机后拉 → 夜色合拢
       dialog.classList.add('creator--leaving')
       stage.inset({})
@@ -374,8 +617,10 @@ export async function createCharacter(
       roll++
       equipStarter = true
       draft = defaultAvatar(draft.createdAt)
+      draftOutfit = {...DEFAULT_EQUIPPED_OUTFIT}
+      draft.outfit = {...draftOutfit}
       render()
-      void update()
+      void update('outfit')
     }
   }
   el('[data-random]').onclick = async () => {
@@ -396,11 +641,10 @@ export async function createCharacter(
       face: r(faceNames.length),
       brows: r(browNames.length),
       eyes: r(eyeNames.length),
-      hair: hairStyles[body][r(6)],
-      hairColor: r(4),
-      look: looks[r(looks.length)],
+      hair: hairStyles[body][r(hairStyles[body].length)],
+      hairColor: r(HAIR_COLOR_NAMES.length),
     }
-    for (const key of ['body', 'skin', 'face', 'brows', 'eyes', 'hair', 'hairColor', 'look'] as const) {
+    for (const key of ['body', 'skin', 'face', 'brows', 'eyes', 'hair', 'hairColor'] as const) {
       if (id !== roll) return
       draft = {...draft, [key]: target[key]}
       if (key === 'body') draft.hair = hairStyles[body][0]
@@ -408,6 +652,12 @@ export async function createCharacter(
       await update(key)
       if (!reduced) await new Promise((r) => setTimeout(r, 60))
     }
+    if (id !== roll) return
+    // 最后一拍换衣：从当前目录里挑一套明暗反差够的自由混搭
+    const outfit = pickRandomCreatorOutfit(catalog, draftOutfit)
+    setOutfit(outfit, lookFromOutfit(outfit, draft.look))
+    render()
+    await update('outfit')
   }
   const handle = el('button.creator-handle')
   handle.onpointerdown = (e) => safeSetPointerCapture(handle, e.pointerId)

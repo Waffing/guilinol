@@ -1,7 +1,7 @@
 import {type SessionAccount,type Env,checkBan,sessionAccount,Problem,cookie,deliver,equal,hash,invalid,lifetime,limit,newCode,now,passwordHash,random,requestIp,reserveMail,sessionHash,unauthorized} from '../../lib/auth'
 import {checkLoginIp,failedLoginIp} from '../../lib/auth'
 
-import {AVATAR_KEY, looks, sanitizeAvatar, starterOutfit} from '../../lib/avatar'
+import {AVATAR_KEY, hydrateServerAvatar, resolveServerAvatarWardrobe, sanitizeAvatar} from '../../lib/avatar'
 import {feedback} from '../../lib/feedback'
 import {citizen} from '../../lib/citizen'
 import {feedbackContributors} from '../../lib/contributors'
@@ -132,26 +132,21 @@ async function handle(request:Request,env:Env) {
       const row=await stmt('SELECT payload_json,revision FROM player_saves WHERE user_id=?',user.id)
         .first<{payload_json:string;revision:number}>()
       const payload=row ? JSON.parse(row.payload_json) : {}
-      if(method==='GET') return json({avatar:sanitizeAvatar(payload[AVATAR_KEY]) ?? null})
-      const avatar=sanitizeAvatar(body.avatar)
-      if(!avatar) invalid()
+      if(method==='GET') return json({avatar:hydrateServerAvatar(payload)})
+      const parsedAvatar=sanitizeAvatar(body.avatar)
+      if(!parsedAvatar) invalid()
       const timestamp=now()
-      if(body.equipStarter===true || sanitizeAvatar(payload[AVATAR_KEY])?.look!==avatar.look) {
-        const wardrobe=payload.wardrobe??{}
-        const items=looks.flatMap(look=>Object.values(starterOutfit(look)))
-        payload.wardrobe={...wardrobe,equipped:starterOutfit(avatar.look),
-          ownedItemIds:[...new Set([...(wardrobe.ownedItemIds??[]),...items])],
-          ownedPresetIds:[...new Set([...(wardrobe.ownedPresetIds??[]),...looks.map(l=>l==='basic'?'outfit_default':'starter_'+l)])]}
-      }
+      const resolved=resolveServerAvatarWardrobe(payload,parsedAvatar,body.equipped,body.equipStarter)
+      payload.wardrobe=resolved.wardrobe
       payload.schemaVersion=2
       payload.updatedAt=Date.now()
-      payload[AVATAR_KEY]=avatar
+      payload[AVATAR_KEY]=resolved.avatar
       const saved=await stmt(`INSERT INTO player_saves(user_id,schema_version,revision,payload_json,client_updated_at,updated_at)
         VALUES(?,2,1,?,?,?) ON CONFLICT(user_id) DO UPDATE SET payload_json=excluded.payload_json,
         revision=player_saves.revision+1,client_updated_at=excluded.client_updated_at,updated_at=excluded.updated_at
         WHERE player_saves.revision=?`,user.id,JSON.stringify(payload),timestamp,timestamp,row?.revision ?? 0).run()
       if(!saved.meta.changes) throw new Problem(409,'conflict','存档已更新，请重试')
-      return json({avatar})
+      return json({avatar:resolved.avatar})
     }
     const writes=[stmt('UPDATE sessions SET expires=? WHERE digest=? AND expires>?',now()+lifetime,digest,now())]
     if(method==='PATCH') {

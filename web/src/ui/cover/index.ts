@@ -314,6 +314,13 @@ export function mountCover(host: HTMLElement, options: CoverOptions): Cover {
     raf = 0
   }
   document.addEventListener('visibilitychange', () => (document.hidden ? stop() : run()), {signal: ac.signal})
+  window.addEventListener(
+    'glol:avatar-change',
+    () => {
+      if (!disposed) void world?.hero.load().catch(() => undefined)
+    },
+    {signal: ac.signal},
+  )
   canvas.addEventListener(
     'webglcontextlost',
     (event) => {

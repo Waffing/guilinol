@@ -43,6 +43,7 @@ export function createGameDebugProbe(extra?: {missions?: Record<string, unknown>
       creditReward: commerce.creditReward,
       applyFine: commerce.applyFine,
       quotePurchasePrice: commerce.quotePurchasePrice,
+      equipOutfit: commerce.equipOutfit,
       equipOutfitItem: commerce.equipOutfitItem,
       equipOutfitPreset: commerce.equipOutfitPreset,
       setAutoHelmetOnRide: commerce.setAutoHelmetOnRide,

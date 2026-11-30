@@ -82,6 +82,47 @@ test('faceNames puts 鹅蛋脸 first and aligns defaultAvatar + sanitizeAvatar +
   assert.equal(faceNames[hero.avatar.face], '鹅蛋脸')
 })
 
+test('sanitizeAvatar preserves valid outfit and remains backward compatible with legacy avatars', () => {
+  const legacy = defaultAvatar(12345)
+  const cleanLegacy = sanitizeAvatar(legacy)
+  assert.ok(cleanLegacy)
+  assert.equal('outfit' in cleanLegacy, false, 'legacy avatar without outfit keeps exact key shape')
+
+  const mixed = sanitizeAvatar({
+    ...legacy,
+    outfit: {
+      top: 'top_daily_varsity',
+      bottom: 'bottom_daily_cord_wide',
+      shoes: 'shoes_starter_denim',
+      hat: 'hat_none',
+      bag: 'bag_none',
+    },
+  })
+  assert.deepEqual(mixed?.outfit, {
+    top: 'top_daily_varsity',
+    bottom: 'bottom_daily_cord_wide',
+    shoes: 'shoes_starter_denim',
+    hat: 'hat_none',
+    bag: 'bag_none',
+  })
+
+  const filtered = sanitizeAvatar({
+    ...legacy,
+    outfit: {
+      top: 'top_daily_breton',
+      bottom: 'INVALID-UPPER!',
+      shoes: 'x'.repeat(65),
+      hat: 123,
+      bag: '',
+    },
+  })
+  assert.deepEqual(filtered?.outfit, {top: 'top_daily_breton'})
+
+  const allBad = sanitizeAvatar({...legacy, outfit: {top: '../etc/passwd', bottom: 'bad id'}})
+  assert.ok(allBad)
+  assert.equal('outfit' in allBad, false, 'all-invalid outfit is stripped cleanly')
+})
+
 test('faceShape morph indices 0..5 match 鹅蛋脸/圆脸/方下颌/瓜子脸/长脸/宽颧脸 cleanly', () => {
   const [ovalW, ovalChin] = faceShape(0, 1.56)
   assert.ok(Math.abs(ovalW - 0.87) < 1e-6, `index 0 jaw width should taper to 0.87 (got ${ovalW})`)

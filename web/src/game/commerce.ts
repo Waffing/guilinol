@@ -17,6 +17,7 @@ import {
   SHARED_EBIKE_COMPENSATION_YUAN,
   type SharedEbikeCompEligibility,
 } from '../walk/shared-ebike-logic'
+import {AVATAR_KEY, AVATAR_OUTFIT_SLOTS, sanitizeAvatar, type Avatar} from '../../../lib/avatar'
 import {
   EBIKE_SERVICE_CATALOG,
   EBIKE_UPGRADES_BY_ID,
@@ -30,6 +31,7 @@ import {
   createDefaultVisualForModel,
   isPersonalEbikeModelId,
   resolvePersonalEbikeProfile,
+  type EquippedOutfit,
   type OutfitSlot,
   type PersistedEbikeUpgrades,
 } from './catalog'
@@ -321,7 +323,11 @@ export function executePurchase(req: PurchaseRequest): PurchaseResult {
       realPrice = def.price
       nextSave.wardrobe.ownedItemIds.push(def.id)
       nextSave.wardrobe.equipped[def.slot] = def.id
-      postCommitEvents.push(() => emit({type: 'outfit:equip', equipped: {...nextSave.wardrobe.equipped}}))
+      const mirroredAvatar = syncAvatarOutfitInSave(nextSave)
+      postCommitEvents.push(() => {
+        emit({type: 'outfit:equip', equipped: {...nextSave.wardrobe.equipped}})
+        broadcastAvatarOutfitChange(mirroredAvatar)
+      })
     } else if (req.itemType === 'outfit_preset') {
       const preset = OUTFIT_PRESETS_BY_ID[req.itemId]
       if (!preset) return {ok: false, code: 'INVALID_ITEM', charged: 0, balanceAfter: baseSave.money}
@@ -339,7 +345,11 @@ export function executePurchase(req: PurchaseRequest): PurchaseResult {
         }
         nextSave.wardrobe.equipped[slot] = itemId
       }
-      postCommitEvents.push(() => emit({type: 'outfit:equip', equipped: {...nextSave.wardrobe.equipped}}))
+      const mirroredAvatar = syncAvatarOutfitInSave(nextSave)
+      postCommitEvents.push(() => {
+        emit({type: 'outfit:equip', equipped: {...nextSave.wardrobe.equipped}})
+        broadcastAvatarOutfitChange(mirroredAvatar)
+      })
     } else if (req.itemType === 'ebike_model') {
       if (!isPersonalEbikeModelId(req.itemId)) {
         return {ok: false, code: 'INVALID_ITEM', charged: 0, balanceAfter: baseSave.money}
@@ -707,6 +717,64 @@ export function applyFine(req: FineRequest): FineResult {
   return {ok: true, code: 'OK', charged, balanceAfter, txId}
 }
 
+function readStoredAvatar(): Avatar | undefined {
+  if (typeof localStorage === 'undefined') return undefined
+  try {
+    return sanitizeAvatar(JSON.parse(localStorage.getItem(AVATAR_KEY) ?? 'null'))
+  } catch {
+    return undefined
+  }
+}
+
+/** Mirrors `nextSave.wardrobe.equipped` into `nextSave[AVATAR_KEY].outfit` so cover, MP and creator edit stay in sync. */
+function syncAvatarOutfitInSave(nextSave: LocalSaveV1): Avatar | undefined {
+  const existing = sanitizeAvatar(nextSave[AVATAR_KEY]) ?? readStoredAvatar()
+  if (!existing) return undefined
+  const updated: Avatar = {...existing, outfit: {...nextSave.wardrobe.equipped}}
+  nextSave[AVATAR_KEY] = updated
+  return updated
+}
+
+function broadcastAvatarOutfitChange(updated: Avatar | undefined): void {
+  if (!updated) return
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(AVATAR_KEY, JSON.stringify(updated))
+    } catch {}
+  }
+  if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('glol:avatar-change', {detail: updated}))
+  }
+}
+
+/** Atomically equips a multi-slot owned outfit combination and syncs local avatar / MP / cover without flicker. */
+export function equipOutfit(nextEquipped: Partial<EquippedOutfit>): boolean {
+  const baseSave = getActiveSaveSnapshot()
+  const owned = new Set(baseSave.wardrobe.ownedItemIds)
+  const resolved: EquippedOutfit = {...baseSave.wardrobe.equipped}
+  let changed = false
+  for (const slot of AVATAR_OUTFIT_SLOTS) {
+    const id = nextEquipped[slot]
+    if (id === undefined) continue
+    const def = OUTFIT_ITEMS_BY_ID[id]
+    if (!def || def.slot !== slot || !owned.has(def.id)) return false
+    if (resolved[slot] !== def.id) {
+      resolved[slot] = def.id
+      changed = true
+    }
+  }
+  if (!changed) return true
+  const nextSave = cloneSave(baseSave)
+  nextSave.wardrobe.equipped = resolved
+  const mirroredAvatar = syncAvatarOutfitInSave(nextSave)
+  nextSave.updatedAt = Date.now()
+  if (!persistSaveSync(nextSave)) return false
+  _commitPersistedSlice({wardrobe: nextSave.wardrobe})
+  emit({type: 'outfit:equip', equipped: {...nextSave.wardrobe.equipped}})
+  broadcastAvatarOutfitChange(mirroredAvatar)
+  return true
+}
+
 /** Equips an owned single outfit piece immediately and persists to `glol.save.v1`. */
 export function equipOutfitItem(itemId: string): boolean {
   const def = OUTFIT_ITEMS_BY_ID[itemId]
@@ -715,10 +783,12 @@ export function equipOutfitItem(itemId: string): boolean {
   if (baseSave.wardrobe.equipped[def.slot] === def.id) return true
   const nextSave = cloneSave(baseSave)
   nextSave.wardrobe.equipped[def.slot] = def.id
+  const mirroredAvatar = syncAvatarOutfitInSave(nextSave)
   nextSave.updatedAt = Date.now()
   if (!persistSaveSync(nextSave)) return false
   _commitPersistedSlice({wardrobe: nextSave.wardrobe})
   emit({type: 'outfit:equip', equipped: {...nextSave.wardrobe.equipped}})
+  broadcastAvatarOutfitChange(mirroredAvatar)
   return true
 }
 
@@ -733,10 +803,12 @@ export function equipOutfitPreset(presetId: string): boolean {
   if (!owned) return false
   const nextSave = cloneSave(baseSave)
   nextSave.wardrobe.equipped = {...preset.items}
+  const mirroredAvatar = syncAvatarOutfitInSave(nextSave)
   nextSave.updatedAt = Date.now()
   if (!persistSaveSync(nextSave)) return false
   _commitPersistedSlice({wardrobe: nextSave.wardrobe})
   emit({type: 'outfit:equip', equipped: {...nextSave.wardrobe.equipped}})
+  broadcastAvatarOutfitChange(mirroredAvatar)
   return true
 }
 

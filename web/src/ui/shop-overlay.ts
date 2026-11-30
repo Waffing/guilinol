@@ -36,6 +36,7 @@ import {
   type TopCraft,
 } from '../game/catalog'
 import {
+  equipOutfit,
   equipOutfitItem,
   equipOutfitPreset,
   executePurchase,
@@ -543,7 +544,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       return
     }
     const preset = OUTFIT_PRESETS.find(p => sameOutfit(p.items, previewDraft))
-    const ok = (preset ? equipOutfitPreset(preset.id) : false) || changes.every(c => equipOutfitItem(c.item.id))
+    const ok = (preset ? equipOutfitPreset(preset.id) : false) || equipOutfit(previewDraft)
     const committed = {...getState().wardrobe.equipped}
     previewSnapshot = committed
     pushDraftPreview()

@@ -1,8 +1,9 @@
 import * as T from 'three'
 import {safeSetPointerCapture} from '../lib/dom-guards'
-import {disposeCharacterParts, previewCharacter} from '../walk/character'
+import {disposeCharacterParts, previewCharacter, resolveAvatarOutfit} from '../walk/character'
 import {resetCharacterLight, setCharacterLight, type CharacterLightSettings} from '../walk/character-light'
 import type {Avatar} from '../../../lib/avatar'
+import type {EquippedOutfit} from '../game/catalog'
 import {creatorEnv} from './creator-env'
 import {isRendererContextLost} from '../shader-warmup'
 
@@ -79,7 +80,9 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     scene.add(disc)
   }
 
-  let model: Model | undefined, mixer: T.AnimationMixer | undefined
+  let model: Model | undefined,
+    mixer: T.AnimationMixer | undefined,
+    appliedBaseKey = ''
   let rotation = 0,
     velocity = 0,
     entrance = reduced ? 1 : 0,
@@ -139,20 +142,42 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
 
   function release() {
     if (!model) return
+    model.outfitController.dispose()
     mixer?.stopAllAction()
     mixer?.uncacheRoot(model.scene)
     scene.remove(model.scene)
     disposeCharacterParts(model.scene)
+    appliedBaseKey = ''
   }
+  const baseKeyOf = (a: Avatar) =>
+    `${a.body}|${a.skin}|${a.face}|${a.brows}|${a.eyes}|${a.hair}|${a.hairColor}`
+  const isOutfitChange = (change: string) =>
+    ['look', 'outfit', 'top', 'bottom', 'shoes', 'hat', 'bag', 'preset'].includes(change)
   const measure = (m: Model) => ({
     ps: m.scene.getObjectByName('CreatorProportions')!.scale.y,
     crown: new T.Box3().setFromObject(m.scene.getObjectByName('creator-hair')!, true).max.y,
   })
 
-  async function apply(a: Avatar, change = '') {
+  async function apply(a: Avatar, change = '', outfit?: EquippedOutfit) {
+    const resolvedOutfit = resolveAvatarOutfit(a, outfit)
+    const nextBaseKey = baseKeyOf(a)
+    // Fast-path hot swap when only clothing changed: zero mesh rebuild, zero animation hitch, full IDOK-674 3D details.
+    if (model && nextBaseKey === appliedBaseKey && isOutfitChange(change)) {
+      latest++
+      model.outfitController.applyEquipped(resolvedOutfit)
+      if (!reduced) {
+        popTarget = model.scene
+        pop = 0
+        if (change === 'look' || change === 'preset') glance = 0
+        if (change === 'preset') spin = 0
+      }
+      env?.pulse()
+      return
+    }
     const id = ++latest,
-      next = await previewCharacter(a)
+      next = await previewCharacter(a, resolvedOutfit)
     if (id !== latest || disposed) {
+      next.outfitController.dispose()
       disposeCharacterParts(next.scene)
       return
     }
@@ -161,7 +186,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     const newMesh = next.scene.getObjectByProperty('isSkinnedMesh', true) as T.SkinnedMesh
     const colors = newMesh.geometry.getAttribute('color')
     const from = oldColors?.geometry.getAttribute('color')
-    if (!reduced && from && colors.count === from.count && ['skin', 'look', 'preset'].includes(change)) {
+    if (!reduced && from && colors.count === from.count && (change === 'skin' || isOutfitChange(change))) {
       const end = colors.clone(),
         start = from.clone(),
         begin = performance.now()
@@ -187,7 +212,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
         end = newHair.material.color.clone(),
         begin = performance.now()
       const blend = (now: number) => {
-        if (disposed || id !== latest) return
+        if (disposed || model !== next) return
         const t = Math.min(1, (now - begin) / 220)
         newHair.material.color.lerpColors(start, end, t)
         if (t < 1) requestAnimationFrame(blend)
@@ -197,6 +222,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     if (!model && !reduced) entrance = 0
     release()
     model = next
+    appliedBaseKey = nextBaseKey
     scene.add(next.scene)
     mixer = new T.AnimationMixer(next.scene)
     mixer.clipAction(next.animations.find((c) => c.name === 'idle')!).play()
@@ -205,7 +231,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     const size = measure(next)
     portraitScale = size.ps
     crownHeight = size.crown
-    if (!reduced && ['hair', 'look', 'preset', 'body'].includes(change)) {
+    if (!reduced && (['hair', 'body'].includes(change) || isOutfitChange(change))) {
       popTarget = change === 'hair' ? next.scene.getObjectByName('creator-hair') : next.scene
       pop = 0
     }
@@ -215,7 +241,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
   }
 
   // --- 预设缩略图：同一个 renderer，在主画面之前把半身像画进左下角再立刻拷走（同一任务内，用户看不到） ----
-  type Job = {a: Avatar; resolve: (url: string) => void; reject: (e: unknown) => void}
+  type Job = {a: Avatar; outfit?: EquippedOutfit; resolve: (url: string) => void; reject: (e: unknown) => void}
   const jobs: Job[] = [],
     thumbCam = new T.PerspectiveCamera(24, 1, 0.05, 50)
   let jobRunning = false,
@@ -226,8 +252,9 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     jobRunning = true
     const job = jobs.shift()!
     try {
-      const m = await previewCharacter(job.a)
+      const m = await previewCharacter(job.a, job.outfit)
       if (disposed || contextLost) {
+        m.outfitController.dispose()
         disposeCharacterParts(m.scene)
         throw Error(disposed ? '舞台已关闭' : 'WebGL context lost')
       }
@@ -562,10 +589,10 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
       velocity = 0
     },
     /** 半身像缩略图（dataURL）。舞台首帧画完后逐个生成。 */
-    portrait(a: Avatar) {
+    portrait(a: Avatar, outfit?: EquippedOutfit) {
       return new Promise<string>((resolve, reject) => {
         if (disposed) return reject(Error('舞台已关闭'))
-        jobs.push({a, resolve, reject})
+        jobs.push({a, outfit, resolve, reject})
         void pump()
       })
     },

@@ -1,13 +1,13 @@
 import * as T from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {clone} from 'three/addons/utils/SkeletonUtils.js'
-import {AVATAR_KEY, hairColors, sanitizeAvatar, skinTones, type Avatar} from '../../../lib/avatar'
+import {AVATAR_KEY, AVATAR_OUTFIT_SLOTS, hairColors, sanitizeAvatar, skinTones, type Avatar} from '../../../lib/avatar'
 import {ensureAvatarRig, type AvatarRig} from './avatar-rig'
 import {createAvatarOutfitController} from './outfits'
 import {facialFeatures} from './creator-face'
 import {addOutline, streetShading} from './creator-ink'
 import {bakeStarterDetails} from './starter-details'
-import {starterOutfit, type EquippedOutfit} from '../game/catalog'
+import {OUTFIT_ITEMS_BY_ID, resolveOutfitItemDef, starterOutfit, type EquippedOutfit} from '../game/catalog'
 
 export function currentAvatar() {
   try {
@@ -264,10 +264,33 @@ export function disposeCharacterParts(root: T.Object3D) {
       for (const mat of Array.isArray(node.material) ? node.material : [node.material]) mat.dispose()
   })
 }
-/** @param outfit 默认是该外形的初始穿搭；封面主角传专属一套 */
-export async function previewCharacter(a: Avatar, outfit: EquippedOutfit = starterOutfit(a.look)) {
+/**
+ * Resolves a character's effective outfit: starts from `starterOutfit(a.look)`, merges validated
+ * player pieces from `a.outfit` (never allowing NPC-only uniforms from avatar data), then applies
+ * any explicit caller override (which may include cover/officer uniforms via `resolveOutfitItemDef`).
+ */
+export function resolveAvatarOutfit(a: Avatar, override?: Partial<EquippedOutfit> | null): EquippedOutfit {
+  const out: EquippedOutfit = {...starterOutfit(a.look)}
+  if (a.outfit) {
+    for (const slot of AVATAR_OUTFIT_SLOTS) {
+      const id = a.outfit[slot]
+      if (id && OUTFIT_ITEMS_BY_ID[id]?.slot === slot) out[slot] = id
+    }
+  }
+  if (override) {
+    for (const slot of AVATAR_OUTFIT_SLOTS) {
+      const id = override[slot]
+      if (id && resolveOutfitItemDef(id)?.slot === slot) out[slot] = id
+    }
+  }
+  return out
+}
+
+/** @param outfit 默认读取 `a.outfit` 并回退该外形的初始穿搭；封面主角传专属一套 */
+export async function previewCharacter(a: Avatar, outfit?: EquippedOutfit) {
   const model = await characterModel(a),
     rig = ensureAvatarRig(model.scene)
-  styleCharacter(model.scene, rig, a).applyEquipped(outfit)
-  return model
+  const outfitController = styleCharacter(model.scene, rig, a)
+  outfitController.applyEquipped(resolveAvatarOutfit(a, outfit))
+  return {...model, outfitController}
 }

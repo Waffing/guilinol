@@ -3,7 +3,8 @@
 import * as T from 'three'
 import type {Avatar} from '../../../../lib/avatar'
 import {COVER_HERO_OUTFIT, starterOutfit, type EquippedOutfit} from '../../game/catalog'
-import {currentAvatar, disposeCharacterParts, previewCharacter} from '../../walk/character'
+import {SAVE_STORAGE_KEY} from '../../game/save'
+import {currentAvatar, disposeCharacterParts, previewCharacter, resolveAvatarOutfit} from '../../walk/character'
 import {resetCharacterLight, setCharacterLight} from '../../walk/character-light'
 import {FRAME, SITE, SUN, dirAz} from './config'
 import {PoseLayer} from './pose'
@@ -13,9 +14,24 @@ type Model = Awaited<ReturnType<typeof previewCharacter>>
 /** 封面主角：男、暖米肤色、鹅蛋脸、平直眉、默认眼、微分碎盖（深棕黑） */
 const COVER_HERO: Avatar = {v: 1, body: 'm', skin: 1, face: 0, brows: 0, eyes: 0, hair: 'm_crop', hairColor: 1, look: 'basic', createdAt: 1}
 
+function readSavedWardrobeOutfit(): Partial<EquippedOutfit> | undefined {
+  if (typeof localStorage === 'undefined') return undefined
+  try {
+    const raw = localStorage.getItem(SAVE_STORAGE_KEY)
+    if (!raw) return undefined
+    const eq = JSON.parse(raw)?.wardrobe?.equipped
+    return eq && typeof eq === 'object' ? (eq as Partial<EquippedOutfit>) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function heroAvatar(): {avatar: Avatar; outfit: EquippedOutfit} {
   const own = currentAvatar()
-  return own ? {avatar: own, outfit: starterOutfit(own.look)} : {avatar: COVER_HERO, outfit: COVER_HERO_OUTFIT}
+  if (!own) return {avatar: COVER_HERO, outfit: COVER_HERO_OUTFIT}
+  if (own.outfit) return {avatar: own, outfit: resolveAvatarOutfit(own)}
+  const savedEq = readSavedWardrobeOutfit()
+  return {avatar: own, outfit: savedEq ? resolveAvatarOutfit({...own, outfit: savedEq}) : starterOutfit(own.look)}
 }
 
 /** 人物光三个关键时刻：日落逆光 → 蓝调 → 串灯夜色（tod 同 SKY_KEYS） */

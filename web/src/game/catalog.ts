@@ -1,4 +1,11 @@
-import {looks, lookNames, lookPalette, starterOutfit} from '../../../lib/avatar'
+import {
+  DEFAULT_OWNED_OUTFIT_ITEM_IDS,
+  DEFAULT_OWNED_OUTFIT_PRESET_IDS,
+  looks,
+  lookNames,
+  lookPalette,
+  starterOutfit,
+} from '../../../lib/avatar'
 /**
  * Single Source of Truth (SSOT) catalog for Guilin Online commerce (IDOK-121 / IDOK-122 / IDOK-123 / IDOK-124).
  *
@@ -212,7 +219,7 @@ export const OUTFIT_ITEMS: readonly OutfitItemDef[] = [
   {id: 'bag_traffic_flag', slot: 'bag', name: '劝导小黄旗腰包', tier: 0, price: 0, colorHex: '#1d2735', accentHex: '#f5d226', description: '志愿反光腰包与随身劝导小黄旗', defaultOwned: true},
 ] as const
 
-export {starterOutfit}
+export {starterOutfit, DEFAULT_OWNED_OUTFIT_ITEM_IDS, DEFAULT_OWNED_OUTFIT_PRESET_IDS}
 export const DEFAULT_EQUIPPED_OUTFIT: Readonly<EquippedOutfit> = starterOutfit('basic')
 
 export const DEFAULT_OWNED_OUTFIT_ITEMS: readonly string[] = OUTFIT_ITEMS

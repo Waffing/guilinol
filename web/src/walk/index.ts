@@ -45,7 +45,7 @@ import type {Manifest} from '../world'
 import type {Stream} from '../stream'
 import {walkInput} from '../ui/walk'
 import type {BoatHudState, VehicleRideControlInput} from '../ui/vehicle-controls'
-import {defaultAvatar} from '../../../lib/avatar'
+import {defaultAvatar, type Avatar} from '../../../lib/avatar'
 import {currentAvatar,characterModel,disposeCharacterParts,styleCharacter} from './character'
 import {avatar} from '../look/avatar'
 import {bikeConfig, carConfig, EBIKE_SHARED_MAX_KMH, walkConfig as cfg, type CarDriveMode, type EbikeHeadlightMode, type EbikeTurnSignal, type EbikeUpgradeMods} from './config'
@@ -587,10 +587,18 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       autoHelmetOnRide:w.autoHelmetOnRide,
     })
   }
+  const avatarMeshKey=(a:Avatar)=>`${a.body}|${a.skin}|${a.face}|${a.brows}|${a.eyes}|${a.hair}|${a.hairColor}`
+  let appliedMeshKey=avatarMeshKey(profile)
   let appearanceVersion=0
   window.addEventListener('glol:avatar-change',async()=>{
     const a=currentAvatar(),version=++appearanceVersion
     if(!a||!avatarRig.skinnedMesh)return
+    const nextMeshKey=avatarMeshKey(a)
+    // Seamless zero-flicker hot swap when only clothing changed (e.g. wardrobe/shop equip or outfit-only creator edit).
+    if(nextMeshKey===appliedMeshKey){
+      syncWalkOutfit()
+      return
+    }
     const fresh=await characterModel(a)
     if(version!==appearanceVersion){disposeCharacterParts(fresh.scene);disposeCharacterParts(fresh.scene.userData.creatorHair);return}
     const mesh=fresh.scene.getObjectByProperty('isSkinnedMesh',true) as THREE.SkinnedMesh
@@ -608,6 +616,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     locomotion.setBody(a.body)
     figure.userData.creatorHair=fresh.scene.userData.creatorHair
     outfitController=styleCharacter(figure,avatarRig,a)
+    appliedMeshKey=nextMeshKey
     syncWalkOutfit()
     if(active&&!rides?.bike&&!rides?.car&&!rides?.boat&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown)restoreFootLocomotion()
   })
@@ -2183,7 +2192,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           return {x:body?.x??figure.position.x,y:body?body.y-cfg.height/2:figure.position.y+combat.drop,z:body?.z??figure.position.z,
           passenger:isPassengerRiding()?true:undefined,foot:!rides?.bike&&!rides?.car&&!rides?.boat&&!isPassengerRiding(),yaw:figure.rotation.y,v:rc?0:poseSpeed(),gr:Number(grounded),
           sc:cigarette.wire,sb:Math.round(cigarette.length*1800),sp:puffSeq,br:brandIndex(cigarette.brand),sd:dropSeq,ss:cigarette.strength,sr:cigarette.remaining,
-          bike:rides?.bike?'bike':'',bx:rides?.bike?.position.x??0,bz:rides?.bike?.position.z??0,byaw:rides?.heading??0}},()=>currentAvatar()??profile,camera,currentActivity,combat.receive,(rawX,rawY,rawZ,code)=>{
+          bike:rides?.bike?'bike':'',bx:rides?.bike?.position.x??0,bz:rides?.bike?.position.z??0,byaw:rides?.heading??0}},()=>{const base=currentAvatar()??profile;return {...base,outfit:{...getGameState().wardrobe.equipped}}},camera,currentActivity,combat.receive,(rawX,rawY,rawZ,code)=>{
             let x=rawX,y=rawY,z=rawZ
             if(code==='resume_position'){
               const hazard=findStairwellHazard(x,z)
