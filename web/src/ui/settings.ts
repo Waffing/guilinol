@@ -60,7 +60,7 @@ function keyRows() {
   }).join('')
 }
 
-import {geoActive,geoStatus,geoUI,requestGeo} from '../geolocation'
+import {geoActive,geoAvailable,geoBlockedReason,geoStatus,geoUI,requestGeo} from '../geolocation'
 
 // 滑条已走过的一段：TS 写 --range-p，CSS 用它画青线
 function fill(input: HTMLInputElement) {
@@ -79,7 +79,7 @@ function build() {
       <section class="set-block">${head('geo', '我的位置')}
         <div class="set-seg"><button type="button" data-geo-once>${ico('here')}<span>定位到我</span></button><button type="button" data-geo-follow aria-pressed="false">${ico('follow')}<span data-geo-follow-label>跟随定位</span></button></div>
         <p class="set-note" role="status" data-geo-status></p>
-        <p class="set-note">人物会走到你的真实位置；经纬度只在本机用，联机时别人能从人物位置推知。</p>
+        <p class="set-note">仅个人 / 预览可用，联机时自动关闭；开启后先传送到当前位置，再随你移动。经纬度只在本机用。</p>
       </section>
       <section class="set-block">${head('sound', '声音')}
         <label class="set-row set-row--range">${what('总音量', '骑车和鸣笛')}<span class="set-val" data-volume-out></span><input class="set-range" data-volume type="range" min="0" max="1" step="0.01"></label>
@@ -119,8 +119,16 @@ function build() {
   const once=mask.querySelector<HTMLButtonElement>('[data-geo-once]')!, follow=mask.querySelector<HTMLButtonElement>('[data-geo-follow]')!
   const followLabel=follow.querySelector<HTMLElement>('[data-geo-follow-label]')!
   const status=mask.querySelector<HTMLElement>('[data-geo-status]')!
-  function paintGeo(){status.textContent=geoStatus;status.hidden=!geoStatus;once.disabled=geoActive;followLabel.textContent=geoActive?'停止定位':'跟随定位';follow.classList.toggle('on',geoActive);follow.setAttribute('aria-pressed',String(geoActive))}
-  once.onclick=()=>requestGeo(false);follow.onclick=()=>requestGeo(true);geoUI.addEventListener('change',paintGeo);paintGeo()
+  function paintGeo(){
+    const available=geoAvailable()
+    status.textContent=available?geoStatus:geoBlockedReason
+    status.hidden=!available&&!geoStatus
+    once.disabled=!available||geoActive;follow.disabled=!available
+    followLabel.textContent=geoActive?'停止定位':'跟随定位';follow.classList.toggle('on',geoActive)
+    follow.setAttribute('aria-pressed',String(geoActive))
+  }
+  once.onclick=()=>requestGeo(false);follow.onclick=()=>requestGeo(true);geoUI.addEventListener('change',paintGeo)
+  window.addEventListener('glol:mp-pref',paintGeo);window.addEventListener('glol:mp-status',paintGeo);paintGeo()
   fullscreen.onchange = () => setPrefs(value => ({...value, autoFullscreen: fullscreen.checked}))
   const emotes=mask.querySelector<HTMLInputElement>('[data-emotes]')!
   const volume=mask.querySelector<HTMLInputElement>('[data-volume]')!,mute=mask.querySelector<HTMLInputElement>('[data-mute]')!
