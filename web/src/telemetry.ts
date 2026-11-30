@@ -168,7 +168,8 @@ export function instrument(renderer: WebGLRenderer, state:()=>State) {
   const onContextLost = (event: Event) => {
     // Always prevent default so the browser is allowed to restore the WebGL context even if called standalone.
     event.preventDefault()
-    captureSignal('WebGL context lost', {
+    // 上下文丢失多数会自动恢复：只留 breadcrumb，恢复失败时由 main.ts 的看门狗另报一条（IDOK-715 H/9/W）
+    breadcrumb('webglContextLost', {
       webgl2: Number(renderer.capabilities.isWebGL2),
       dpr: window.devicePixelRatio,
       drawingBufferWidth: renderer.domElement.width,
