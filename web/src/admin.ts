@@ -2568,7 +2568,7 @@ const pages: Record<string, (view: View) => void> = {
     })
     main.append(h('div', { class: 'adm-stack' }, searchCard, h('div', { class: 'adm-sec' },
       h('div', { class: 'adm-sec-col' }, reviewWrap, banCard),
-      h('div', { class: 'adm-sec-col' }, screenshotTrace(loadBans), captureWrap, guardCard))))
+      h('div', { class: 'adm-sec-col' }, watermarkSwitchCard(), screenshotTrace(loadBans), captureWrap, guardCard))))
     void loadBans()
     void loadCaptures()
     void loadGuard()
@@ -2928,6 +2928,7 @@ const pages: Record<string, (view: View) => void> = {
       'mp.cheat_capture.delete':'删除取证截图',
       role: '调整身份', status: '变更状态', start_ai: '发起 AI 制作', reply: '回复提交人',
       ban: '封禁账号', unban: '解除封禁', merge_users: '合并账号', reset_password: '重置密码', change_email: '修改邮箱', 'mp.kick': '踢出联机','mp.ban':'联机封禁','mp.unban':'联机解封','mp.dismiss':'复核不处罚',
+      'trace.settings': '暗水印开关',
       'chat.mute': '聊天禁言', 'chat.unmute': '解除禁言', 'chat.delete': '删除消息', 'chat.approve': '放行消息', 'chat.block': '拦截消息', 'chat.notice': '发布公告', 'chat.settings': '修改聊天规则', 'chat.words': '编辑敏感词', 'chat.words/delete': '删除敏感词', 'chat.lexicon_policy': '词库升级',
     }
     const body = h('tbody'),
@@ -2956,6 +2957,7 @@ const pages: Record<string, (view: View) => void> = {
         : item.action === 'reset_password' ? (detail.generated ? '生成了新密码' : '设置了新密码')
         : item.action === 'chat.mute' ? `${detail.until === -1 ? '永久' : detail.until ? `至 ${when(new Date(Number(detail.until)))}` : ''} · ${detail.source === 'auto' ? '自动' : ''}${detail.reason || ''}`
         : item.action === 'chat.words' ? `「${detail.word?.word ?? ''}」→ ${chatAction[detail.word?.action] ?? ''}${detail.word?.enabled === false ? '（停用）' : ''}`
+        : item.action === 'trace.settings' ? `${detail.enabled ? '开启暗水印' : '关闭暗水印'}`
         : item.action.startsWith('mp.') ? [detail.reason,detail.recordId,detail.reviewId].filter(Boolean).join(' · ')
         : item.action.startsWith('chat.') ? detail.reason || ''
         : ''
@@ -2964,6 +2966,7 @@ const pages: Record<string, (view: View) => void> = {
         : item.target_type === 'user' ? who(item.target_id, { nickname: item.target_nickname, email: item.target_email, placeholder: item.target_placeholder }, true)
         : item.mp_account_id ? navLink(`${item.mp_nickname || '未设置昵称'} · UID ${item.target_id}`,{view:'users',id:item.mp_account_id},{class:'adm-link'})
         : item.target_type === 'chat' ? h('code', null, ['chat.mute', 'chat.unmute'].includes(item.action) ? `UID ${item.target_id}` : `#${item.target_id}`)
+        : item.target_type === 'trace' ? '全站暗水印'
         : h('code', null, String(item.target_id ?? dash))
       return h('tr', null,
         h('td', { class: 'adm-audit-time' }, when(unix(item.created_at), true)),
@@ -4340,6 +4343,102 @@ async function traceFetch(path: string, init: RequestInit) {
   const data = await response.json().catch(() => ({}))
   if (response.status === 401) { denied(401); throw new Error('登录已过期') }
   return { response, data }
+}
+function watermarkSwitchCard() {
+  const toggle = h('input', { type: 'checkbox', role: 'switch', disabled: true, 'aria-label': '暗水印总开关' }) as HTMLInputElement
+  const state = h('span', { class: 'adm-guard-meta' }, '读取中…')
+  const meta = h('p', { class: 'adm-sub' }, '正在获取服务端暗水印状态，未读取到前默认按关闭处理')
+  const retry = h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--ghost', hidden: true }, '重试') as HTMLButtonElement
+  const switchRow = h('label', { class: 'adm-npc-switch' },
+    h('span', { class: 'adm-npc-switch-text' },
+      h('b', null, '全站暗水印'),
+      h('span', null, '关闭后新截图不再带溯源水印，已截的图仍可核对')),
+    toggle,
+    h('i', { 'aria-hidden': 'true' }))
+  let current = false
+  let busy = false
+
+  const paintState = (data: { enabled?: unknown; configured?: unknown; updatedAt?: unknown; updatedBy?: unknown; updatedByNickname?: unknown } | null, errorMessage = '') => {
+    if (errorMessage || typeof data?.enabled !== 'boolean') {
+      // 前端读不到开关状态时按「关」处理，避免误开启
+      current = false
+      toggle.checked = false
+      toggle.disabled = true
+      state.textContent = '状态未知 · 按关闭处理'
+      meta.textContent = errorMessage || '未获取到开关状态，当前按关闭处理'
+      retry.hidden = false
+      return
+    }
+    retry.hidden = true
+    current = data.enabled
+    toggle.checked = current
+    toggle.disabled = busy
+    state.textContent = current ? (data.configured === false ? '已开启（未配密钥）' : '已开启') : '已关闭'
+    const who = typeof data.updatedByNickname === 'string' && data.updatedByNickname
+      ? data.updatedByNickname
+      : typeof data.updatedBy === 'string' && data.updatedBy
+        ? data.updatedBy
+        : ''
+    const at = Number(data.updatedAt) > 0 ? when(unix(Number(data.updatedAt)), true) : ''
+    const auditText = who || at ? `最近变更：${[who, at].filter(Boolean).join(' · ')}` : '尚未变更（默认开启）'
+    meta.textContent = data.configured === false
+      ? `服务端未配置 TRACE_SECRET，当前无法下发水印 · ${auditText}`
+      : auditText
+  }
+
+  const load = async () => {
+    retry.disabled = true
+    try {
+      const { response, data } = await traceFetch('admin/trace/settings', { method: 'GET', cache: 'no-store' })
+      if (!response.ok || typeof data?.enabled !== 'boolean') {
+        paintState(null, `读取失败（${response.status}），当前按关闭处理`)
+        return
+      }
+      paintState(data)
+    } catch {
+      paintState(null, '无法读取开关状态，当前按关闭处理')
+    } finally {
+      retry.disabled = false
+    }
+  }
+
+  retry.onclick = () => void load()
+  toggle.addEventListener('change', () => {
+    if (busy) { toggle.checked = current; return }
+    const next = toggle.checked
+    busy = true
+    toggle.disabled = true
+    void (async () => {
+      try {
+        const { response, data } = await traceFetch('admin/trace/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        })
+        if (!response.ok || data?.ok !== true || typeof data?.enabled !== 'boolean') {
+          throw new Error(traceErrors[data?.error] ?? `保存失败（${response.status}）`)
+        }
+        paintState(data)
+        if (me?.uid) {
+          markSession(null)
+          markSession(me.uid)
+        }
+        toast(data.enabled ? '暗水印已开启' : '暗水印已关闭，已截的图仍可核对')
+      } catch (error) {
+        toggle.checked = current
+        toast(error instanceof Error ? error.message : '切换失败', 'error')
+      } finally {
+        busy = false
+        toggle.disabled = false
+      }
+    })()
+  })
+
+  void load()
+  return card('暗水印', [switchRow, meta], {
+    actions: h('div', { class: 'adm-cap-tools' }, state, retry, navLink('操作记录', { view: 'audit', target_type: 'trace' }, { class: 'adm-link' })),
+    className: 'adm-sec-watermark',
+  })
 }
 function screenshotTrace(refresh: () => Promise<void>) {
   const maxBytes = 12 * 1024 * 1024, idleTitle = '拖入、粘贴或点击选择截图'

@@ -1,6 +1,7 @@
 export interface Env {
   cheatCaptureUpload?:(request:Request,account:SessionAccount)=>Promise<Response>
   traceTile?:(uid:number)=>Promise<Response>
+  traceStatus?:()=>Promise<Response>
   traceAdmin?:(path:string,request:Request,actor:string)=>Promise<Response>
   helicopter?:(user:string,action:string,body:Record<string,unknown>)=>Promise<unknown>
   fishing?:{record:(user:string,body:unknown)=>Promise<unknown>,boards:(zone:string|null)=>Promise<unknown>}

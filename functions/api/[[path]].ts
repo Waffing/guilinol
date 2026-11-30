@@ -41,6 +41,10 @@ async function handle(request:Request,env:Env) {
     const account=await sessionAccount(db,await sessionHash(request));if(!account?.verified)unauthorized()
     return env.cheatCaptureUpload(request,account)
   }
+  if(path==='trace/status' && env.traceStatus){
+    if(method!=='GET')throw new Problem(405,'method','需要 GET')
+    return env.traceStatus()
+  }
   if(path==='trace/tile' && env.traceTile){
     if(method!=='GET')throw new Problem(405,'method','需要 GET')
     const account=await sessionAccount(db,await sessionHash(request));if(!account?.verified)unauthorized()
