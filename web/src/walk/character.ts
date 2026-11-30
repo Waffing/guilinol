@@ -6,7 +6,7 @@ import {ensureAvatarRig, type AvatarRig} from './avatar-rig'
 import {createAvatarOutfitController} from './outfits'
 import {facialFeatures} from './creator-face'
 import {addOutline, streetShading} from './creator-ink'
-import {starterDetails} from './starter-details'
+import {bakeStarterDetails} from './starter-details'
 import {starterOutfit, type EquippedOutfit} from '../game/catalog'
 
 export function currentAvatar() {
@@ -117,6 +117,9 @@ export function hairstyle(a: Avatar, library: T.Object3D) {
 export function styleCharacter(scene: T.Group, rig: AvatarRig, a: Avatar) {
   const head = rig.attachments.head!
   scene.userData.characterSkin = skinTones[a.skin]
+  // IDOK-674 R4a: 3D hood / collar pieces join the body geometry (+0 draws) before the ink hull reads its normals.
+  // (the handle lives in a WeakMap off the geometry: scene.userData is JSON-copied by Object3D.clone)
+  bakeStarterDetails(rig.skinnedMesh!, a)
   addOutline(rig.skinnedMesh!, 0.008)
   addOutline(scene.userData.creatorHair, 0.004)
   head.add(scene.userData.creatorHair)
@@ -150,13 +153,19 @@ export function styleCharacter(scene: T.Group, rig: AvatarRig, a: Avatar) {
           z = Math.cos(angle) * radius * 0.78 - 0.022
         positions.push(x, height, z)
         const left = T.MathUtils.smoothstep(x, -0.09, 0.09)
-        if (height >= 0.55) {
+        if (height > 0.6) {
           const drop = 1 - T.MathUtils.smoothstep(height, 0.55, 0.965)
           joints.push(pelvis, thighL, thighR, 0)
           weights.push(1 - drop, drop * left, drop * (1 - left), 0)
         } else {
+          // IDOK-674 R3: the hem band (0.55 / 0.51) rides the thighs. The old 58 % calf share on the 0.51 ring sat
+          // below the knee pivot (~0.526), so a bent knee yanked the back hem up and forward past the 0.55 ring,
+          // folding the band inside out (the dark notch at the back centre). Only the back half keeps a small,
+          // smoothly ramped calf share so a kicking calf lifts the hem instead of poking through it.
+          const back = T.MathUtils.smoothstep(-Math.cos(angle), 0.1, 0.9)
+          const calf = (height > 0.53 ? 0.08 : 0.22) * back
           joints.push(thighL, thighR, calfL, calfR)
-          weights.push(0.42 * left, 0.42 * (1 - left), 0.58 * left, 0.58 * (1 - left))
+          weights.push((1 - calf) * left, (1 - calf) * (1 - left), calf * left, calf * (1 - left))
         }
         if (row) {
           const k = row * 48 + i,
@@ -172,16 +181,76 @@ export function styleCharacter(scene: T.Group, rig: AvatarRig, a: Avatar) {
     g.computeVertexNormals()
     const cloth = material('#72776d')
     streetShading(cloth)
+    skirtPattern(cloth)
     cloth.side = T.DoubleSide
     const skirt = new T.SkinnedMesh(g, cloth)
     skirt.name = 'creator-skirt'
+    skirt.userData.skirt = cloth.userData.skirt
     skirt.frustumCulled = false
     base.parent!.add(skirt)
     skirt.bind(skeleton, base.bindMatrix)
   }
-  scene.userData.starterDetails?.dispose()
-  scene.userData.starterDetails = starterDetails(rig, a)
   return createAvatarOutfitController(scene, rig)
+}
+/**
+ * IDOK-674 R3 skirt cloth: plain A-line / knife pleats / pleated check, drawn in the skirt's own rest frame
+ * (no texture, +0 draws). `cloth.userData.skirt` holds the uniforms that outfits.ts drives from FEMALE_SKIRT.
+ */
+function skirtPattern(cloth: T.MeshStandardMaterial) {
+  const uniforms = {
+    uSkirt: {value: new T.Vector4(0, 24, 0, 0)}, // pattern (0 plain, 1 pleat, 2 check), pleat count
+    uSkirtLine: {value: new T.Color('#5b6057')},
+    uSkirtBand: {value: new T.Color('#5b6057')},
+  }
+  cloth.userData.skirt = uniforms
+  const shading = cloth.onBeforeCompile
+  cloth.customProgramCacheKey = () => 'creator-skirt-v1'
+  cloth.onBeforeCompile = (shader, renderer) => {
+    shading.call(cloth, shader, renderer)
+    Object.assign(shader.uniforms, uniforms)
+    shader.vertexShader =
+      'varying vec3 vSkirtRest;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkirtRest = position;')
+    shader.fragmentShader =
+      'uniform vec4 uSkirt; uniform vec3 uSkirtLine, uSkirtBand; varying vec3 vSkirtRest;\n' +
+      shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          vec3 sp = vSkirtRest;
+          float sAA = max(length(fwidth(sp)), 1e-4);
+          float ang = atan(sp.x, (sp.z + 0.022) / 0.78);
+          int pat = int(uSkirt.x + 0.5);
+          vec3 c = diffuseColor.rgb;
+          if (pat == 2) {
+            // check: 20 repeats round the hem (periodic, so the back centre closes), bands + fine overcheck
+            vec2 tq = vec2(ang * 3.1830989, sp.y / 0.058);
+            vec2 tf = abs(fract(tq) - 0.5);
+            float ba = sAA / 0.058;
+            float bx = 1.0 - smoothstep(0.19 - ba, 0.19 + ba, tf.x);
+            float by = 1.0 - smoothstep(0.19 - ba, 0.19 + ba, tf.y);
+            c = mix(c, uSkirtBand, 0.55 * max(bx, by) + 0.25 * bx * by);
+            vec2 tl = abs(fract(tq + 0.5) - 0.5) * 0.058;
+            float ln = max(1.0 - smoothstep(0.0007, 0.0007 + sAA, tl.x), 1.0 - smoothstep(0.0007, 0.0007 + sAA, tl.y));
+            c = mix(c, uSkirtLine, 0.75 * ln * (1.0 - smoothstep(0.003, 0.008, sAA)));
+          }
+          if (pat >= 1) {
+            // knife pleats: lit face ramping into the fold, a crisp crease; pressed from the hip, fading at the waist
+            float t = fract(ang / 6.2831853 * uSkirt.y);
+            float w = 1.0 - smoothstep(0.62, 0.88, sp.y);
+            c *= 1.0 + w * (0.1 * t - 0.06);
+            float d = min(t, 1.0 - t) * 6.2831853 * 0.2 / uSkirt.y;
+            c *= 1.0 - 0.32 * w * (1.0 - smoothstep(0.0006, 0.0006 + sAA, d));
+          }
+          // waistband seam and hem topstitch
+          c *= 1.0 - 0.3 * (1.0 - smoothstep(0.0007, 0.0007 + sAA, abs(sp.y - 0.92)));
+          float dash = 1.0 - smoothstep(0.26, 0.34, abs(fract(ang / 6.2831853 * 192.0) - 0.5));
+          c = mix(c, uSkirtLine, 0.8 * dash * (1.0 - smoothstep(0.0006, 0.0006 + sAA, abs(sp.y - 0.523))) * (1.0 - smoothstep(0.002, 0.006, sAA)));
+          c *= 1.0 - 0.22 * (1.0 - smoothstep(0.0, 0.006, sp.y - 0.51));
+          diffuseColor.rgb = c;
+        }`,
+      )
+  }
 }
 export function disposeCharacterParts(root: T.Object3D) {
   root.traverse((node) => {
