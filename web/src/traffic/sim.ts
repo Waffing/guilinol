@@ -2103,7 +2103,9 @@ export class Traffic {
         const t=p/probeSteps
         if(!safeWalkGraphPt(sx+(ex-sx)*t,sz+(ez-sz)*t)){fullSafe=false;break}
       }
-      let trimmed=false
+      let trimmed=false,trimmedStart=false,trimmedEnd=false
+      const prof=Array.isArray(entry[4])&&entry[4].length>=4?entry[4]:undefined
+      let trimmedHeights:number[]|undefined
       if(!fullSafe){
         const segs=this.extractSafeSegments(sx,sz,ex,ez,safeWalkGraphPt)
         let bestSeg:[number,number,number,number]|undefined,bestLen=0
@@ -2112,16 +2114,32 @@ export class Traffic {
           if(l>bestLen&&l>=3){bestLen=l;bestSeg=seg}
         }
         if(!bestSeg)continue
-        const trimmedStart=Math.hypot(bestSeg[0]-sx,bestSeg[1]-sz)>.15
-        const trimmedEnd=Math.hypot(bestSeg[2]-ex,bestSeg[3]-ez)>.15
+        trimmedStart=Math.hypot(bestSeg[0]-sx,bestSeg[1]-sz)>.15
+        trimmedEnd=Math.hypot(bestSeg[2]-ex,bestSeg[3]-ez)>.15
         const inA=trimmedStart?.35:0,inB=trimmedEnd?.35:0
         if(bestLen-inA-inB<2.5)continue
         const nsx=bestSeg[0]+dx*inA,nsz=bestSeg[1]+dz*inA
         const nex=bestSeg[2]-dx*inB,nez=bestSeg[3]-dz*inB
         const t0=Math.max(0,Math.min(1,((nsx-sx)*dx+(nsz-sz)*dz)/len))
         const t1=Math.max(0,Math.min(1,((nex-sx)*dx+(nez-sz)*dz)/len))
-        sy=start.y+(end.y-start.y)*t0
-        ey=start.y+(end.y-start.y)*t1
+        const hAt=(f:number)=>{
+          if(!prof)return start.y+(end.y-start.y)*f
+          if(f<=prof[0])return prof[1]
+          if(f>=prof[prof.length-2])return prof[prof.length-1]
+          let k=0
+          while(k+4<prof.length&&prof[k+2]<=f)k+=2
+          const f0=prof[k],f1=prof[k+2]
+          return prof[k+1]+(prof[k+3]-prof[k+1])*((f-f0)/((f1-f0)||1))
+        }
+        sy=hAt(t0)
+        ey=hAt(t1)
+        if(prof&&t1-t0>1e-6){
+          trimmedHeights=[0,sy]
+          for(let k=0;k<prof.length;k+=2){
+            if(prof[k]>t0+1e-6&&prof[k]<t1-1e-6)trimmedHeights.push((prof[k]-t0)/(t1-t0),prof[k+1])
+          }
+          trimmedHeights.push(1,ey)
+        }
         sx=nsx;sz=nsz;ex=nex;ez=nez
         trimmed=true
       }
@@ -2140,13 +2158,15 @@ export class Traffic {
       const fwdId=-(rawId*2+1000001)
       const revId=-(rawId*2+1000002)
       let fNode=fromId,tNode=toId
-      if(hasOffset||trimmed){
+      if(hasOffset||trimmedStart){
         fNode=-(rawId*2+5000001)
-        tNode=-(rawId*2+5000002)
         nodes.set(fNode,{id:fNode,x:sx,z:sz,y:sy})
+      }
+      if(hasOffset||trimmedEnd){
+        tNode=-(rawId*2+5000002)
         nodes.set(tNode,{id:tNode,x:ex,z:ez,y:ey})
       }
-      const rawHeights=!trimmed&&Array.isArray(entry[4])&&entry[4].length>=4?entry[4]:undefined
+      const rawHeights=trimmed?trimmedHeights:prof
       let revHeights:number[]|undefined
       if(rawHeights){
         revHeights=new Array(rawHeights.length)

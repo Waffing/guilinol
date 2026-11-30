@@ -463,3 +463,45 @@ test('real Guilin graph with cityFlow+walkGraph keeps quiet zones strictly motor
   assert.equal(motorHitViolations, 0, 'real Guilin pedestrians must never hit any motor lane (all road classes)')
   assert.ok(near60Peds >= 8, `Zhengyang pedestrian mall should have active near walkers, got ${near60Peds}`)
 })
+
+test('buildWalkGraphTracks single-end trim keeps untrimmed node connectivity, clears motor lane >0.35m, and remaps height profile', () => {
+  // Footpath from x=0 to x=40 with +4m arch at x=20; cross street motor lane runs along x=40 (width 4m -> x in [38,42]).
+  const graph = {
+    nodes: [
+      {id: 1, x: 0, y: 150, z: 0},
+      {id: 2, x: 40, y: 150, z: 0},
+      {id: 3, x: 40, y: 150, z: -20},
+      {id: 4, x: 40, y: 150, z: 20},
+    ],
+    lanes: [
+      {id: 701, from: 3, to: 4, offset: 0, width: 4, kind: 'motor', cls: 'primary', speedKmh: 40, street: '横穿干道'},
+    ],
+    walks: [
+      [1, 2, 0, 4001, [0, 150, 0.5, 154, 1, 150]],
+    ],
+    signals: [],
+    quiet: [],
+  }
+  const sim = new Traffic(graph, makeRng(64088), 8, undefined, undefined, {
+    enabled: true,
+    walkGraph: true,
+    initialHour: 18,
+    initialWeather: 'clear',
+  })
+  const fwd = [...sim.allTracks()].find(t => t.walkGraph && t.dx > 0.9)
+  assert.ok(fwd, 'trimmed walkGraph track should exist')
+  assert.equal(fwd.from, 1, 'untrimmed start end must preserve original intersection node id')
+  assert.notEqual(fwd.to, 2, 'trimmed end must use synthetic node id')
+  assert.equal(sim.hitsMotorLane(fwd.end.x, fwd.end.z, 0.35), false, 'trimmed end must stay >0.35m clear of motor lane')
+  assert.ok(Array.isArray(fwd.heights) && fwd.heights.length >= 6, 'non-linear height profile must be remapped, not dropped')
+  // Verify height at x=20 (original midpoint t=0.5) stays near 154m arch peak rather than linear 150m
+  const actor = {
+    track: fwd, dist: 20, speed: 1.2, pace: 1.2, kind: 'person', down: 0, dodge: 0,
+    x: 20, y: 150, z: 0, yaw: fwd.yaw, scale: 1, leaving: false, halfWidth: 0.3, halfLength: 0.3, height: 1.5,
+  }
+  sim.actors.push(actor)
+  sim.step(0.05, {x: 20, y: 154, z: 0})
+  assert.ok(actor.y > 153.5 && actor.y <= 154.05, `expected remapped arch height ~154m at x=20, got ${actor.y.toFixed(3)}`)
+  // Also verify reverse track has correctly inverted remapped heights
+  assert.ok(fwd.pairTrack && Array.isArray(fwd.pairTrack.heights) && fwd.pairTrack.heights[0] === 0 && fwd.pairTrack.heights[fwd.pairTrack.heights.length - 2] === 1)
+})
