@@ -1,4 +1,5 @@
 import './ui.css'
+import {safeShowModal} from '../lib/dom-guards.ts'
 import {formatEscapeAriaLabel} from './jiefang-escape.ts'
 import {
   ALL_ACTIVE_VIOLATIONS,
@@ -857,7 +858,7 @@ export function mountTrafficDutyUi(opts: TrafficDutyUiOptions): TrafficDutyUiHan
         e.preventDefault()
         finish(false)
       }
-      if (!fallbackFineDialog.open) fallbackFineDialog.showModal()
+      safeShowModal(fallbackFineDialog)
     })
   }
 
@@ -865,7 +866,7 @@ export function mountTrafficDutyUi(opts: TrafficDutyUiOptions): TrafficDutyUiHan
     entry.onclick = () => {
       activeTab = 'duty'
       renderPanel()
-      if (!dialog.open) dialog.showModal()
+      safeShowModal(dialog)
     }
   }
 
@@ -886,7 +887,7 @@ export function mountTrafficDutyUi(opts: TrafficDutyUiOptions): TrafficDutyUiHan
   rankBarBtn.onclick = () => {
     activeTab = 'rank'
     renderPanel()
-    if (!dialog.open) dialog.showModal()
+    safeShowModal(dialog)
   }
 
   abandonBarBtn.onclick = () => {
@@ -913,7 +914,7 @@ export function mountTrafficDutyUi(opts: TrafficDutyUiOptions): TrafficDutyUiHan
     openPanel(tab = 'duty') {
       activeTab = tab
       renderPanel()
-      if (!dialog.open) dialog.showModal()
+      safeShowModal(dialog)
     },
     closePanel() {
       if (dialog.open) dialog.close()

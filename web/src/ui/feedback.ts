@@ -1934,7 +1934,7 @@ export async function openFeedback(
   // 事件绑定与骨架先行就位，再执行唯一一次 showModal + 纯透明度淡入
   const started = boot()
   try {
-    if (!dialog.open) dialog.showModal()
+    if (!safeShowModal(dialog)) throw Error('dialog unavailable')
   } catch (error) {
     // showModal 抛错（不支持 / 状态异常）时 onclose 不会触发：就地收尾，不留下未打开的空壳挡住下一次点击
     closed = true
