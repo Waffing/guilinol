@@ -4194,7 +4194,13 @@ function feedbackDetail(id: string) {
         // 申诉只留记录编号；档位、状态与证据都在右栏证据卡里，安全中心入口也在那张卡头
         isAppeal
           ? h('dl', { class: 'adm-facts' },
-              h('dt', null, '记录编号'), h('dd', null, recordId ? h('code', { 'data-appeal-record': recordId }, recordId) : dash))
+              h('dt', null, '记录编号'), h('dd', null, recordId ? h('code', { 'data-appeal-record': recordId }, recordId) : dash),
+              h('dt', null, '申诉账号'), h('dd', { class: 'adm-appeal-account', 'data-appeal-uid': item.appeal_uid ? String(item.appeal_uid) : '' },
+                item.appeal_uid
+                  ? [h('b', null, `UID ${item.appeal_uid}`), item.appeal_nickname ? h('small', null, ` ${item.appeal_nickname}`) : null]
+                  : h('span', null, '未附带（旧工单）')),
+              h('dt', null, '提交账号'), h('dd', null,
+                item.submitter_uid ? `UID ${item.submitter_uid}${item.nickname ? ' · ' + item.nickname : ''}` : (item.nickname ?? dash)))
           : h('dl', { class: 'adm-facts' },
               h('dt', null, '类型'), h('dd', null, item.kind ?? dash),
               h('dt', null, '位置'), h('dd', null, hasPlace(item) ? `${item.lon}, ${item.lat}` : '未附带'),
@@ -4272,7 +4278,7 @@ function feedbackDetail(id: string) {
               : '制作流程进行中，状态会由制作方自动推进。'),
       ]),
       card('信息', h('dl', { class: 'adm-facts adm-facts--stack' },
-        h('dt', null, '提交人'), h('dd', null, h('span', { class: 'adm-who' }, h('b', null, item.nickname), h('small', null, item.email)),
+        h('dt', null, '提交人'), h('dd', null, h('span', { class: 'adm-who' }, h('b', null, item.nickname), item.submitter_uid ? h('small', null, ` UID ${item.submitter_uid}`) : null, h('small', null, item.email)),
           item.user_id && navLink('TA 的全部反馈', { view: 'feedback', status: '', user: item.user_id }, { class: 'adm-link' })),
         h('dt', null, '提交时间'), h('dd', null, when(unix(item.submitted_at), true)),
         h('dt', null, '最近更新'), h('dd', null, `${when(unix(item.updated_at), true)}（${ago(unix(item.updated_at))}）`),

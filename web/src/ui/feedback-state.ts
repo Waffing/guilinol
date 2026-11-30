@@ -1,4 +1,4 @@
-import { APPEAL, photosOptional, placeOptional, stripAppealTemplate, type FeedbackView } from '../../../lib/feedback-contract'
+import { APPEAL, photosOptional, placeOptional, stripAppealTemplate, validAppealUid, type FeedbackView } from '../../../lib/feedback-contract'
 import { ll2xz, xz2ll } from '../../../lib/projection'
 
 export const FEEDBACK_MAX_X = 3072
@@ -34,6 +34,8 @@ export interface FeedbackSubmitState extends FeedbackMediaState {
   supplement: boolean
   bodyText: string
   banRecordId?: string
+  /** 申诉账号 UID：封禁申诉必填，其余类型忽略 */
+  appealUid?: string
 }
 
 export type FeedbackSubmitCheck =
@@ -253,6 +255,9 @@ export function validateFeedbackSubmit(state: FeedbackSubmitState): FeedbackSubm
     if (cleanRecordId && !BAN_RECORD_ID_RE.test(cleanRecordId)) {
       return { ok: false, error: '记录编号格式不正确，请核对后重试' }
     }
+    if (!validAppealUid(state.appealUid)) {
+      return { ok: false, error: '请填写申诉账号 UID（5–10 位数字，默认带入当前账号）' }
+    }
   }
   return { ok: true, needsAutoCapture: false }
 }
@@ -299,6 +304,9 @@ export function buildFeedbackDraftPayload(opts: {
   location: { lat: number; lon: number }
   view?: FeedbackView | null
   banRecordId?: string
+  /** 申诉账号 UID（封禁申诉必填，落库用于记录被清理后的核对） */
+  appealUid?: string
+  appealNickname?: string
   /** 提交人关掉「附带位置」：不传坐标、朝向、视角 */
   withoutPlace?: boolean
 }) {
@@ -315,5 +323,7 @@ export function buildFeedbackDraftPayload(opts: {
     title: opts.title,
     body: opts.body,
     ...(appeal && opts.banRecordId ? { ban_record_id: opts.banRecordId } : {}),
+    ...(appeal && validAppealUid(opts.appealUid) ? { appeal_uid: Number(String(opts.appealUid).trim()) } : {}),
+    ...(appeal && opts.appealNickname?.trim() ? { appeal_nickname: opts.appealNickname.trim() } : {}),
   }
 }

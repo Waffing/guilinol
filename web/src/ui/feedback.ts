@@ -1,6 +1,7 @@
 import { getPlayMode } from '../game/play-mode'
 import { record } from '../telemetry'
 import { safeShowModal } from '../lib/dom-guards'
+import { currentUser } from './account'
 import type { Host } from '../play/host'
 import type { mapView } from '../play/map'
 import { spots, waterDocks } from '../play/spots'
@@ -48,6 +49,8 @@ interface Item {
   lon: number
   body: string
   ban_record_id?: string | null
+  appeal_uid?: number | null
+  appeal_nickname?: string | null
   submitted_at?: number | null
   updated_at?: number
   photos: { n: number }[]
@@ -753,7 +756,8 @@ export async function openFeedback(
         if (value) pairs.push([key, value])
       }
       fact('类型', item.kind ?? '')
-      fact('记录编号', item.ban_record_id ?? '')
+      fact('记录编号', item.ban_record_id ?? ''),
+      fact('申诉账号', item.appeal_uid ? `UID ${item.appeal_uid}${item.appeal_nickname ? ' · ' + item.appeal_nickname : ''}` : '')
       if (item.kind !== APPEAL) {
         fact('位置', hasPlace(item) ? `${item.lat.toFixed(5)}, ${item.lon.toFixed(5)}` : '未附带')
       }
@@ -1213,10 +1217,14 @@ export async function openFeedback(
     const kind = el('div', '', 'fb-chips'),
       name = el('input'),
       banRecordInput = el('input'),
+      appealUidInput = el('input'),
+      appealNicknameInput = el('input'),
       appealReasonWrap = el('div', '', 'fb-appeal-reasons'),
       description = el('textarea')
     let describeField: HTMLElement | undefined
     let banRecordField: HTMLElement | undefined
+    let appealUidField: HTMLElement | undefined
+    let appealNicknameField: HTMLElement | undefined
 
     const chosenKind = () =>
       item?.kind ?? (kind.querySelector('input:checked') as HTMLInputElement | null)?.value ?? kinds[0]
@@ -1334,6 +1342,27 @@ export async function openFeedback(
       if (recentBanId) banRecordInput.value = recentBanId
       banRecordField = field('记录编号（可选）', banRecordInput)
       banRecordField.hidden = !banId
+
+      // IDOK-664：封禁记录可能已被清理，申诉必须带账号标识才能反查
+      const viewer = currentUser()
+      appealUidInput.type = 'text'
+      appealUidInput.inputMode = 'numeric'
+      appealUidInput.autocomplete = 'off'
+      appealUidInput.maxLength = 10
+      appealUidInput.placeholder = '默认带入当前账号 UID，可改为被误封账号'
+      appealUidInput.setAttribute('data-field', 'appeal-uid')
+      if (viewer?.uid) appealUidInput.value = String(viewer.uid)
+      appealUidField = field('申诉账号 UID（必填）', appealUidInput)
+
+      appealNicknameInput.type = 'text'
+      appealNicknameInput.maxLength = 24
+      appealNicknameInput.autocomplete = 'off'
+      appealNicknameInput.placeholder = '可选，同设备多账号时填写被误封账号昵称'
+      appealNicknameInput.setAttribute('data-field', 'appeal-nickname')
+      if (viewer?.nickname) appealNicknameInput.value = viewer.nickname
+      appealNicknameField = field('申诉账号昵称（可选）', appealNicknameInput)
+      appealUidField.hidden = !banId
+      appealNicknameField.hidden = !banId
 
       appealReasonWrap.setAttribute('role', 'group')
       appealReasonWrap.setAttribute('aria-label', '常见情况快捷填写')
@@ -1502,7 +1531,13 @@ export async function openFeedback(
       if (!item) {
         const isAppeal = current === APPEAL
         if (banRecordField) banRecordField.hidden = !isAppeal
+        if (appealUidField) appealUidField.hidden = !isAppeal
+        if (appealNicknameField) appealNicknameField.hidden = !isAppeal
         appealReasonWrap.hidden = !isAppeal
+        if (isAppeal && !appealUidInput.value.trim()) {
+          const uid = currentUser()?.uid
+          if (uid) appealUidInput.value = String(uid)
+        }
         locBar.hidden = isAppeal
         placeSwitch.hidden = !placeOptional(current)
         updateLocationDisplay()
@@ -1651,6 +1686,8 @@ export async function openFeedback(
         const optional = photosOptional(current)
         const text = (item && !supplement ? item.body ?? '' : description.value).trim()
         const recordIdVal = appeal ? banRecordInput.value.trim() : ''
+        const appealUidVal = appeal ? appealUidInput.value.trim() : ''
+        const appealNicknameVal = appeal ? appealNicknameInput.value.trim() : ''
         const check = validateFeedbackSubmit({
           kind: current,
           hasItem: !!item,
@@ -1663,6 +1700,7 @@ export async function openFeedback(
           captureFailed,
           bodyText: text,
           banRecordId: recordIdVal,
+          appealUid: appealUidVal,
         })
         if (!check.ok) throw Error(check.error)
 
@@ -1725,6 +1763,8 @@ export async function openFeedback(
                   location: safeLoc,
                   view: selection?.view ?? null,
                   banRecordId: recordIdVal,
+                  appealUid: appealUidVal,
+                  appealNickname: appealNicknameVal,
                   withoutPlace: placeless,
                 }),
               )

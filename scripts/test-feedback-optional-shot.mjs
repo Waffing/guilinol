@@ -43,6 +43,8 @@ test('核心不变量：任意状态下只要底部提示为可提交（countEmp
               ...base,
               supplement: false,
               bodyText: kind === APPEAL ? '当时正常骑行被误判，麻烦核实' : '复现步骤说明',
+              // 封禁申诉自 IDOK-664 起必填账号 UID
+              ...(kind === APPEAL ? { appealUid: '100002' } : {}),
             })
             if (!presentation.countEmpty) {
               assert.deepEqual(
@@ -265,7 +267,7 @@ test('Opus 终审回归项：申诉隐藏默认游戏画面、补充信息校验
   )
   assert.deepEqual(
     validateFeedbackSubmit({
-      kind: APPEAL, hasItem: false, supplement: false, hasSelection: false, useDefaultShot: false, photoCount: 0, canCapture: true, bodyText: '网络波动误封请核实', banRecordId: 'legacy-42',
+      kind: APPEAL, hasItem: false, supplement: false, hasSelection: false, useDefaultShot: false, photoCount: 0, canCapture: true, bodyText: '网络波动误封请核实', banRecordId: 'legacy-42', appealUid: '100002',
     }),
     { ok: true, needsAutoCapture: false },
   )

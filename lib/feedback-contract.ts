@@ -14,6 +14,9 @@ export const hasPlace = (item: { lat: number; lon: number; view?: unknown }) => 
   return Math.abs(x) > 0.5 || Math.abs(z) > 0.5
 }
 export const isAppealKind = (kind?: string | null) => kind === APPEAL
+/** 申诉账号 UID：与 users.uid 同域（5–10 位数字，不含前导 0）。前后端共用同一判定，避免两套规则。 */
+export const appealUidPattern = /^[1-9]\d{4,9}$/
+export const validAppealUid = (value: unknown) => appealUidPattern.test(String(value ?? '').trim())
 export const appealReasons = [
   '当时网络卡顿或断线重连',
   '正常骑行、乘船或乘直升机',
