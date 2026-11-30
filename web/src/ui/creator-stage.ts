@@ -1,6 +1,6 @@
 import * as T from 'three'
 import {safeSetPointerCapture} from '../lib/dom-guards'
-import {disposeCharacterParts, previewCharacter, resolveAvatarOutfit} from '../walk/character'
+import {disposeCharacterParts, previewCharacter, reshapeFace, resolveAvatarOutfit} from '../walk/character'
 import {resetCharacterLight, setCharacterLight, type CharacterLightSettings} from '../walk/character-light'
 import type {Avatar} from '../../../lib/avatar'
 import type {EquippedOutfit} from '../game/catalog'
@@ -82,8 +82,10 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
 
   let model: Model | undefined,
     mixer: T.AnimationMixer | undefined,
-    appliedBaseKey = ''
+    appliedBaseKey = '',
+    appliedSculpt: string | undefined
   let rotation = 0,
+    turnTo: number | undefined,
     velocity = 0,
     entrance = reduced ? 1 : 0,
     finishing = false,
@@ -151,6 +153,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
   }
   const baseKeyOf = (a: Avatar) =>
     `${a.body}|${a.skin}|${a.face}|${a.brows}|${a.eyes}|${a.hair}|${a.hairColor}`
+  const faceKeyOf = (a: Avatar) => baseKeyOf(a) + '|' + (a.sculpt ?? '')
   const isOutfitChange = (change: string) =>
     ['look', 'outfit', 'top', 'bottom', 'shoes', 'hat', 'bag', 'preset'].includes(change)
   const measure = (m: Model) => ({
@@ -162,7 +165,12 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     const resolvedOutfit = resolveAvatarOutfit(a, outfit)
     const nextBaseKey = baseKeyOf(a)
     // Fast-path hot swap when only clothing changed: zero mesh rebuild, zero animation hitch, full IDOK-674 3D details.
-    if (model && nextBaseKey === appliedBaseKey && isOutfitChange(change)) {
+    if (model && nextBaseKey === appliedBaseKey && change === 'sculpt' && reshapeFace(model.scene, a)) {
+      latest++
+      appliedSculpt = a.sculpt
+      return
+    }
+    if (model && faceKeyOf(a) === appliedBaseKey + '|' + (appliedSculpt ?? '') && isOutfitChange(change)) {
       latest++
       model.outfitController.applyEquipped(resolvedOutfit)
       if (!reduced) {
@@ -223,6 +231,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     release()
     model = next
     appliedBaseKey = nextBaseKey
+    appliedSculpt = a.sculpt
     scene.add(next.scene)
     mixer = new T.AnimationMixer(next.scene)
     mixer.clipAction(next.animations.find((c) => c.name === 'idle')!).play()
@@ -407,6 +416,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     if (capture) captureCamera(dt)
     else shotCamera(dt)
     if (model) {
+      if (turnTo !== undefined) rotation += (turnTo - rotation) * (reduced ? 1 : Math.min(1, dt * 7))
       rotation += velocity * dt
       velocity *= Math.exp(-dt * 5)
       idle += dt
@@ -474,6 +484,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
   }
   /** Fold the idle sway into the user's rotation so grabbing the character never snaps it. */
   const wake = () => {
+    turnTo = undefined
     rotation += idleW * 0.28 * Math.sin(idleClock * 0.45)
     idleW = idleClock = idle = 0
   }
@@ -584,7 +595,14 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     inset(next: Partial<typeof insets>) {
       Object.assign(insets, {top: 0, right: 0, bottom: 0, left: 0}, next)
     },
+    /** Eases the character to a heading (nearest full turn); any drag takes over. */
+    turn(y: number) {
+      wake()
+      velocity = 0
+      turnTo = y + Math.round((rotation - y) / (Math.PI * 2)) * Math.PI * 2
+    },
     angle(y: number) {
+      turnTo = undefined
       rotation = y
       velocity = 0
     },

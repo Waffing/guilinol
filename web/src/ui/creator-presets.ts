@@ -1,7 +1,7 @@
 import {starterOutfit, type Avatar, type AvatarOutfit} from '../../../lib/avatar'
 import {sameEquippedOutfit} from './outfit-catalog'
 
-export type CreatorLook = Omit<Avatar, 'v' | 'createdAt' | 'outfit'>
+export type CreatorLook = Omit<Avatar, 'v' | 'createdAt' | 'outfit' | 'sculpt'>
 
 /**
  * 捏人第一步的整套预设。名字是风格短词，不能和任何选项按钮的无障碍名称重名
@@ -35,6 +35,7 @@ export const creatorPresets: readonly {name: string; look: CreatorLook}[] = [
 ]
 
 export function matchesPreset(a: Avatar, p: CreatorLook, outfit?: Readonly<AvatarOutfit>) {
+  if (a.sculpt) return false
   const baseMatch = (Object.keys(p) as (keyof CreatorLook)[]).every((k) => a[k] === p[k])
   if (!baseMatch) return false
   return outfit ? sameEquippedOutfit(outfit, starterOutfit(p.look)) : true

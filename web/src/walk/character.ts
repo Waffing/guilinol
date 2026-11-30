@@ -4,6 +4,7 @@ import {clone} from 'three/addons/utils/SkeletonUtils.js'
 import {AVATAR_KEY, AVATAR_OUTFIT_SLOTS, hairColors, sanitizeAvatar, skinTones, type Avatar} from '../../../lib/avatar'
 import {ensureAvatarRig, type AvatarRig} from './avatar-rig'
 import {createAvatarOutfitController} from './outfits'
+import {sculptWeights} from '../../../lib/face-sculpt'
 import {facialFeatures} from './creator-face'
 import {addOutline, streetShading} from './creator-ink'
 import {bakeStarterDetails} from './starter-details'
@@ -30,6 +31,100 @@ export function faceShape(face: number, y: number): [number, number] {
     default: return [1 + 0.11 * cheek - 0.15 * low, 0.02] // 宽颧脸: wide cheekbones, narrow jaw
   }
 }
+/** The head's authored vertices and the triangles around them, so a slider can re-shape it without a new model. */
+const heads = new WeakMap<T.BufferGeometry, {verts: Uint32Array; rest: Float32Array; tris: Uint32Array}>()
+function rememberHead(mesh: T.SkinnedMesh) {
+  const g = mesh.geometry, p = g.getAttribute('position'), skin = g.getAttribute('skinIndex'), index = g.index!
+  const verts: number[] = [], rest: number[] = [], tris: number[] = []
+  const inHead = new Uint8Array(p.count)
+  for (let i = 0; i < p.count; i++) {
+    if (mesh.skeleton.bones[skin.getX(i)]?.name !== 'head') continue
+    inHead[i] = 1
+    verts.push(i)
+    rest.push(p.getX(i), p.getY(i), p.getZ(i))
+  }
+  for (let k = 0; k < index.count; k += 3) {
+    const a = index.getX(k), b = index.getX(k + 1), c = index.getX(k + 2)
+    if (inHead[a] || inHead[b] || inHead[c]) tris.push(a, b, c)
+  }
+  heads.set(g, {verts: new Uint32Array(verts), rest: new Float32Array(rest), tris: new Uint32Array(tris)})
+}
+const bell = (v: number, centre: number, half: number) => {
+  const t = Math.max(0, 1 - Math.abs(v - centre) / half)
+  return t * t * (3 - 2 * t)
+}
+const rise = T.MathUtils.smoothstep
+/** 捏脸 offsets for one head vertex (template shape already applied), bind pose: +z front, +x anatomical left. */
+export function sculptPoint(v: T.Vector3, w: ReturnType<typeof sculptWeights>) {
+  const {x, y, z} = v, side = Math.abs(x)
+  const front = rise(z, -0.02, 0.06), low = 1 - rise(y, 1.525, 1.568)
+  const centre = 1 - rise(side, 0.004, 0.03)
+  let wide = side * (1 + 0.08 * w.faceWidth * (1 - rise(y, 1.65, 1.7))) *
+    (1 + 0.09 * w.cheekbone * bell(y, 1.618, 0.045)) *
+    (1 + 0.1 * w.cheek * bell(y, 1.58, 0.045)) *
+    (1 + 0.2 * w.jaw * bell(y, 1.55, 0.04)) *
+    (1 + 0.28 * w.chinWidth * low)
+  // growth eases off towards ear width, so a wide jaw on the square template stays a face
+  if (wide > side) {
+    const grow = wide - side, room = Math.max(0.001, 0.118 - side)
+    wide = side + (room * grow) / (room + grow)
+  }
+  v.x = x < 0 ? -wide : wide
+  if (y < 1.61) v.y -= (1.61 - y) * 0.14 * w.chinLength
+  v.y += 0.008 * w.noseY * centre * front * bell(y, 1.602, 0.034)
+  v.z += front * (0.007 * w.cheek * bell(y, 1.58, 0.04) * bell(side, 0.045, 0.035) +
+    0.011 * w.chinForward * low +
+    0.006 * w.forehead * bell(y, 1.69, 0.05) +
+    centre * (0.008 * w.noseBridge * bell(y, 1.632, 0.036) + 0.011 * w.noseTip * bell(y, 1.6, 0.026)) +
+    0.007 * w.noseWidth * bell(y, 1.6, 0.028) * bell(side, 0.025, 0.02))
+  return v
+}
+function shapeHead(geometry: T.BufferGeometry, a: Avatar) {
+  const {verts, rest} = heads.get(geometry)!, p = geometry.getAttribute('position')
+  const w = a.sculpt ? sculptWeights(a.sculpt) : undefined, v = new T.Vector3()
+  for (let k = 0; k < verts.length; k++) {
+    const y = rest[k * 3 + 1]
+    v.set(rest[k * 3], y, rest[k * 3 + 2])
+    if (y < 1.7) {
+      const [width, chin] = faceShape(a.face, y)
+      v.x *= width
+      if (chin && y < 1.61) v.y = y + (1.61 - y) * chin
+    }
+    if (w) sculptPoint(v, w)
+    p.setXYZ(verts[k], v.x, v.y, v.z)
+  }
+  p.needsUpdate = true
+}
+/** Live 捏脸: moves the styled model's head and swaps its painted features, leaving clothes, hair and animation alone. */
+export function reshapeFace(scene: T.Object3D, a: Avatar): boolean {
+  const mesh = scene.getObjectByProperty('isSkinnedMesh', true) as T.SkinnedMesh | undefined
+  const head = mesh && heads.get(mesh.geometry), old = scene.getObjectByName('creator-face')
+  if (!mesh || !head || !old?.parent) return false
+  shapeHead(mesh.geometry, a)
+  const p = mesh.geometry.getAttribute('position'), n = mesh.geometry.getAttribute('normal')
+  const sum = new Map<number, T.Vector3>()
+  for (const i of head.verts) sum.set(i, new T.Vector3())
+  const pa = new T.Vector3(), pb = new T.Vector3(), pc = new T.Vector3()
+  for (let k = 0; k < head.tris.length; k += 3) {
+    const [i, j, l] = [head.tris[k], head.tris[k + 1], head.tris[k + 2]]
+    pa.fromBufferAttribute(p, i)
+    pb.fromBufferAttribute(p, j).sub(pa)
+    pc.fromBufferAttribute(p, l).sub(pa)
+    pb.cross(pc)
+    sum.get(i)?.add(pb)
+    sum.get(j)?.add(pb)
+    sum.get(l)?.add(pb)
+  }
+  for (const [i, v] of sum) {
+    v.normalize()
+    n.setXYZ(i, v.x, v.y, v.z)
+  }
+  n.needsUpdate = true
+  old.parent.add(facialFeatures(mesh.geometry, a))
+  old.removeFromParent()
+  disposeCharacterParts(old)
+  return true
+}
 /**
  * IDOK-386 头身比：头放大 6%、颈收短 6%，只改骨骼静止姿态（ensureAvatarRig 读作 rest，applyBones 每帧还原）。
  * 动画只有 pelvis 位移和旋转轨，不会覆盖；头发、五官、帽子挂在头骨下同比跟随；三角面与 draw call 不变。
@@ -55,15 +150,8 @@ export async function characterModel(a: Avatar) {
   scene.traverse((node) => {
     if (node instanceof T.SkinnedMesh) {
       node.geometry = node.geometry.clone()
-      const p = node.geometry.getAttribute('position')
-      for (let i = 0; i < p.count; i++) {
-        const y = p.getY(i)
-        if (node.skeleton.bones[node.geometry.attributes.skinIndex.getX(i)]?.name === 'head' && y < 1.7) {
-          const [width, chin] = faceShape(a.face, y)
-          p.setX(i, p.getX(i) * width)
-          if (chin && y < 1.61) p.setY(i, y + (1.61 - y) * chin)
-        }
-      }
+      rememberHead(node)
+      shapeHead(node.geometry, a)
       node.geometry.computeVertexNormals()
       node.material = node.material.clone()
       streetShading(node.material, true)

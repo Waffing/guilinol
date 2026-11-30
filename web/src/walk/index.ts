@@ -587,7 +587,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       autoHelmetOnRide:w.autoHelmetOnRide,
     })
   }
-  const avatarMeshKey=(a:Avatar)=>`${a.body}|${a.skin}|${a.face}|${a.brows}|${a.eyes}|${a.hair}|${a.hairColor}`
+  const avatarMeshKey=(a:Avatar)=>`${a.body}|${a.skin}|${a.face}|${a.brows}|${a.eyes}|${a.hair}|${a.hairColor}|${a.sculpt??''}`
   let appliedMeshKey=avatarMeshKey(profile)
   let appearanceVersion=0
   window.addEventListener('glol:avatar-change',async()=>{

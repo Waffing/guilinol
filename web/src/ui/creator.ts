@@ -12,6 +12,18 @@ import {
   type Avatar,
 } from '../../../lib/avatar'
 import {
+  SCULPT_CONTROLS,
+  SCULPT_PARTS,
+  SCULPT_STEPS,
+  isPick,
+  randomSculpt,
+  resetSculptPart,
+  sculptValue,
+  withSculptValue,
+  type SculptControl,
+  type SculptPart,
+} from '../../../lib/face-sculpt'
+import {
   DEFAULT_EQUIPPED_OUTFIT,
   OUTFIT_ITEMS_BY_ID,
   type EquippedOutfit,
@@ -55,6 +67,8 @@ const DICE = icon(
   '<rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="8.6" cy="8.6" r="1.25"/><circle cx="15.4" cy="8.6" r="1.25"/><circle cx="12" cy="12" r="1.25"/><circle cx="8.6" cy="15.4" r="1.25"/><circle cx="15.4" cy="15.4" r="1.25"/>',
 )
 const UNDO = icon('<path d="M5 12a7 7 0 1 0 2.2-5.1M5 4.5V9h4.5"/>')
+/** 滑杆归中。 */
+const RESTORE = icon('<path d="M3.5 12h17M12 6.5v11"/><circle cx="12" cy="12" r="2.6"/>')
 /** 交叉换位的两道线：只换衣服，不动脸和发型。 */
 const SHUFFLE = icon(
   '<path d="M3.5 7.5h2.8c1.9 0 3.1.9 4.2 2.6l3 4.8c1.1 1.7 2.3 2.6 4.2 2.6h2.8M3.5 16.5h2.8c1.3 0 2.3-.4 3.1-1.2M14.6 8.7c.8-.8 1.8-1.2 3.1-1.2h2.8M18 5l2.5 2.5L18 10M18 14l2.5 2.5L18 19"/>',
@@ -113,7 +127,10 @@ export async function createCharacter(
     busy = false,
     roll = 0,
     equipStarter = !initial,
-    activeSlot: OutfitSlot = 'top'
+    activeSlot: OutfitSlot = 'top',
+    faceMode: 'template' | 'custom' = initial?.sculpt ? 'custom' : 'template',
+    facePart: SculptPart = 'contour',
+    faceUndo: (string | undefined)[] = []
   draft.outfit = {...draftOutfit}
   const uid = 'creator-' + ++creatorSeq
   const reduced = matchMedia('(prefers-reduced-motion:reduce)').matches
@@ -172,6 +189,7 @@ export async function createCharacter(
     roll++
     if (closed) return
     closed = true
+    cancelAnimationFrame(sculptFrame)
     layoutObserver.disconnect()
     stage.dispose()
     dialog.close()
@@ -198,6 +216,26 @@ export async function createCharacter(
     equipStarter = true
   }
 
+  function setSculpt(sculpt: string | undefined) {
+    const {sculpt: _old, ...rest} = draft
+    draft = sculpt ? {...rest, sculpt} : rest
+  }
+  /** One undo entry per action; a slider drag is one action (it calls this once, when the drag starts). */
+  function rememberFace() {
+    faceUndo.push(draft.sculpt)
+    if (faceUndo.length > 40) faceUndo.shift()
+  }
+  let sculptFrame = 0
+  function applySculpt(sculpt: string | undefined) {
+    roll++
+    setSculpt(sculpt)
+    render()
+    sculptFrame ||= requestAnimationFrame(() => {
+      sculptFrame = 0
+      if (!closed && !busy) void update('sculpt')
+    })
+  }
+
   /**
    * Option buttons on screen and how to tell whether each is the current choice; `live` repaints
    * anything else that follows the draft (slot tabs and their colour chips) without rebuilding the DOM.
@@ -213,7 +251,7 @@ export async function createCharacter(
     next.textContent = step === 4 ? (initial ? '保存外形' : '进入桂林') : '下一步'
     // 穿搭步只建一次：换单品、换整套、随机都只改选中态，滚动位置与横滑位置原地不动。
     const signature =
-      step === 3 ? '3' : step + draft.body + (step === 4 ? JSON.stringify(draft) + JSON.stringify(draftOutfit) : '')
+      step === 3 ? '3' : step + draft.body + (step === 1 ? faceMode + facePart : '') + (step === 4 ? JSON.stringify(draft) + JSON.stringify(draftOutfit) : '')
     if (signature !== built) build(signature)
     for (const [b, on] of pressed) b.setAttribute('aria-pressed', String(on()))
     for (const paint of live) paint()
@@ -269,6 +307,12 @@ export async function createCharacter(
           draft[key] = v
           // 换体型只换默认发型，玩家已经搭好的衣服原样保留。
           if (key === 'body') draft.hair = hairStyles[draft.body][0]
+          // 选哪个模板就看到哪个模板：该部位的自定义微调归零，其他部位保留；可在自定义捏脸里撤销。
+          const part = ({face: 'contour', brows: 'brow', eyes: 'eye'} as Partial<Record<keyof Avatar, SculptPart>>)[key]
+          if (part && draft.sculpt) {
+            rememberFace()
+            setSculpt(resetSculptPart(draft.sculpt, part))
+          }
           void update(key)
           render()
         }
@@ -299,7 +343,9 @@ export async function createCharacter(
           equipStarter = true
           if (matchesPreset(draft, p.look, draftOutfit)) return
           draftOutfit = starterOutfit(p.look.look)
+          if (draft.sculpt) rememberFace()
           draft = {...draft, ...p.look, outfit: {...draftOutfit}}
+          setSculpt(undefined)
           void update('preset')
           render()
         }
@@ -307,6 +353,25 @@ export async function createCharacter(
       })
     }
     if (step === 1) {
+      const head = document.createElement('div')
+      head.className = 'creator-facehead'
+      head.append(
+        tabBar(
+          '样貌方式',
+          'creator-facemode',
+          [
+            {id: 'template', name: '系统模板'},
+            {id: 'custom', name: '自定义捏脸'},
+          ],
+          () => faceMode,
+          (id) => (faceMode = id),
+        ),
+      )
+      if (faceMode === 'custom') head.append(faceTools())
+      options.append(head)
+    }
+    if (step === 1 && faceMode === 'custom') sculptor()
+    if (step === 1 && faceMode === 'template') {
       group('肤色', 'skin', [0, 1, 2, 3, 4], SKIN_NAMES, skinTones)
       group('脸型', 'face', faceNames.map((_, i) => i), faceNames)
       group('眉形', 'brows', browNames.map((_, i) => i), browNames)
@@ -318,6 +383,159 @@ export async function createCharacter(
     }
     if (step === 3) wardrobe()
     if (step === 4) options.append(card())
+
+    function tabBar<T extends string>(
+      label: string,
+      className: string,
+      tabs: readonly {id: T; name: string}[],
+      current: () => T,
+      select: (id: T) => void,
+    ) {
+      const bar = document.createElement('div')
+      bar.className = 'creator-slots ' + className
+      bar.setAttribute('role', 'tablist')
+      bar.setAttribute('aria-label', label)
+      const choose = (id: T) => {
+        if (busy || current() === id) return
+        select(id)
+        render()
+        options.scrollTop = 0
+        options.querySelector<HTMLElement>(`[data-tab="${id}"]`)?.focus({preventScroll: true})
+      }
+      for (const t of tabs) {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.dataset.tab = t.id
+        b.setAttribute('role', 'tab')
+        b.append(text(t.name))
+        b.onclick = () => choose(t.id)
+        live.push(() => {
+          b.setAttribute('aria-selected', String(current() === t.id))
+          b.tabIndex = current() === t.id ? 0 : -1
+        })
+        bar.append(b)
+      }
+      bar.onkeydown = (e) => {
+        const at = tabs.findIndex((t) => t.id === current()),
+          move = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+        if (!move) return
+        e.preventDefault()
+        choose(tabs[(at + move + tabs.length) % tabs.length].id)
+      }
+      return bar
+    }
+
+    /** 随机捏脸、撤销、还原本部位：小图标钮，和方式页签同一行，手机上不占滑杆的位置。 */
+    function faceTools() {
+      const tools = document.createElement('div')
+      tools.className = 'creator-facetools'
+      const tool = (name: string, svg: string, run: () => void, enabled?: () => boolean) => {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.innerHTML = svg
+        b.title = name
+        b.setAttribute('aria-label', name)
+        b.onclick = () => {
+          if (!busy) run()
+        }
+        if (enabled) live.push(() => (b.disabled = !enabled()))
+        tools.append(b)
+      }
+      tool('随机捏脸', DICE, () => {
+        rememberFace()
+        applySculpt(randomSculpt())
+      })
+      tool('撤销', UNDO, () => applySculpt(faceUndo.pop()), () => faceUndo.length > 0)
+      tool(
+        '还原本部位',
+        RESTORE,
+        () => {
+          rememberFace()
+          applySculpt(resetSculptPart(draft.sculpt, facePart))
+        },
+        () => resetSculptPart(draft.sculpt, facePart) !== draft.sculpt,
+      )
+      return tools
+    }
+    /** 自定义捏脸：部位页签 → 滑杆 / 色板。 */
+    function sculptor() {
+      options.append(tabBar('捏脸部位', 'creator-faceparts', SCULPT_PARTS, () => facePart, (id) => (facePart = id)))
+      const list = document.createElement('div')
+      list.className = 'creator-sculpt'
+      for (const control of SCULPT_CONTROLS)
+        if (control.part === facePart) list.append(isPick(control) ? pickRow(control) : sliderRow(control))
+      options.append(list)
+    }
+    function sliderRow(control: SculptControl) {
+      const row = document.createElement('label'),
+        range = document.createElement('input'),
+        value = document.createElement('output')
+      row.className = 'creator-slider'
+      range.type = 'range'
+      range.min = String(-SCULPT_STEPS)
+      range.max = String(SCULPT_STEPS)
+      range.step = '1'
+      range.dataset.sculpt = control.key
+      range.setAttribute('aria-label', control.name)
+      let dragging = false
+      range.oninput = () => {
+        if (busy) return
+        if (!dragging) {
+          dragging = true
+          rememberFace()
+          if (!isPick(control)) stage.turn(control.side ? -1.05 : 0)
+        }
+        let v = Number(range.value)
+        if (Math.abs(v) === 1 && range.matches(':active')) v = 0 // the middle is easy to hit again
+        applySculpt(withSculptValue(draft.sculpt, control.key, v))
+      }
+      range.onchange = () => {
+        dragging = false
+      }
+      row.ondblclick = () => {
+        if (busy || !sculptValue(draft.sculpt, control.key)) return
+        rememberFace()
+        applySculpt(withSculptValue(draft.sculpt, control.key, 0))
+      }
+      live.push(() => {
+        const v = sculptValue(draft.sculpt, control.key),
+          at = ((v + SCULPT_STEPS) / (2 * SCULPT_STEPS)) * 100
+        range.value = String(v)
+        range.style.setProperty('--from', Math.min(50, at) + '%')
+        range.style.setProperty('--to', Math.max(50, at) + '%')
+        value.textContent = v > 0 ? '+' + v : String(v)
+        row.classList.toggle('is-set', v !== 0)
+      })
+      row.append(text(control.name), range, value)
+      return row
+    }
+    function pickRow(control: Extract<SculptControl, {options: readonly string[]}>) {
+      const row = document.createElement('div'),
+        choices = document.createElement('div')
+      row.className = 'creator-pick'
+      choices.className = control.colors ? 'creator-swatches' : 'creator-chips'
+      choices.setAttribute('role', 'group')
+      choices.setAttribute('aria-label', control.name)
+      control.options.forEach((name, i) => {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.setAttribute('aria-label', control.name + '：' + name)
+        if (control.colors) {
+          b.style.backgroundColor = control.colors[i]
+          b.title = name
+        } else b.append(text(name))
+        pressed.push([b, () => sculptValue(draft.sculpt, control.key) === i])
+        b.onclick = () => {
+          if (busy || sculptValue(draft.sculpt, control.key) === i) return
+          rememberFace()
+          stage.turn(0)
+          applySculpt(withSculptValue(draft.sculpt, control.key, i))
+        }
+        choices.append(b)
+      })
+      row.append(text(control.name), choices)
+      return row
+    }
 
     /** 穿搭：整套横滑条 → 槽位栏 + 混搭 → 单品工艺色卡。 */
     function wardrobe() {
@@ -502,7 +720,7 @@ export async function createCharacter(
     // 体型 / 肤色都是短值：手机端并排成一行（creator-card-half），给穿搭腾出首屏
     row('体型', draft.body === 'm' ? '男' : '女').classList.add('creator-card-half')
     row('肤色', dot(skinTones[draft.skin]), SKIN_NAMES[draft.skin]).classList.add('creator-card-half')
-    row('样貌', [faceNames[draft.face], browNames[draft.brows], eyeNames[draft.eyes]].join(' · '))
+    row('样貌', [faceNames[draft.face], browNames[draft.brows], eyeNames[draft.eyes], ...(draft.sculpt ? ['自定义'] : [])].join(' · '))
     row(
       '发型',
       dot(hairColors[draft.hairColor]),
@@ -557,6 +775,7 @@ export async function createCharacter(
     if (busy) return
     const direction = i >= step ? 1 : -1
     step = i
+    stage.turn(0)
     stage.shot(SHOTS[i])
     render()
     options.scrollTop = 0
@@ -616,6 +835,7 @@ export async function createCharacter(
     if (!busy) {
       roll++
       equipStarter = true
+      if (draft.sculpt) rememberFace()
       draft = defaultAvatar(draft.createdAt)
       draftOutfit = {...DEFAULT_EQUIPPED_OUTFIT}
       draft.outfit = {...draftOutfit}
@@ -644,9 +864,12 @@ export async function createCharacter(
       hair: hairStyles[body][r(hairStyles[body].length)],
       hairColor: r(HAIR_COLOR_NAMES.length),
     }
-    for (const key of ['body', 'skin', 'face', 'brows', 'eyes', 'hair', 'hairColor'] as const) {
+    if (draft.sculpt) rememberFace()
+    target.sculpt = randomSculpt(Math.random)
+    for (const key of ['body', 'skin', 'face', 'brows', 'eyes', 'sculpt', 'hair', 'hairColor'] as const) {
       if (id !== roll) return
-      draft = {...draft, [key]: target[key]}
+      if (key === 'sculpt') setSculpt(target.sculpt)
+      else draft = {...draft, [key]: target[key]}
       if (key === 'body') draft.hair = hairStyles[body][0]
       render()
       await update(key)

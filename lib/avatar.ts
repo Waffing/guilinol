@@ -1,3 +1,5 @@
+import {sanitizeSculpt} from './face-sculpt'
+
 export const AVATAR_KEY = 'glol.avatar.v1'
 export const hairStyles = {
   m: ['m_buzz', 'm_crop', 'm_perm', 'm_fade', 'm_mullet', 'm_part'],
@@ -31,6 +33,8 @@ export interface Avatar {
   hairColor: number
   look: (typeof looks)[number]
   outfit?: Partial<AvatarOutfit>
+  /** IDOK-712 自定义捏脸, offsets on top of the face / brows / eyes templates (lib/face-sculpt.ts). */
+  sculpt?: string
   createdAt: number
 }
 export function defaultAvatar(createdAt = Date.now()): Avatar {
@@ -70,7 +74,8 @@ export function sanitizeAvatar(raw: unknown): Avatar | undefined {
     return
   const index = (n: unknown, count: number, fallback = 0) =>
     typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < count ? n : fallback
-  const outfit = sanitizeAvatarOutfit(a.outfit)
+  const outfit = sanitizeAvatarOutfit(a.outfit),
+    sculpt = sanitizeSculpt(a.sculpt)
   return {
     v: 1,
     body: a.body,
@@ -83,6 +88,7 @@ export function sanitizeAvatar(raw: unknown): Avatar | undefined {
     hair: hairStyles[a.body].find((h) => h === a.hair) ?? hairStyles[a.body][0],
     look: looks.find((l) => l === a.look) ?? 'basic',
     ...(outfit ? {outfit} : {}),
+    ...(sculpt ? {sculpt} : {}),
   }
 }
 

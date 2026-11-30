@@ -6,7 +6,10 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {defaultAvatar, faceNames, sanitizeAvatar} from '../lib/avatar.ts'
 import {heroAvatar} from '../web/src/ui/cover/hero.ts'
 import {creatorPresets} from '../web/src/ui/creator-presets.ts'
-import {faceShape} from '../web/src/walk/character.ts'
+import {
+  SCULPT_CONTROLS, isPick, randomSculpt, resetSculptPart, sanitizeSculpt, sculptValue, sculptWeights, withSculptValue,
+} from '../lib/face-sculpt.ts'
+import {faceShape, sculptPoint} from '../web/src/walk/character.ts'
 import {facialFeatures, setCreatorExpression} from '../web/src/walk/creator-face.ts'
 
 async function loadHeadGeometry(body) {
@@ -189,6 +192,58 @@ test('3D head mesh morph & facialFeatures raycast stay aligned on real GLB meshe
       }
       assert.equal(setCreatorExpression(faceGroup, 'smile'), true)
       assert.equal(setCreatorExpression(faceGroup, 'neutral'), true)
+    }
+  }
+})
+
+test('IDOK-712 sculpt codec: untouched stays absent, values round-trip, dirty input is dropped', () => {
+  const base = defaultAvatar(1)
+  assert.equal('sculpt' in sanitizeAvatar(base), false)
+  for (const bad of ['', 'x', 'G', 'g'.repeat(49), 5, {}, null, 'g'.repeat(28) + '0000'])
+    assert.equal(sanitizeAvatar({...base, sculpt: bad}).sculpt, undefined, String(bad))
+  for (const c of SCULPT_CONTROLS) {
+    for (const v of isPick(c) ? c.options.map((_, i) => i) : [-16, -3, 0, 9, 16]) {
+      const s = withSculptValue(undefined, c.key, v)
+      assert.equal(sculptValue(s, c.key), v)
+      assert.equal(sanitizeAvatar({...base, sculpt: s}).sculpt, s)
+    }
+  }
+  assert.equal(sanitizeSculpt('w').length, SCULPT_CONTROLS.length, 'short strings are padded')
+  assert.equal(sculptValue('w', 'faceWidth'), 16)
+  const faces = new Set(Array.from({length: 200}, () => randomSculpt()))
+  assert.equal(faces.size, 200)
+  const both = withSculptValue(withSculptValue(undefined, 'jaw', 8), 'eyeGap', -4)
+  assert.equal(resetSculptPart(both, 'contour'), withSculptValue(undefined, 'eyeGap', -4))
+})
+
+test('IDOK-712 every extreme keeps a finite, unfolded face with features on the skin', async () => {
+  const extremes = SCULPT_CONTROLS.flatMap((c) =>
+    isPick(c) ? c.options.map((_, i) => withSculptValue(undefined, c.key, i)) : [-16, 16].map((v) => withSculptValue(undefined, c.key, v)),
+  )
+  for (const sign of [-16, 16])
+    extremes.push(SCULPT_CONTROLS.reduce((s, c) => (isPick(c) ? s : withSculptValue(s, c.key, sign)), undefined))
+  for (let i = 0; i < 12; i++) extremes.push(randomSculpt())
+  for (const body of ['m', 'f']) {
+    const skinned = await loadHeadGeometry(body)
+    for (const face of [0, 2, 4]) for (const sculpt of extremes) {
+      const geo = morphHeadClone(skinned, face), p = geo.getAttribute('position'), si = skinned.geometry.getAttribute('skinIndex')
+      const w = sculptWeights(sculpt), v = new THREE.Vector3()
+      let minY = Infinity
+      for (let i = 0; i < p.count; i++) {
+        if (skinned.skeleton.bones[si.getX(i)]?.name !== 'head') continue
+        v.fromBufferAttribute(p, i)
+        if (skinned.geometry.getAttribute('position').getY(i) < 1.7) sculptPoint(v, w)
+        assert.ok(Number.isFinite(v.x + v.y + v.z) && Math.abs(v.x) < 0.14 && Math.abs(v.z) < 0.15, `${body} ${face} ${sculpt} ${v.toArray()}`)
+        minY = Math.min(minY, v.y)
+        p.setXYZ(i, v.x, v.y, v.z)
+      }
+      assert.ok(minY > 1.485, `chin must stay above the collar (${minY}, ${sculpt})`)
+      const rest = facialFeatures(geo, {...defaultAvatar(1), body, face, sculpt}).getObjectByName('rest-face')
+      const pos = rest.geometry.getAttribute('position')
+      for (let k = 0; k < pos.count; k++)
+        assert.ok(Number.isFinite(pos.getY(k)) && pos.getZ(k) < 0, `feature must sit on the front of the face: ${sculpt}`)
+      const group = facialFeatures(geo, {...defaultAvatar(1), body, face, sculpt})
+      for (const e of ['smile', 'serious', 'remind', 'thumbs_up', 'neutral']) assert.equal(setCreatorExpression(group, e), true)
     }
   }
 })

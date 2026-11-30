@@ -127,6 +127,13 @@ try {
           }),
         )
       }
+      if (index === 1) {
+        // IDOK-712: one slider in 自定义捏脸 must reach the account save and survive the template tab.
+        await creator.getByRole('tab', {name: '自定义捏脸'}).click()
+        await creator.locator('[data-sculpt=jaw]').fill('9')
+        await page.screenshot({path: output + '/' + width + '-sculpt.png'})
+        await creator.getByRole('tab', {name: '系统模板'}).click()
+      }
       await page.screenshot({path: output + '/' + width + '-step-' + (index + 1) + '.png'})
       await click(index === 4 ? '进入桂林' : '下一步')
     }
@@ -141,6 +148,7 @@ try {
     assert.equal(saved.hair, 'f_pony')
     assert.equal(saved.skin, 3)
     assert.equal(saved.face, 0)
+    assert.equal(saved.sculpt, 'gggpgggggggggggggggggggggggg0000')
     assert.equal(saved.look, 'chinese')
     await page.waitForFunction(()=>!document.querySelector('.ld-veil,#boot:not([hidden])'))
     await page.screenshot({path: output + '/' + width + '-spawn.png'})
