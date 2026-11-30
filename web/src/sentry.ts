@@ -3,14 +3,34 @@
 import * as Sentry from '@sentry/browser'
 import {EXPECTED_ABORT_MESSAGE_RE, THIRD_PARTY_WEBVIEW_ERROR_RE, isExpectedAbort, isThirdPartyWebViewError} from './lib/error-normalize'
 
+const PRODUCTION_HOSTNAMES = new Set(['glol.rcpd.cc'])
+const PRIVATE_OR_LOCAL_HOST_RE = /^(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|\[?(?:::1|fe80:.*|fc[0-9a-f]{2}:.*|fd[0-9a-f]{2}:.*)\]?)$/i
+
+export function isPrivateOrLocalHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/\.$/, '')
+  if (!host) return true
+  if (PRIVATE_OR_LOCAL_HOST_RE.test(host)) return true
+  if (host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.localdomain')) return true
+  // 纯 IP 字面量一律不当作正式生产域名入口
+  if (/^\d+(?:\.\d+){3}$/.test(host) || host.includes(':')) return true
+  return false
+}
+
+export function isProductionBrowser(loc: Pick<Location, 'protocol' | 'hostname'> | undefined = typeof location !== 'undefined' ? location : undefined): boolean {
+  if (!loc) return false
+  if (loc.protocol !== 'https:') return false
+  const host = loc.hostname.trim().toLowerCase().replace(/\.$/, '')
+  if (!host || isPrivateOrLocalHostname(host)) return false
+  return PRODUCTION_HOSTNAMES.has(host)
+}
+
 const dsn = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_SENTRY_DSN
 const release = typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : undefined
-// 生产域名判定而不是 MODE：CDN 上的构建同样是 production mode，但要和本地 dev 区分开。
-const production = typeof location !== 'undefined' && location.hostname === 'glol.rcpd.cc'
-// 采样率按环境分开：本地全采，线上先取 0.1（可在 Sentry 项目里改）。
-const tracesSampleRate = production ? 0.1 : 1.0
+// 只在正式 HTTPS 生产域名初始化，本地 dev / preview / 内网地址即便编译了 DSN 也不上报
+const production = isProductionBrowser()
+const tracesSampleRate = 0.1
 
-export const sentryEnabled = Boolean(dsn)
+export const sentryEnabled = Boolean(dsn) && production
 
 let state: (() => { mode: string; x: number; z: number }) | undefined
 /** telemetry 提供的当前玩法/位置快照，用来给事件打标签（同一个玩家位置便于复现）。 */
@@ -18,12 +38,12 @@ export function setSentryState(read: () => { mode: string; x: number; z: number 
   state = read
 }
 
-export function initSentry() {
-  if (!dsn) return
+export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
+  if (!dsn || !isProductionBrowser(loc)) return
   Sentry.init({
     dsn,
     release,
-    environment: production ? 'production' : 'development',
+    environment: 'production-hk01',
     tracesSampleRate,
     // 玩家身份、IP、请求体一律不上报：这是公开游戏，用户是学生。
     // v11 用 dataCollection 控制（sendDefaultPii 已移除）。
@@ -55,6 +75,7 @@ export function initSentry() {
       /ucbrowser_script\.js/i,
     ],
     beforeSend(event, hint) {
+      if (!isProductionBrowser()) return null
       if (isExpectedAbort(hint?.originalException)) return null
       if (isThirdPartyWebViewError(hint?.originalException, event.message)) return null
       const snapshot = state?.()
