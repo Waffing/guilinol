@@ -7,7 +7,7 @@ import {beijingDay, CARD_GAME_IDS, DAILY_WIN_BONUS, recordRound, type CardGameId
 import {renderBoard, resetBoard, setBoard} from './board'
 import {createTable3D, type Table3D} from './table3d'
 import {faceHtml, fontsReady} from './faces'
-import {mountTutorial, tutorialDone} from './tutorial'
+import {hasTutorial, mountTutorial, tutorialDone} from './tutorial'
 import {afterRender, beforeRender, DEAL_SECONDS, enterView, forgetTable} from './anim'
 import type {CardGame, CardView, GameState} from './types'
 import {doudizhu, doudizhuCheck, doudizhuOptions, doudizhuSuggest} from './rules/doudizhu'
@@ -193,7 +193,7 @@ function renderLobby(): string {
         <span class="cd-intro-kicker">${escape(g.subtitle)}</span>
         <h3>${escape(g.name)}</h3>
         <ul>${g.rules.map(r => `<li>${escape(r)}</li>`).join('')}</ul>
-        ${gameId === 'zipai' ? `<button class="cd-learn${tutorialDone() ? '' : ' fresh'}" data-act="tutorial">${tutorialDone() ? '再看一遍教学' : '第一次玩？先看教学'}</button>` : ''}
+        ${hasTutorial(gameId) ? `<button class="cd-learn${tutorialDone(gameId) ? '' : ' fresh'}" data-act="tutorial">${tutorialDone(gameId) ? '再看一遍教学' : '第一次玩？先看教学'}</button>` : ''}
       </section>
       <section class="cd-setup">
         <h4>开局设置</h4>
@@ -485,8 +485,9 @@ function paint(): void {
   root.querySelector<HTMLElement>('.cd-backward')!.hidden = inHall && !boardOpen
   const room = currentRoom()
   if (boardOpen && !state && !room) renderBoard(body)
-  else if (tutorialOpen && page === 'zipai' && !state && !room) {
-    if (!body.querySelector('.cd-tut')) mountTutorial(body, play => { tutorialOpen = false; if (play) newRound('zipai', STAKES[0]); else render() })
+  else if (tutorialOpen && page !== 'hall' && hasTutorial(page) && !state && !room) {
+    const game = page
+    if (!body.querySelector('.cd-tut')) mountTutorial(body, game, play => { tutorialOpen = false; if (play) newRound(game, STAKES[0]); else render() })
   }
   else if (state) {
     beforeRender(body)
