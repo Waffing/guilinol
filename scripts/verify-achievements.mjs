@@ -55,17 +55,18 @@ try {
   // 首登成就在 boot 里就该补发，称号签自动装备。
   const boot = await page.evaluate(() => ({
     state: window.achievementsDebug.state(),
-    chip: (() => { const c = document.querySelector('.ach-chip'); return c ? {hidden: c.hidden, text: c.textContent} : null })(),
+    worn: document.querySelector('.dock-ach')?.dataset.worn ?? '',
     root: !!document.querySelector('.ach-root'),
     panelHidden: document.querySelector('.ach-panel')?.hidden,
   }))
-  console.log('boot', JSON.stringify({points: boot.state.points, logins: boot.state.stats.logins, unlocked: Object.keys(boot.state.unlocked), chip: boot.chip}))
+  console.log('boot', JSON.stringify({points: boot.state.points, logins: boot.state.stats.logins, unlocked: Object.keys(boot.state.unlocked), worn: boot.worn}))
   assert.ok(boot.root, 'achievement UI is mounted')
   assert.ok(boot.state.unlocked.first_login, '首次登录成就在启动时解锁')
   assert.equal(boot.state.stats.logins, 1, 'login counted once')
   assert.ok(boot.state.points >= 5, 'achievement points awarded')
   assert.equal(boot.state.title, 'first_login', 'first title auto-equipped')
-  assert.ok(boot.chip && !boot.chip.hidden && boot.chip.text.includes('初来乍到'), `title chip shows the title: ${JSON.stringify(boot.chip)}`)
+  assert.ok(boot.worn.includes('初来乍到'), `dock entry shows the title: ${boot.worn}`)
+  assert.equal(await page.locator('.ach-chip,.ach-worn').count(), 0, 'nothing floats over the HUD')
   assert.equal(boot.panelHidden, true, 'panel starts closed')
 
   // 工具栏「成就」入口打开面板；140 条、13 个分类 + 全部。
@@ -165,6 +166,33 @@ try {
   assert.ok(ui.hiddenOnly && ui.hiddenCount >= 17, 'hidden filter shows only hidden achievements')
   assert.match(ui.topReward, /\+200 成就点/, 'points sort puts the 200-point achievement first')
 
+  // 隐藏成就的名字、称号都搜不到；Esc 与点遮罩都能关。
+  const leak = await page.evaluate(() => {
+    const search = document.querySelector('.ach-search'), go = v => { search.value = v; search.dispatchEvent(new Event('input')) }
+    go('月光族'); const hits = document.querySelectorAll('.ach-list .ach-item').length
+    go('rich_poor'); const ids = document.querySelectorAll('.ach-list .ach-item').length
+    go(''); return {hits, ids}
+  })
+  assert.deepEqual(leak, {hits: 0, ids: 0}, 'locked hidden achievements are not searchable by name, title or id')
+  await page.evaluate(() => document.activeElement?.blur())
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelector('.ach-panel').hidden, null, {timeout: 30000})
+  await page.evaluate(() => window.achievementsDebug.open())
+  await page.evaluate(() => document.querySelector('.ach-scrim').click())
+  await page.waitForFunction(() => document.querySelector('.ach-panel').hidden, null, {timeout: 30000})
+  for (const [width, height] of [[844, 390], [390, 844]]) {
+    await page.setViewportSize({width, height})
+    await page.evaluate(() => window.achievementsDebug.open())
+    await page.waitForFunction(() => { const p = document.querySelector('.ach-panel'); return !p.hidden && getComputedStyle(p).transform === 'none' }, null, {timeout: 60000})
+    const fit = await page.evaluate(() => {
+      const card = document.querySelector('.ach-item').getBoundingClientRect(), close = document.querySelector('.ach-close').getBoundingClientRect()
+      return {card: card.top >= 0 && card.bottom <= innerHeight, close: close.width >= 44 && close.right <= innerWidth && close.top >= -8}
+    })
+    assert.deepEqual(fit, {card: true, close: true}, `a full card and the close button fit ${width}x${height}`)
+    await page.screenshot({path: `captures/achievements-${width}x${height}.png`})
+  }
+  await page.setViewportSize({width: 1280, height: 720})
+
   // 分类切换只显示该类。
   await page.evaluate(() => document.querySelector('.ach-tab[data-cat="wealth"]')?.click())
   const wealthCount = await page.evaluate(() => document.querySelectorAll('.ach-list .ach-item').length)
@@ -176,6 +204,7 @@ try {
     const d = window.achievementsDebug
     d.reset()
     d.money(12000)
+    d.emit({type: 'money:change', delta: 200, balance: 0, reason: 'shared_ebike_compensation', txId: 'x'})
     d.money(-9000)
     return {state: d.state(), progress: d.progress(d.defs.find(x => x.id === 'earn_10k'))}
   })
@@ -212,7 +241,7 @@ try {
     unlocked: Object.keys(events.state.unlocked).length}))
   assert.equal(st.chats, 1); assert.ok(st.chatEmojis >= 1)
   assert.equal(st.feedbacks, 1); assert.equal(st.cigarettes, 1)
-  assert.equal(st.noodles, 1); assert.ok(st.foods.includes('mifen'))
+  assert.equal(st.noodles, 1)
   assert.equal(st.fish, 1); assert.equal(st.fishWeightG, 12500); assert.ok(st.fishSpecies.includes('carp'))
   assert.ok(events.state.unlocked.fish_big, '巨物猎手 unlocked from a 12.5 kg fish')
   assert.equal(st.photos, 1); assert.equal(st.photoNight, 1); assert.equal(st.photoRain, 1)
@@ -239,15 +268,15 @@ try {
     emit({type: 'garage:mod', vehicleId: 'ebike', upgrades: {}, visual: {}})
     emit({type: 'garage:service', vehicleId: 'ebike', batteryPct: 100, durabilityPct: 100, cost: 20})
     emit({type: 'testride:start', shopId: 's', modelId: 'm', expiresAt: Date.now() + 1000})
-    fire('combat:hit', {dmg: 10})
-    fire('fishing:bag-full', {})
-    fire('walk:ebike-tipover', {})
-    fire('walk:boat-light', {})
-    fire('walk:hail', {})
+    fire('combat:hit', {dmg: 10}); fire('glol:punch-landed')
+    fire('fishing:bag-full', {}); fire('fishing:bag-full', {})
+    for (const phase of ['start', 'impact', 'rest']) fire('walk:ebike-tipover', {phase})
+    fire('walk:boat-light', {lit: true}); fire('walk:boat-light', {lit: false})
+    fire('walk:hail', {}); fire('glol:bike-hailed')
     fire('crowd:bump', {})
-    fire('walk:knockdown-mash', {})
-    fire('mifen:cooking-stage', {})
-    fire('glol:avatar-change', {})
+    for (let i = 0; i < 6; i++) fire('walk:knockdown-mash', {})
+    fire('mifen:cooking-stage', {}); fire('glol:mifen-station')
+    fire('glol:avatar-change', {}); fire('glol:avatar-saved')
     fire('glol:drink-served', {itemName: '珍珠奶茶'})
     const state = JSON.parse(JSON.stringify(d.state()))
     return {state, toasts: document.querySelectorAll('.ach-toasts .ach-toast').length}
@@ -278,17 +307,23 @@ try {
   const flown = await page.evaluate(() => {
     const d = window.achievementsDebug
     d.reset()
-    const base = {dt:0.1, x:-685, z:1182, vehicle:'foot', hour:21, weather:'clear', heli:null, bikeDown:false,
+    const base = {dt:0.1, x:-685, z:1182, vehicle:'foot', hour:21, weather:'clear', heli:null, bikeDown:false, landed:true,
       drone:{x:-685, y:1200, z:1182, active:true}}
+    d.tick({...base, drone:null, landed:false})
+    const camera = d.state().stats.regions.length
+    d.tick({...base, drone:null, hour:12})
+    const day = d.state().stats.nightRegions.length
     d.tick(base)
     d.tick({...base, dt:0.1, x:-685, z:1190, drone:{x:-685, y:1400, z:1190, active:true}})
     d.tick({...base, dt:0.1, x:-685, z:1200, drone:null})
+    window.achSpot = {camera, day}
     d.add({}) // force an evaluate so event/tick-driven unlocks land within this tick
     return d.state()
   })
   console.log('tick', JSON.stringify({droneFlights: flown.stats.droneFlights, droneMaxAlt: flown.stats.droneMaxAlt,
     droneSessionMs: flown.stats.droneSessionMs, regions: flown.stats.regions, landmarks: flown.stats.landmarks,
     nightRegions: flown.stats.nightRegions, unlocked: Object.keys(flown.unlocked)}))
+  assert.deepEqual(await page.evaluate(() => window.achSpot), {camera: 0, day: 0}, 'a flying camera discovers nothing; daytime is not night')
   assert.ok(flown.unlocked.first_drone, '首次无人机起飞成就由 tick 解锁')
   assert.equal(flown.stats.droneFlights, 1, 'one takeoff counted across frames')
   assert.equal(flown.stats.droneMaxAlt, 1400, 'max altitude recorded')
@@ -323,11 +358,11 @@ try {
 
   // 存档落盘 + 重载后仍在（云合并口径）。
   const saved = await page.evaluate(() => {
-    const raw = JSON.parse(localStorage.getItem('glol.save.v1') ?? '{}')
-    return {hasBlock: !!raw.achievements, version: raw.achievements?.version, unlocked: Object.keys(raw.achievements?.unlocked ?? {}).length}
+    const raw = JSON.parse(localStorage.getItem('glol.achievements.v1') ?? 'null')
+    return {hasBlock: !!raw, version: raw?.version, unlocked: Object.keys(raw?.unlocked ?? {}).length}
   })
   console.log('saved', JSON.stringify(saved))
-  assert.ok(saved.hasBlock && saved.version === 1, 'achievements block persisted in the main save')
+  assert.ok(saved.hasBlock && saved.version === 1, 'achievements persisted under their own key')
   assert.ok(saved.unlocked >= 1, 'unlocked achievements persisted')
   await page.reload({waitUntil: 'domcontentloaded', timeout: 120000})
   await page.waitForFunction(() => !!window.achievementsDebug, null, {timeout: 300000, polling: 500})
@@ -367,6 +402,7 @@ try {
   assert.equal(titleCatalog.unlockPhoto?.unlock?.kind, 'stat', 'unlock title carries a condition')
 
   // 佩戴：解锁成就后称号自动进衣橱并戴上；HUD 佩戴牌、卸下、规范 id / 旧成就 id 双入口。
+  await page.waitForSelector('.dock-ach', {state: 'attached', timeout: 300000})
   const wear = await page.evaluate(() => {
     const d = window.achievementsDebug
     d.reset()
@@ -375,10 +411,7 @@ try {
     const boot = snap()
     d.open(undefined, 'titles')
     const view = document.querySelector('.ach-titles-view')
-    const worn = document.querySelector('.ach-worn')
-    // 立即取快照：worn 是活 DOM 引用，晚读会拿到后面 equip/unequip 之后的新文案。
-    const wornText = worn?.textContent ?? ''
-    const wornHidden = worn?.hidden
+    const wornText = document.querySelector('.dock-ach')?.dataset.worn ?? ''
     const viewHidden = view?.hidden
     const cards = document.querySelectorAll('.ach-title-grid .ach-title-card')
     const owned = document.querySelectorAll('.ach-title-grid .ach-title-card[data-owned="true"]')
@@ -391,7 +424,7 @@ try {
     d.equipTitle('earn_1k')
     const byLegacy = snap()
     return {boot, viewHidden, cards: cards.length, owned: owned.length, equipped: equipped.length,
-      wornHidden, wornText, afterUnwear, byCanonical, byLegacy,
+      wornText, afterUnwear, byCanonical, byLegacy,
       viewTabOn: document.querySelector('.ach-view-tab.on')?.dataset.view}
   })
   console.log('wear', JSON.stringify({owned: wear.boot.titles?.length, titleId: wear.boot.titleId, title: wear.boot.title,
@@ -403,7 +436,6 @@ try {
   assert.equal(wear.viewTabOn, 'titles', 'view tab switches to 称号衣橱')
   assert.equal(wear.cards, 163, 'all titles render in the wardrobe')
   assert.ok(wear.owned >= 8 && wear.equipped === 1, 'owned/equipped cards are marked')
-  assert.equal(wear.wornHidden, false, 'HUD worn badge is shown')
   assert.ok(wear.wornText.includes('漓江新秀'), `HUD badge wears the title: ${wear.wornText}`)
   assert.equal(wear.afterUnwear.titleId, null, 'unwear clears the equipped title')
   assert.equal(wear.afterUnwear.title, null, 'unwear clears the legacy mirror too')
@@ -489,16 +521,15 @@ try {
   assert.match(rewards.rewardBar, /待领取 0 份/, 'reward bar shows zero pending')
   assert.ok(rewards.claimButtons > 0 && rewards.claimButtons === rewards.disabledClaims, 'all claim buttons are disabled after claim-all')
 
-  // 新字段落盘：称号衣橱 / 佩戴 / 已领奖励都写进主存档。
+  // 新字段落盘：称号衣橱 / 佩戴 / 已领奖励都落盘。
   const persisted = await page.evaluate(() => {
-    const raw = JSON.parse(localStorage.getItem('glol.save.v1') ?? '{}')
-    const a = raw.achievements ?? {}
+    const a = JSON.parse(localStorage.getItem('glol.achievements.v1') ?? '{}')
     return {titles: Array.isArray(a.titles) ? a.titles.length : -1, titleId: a.titleId ?? null,
       claimed: Object.keys(a.claimed ?? {}).length}
   })
   console.log('persisted titles', JSON.stringify(persisted))
-  assert.ok(persisted.titles > 0, 'title wardrobe persisted in the main save')
-  assert.ok(persisted.claimed > 0, 'claimed rewards persisted in the main save')
+  assert.ok(persisted.titles > 0, 'title wardrobe persisted')
+  assert.ok(persisted.claimed > 0, 'claimed rewards persisted')
 
   // 称号衣橱截图（重载后 SwiftShader 下启动幕会挂很久，先摘掉再拍；文件写入偶发超时则放行）。
   await page.evaluate(() => {

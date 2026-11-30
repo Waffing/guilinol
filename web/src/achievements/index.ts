@@ -9,4 +9,4 @@ export {
   claimAllAchievementRewards, claimableCount, debugAddStats, debugFund, debugResetAchievements,
   equipFrame, equipTitle, evaluate, grantTitle, loadAchievements, onAchievements, tick,
 } from './engine'
-export {achievementsMounted, closeAchievements, mountAchievements, openAchievements} from './ui'
+export {achievementsMounted, bindAchievementsEntry, closeAchievements, mountAchievements, openAchievements} from './ui'

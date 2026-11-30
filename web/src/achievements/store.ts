@@ -2,6 +2,15 @@
  * 成就存档块（成就点 / 已解锁 / 统计 / 称号衣橱与装饰 / 已领取奖励）。
  * 只依赖类型与纯函数，game/save.ts 与引擎都能用，不会形成循环。
  */
+import {byId} from './catalog'
+
+/**
+ * 成就自己的本地存档键（按账号归档，见 cloud-session.ts）。
+ * 统计每帧都在变，绝不能借主存档落盘：云同步按整份存档的 updatedAt 决定胜负，
+ * 一台挂机的设备不断刷新时间戳，会用旧余额盖掉另一台刚赚的钱。
+ */
+export const ACHIEVEMENTS_KEY = 'glol.achievements.v1'
+
 export interface AchievementStats {
   // 登录
   logins: number
@@ -124,6 +133,9 @@ export interface AchievementSave {
   titleId: string | null
   /** 已领取的成就奖励：成就 id → 领取时间（毫秒） */
   claimed: Record<string, number>
+  /** 最近一次手动换/卸称号的时间：合并时新的一侧说了算，否则「卸下」会被另一侧填回来 */
+  titleAt: number
+  frameAt: number
 }
 
 export const EMPTY_STATS: AchievementStats = {
@@ -151,9 +163,13 @@ export const EMPTY_STATS: AchievementStats = {
   cardStreakMax: 0, cardRoomWins: 0, cardBroke: 0,
 }
 
+/** 成就点只由已解锁列表决定，两份存档合并时不会少算或多算。 */
+export const pointsOf = (unlocked: Record<string, number>): number =>
+  Object.keys(unlocked).reduce((sum, id) => sum + (byId.get(id)?.points ?? 0), 0)
+
 export function emptyAchievements(): AchievementSave {
-  return {version: 1, points: 0, unlocked: {}, stats: {...EMPTY_STATS}, title: null, frames: [], frame: null,
-    titles: [], titleId: null, claimed: {}}
+  return {version: 1, points: 0, unlocked: {}, stats: sanitizeStats(null), title: null, frames: [], frame: null,
+    titles: [], titleId: null, claimed: {}, titleAt: 0, frameAt: 0}
 }
 
 const isObj = (value: unknown): value is Record<string, unknown> =>
@@ -200,7 +216,7 @@ export function readAchievements(raw: unknown): AchievementSave {
   }
   return {
     version: 1,
-    points: num(raw.points),
+    points: pointsOf(unlocked),
     unlocked,
     stats: sanitizeStats(raw.stats),
     title,
@@ -209,6 +225,8 @@ export function readAchievements(raw: unknown): AchievementSave {
     titles,
     titleId,
     claimed,
+    titleAt: num(raw.titleAt),
+    frameAt: num(raw.frameAt),
   }
 }
 
@@ -229,9 +247,23 @@ export function mergeAchievements(local: AchievementSave, cloud: AchievementSave
     }
   }
   const frames = [...new Set([...cloud.frames, ...local.frames])]
-  const frame = local.frame && frames.includes(local.frame) ? local.frame : cloud.frame && frames.includes(cloud.frame) ? cloud.frame : null
   const titles = [...new Set([...cloud.titles, ...local.titles])]
-  return {version: 1, points: Math.max(local.points, cloud.points), unlocked, stats,
-    title: local.title ?? cloud.title, frames, frame, titles,
-    titleId: local.titleId ?? cloud.titleId, claimed}
+  // 都没手动换过（时间都是 0）时，谁戴着就用谁。
+  const worn = cloud.titleAt > local.titleAt || (local.titleAt === cloud.titleAt && !local.titleId && !local.title) ? cloud : local
+  const framed = cloud.frameAt > local.frameAt || (local.frameAt === cloud.frameAt && !local.frame) ? cloud : local
+  return {version: 1, points: pointsOf(unlocked), unlocked, stats,
+    title: worn.title, titleId: worn.titleId, frames, titles, claimed,
+    frame: framed.frame && frames.includes(framed.frame) ? framed.frame : null,
+    titleAt: Math.max(local.titleAt, cloud.titleAt), frameAt: Math.max(local.frameAt, cloud.frameAt)}
+}
+
+/** 除统计外的内容（解锁/领取/称号/装饰）是否不同：决定要不要尽快同步到云端。 */
+export function sameMilestones(a: AchievementSave, b: AchievementSave): boolean {
+  const key = (v: AchievementSave) => JSON.stringify([Object.keys(v.unlocked).sort(), Object.keys(v.claimed).sort(),
+    [...v.titles].sort(), [...v.frames].sort(), v.titleId, v.frame])
+  return key(a) === key(b)
+}
+
+export function readJournal(storage: Pick<Storage, 'getItem'>): AchievementSave {
+  try { return readAchievements(JSON.parse(storage.getItem(ACHIEVEMENTS_KEY) ?? 'null')) } catch { return emptyAchievements() }
 }

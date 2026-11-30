@@ -163,6 +163,7 @@ export async function accountCharacter(nickname: string, edit = false, owner?: s
       const outgoing: Avatar = {...a, outfit: {...nextEquipped}}
       const saved = await request(outgoing, equipStarter, nextEquipped)
       if (!saved) throw Error('外形保存失败，请重试')
+      if (previous) window.dispatchEvent(new CustomEvent('glol:avatar-saved'))
       const resolvedSavedOutfit = resolveAvatarOutfit(saved)
       mirrorAvatarState(saved, resolvedSavedOutfit, equipStarter, true)
       window.dispatchEvent(new CustomEvent('glol:avatar-change', {detail: saved}))

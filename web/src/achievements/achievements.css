@@ -1,44 +1,19 @@
-/* 成就（IDOK-643）：面板 + 称号签 + 解锁 toast。
+/* 成就（IDOK-643）：面板 + 解锁 toast。
    统一到「山水印」体系：宣纸面、内衬印框、朱砂方印、衬线字，数字 tabular。
    所有颜色取自 web/src/ui/theme.css 的 --ui-* 令牌（派生用 color-mix），不另立一套配色。 */
 .ach-root {
-  position: fixed; inset: 0; pointer-events: none; z-index: 46;
+  --ach-ochre: color-mix(in srgb, var(--ui-ochre) 45%, var(--ui-ink));
+  position: fixed; inset: 0; pointer-events: none; z-index: 72; /* 高于无人机遥控层(70)：飞行成就正好在那时解锁 */
   font-family: var(--ui-serif); color: var(--ui-ink);
 }
 
-/* 模态遮罩：只做视觉压暗，不吃点击，也不影响任何合成命中测试。 */
+/* 模态遮罩：压暗场景，打开时接住面板外的点击。 */
 .ach-scrim {
   position: absolute; inset: 0; background: var(--ui-scrim);
   opacity: 0; transition: opacity var(--ui-slow) var(--ui-ease);
   pointer-events: none;
 }
-.ach-root.open .ach-scrim { opacity: .55; }
-
-/* ── 称号签（HUD 钱数下方） ── */
-.ach-chip {
-  position: absolute; top: 56px; right: 14px; pointer-events: auto;
-  display: flex; align-items: center; gap: 6px; padding: 4px 11px 4px 5px;
-  border: 1px solid var(--ui-paper-line-strong); border-radius: var(--ui-r-sm);
-  background: var(--ui-paper); color: var(--ui-ink);
-  font: 500 var(--ui-fs-xs)/1.2 var(--ui-serif); letter-spacing: var(--ui-track);
-  cursor: pointer; box-shadow: var(--ui-shadow-1), inset 0 0 0 1px var(--ui-paper-hi);
-  transition: transform var(--ui-fast), box-shadow var(--ui-fast);
-}
-.ach-chip:hover { transform: translateY(-1px); box-shadow: var(--ui-shadow-2); }
-.ach-chip-seal {
-  width: 22px; height: 22px; border-radius: var(--ui-r-xs); display: grid; place-items: center;
-  background: var(--ui-seal); color: var(--ui-paper); font-size: 12px; font-weight: 700;
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ui-paper) 70%, transparent);
-}
-.ach-chip b { font-weight: 600; letter-spacing: .06em; }
-.ach-chip i { font-style: normal; color: var(--ui-ink-soft); font: 600 12px/1 var(--ui-num); font-variant-numeric: tabular-nums; }
-.ach-chip i::after { content: " 点"; }
-.ach-chip[data-frame="frame-gold"] { border-color: var(--ui-ochre); }
-.ach-chip[data-frame="frame-gold"] .ach-chip-seal { background: var(--ui-ochre); }
-.ach-chip[data-frame="frame-atlas"] { border-color: var(--ui-jade-500); }
-.ach-chip[data-frame="frame-atlas"] .ach-chip-seal { background: var(--ui-jade-500); }
-.ach-chip[data-frame="frame-snow"] { border-color: var(--ui-seal-light); }
-.ach-chip[data-frame="frame-snow"] .ach-chip-seal { background: var(--ui-seal-light); }
+.ach-root.open .ach-scrim { opacity: .55; pointer-events: auto; }
 
 /* ── 面板：一张宣纸册页，透明边框把内容收进内衬印框 ── */
 .ach-panel {
@@ -54,6 +29,7 @@
   transition: opacity var(--ui-slow) var(--ui-ease), transform var(--ui-slow) var(--ui-ease);
 }
 .ach-panel.show { opacity: 1; transform: none; }
+.ach-panel:focus { outline: 1px solid var(--ui-paper-line-strong); }
 
 /* ── 头部：一枚朱印题头 + 三段信息 + 成就点环 ── */
 .ach-head {
@@ -71,10 +47,10 @@
   margin: 0; display: flex; align-items: baseline; gap: 10px;
   font-size: var(--ui-fs-xl); font-weight: 600; letter-spacing: var(--ui-track-title); color: var(--ui-ink);
 }
-.ach-head h2 small { font: 500 10px/1 var(--ui-sans); letter-spacing: .28em; color: var(--ui-ink-3); }
+.ach-head h2 small { font: 500 11px/1 var(--ui-sans); letter-spacing: .28em; color: var(--ui-ink-soft); }
 .ach-head-main p { margin: 3px 0 0; font-size: var(--ui-fs-xs); line-height: 1.4; color: var(--ui-ink-soft); letter-spacing: .04em; }
 .ach-head-main .ach-total { color: var(--ui-ink); font-weight: 600; font-size: 13px; font-family: var(--ui-num); font-variant-numeric: tabular-nums; }
-.ach-head-main .ach-rank { color: var(--ui-ochre); }
+.ach-head-main .ach-rank { color: var(--ach-ochre); }
 .ach-head-main .ach-title-now {
   display: inline-block; margin-top: 5px; padding: 2px 8px; border-radius: var(--ui-r-xs);
   background: var(--ui-seal-wash); color: var(--ui-seal);
@@ -92,10 +68,10 @@
   box-shadow: inset 0 0 0 1px var(--ui-paper-line);
 }
 .ach-ring-in b { display: block; font: 600 24px/1.1 var(--ui-num); font-variant-numeric: tabular-nums; color: var(--ui-seal); }
-.ach-ring-in small { display: block; font-size: 10px; letter-spacing: .18em; color: var(--ui-ink-3); }
-.ach-points > span { font: 500 11px/1 var(--ui-num); font-variant-numeric: tabular-nums; color: var(--ui-ink-3); }
+.ach-ring-in small { display: block; font-size: 11px; letter-spacing: .18em; color: var(--ui-ink-soft); }
+.ach-points > span { font: 500 11px/1 var(--ui-num); font-variant-numeric: tabular-nums; color: var(--ui-ink-soft); }
 .ach-close {
-  flex: none; align-self: flex-start; width: 30px; height: 30px;
+  flex: none; align-self: flex-start; width: 44px; height: 44px; margin: -6px -6px 0 0;
   border: 0; border-radius: var(--ui-r-sm); background: transparent; color: var(--ui-ink-soft);
   font: 300 22px/1 var(--ui-serif); cursor: pointer;
   transition: background var(--ui-fast), color var(--ui-fast);
@@ -111,11 +87,11 @@
   background: linear-gradient(90deg, var(--ui-ochre), var(--ui-seal));
   transition: width .5s var(--ui-ease);
 }
-.ach-overall-txt { flex: none; min-width: 36px; text-align: right; font: 500 10px/1 var(--ui-num); font-variant-numeric: tabular-nums; color: var(--ui-ink-3); }
+.ach-overall-txt { flex: none; min-width: 36px; text-align: right; font: 500 11px/1 var(--ui-num); font-variant-numeric: tabular-nums; color: var(--ui-ink-soft); }
 
 /* 装饰（头像框）装备区 */
 .ach-frames { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 10px 2px 0; font-size: var(--ui-fs-xs); color: var(--ui-ink-soft); }
-.ach-frames-label { font-size: 10px; letter-spacing: .2em; color: var(--ui-ink-3); margin-right: 2px; }
+.ach-frames-label { font-size: 11px; letter-spacing: .2em; color: var(--ui-ink-soft); margin-right: 2px; }
 .ach-frame {
   padding: 3px 11px; border-radius: var(--ui-r-xs); font: 500 12px/1.2 var(--ui-serif); letter-spacing: .06em; cursor: pointer;
   border: 1px solid var(--ui-paper-line-strong); background: var(--ui-paper-hi); color: var(--ui-ink);
@@ -140,7 +116,7 @@
   transition: border-color var(--ui-fast), box-shadow var(--ui-fast);
 }
 .ach-tools input { flex: 1; width: 100%; min-width: 0; padding-left: 32px; cursor: text; }
-.ach-tools input::placeholder { color: var(--ui-ink-3); }
+.ach-tools input::placeholder { color: var(--ui-ink-soft); }
 .ach-tools input:focus, .ach-tools select:focus { outline: none; border-color: var(--ui-seal); box-shadow: 0 0 0 2px var(--ui-seal-wash); }
 .ach-tools select {
   appearance: none; padding-right: 26px; background-repeat: no-repeat;
@@ -235,19 +211,19 @@
 .ach-row em { display: inline-flex; flex: 1 1 auto; align-items: center; flex-wrap: wrap; gap: 5px; font-style: normal; }
 .ach-rw {
   display: inline-block; padding: 2px 7px; border-radius: var(--ui-r-xs); white-space: nowrap;
-  font: 500 10.5px/1.4 var(--ui-serif); letter-spacing: .03em;
+  font: 500 11px/1.4 var(--ui-serif); letter-spacing: .03em;
 }
 .ach-rw-pts { color: var(--ui-seal); background: var(--ui-seal-wash); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-seal) 28%, transparent); }
 .ach-rw-title { color: var(--ui-ink-soft); background: var(--ui-paper-fill); }
 .ach-rw-decor { color: var(--ui-jade-700); background: color-mix(in srgb, var(--ui-jade-300) 26%, transparent); }
-.ach-done-tag { flex: none; padding: 4px 7px; border-radius: var(--ui-r-xs); font: 600 10px/1 var(--ui-serif); letter-spacing: .1em; color: var(--ui-paper); background: var(--ui-seal); }
-.ach-pending { flex: none; padding: 3px 7px; border-radius: var(--ui-r-xs); border: 1px dashed var(--ui-paper-line-strong); font: 500 10px/1 var(--ui-serif); letter-spacing: .08em; color: var(--ui-ink-3); }
+.ach-done-tag { flex: none; padding: 4px 7px; border-radius: var(--ui-r-xs); font: 600 11px/1 var(--ui-serif); letter-spacing: .1em; color: var(--ui-paper); background: var(--ui-seal); }
+.ach-pending { flex: none; padding: 3px 7px; border-radius: var(--ui-r-xs); border: 1px dashed var(--ui-paper-line-strong); font: 500 11px/1 var(--ui-serif); letter-spacing: .08em; color: var(--ui-ink-soft); }
 .ach-body p { margin: 6px 0 0; font-size: var(--ui-fs-xs); line-height: 1.55; color: var(--ui-ink-soft); }
-.ach-item.hidden-ach .ach-body p { color: var(--ui-ink-3); font-style: italic; letter-spacing: .05em; }
+.ach-item.hidden-ach .ach-body p { color: var(--ui-ink-soft); font-style: italic; letter-spacing: .05em; }
 .ach-bar { margin-top: 8px; height: 6px; border-radius: 3px; background: var(--ui-paper-line); overflow: hidden; box-shadow: inset 0 0 0 1px var(--ui-paper-line); }
 .ach-bar i { display: block; height: 100%; border-radius: 3px; position: relative; background: linear-gradient(90deg, var(--ui-ochre), var(--ui-seal)); }
 .ach-bar i::after { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 2px; background: var(--ui-paper-hi); box-shadow: 0 0 6px var(--ui-paper-hi); }
-.ach-progress { display: block; margin-top: 4px; font: 500 10.5px/1 var(--ui-num); font-variant-numeric: tabular-nums; color: var(--ui-ink-3); }
+.ach-progress { display: block; margin-top: 4px; font: 500 11px/1 var(--ui-num); font-variant-numeric: tabular-nums; color: var(--ui-ink-soft); }
 .ach-equip {
   flex: none; align-self: center; padding: 6px 10px; border-radius: var(--ui-r-xs); cursor: pointer;
   font: 600 11px/1.2 var(--ui-serif); letter-spacing: .08em;
@@ -258,7 +234,7 @@
 
 .ach-empty {
   grid-column: 1 / -1; list-style: none; text-align: center; padding: 44px 12px;
-  font-size: 13px; color: var(--ui-ink-3);
+  font-size: 13px; color: var(--ui-ink-soft);
   border: 1px dashed var(--ui-paper-line-strong); border-radius: var(--ui-r-md); background: var(--ui-paper-hi);
 }
 .ach-empty::before { content: "？"; display: block; margin-bottom: 8px; font: 600 28px/1 var(--ui-serif); color: var(--ui-paper-line-strong); }
@@ -269,7 +245,7 @@
   display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none;
 }
 .ach-toast {
-  display: flex; gap: 12px; align-items: center; pointer-events: auto;
+  display: flex; gap: 12px; align-items: center;
   padding: 12px 18px 12px 12px; border-radius: var(--ui-r-lg);
   background: var(--ui-paper); border: 1px solid var(--ui-paper-line-strong);
   outline: 1px solid var(--ui-paper); outline-offset: -5px;
@@ -302,33 +278,13 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-paper) 45%, transparent);
 }
 
-/* 面板/称号签/佩戴牌/衣橱都用 display:flex 布局，会盖过 UA 的 [hidden]；统一收口。 */
-.ach-root [hidden] { display: none !important; }
+.dock-buttons>.dock-ach[data-worn]:not([data-worn=""])::after {
+  content: attr(data-worn); margin-left: 6px; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 500 11px/1 var(--ui-serif); opacity: .8;
+}
 
-/* ── 左上佩戴牌：把当前称号直接戴到 HUD 上 ── */
-.ach-worn {
-  position: absolute; top: 56px; left: 14px; pointer-events: auto;
-  display: flex; align-items: center; gap: 7px; padding: 4px 11px 4px 5px;
-  border: 1px solid var(--ui-paper-line-strong); border-radius: var(--ui-r-sm);
-  background: var(--ui-paper); color: var(--ui-ink);
-  font: 500 var(--ui-fs-xs)/1.2 var(--ui-serif); letter-spacing: var(--ui-track);
-  cursor: pointer; box-shadow: var(--ui-shadow-1), inset 0 0 0 1px var(--ui-paper-hi);
-  transition: transform var(--ui-fast), box-shadow var(--ui-fast), border-color var(--ui-fast);
-}
-.ach-worn:hover { transform: translateY(-1px); box-shadow: var(--ui-shadow-2); }
-.ach-worn-seal {
-  width: 22px; height: 22px; border-radius: var(--ui-r-xs); display: grid; place-items: center;
-  background: var(--ui-jade-500); color: var(--ui-paper); font-size: 12px; font-weight: 700;
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ui-paper) 70%, transparent);
-}
-.ach-worn b { display: block; font-weight: 600; letter-spacing: .06em; }
-.ach-worn small { display: block; margin-top: 2px; font-size: 9.5px; color: var(--ui-ink-3); letter-spacing: .12em; }
-.ach-worn[data-kind="unlock"] .ach-worn-seal { background: var(--ui-ochre); }
-.ach-worn[data-kind="purchase"] .ach-worn-seal { background: var(--ui-seal); }
-.ach-worn[data-rarity="legend"] { border-color: var(--ui-ochre); }
-.ach-worn[data-rarity="rare"] { border-color: var(--ui-seal-light); }
-.ach-worn[data-flash="1"] { animation: ach-worn-flash 1.3s var(--ui-ease); }
-@keyframes ach-worn-flash { 0%, 100% { box-shadow: var(--ui-shadow-1); } 40% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ui-seal) 35%, transparent), var(--ui-shadow-2); } }
+/* 面板/衣橱都用 display:flex 布局，会盖过 UA 的 [hidden]；统一收口。 */
+.ach-root [hidden] { display: none !important; }
 
 /* ── 册页切换：成就 / 称号衣橱 ── */
 .ach-views {
@@ -351,7 +307,7 @@
 .ach-view-tab.on { background: var(--ui-seal); border-color: var(--ui-seal); color: var(--ui-paper); }
 .ach-view-tab.on::before { background: color-mix(in srgb, var(--ui-paper) 24%, transparent); color: var(--ui-paper); }
 .ach-view-tab:focus-visible { outline: var(--ui-focus-w) solid var(--ui-focus); outline-offset: 2px; }
-.ach-views-hint { margin-left: auto; font: 500 10.5px/1 var(--ui-serif); letter-spacing: .1em; color: var(--ui-ink-3); }
+.ach-views-hint { margin-left: auto; font: 500 11px/1 var(--ui-serif); letter-spacing: .1em; color: var(--ui-ink-soft); }
 
 /* display:contents 让成就页的子元素继续直接参与 .ach-panel 的纵向 flex；hidden 时整页收起。 */
 .ach-achievements-view { display: contents; }
@@ -364,7 +320,7 @@
   border: 1px solid color-mix(in srgb, var(--ui-ochre) 32%, var(--ui-paper-line));
   font-size: var(--ui-fs-xs); color: var(--ui-ink-soft);
 }
-.ach-rewards-label { font-size: 10px; letter-spacing: .2em; color: var(--ui-ochre); font-weight: 600; }
+.ach-rewards-label { font-size: 11px; letter-spacing: .2em; color: var(--ach-ochre); font-weight: 600; }
 .ach-rewards-count { font: 600 12.5px/1 var(--ui-num); font-variant-numeric: tabular-nums; color: var(--ui-ink); }
 .ach-rewards-yuan { font: 600 11.5px/1 var(--ui-num); font-variant-numeric: tabular-nums; color: var(--ui-seal); }
 .ach-rewards-all {
@@ -378,15 +334,15 @@
 .ach-rewards-msg { flex: 1 1 100%; font-size: 11px; color: var(--ui-jade-700); }
 
 /* 奖励签里的现金 / 单卡领取按钮 */
-.ach-rw-yuan { color: var(--ui-ochre); background: var(--ui-ochre-wash); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-ochre) 32%, transparent); }
+.ach-rw-yuan { color: var(--ach-ochre); background: var(--ui-ochre-wash); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-ochre) 32%, transparent); }
 .ach-claim {
   margin-top: 9px; padding: 5px 11px; border-radius: var(--ui-r-xs); cursor: pointer;
   font: 600 11px/1.3 var(--ui-serif); letter-spacing: .06em;
-  color: var(--ui-ochre); background: var(--ui-paper-hi); border: 1px solid var(--ui-ochre);
+  color: var(--ach-ochre); background: var(--ui-paper-hi); border: 1px solid var(--ui-ochre);
   transition: background var(--ui-fast), color var(--ui-fast), transform var(--ui-fast);
 }
 .ach-claim:hover:not(:disabled) { background: var(--ui-ochre); color: var(--ui-paper); transform: translateY(-1px); }
-.ach-claim.claimed { cursor: default; color: var(--ui-ink-3); background: var(--ui-paper-fill); border-color: var(--ui-paper-line-strong); }
+.ach-claim.claimed { cursor: default; color: var(--ui-ink-soft); background: var(--ui-paper-fill); border-color: var(--ui-paper-line-strong); }
 
 /* ── 称号衣橱 ── */
 .ach-titles-view { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; padding-top: 10px; scrollbar-width: thin; scrollbar-color: var(--ui-paper-line-strong) transparent; }
@@ -401,14 +357,14 @@
 }
 .ach-titles-head-main { flex: 1; min-width: 0; }
 .ach-titles-head h3 { margin: 0; display: flex; align-items: baseline; gap: 9px; font-size: 19px; font-weight: 600; letter-spacing: var(--ui-track-title); color: var(--ui-ink); }
-.ach-titles-head h3 small { font: 500 9.5px/1 var(--ui-sans); letter-spacing: .28em; color: var(--ui-ink-3); }
+.ach-titles-head h3 small { font: 500 11px/1 var(--ui-sans); letter-spacing: .28em; color: var(--ui-ink-soft); }
 .ach-titles-sub { margin: 4px 0 0; font-size: var(--ui-fs-xs); color: var(--ui-ink-soft); letter-spacing: .04em; }
 .ach-worn-now { flex: none; text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
-.ach-worn-now small { font-size: 9.5px; letter-spacing: .18em; color: var(--ui-ink-3); }
+.ach-worn-now small { font-size: 11px; letter-spacing: .18em; color: var(--ui-ink-soft); }
 .ach-worn-now b { font: 600 13px/1.2 var(--ui-serif); color: var(--ui-seal); letter-spacing: .06em; }
 .ach-unwear {
   padding: 3px 9px; border-radius: var(--ui-r-xs); cursor: pointer;
-  font: 500 10.5px/1.2 var(--ui-serif); color: var(--ui-ink-soft);
+  font: 500 11px/1.2 var(--ui-serif); color: var(--ui-ink-soft);
   border: 1px solid var(--ui-paper-line-strong); background: var(--ui-paper-hi);
 }
 .ach-unwear:hover:not(:disabled) { color: var(--ui-seal); border-color: var(--ui-seal); }
@@ -428,7 +384,7 @@
   flex: 1; min-width: 0; padding: 6px 10px; font: 500 var(--ui-fs-xs)/1 var(--ui-serif); color: var(--ui-ink);
   border: 1px solid var(--ui-paper-line-strong); border-radius: var(--ui-r-sm); background: var(--ui-paper-hi);
 }
-.ach-title-search::placeholder { color: var(--ui-ink-3); }
+.ach-title-search::placeholder { color: var(--ui-ink-soft); }
 .ach-title-search:focus { outline: none; border-color: var(--ui-seal); box-shadow: 0 0 0 2px var(--ui-seal-wash); }
 .ach-title-count { flex: none; padding: 4px 8px; border-radius: var(--ui-r-xs); font: 500 11px/1 var(--ui-num); font-variant-numeric: tabular-nums; color: var(--ui-ink-soft); background: var(--ui-paper-fill); }
 .ach-title-msg {
@@ -463,16 +419,16 @@
 .ach-title-body { flex: 1; min-width: 0; }
 .ach-title-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .ach-title-row b { flex: 1 1 100%; font: 600 14px/1.3 var(--ui-serif); letter-spacing: .06em; color: var(--ui-ink); }
-.ach-title-row b.masked { color: var(--ui-ink-3); letter-spacing: .2em; }
-.ach-title-kind, .ach-title-rarity { flex: none; padding: 2px 6px; border-radius: var(--ui-r-xs); font: 500 10px/1.3 var(--ui-serif); letter-spacing: .04em; }
+.ach-title-row b.masked { color: var(--ui-ink-soft); letter-spacing: .2em; }
+.ach-title-kind, .ach-title-rarity { flex: none; padding: 2px 6px; border-radius: var(--ui-r-xs); font: 500 11px/1.3 var(--ui-serif); letter-spacing: .04em; }
 .ach-title-kind { color: var(--ui-ink-soft); background: var(--ui-paper-fill); }
 .ach-title-kind[data-kind="unlock"] { color: var(--ui-jade-700); background: color-mix(in srgb, var(--ui-jade-300) 28%, transparent); }
 .ach-title-kind[data-kind="purchase"] { color: var(--ui-seal); background: var(--ui-seal-wash); }
-.ach-title-rarity { color: var(--ui-ochre); background: var(--ui-ochre-wash); }
+.ach-title-rarity { color: var(--ach-ochre); background: var(--ui-ochre-wash); }
 .ach-title-body p { margin: 5px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--ui-ink-soft); }
 .ach-card-extra, .ach-title-extra { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
 .ach-title-price { font: 600 12px/1 var(--ui-num); font-variant-numeric: tabular-nums; color: var(--ui-seal); }
-.ach-title-gate, .ach-title-prog, .ach-title-worn, .ach-title-lock { font: 500 10.5px/1.3 var(--ui-serif); color: var(--ui-ink-3); }
+.ach-title-gate, .ach-title-prog, .ach-title-worn, .ach-title-lock { font: 500 11px/1.3 var(--ui-serif); color: var(--ui-ink-soft); }
 .ach-title-worn { color: var(--ui-seal); font-weight: 600; letter-spacing: .1em; }
 .ach-title-lock { padding: 3px 7px; border: 1px dashed var(--ui-paper-line-strong); border-radius: var(--ui-r-xs); }
 .ach-title-bar { flex: 1 1 100%; height: 5px; border-radius: 3px; background: var(--ui-paper-line); overflow: hidden; }
@@ -489,7 +445,7 @@
 .ach-title-buy:disabled { cursor: default; opacity: .45; }
 .ach-title-empty {
   grid-column: 1 / -1; list-style: none; text-align: center; padding: 44px 12px;
-  font-size: 13px; color: var(--ui-ink-3);
+  font-size: 13px; color: var(--ui-ink-soft);
   border: 1px dashed var(--ui-paper-line-strong); border-radius: var(--ui-r-md); background: var(--ui-paper-hi);
 }
 .ach-title-empty::before { content: "衔"; display: block; margin-bottom: 8px; font: 600 28px/1 var(--ui-serif); color: var(--ui-paper-line-strong); }
@@ -499,14 +455,12 @@
   .ach-title-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 }
 @media (max-width: 560px) {
-  .ach-panel { margin: 0; width: 100vw; height: 100dvh; max-height: none; border-radius: 0; border-width: 8px; }
+  .ach-panel { margin: 0; width: 100vw; height: 100dvh; max-height: none; border-radius: 0; border-width: calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); outline: 0; }
   .ach-head { gap: 10px; }
   .ach-head-seal { width: 38px; height: 38px; font-size: 20px; }
   .ach-head h2 { font-size: 22px; }
   .ach-ring { width: 64px; height: 64px; padding: 5px; }
   .ach-ring-in b { font-size: 19px; }
-  .ach-chip { top: auto; bottom: 84px; right: 12px; }
-  .ach-worn { top: auto; bottom: 84px; left: 12px; }
   .ach-tools { gap: 6px; }
   .ach-search-wrap { min-width: 100%; }
   .ach-count { margin-left: 0; }
@@ -515,8 +469,30 @@
   .ach-title-grid { grid-template-columns: 1fr; }
   .ach-title-search-wrap { min-width: 100%; }
 }
+/* 手机横屏：整页滚动，题头压成一行并吸顶，列表不再挤在一条缝里 */
+@media (max-height: 560px) {
+  .ach-panel {
+    margin: 6px auto; max-height: none; height: calc(100dvh - 12px); overflow: auto;
+    width: min(880px, calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  }
+  .ach-panel > *, .ach-achievements-view > * { flex-shrink: 0; }
+  .ach-head { position: sticky; top: 0; z-index: 2; padding: 0 2px 4px; background: var(--ui-paper); }
+  .ach-head-seal { width: 30px; height: 30px; font-size: 16px; }
+  .ach-head-main { display: flex; align-items: baseline; gap: 10px; }
+  .ach-head h2 { font-size: 18px; }
+  .ach-head h2 small, .ach-head-main .ach-rank, .ach-points > span, .ach-ring-in small, .ach-overall, .ach-views-hint { display: none; }
+  .ach-ring { width: 40px; height: 40px; padding: 4px; }
+  .ach-ring-in b { font-size: 13px; }
+  .ach-views { padding: 4px 2px; }
+  .ach-rewards-bar { margin-top: 4px; padding: 4px 9px; }
+  .ach-tools { padding: 4px 2px; }
+  .ach-tabs { padding-block: 4px; }
+  .ach-frames { margin-top: 4px; }
+  .ach-list, .ach-titles-view { flex: none; overflow: visible; }
+  .ach-list { padding-top: 6px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .ach-panel, .ach-scrim, .ach-toast, .ach-overall-track i { transition: none; }
-  .ach-toast-seal, .ach-worn[data-flash="1"] { animation: none; }
+  .ach-toast-seal { animation: none; }
 }
 

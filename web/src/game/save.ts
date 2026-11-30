@@ -608,6 +608,13 @@ export function getActiveSaveSnapshot(): Readonly<LocalSaveV1> {
   return activeSave
 }
 
+/**
+ * 把成就块挂到内存存档上：不写盘、不动 updatedAt。下一次真正的存档写入会顺带带走它。
+ */
+export function stageAchievements(block: AchievementSave): void {
+  activeSave = {...activeSave, achievements: structuredClone(block)}
+}
+
 export function setSaveStorageForTest(storage: StorageLike | null): void {
   activeStorage = storage
   if (throttleTimer !== null) {

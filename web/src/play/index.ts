@@ -24,7 +24,7 @@ import {navigation} from './nav'
 import {createMissionNav,MISSION_NAV_EVENT} from './mission-nav'
 import {namedChild} from '../scene-named'
 import {fogAreaKm2,fogBoot,fogCount,fogRevealAt,fogWalk} from '../walk/fog'
-import {openAchievements} from '../achievements'
+import {bindAchievementsEntry,openAchievements} from '../achievements'
 import {isNight,isSunriseSet} from '../achievements/catalog'
 import {nearestFishingShore} from '../fishing/zones'
 
@@ -231,6 +231,7 @@ export function play(host:Host) {
   // IDOK-643: 成就库入口（个人/联机都在工具栏里）。
   const achEntry = button('成就','成就','dock-ach')
   achEntry.onclick = () => openAchievements()
+  bindAchievementsEntry(achEntry)
   buttons.append(achEntry)
   // IDOK-635: 手机上不再挂顶边署名条，完整数据署名收进「关于」；游戏里从工具册页一点就到（直接展开「数据与署名」）。
   const aboutEntry = button('关于','关于网上桂林 · 数据与署名','dock-about'); aboutEntry.type = 'button'

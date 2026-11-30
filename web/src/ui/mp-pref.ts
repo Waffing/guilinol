@@ -37,6 +37,7 @@ let state:MpState='off',joining=false
 window.addEventListener('glol:mp-status',event=>{const s=(event as CustomEvent<MpStatus>).detail;state=s.state;joining=!!s.joining})
 /** 联机刚进来、服务端还没把人放回上次的位置：移动和操作都先停住。 */
 export const mpJoining=()=>joining
+export const mpOnline=()=>state==='online'
 export function waitForOnline(signal:AbortSignal){
   if(state==='online')return Promise.resolve()
   return new Promise<void>((resolve,reject)=>{

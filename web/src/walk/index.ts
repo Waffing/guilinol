@@ -1314,6 +1314,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(!active||isModalOrOverlayOpen()||shopOverlay?.isOpen()||!rides||rides.bike||rides.car||rides.boat)return false
     const position=sim.body.translation()
     const ok=rides.hailBike({x:position.x,y:position.y-cfg.height/2,z:position.z},yaw)
+    if(ok)window.dispatchEvent(new CustomEvent('glol:bike-hailed'))
     window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:ok?`共享电车已送达，${boardHint}`:'附近没有可调度的共享车或安全停车位',ms:2400}}))
     return true
   }

@@ -218,6 +218,7 @@ export function combatController(h: Host) {
         canvas: h.canvas,
         silent: screen.z > 1 || ahead.z > 1,
       })
+    if (!own && p.by === self) window.dispatchEvent(new CustomEvent('glol:punch-landed'))
     if (own || p.by === self)
       window.dispatchEvent(
         new CustomEvent('combat:hit', { detail: { dmg: p.dmg, heavy: !!p.heavy, dir: p.dir } }),

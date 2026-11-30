@@ -1,6 +1,6 @@
 /**
  * 成就面板（IDOK-643）：分类列表、进度条、隐藏成就「？？？」、称号衣橱（佩戴/购买/解锁）、成就奖励领取。
- * 面板右上角有称号签（HUD 钱数下方）与左上佩戴牌，点击直达对应册页。
+ * 入口在「工具」册页里，条目上带当前称号与待领份数；HUD 上不挂浮牌，免得压住小地图和载具按钮。
  * 视觉沿用「山水印」体系：宣纸面 + 内衬印框 + 朱砂印 + 衬线字，数字走 tabular。
  */
 import './achievements.css'
@@ -12,13 +12,13 @@ import {
 } from './titles'
 import {
   achievementProgress, achievementsState, buyTitle, claimAchievementReward, claimAllAchievementRewards,
-  equipFrame, equipTitle, onAchievements,
+  claimableCount, equipFrame, equipTitle, onAchievements,
 } from './engine'
 
 let root: HTMLElement | null = null
 let panel: HTMLElement | null = null
-let chip: HTMLElement | null = null
-let worn: HTMLElement | null = null
+let entry: HTMLElement | null = null
+let opener: HTMLElement | null = null
 let toastBox: HTMLElement | null = null
 let activeCategory: AchievementCategory | 'all' = 'all'
 let query = ''
@@ -51,7 +51,7 @@ function rankOf(points: number): {name: string; next: number | null} {
   return {name, next}
 }
 
-/** 点数分档：印章/侧边条的颜色层次，让 128 条不再是一整片同色卡。 */
+/** 点数分档：印章/侧边条的颜色层次，让上百条不再是一整片同色卡。 */
 const tierOf = (points: number): 'common' | 'fine' | 'rare' =>
   points >= 50 ? 'rare' : points >= 25 ? 'fine' : 'common'
 
@@ -82,8 +82,8 @@ function renderList() {
     if (q) {
       // 未解锁的隐藏成就只按线索匹配，不把名字泄进搜索里。
       const hidden = !!def.hidden && !unlocked
-      const hay = [def.id, hidden ? '' : def.name, hidden ? def.hint ?? '' : def.desc,
-        def.title ?? '', def.decor ?? '', CATEGORY_LABEL[def.category]].join(' ').toLowerCase()
+      const hay = [...(hidden ? [def.hint ?? ''] : [def.id, def.name, def.desc, def.title ?? '', def.decor ?? '']),
+        CATEGORY_LABEL[def.category]].join(' ').toLowerCase()
       if (!hay.includes(q)) return false
     }
     return true
@@ -208,7 +208,7 @@ function renderTitles() {
     if (titleFilter !== 'all' && titleFilter !== 'owned' && def.kind !== titleFilter) return false
     if (q) {
       const d = titleDisplay(def, save)
-      const hay = [def.id, d.name, d.desc, def.seal, TITLE_KIND_LABEL[def.kind], TITLE_RARITY_LABEL[def.rarity]].join(' ').toLowerCase()
+      const hay = [d.masked ? '' : def.id, d.name, d.desc, def.seal, TITLE_KIND_LABEL[def.kind], TITLE_RARITY_LABEL[def.rarity]].join(' ').toLowerCase()
       if (!hay.includes(q)) return false
     }
     return true
@@ -342,41 +342,34 @@ function renderHead() {
   renderList()
   renderRewardBar()
   if (view === 'titles') renderTitles()
-  paintChip()
+  paintEntry()
 }
 
-function paintChip() {
-  if (!chip) return
-  const save = achievementsState()
-  const eq = equippedTitle(save)
-  chip.hidden = !eq
-  const label = chip.querySelector('b')
-  if (label) label.textContent = eq ? `「${eq.name}」` : ''
-  const meta = chip.querySelector('i')
-  if (meta) meta.textContent = `${save.points}`
-  chip.dataset.frame = save.frame ?? ''
-  chip.dataset.kind = eq?.kind ?? ''
-  chip.dataset.rarity = eq?.rarity ?? ''
-  chip.title = eq ? `当前佩戴：${eq.name}（${TITLE_KIND_LABEL[eq.kind]} · ${TITLE_RARITY_LABEL[eq.rarity]}）` : '成就（点我打开）'
-  if (worn) {
-    worn.hidden = !eq
-    const name = worn.querySelector('b')
-    if (name) name.textContent = eq ? `「${eq.name}」` : ''
-    const kind = worn.querySelector('small')
-    if (kind) kind.textContent = eq ? `佩戴中 · ${TITLE_KIND_LABEL[eq.kind]}` : '佩戴中'
-    worn.dataset.kind = eq?.kind ?? ''
-    worn.dataset.rarity = eq?.rarity ?? ''
-  }
+/** 工具册页里的「成就」条目：带上当前称号，有奖励可领时带份数。 */
+function paintEntry() {
+  if (!entry) return
+  const eq = equippedTitle(achievementsState())
+  const pending = claimableCount()
+  entry.dataset.worn = [eq ? `「${eq.name}」` : '', pending ? `${pending} 份可领` : ''].filter(Boolean).join(' ')
+  entry.title = eq ? `成就 · 当前佩戴「${eq.name}」` : '成就'
+}
+
+export function bindAchievementsEntry(button: HTMLElement) {
+  entry = button
+  paintEntry()
 }
 
 export function openAchievements(category?: AchievementCategory, nextView?: 'achievements' | 'titles') {
   if (!panel) mountAchievements()
   if (category) { activeCategory = category; setView('achievements') }
   if (nextView) setView(nextView)
+  document.exitPointerLock?.()
   renderHead()
   root?.classList.add('open')
   if (panel!.hidden) {
+    opener = document.activeElement as HTMLElement | null
     panel!.hidden = false
+    panel!.focus({preventScroll: true})
     requestAnimationFrame(() => panel!.classList.add('show'))
   }
 }
@@ -384,6 +377,10 @@ export function openAchievements(category?: AchievementCategory, nextView?: 'ach
 export function closeAchievements() {
   if (!panel || panel.hidden) return
   root?.classList.remove('open')
+  if (panel.contains(document.activeElement)) {
+    (document.activeElement as HTMLElement).blur()
+    if (opener?.isConnected && opener !== document.body) opener.focus({preventScroll: true})
+  }
   panel.classList.remove('show')
   setTimeout(() => { if (panel && !panel.classList.contains('show')) panel.hidden = true }, 220)
 }
@@ -392,31 +389,16 @@ export function mountAchievements() {
   if (root) return
   root = document.createElement('div')
   root.className = 'ach-root'
-  // 纯视觉遮罩：把 3D 场景压暗，让宣纸册页成为唯一焦点；不吃任何点击。
+  // 遮罩压暗场景并接住面板外的点击：点一下就收起册页。
   root.innerHTML = '<div class="ach-scrim" aria-hidden="true"></div>'
   document.body.append(root)
-
-  // 左上佩戴牌：把「当前戴着的称号」直接摆到 HUD 上，点一下进称号衣橱。
-  worn = document.createElement('button')
-  worn.className = 'ach-worn'
-  worn.setAttribute('type', 'button')
-  worn.hidden = true
-  worn.innerHTML = '<span class="ach-worn-seal">衔</span><div><b></b><small>佩戴中</small></div>'
-  worn.onclick = () => openAchievements(undefined, 'titles')
-  root.append(worn)
-
-  chip = document.createElement('button')
-  chip.className = 'ach-chip'
-  chip.setAttribute('type', 'button')
-  chip.title = '成就（点我打开）'
-  chip.innerHTML = '<span class="ach-chip-seal">勋</span><b></b><i></i>'
-  chip.hidden = true
-  chip.onclick = () => openAchievements()
-  root.append(chip)
+  root.querySelector<HTMLElement>('.ach-scrim')!.onclick = () => closeAchievements()
 
   panel = document.createElement('section')
   panel.className = 'ach-panel'
   panel.hidden = true
+  panel.tabIndex = -1
+  panel.setAttribute('aria-modal', 'true')
   panel.setAttribute('role', 'dialog')
   panel.setAttribute('aria-label', '成就')
   panel.innerHTML = `
@@ -531,7 +513,13 @@ export function mountAchievements() {
     titleMsg = '✓ 已卸下称号'
     renderHead()
   }
-  panel.addEventListener('keydown', event => { if (event.code === 'Escape') closeAchievements() })
+  // 捕获阶段接 Esc：焦点不在面板里也能关，且不会顺手打开主菜单。
+  window.addEventListener('keydown', event => {
+    if (event.code !== 'Escape' || !root?.classList.contains('open')) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    closeAchievements()
+  }, true)
 
   toastBox = document.createElement('div')
   toastBox.className = 'ach-toasts'
@@ -563,13 +551,6 @@ export function mountAchievements() {
     requestAnimationFrame(() => card.classList.add('show'))
     setTimeout(() => { card.classList.remove('show'); setTimeout(() => card.remove(), 400) }, 4200)
   })
-  // 条件解锁/购买称号：不新增 toast 卡（避免批量解锁时刷屏），只让 HUD 佩戴牌闪一下。
-  window.addEventListener('glol:title-unlock', () => {
-    if (!worn) return
-    worn.dataset.flash = '1'
-    setTimeout(() => { if (worn) worn.dataset.flash = '0' }, 1400)
-  })
-
   off = onAchievements(() => { renderHead() })
   renderHead()
 }

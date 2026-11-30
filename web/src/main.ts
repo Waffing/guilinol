@@ -144,7 +144,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       claimable: achievements.claimableCount,
       fund: achievements.debugFund,
       // verify-only: 造一笔收入/支出，验证「累计收入」类成就不被消费扣掉。
-      money: (delta:number) => emitGameEvent({type:'money:change',delta,balance:getState().money,reason:'verify',txId:'verify'}),
+      money: (delta:number) => emitGameEvent({type:'money:change',delta,balance:getState().money,reason:delta > 0 ? 'mission_errand:verify' : 'verify',txId:'verify'}),
       // verify-only: 触发任意 GameEvent，覆盖任务/罚单/商店/装扮等事件型成就。
       emit: (event:unknown) => emitGameEvent(event as Parameters<typeof emitGameEvent>[0]),
       open: achievements.openAchievements,
@@ -1640,6 +1640,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       drone: tour?.dronePose ?? null,
       heli: heli.flying ? {...heli.position, active: true} : null,
       bikeDown: isKnockdownDown(),
+      landed: !!achWalker?.active,
     })
     if(!anyIndoor){
       tour?.tick(elapsed/1000)

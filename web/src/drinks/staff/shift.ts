@@ -392,6 +392,8 @@ export class DrinksStaffShiftSession {
 
     this.ticketRail.completeTicket(completion.ticketId, completion.report.stars)
     this.cupsServed += 1
+    // 成就（IDOK-643）：只算玩家上班亲手做的，店员给 NPC 做的不算。
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('glol:drink-served'))
     if (completion.report.stars === 3) this.threeStarCups += 1
     this.streak = wage.nextStreak
     if (this.streak > this.maxStreak) this.maxStreak = this.streak
