@@ -9,7 +9,7 @@ import {createExpectedAbort,isAbortError} from './lib/error-normalize'
 import * as THREE from 'three'
 import {createViewportSync} from './viewport'
 import {compactTextures} from './compact-textures'
-import {armCrashGuard,takeCrash} from './crash-guard'
+import {armCrashGuard,markCrashReported,readCrashReported,takeCrash} from './crash-guard'
 import {breadcrumb, captureSignal} from './sentry'
 import {createWebGLContextGuard,isRendererContextLost,landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
 import {vehicleModel} from './walk/vehicle-model'
@@ -163,7 +163,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     get hidden() { return document.hidden },
     on(type, run) { if (type === 'hide') addEventListener('pagehide', run); else document.addEventListener('visibilitychange', run) },
   })
-  if (crash?.crashed) captureSignal('Page reloaded after a foreground crash', {radius:rangeStore.getMetrics().radius,dpr:devicePixelRatio})
+  if (crash?.crashed && !readCrashReported(sessionStorage)) {
+    // 手机前台被系统杀掉属于产品事实而不是错误：降为 info，每标签页只报一次（IDOK-715 J）
+    markCrashReported(sessionStorage)
+    captureSignal('Page reloaded after a foreground crash', {radius:rangeStore.getMetrics().radius,dpr:devicePixelRatio,reduced:!!crash.reduced}, {level:'info', fingerprint:['foreground-crash']})
+  }
   const initialMetrics = rangeStore.getMetrics()
   setFogMetrics(initialMetrics)
 
@@ -259,7 +263,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     },
     onReport(report: WebGLRecoveryReport) {
       breadcrumb('webglRecovery', { ...report })
-      captureSignal('webgl_recovery', { ...report })
+      // 只有没恢复成功才值得一条 error：恢复成功也上报会把 H/9 的结局重复记一遍（IDOK-715 W）
+      if (!report.recovered) captureSignal('webgl_recovery_failed', { ...report }, { fingerprint: ['webgl_recovery_failed'] })
     },
   })
   document.addEventListener('visibilitychange', () => {

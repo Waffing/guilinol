@@ -295,7 +295,13 @@ test('PR1 structural regression guards: creator-stage shootStaged try/finally, n
   const mainSrc = readFileSync(new URL('../web/src/main.ts', import.meta.url), 'utf8')
   assert.equal(mainSrc.includes("record('webglRecovery'"), false)
   assert.ok(mainSrc.includes("breadcrumb('webglRecovery'"))
-  assert.ok(mainSrc.includes("captureSignal('webgl_recovery'"))
+  // IDOK-715 H/9：上下文丢失只留 breadcrumb
+  const telemetrySrc = readFileSync(new URL('../web/src/telemetry.ts', import.meta.url), 'utf8')
+  assert.ok(telemetrySrc.includes("breadcrumb('webglContextLost'"))
+  assert.equal(telemetrySrc.includes("captureSignal('WebGL context lost'"), false)
+  // IDOK-715 W：恢复成功不再上报，只有未恢复才发一条 error
+  assert.ok(mainSrc.includes("if (!report.recovered) captureSignal('webgl_recovery_failed'"))
+  assert.equal(mainSrc.includes("captureSignal('webgl_recovery'"), false)
   assert.ok(mainSrc.includes('let webglDprPenalty = readWebGLDprPenalty('))
   const dgIdx = mainSrc.indexOf('downgradeForContextLoss = () => {')
   assert.ok(dgIdx > 0)
