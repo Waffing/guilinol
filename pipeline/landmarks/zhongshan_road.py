@@ -333,6 +333,13 @@ def _planter_divider_curve(m: Builder, world_line: LineString):
         m.pose = (0.0, 0.0, 0.0, 0.0)
 
 
+def _rail_wall(m: Builder, start, end):
+    """Collision only: a wall from `.35 m` under to 1.05 m over the line between two foot points."""
+    p, q = np.asarray(start, dtype=float), np.asarray(end, dtype=float)
+    wall = m._transform([p - [0, .35, 0], q - [0, .35, 0], q + [0, 1.05, 0], p + [0, 1.05, 0]])
+    m.solid.append(wall[[[0, 1, 2], [0, 2, 3], [2, 1, 0], [3, 2, 0]]])
+
+
 def sanduo_footbridge(m: Builder):
     """Approaches to the existing GL04 deck (OSM 1469989701, top 158.61 m).
 
@@ -356,6 +363,24 @@ def sanduo_footbridge(m: Builder):
         m.beam(rail_point(start, .51), rail_point(end, .51), .035, 'alum')
         for point in np.linspace(start, end, 16):
             m.cylinder_y(point[0], level, 1.03, point[1], .055, 'alum', sections=6)
+        _rail_wall(m, rail_point(start, 0), rail_point(end, 0))
+
+    # The outer side of each landing, between the two flights, and the short
+    # returns from the deck rails to the inner rails of the flights.
+    for landing, outward in ((west, -axis), (east, axis)):
+        a, b = (landing + outward * 1.30 + side * sign * 1.85 for sign in (-1, 1))
+        rail = [[p[0], level, p[1]] for p in (a, b)]
+        for height, radius in ((1.03, .045), (.55, .045)):
+            m.beam([rail[0][0], level + height, rail[0][2]], [rail[1][0], level + height, rail[1][2]], radius, 'alum')
+        for point in np.linspace(a, b, 3)[1:-1]:
+            m.cylinder_y(point[0], level - .10, 1.13, point[1], .045, 'alum', sections=6)
+        _rail_wall(m, *rail)
+        for sign in (-1, 1):
+            p = landing - outward * 1.35 + side * sign * 1.68
+            q = landing - outward * 1.30 + side * sign * 1.85
+            for height in (.55, 1.03):
+                m.beam([p[0], level + height, p[1]], [q[0], level + height, q[1]], .045, 'alum')
+            _rail_wall(m, [p[0], level, p[1]], [q[0], level, q[1]])
 
     for landing, ends in ((west, [(25.2794586, 110.2903574), (25.2799372, 110.2905181)]),
                           (east, [(25.2794934, 110.2907425), (25.2798511, 110.2908635)])):
@@ -379,6 +404,7 @@ def sanduo_footbridge(m: Builder):
             for edge in (-1.30, 1.30):
                 for height in (.55, 1.03):
                     m.beam([edge, level + height, landing_run], [edge, low + height, length], .045, 'alum')
+                _rail_wall(m, [edge, level, landing_run], [edge, low, length])
                 for fraction in np.linspace(0, 1, math.ceil(length / 2.2)):
                     m.cylinder_y(edge, level - fraction * (level - low) - .10, 1.13,
                                  landing_run + fraction * (length - landing_run), .045, 'alum', sections=6)
