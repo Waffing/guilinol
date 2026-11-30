@@ -229,18 +229,18 @@ export function createTable3D(): Table3D | null {
       const last = (s.data as {lastPlay?: {seat: number; combo: {cards: CardView[]}} | null}).lastPlay
       if (last) {
         const cards = last.combo.cards
-        const gap = Math.min(1.25, 13 / cards.length)
+        const gap = Math.min(1.7, 15 / cards.length)
         const angle = angleOf(last.seat)
         // 牌始终正对自己，只把位置挪到出牌人那一侧。
         const home = new THREE.Vector3(0, 0, 3.2).applyAxisAngle(Y, angle)
         cards.forEach((card, k) => out.push({
           id: card.id, card, delay: k * 22, birth: seatHome(last.seat),
-          pose: at(0, home.x * 1.35 + (k - (cards.length - 1) / 2) * gap, flat + k * .03, home.z + 1, 'flat', 0, 1.5),
+          pose: at(0, home.x * 1.35 + (k - (cards.length - 1) / 2) * gap, flat + k * .03, home.z + 1, 'flat', 0, 2),
         }))
       }
       s.bottom.forEach((card, k) => {
         const hide = hideBottom || !card.label
-        out.push({id: `bottom-${k}`, card: hide ? null : card, pose: at(0, (k - 1) * 1.7, flat, -HALF + 1.6, 'flat'), birth: at(0, 0, 3, -6, 'stand')})
+        out.push({id: `bottom-${k}`, card: hide ? null : card, pose: at(0, (k - 1) * 2.2, flat, -HALF + 2, 'flat', 0, 1.35), birth: at(0, 0, 3, -6, 'stand')})
       })
     } else {
       const taken = new Set(s.seats.flatMap(seat => seat.melds.flatMap(m => m.cards.map(c => c.id))))

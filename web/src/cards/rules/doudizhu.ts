@@ -245,7 +245,7 @@ function afterPlay(state: GameState, seatIdx: number, combo: Combo): void {
   if (!state.seats[seatIdx].hand.length) { settle(state, seatIdx); return }
   d.passes = 0
   if (combo.type === 'bomb' || combo.type === 'rocket') d.bombs++
-  log(state, `${state.seats[seatIdx].name}出 ${combo.cards.map(c => c.label).join(' ')}（${combo.type}）`)
+  log(state, `${state.seats[seatIdx].name}出 ${combo.cards.map(c => c.label).join(' ')}（${COMBO_NAME[combo.type]}）`)
   promptPlay(state, (seatIdx + 1) % 3)
 }
 
@@ -390,21 +390,36 @@ export const doudizhu: CardGame = {
   },
 }
 
-/** 给验证脚本 / 后续提示按钮用：当前手牌按 AI 策略能出的最小牌。 */
-export function doudizhuSuggest(state: GameState, actor = 0): CardView[] | null {
+/** 当前能出的所有牌组，从最该出的排起；普通牌在前，炸弹王炸垫后。 */
+export function doudizhuOptions(state: GameState, actor = 0): CardView[][] {
   const d = data(state)
-  if (state.phase !== 'play' || state.turn !== actor) return null
-  const hand = state.seats[actor].hand
-  const beat = d.lastPlay?.combo ?? null
-  const valid = candidates(hand).filter(c => !beat || beats(c, beat))
-  const plain = valid.filter(c => c.type !== 'bomb' && c.type !== 'rocket')
-  const options = (plain.length ? plain : valid).sort((a, b) => {
-    const penalty = (c: Combo) =>
-      (c.type === 'bomb' ? 1000 : c.type === 'rocket' ? 2000 : 0) +
-      (beat ? c.main : -c.cards.length * 20 - c.main)
-    return penalty(a) - penalty(b)
-  })
-  return options[0]?.cards ?? null
+  if (state.phase !== 'play' || state.turn !== actor) return []
+  const beat = d.lastPlay && d.lastPlay.seat !== actor ? d.lastPlay.combo : null
+  const cost = (c: Combo): number =>
+    (c.type === 'bomb' ? 1000 : c.type === 'rocket' ? 2000 : 0) +
+    (beat ? c.main : -c.cards.length * 20 - c.main)
+  const seen = new Set<string>()
+  return candidates(state.seats[actor].hand).filter(c => beats(c, beat)).sort((a, b) => cost(a) - cost(b))
+    .map(c => c.cards).filter(cards => {
+      const key = cards.map(c => c.id).sort().join()
+      return !seen.has(key) && !!seen.add(key)
+    })
+}
+
+/** 按 AI 策略该出的牌；要不起返回 null。 */
+export const doudizhuSuggest = (state: GameState, actor = 0): CardView[] | null => doudizhuOptions(state, actor)[0] ?? null
+
+const COMBO_NAME: Record<ComboType, string> = {
+  single: '单张', pair: '对子', triple: '三张', triple1: '三带一', triple2: '三带二', straight: '顺子',
+  pairStraight: '连对', plane: '飞机', plane1: '飞机', plane2: '飞机', four2: '四带二', bomb: '炸弹', rocket: '王炸',
+}
+/** 选中的牌是什么牌型、现在能不能出。 */
+export function doudizhuCheck(state: GameState, actor = 0): {name: string; ok: boolean} | null {
+  const cards = state.selection.map(i => state.seats[actor].hand[i]).filter(Boolean)
+  const combo = identify(cards)
+  if (!combo) return null
+  const d = data(state)
+  return {name: COMBO_NAME[combo.type], ok: beats(combo, d.lastPlay && d.lastPlay.seat !== actor ? d.lastPlay.combo : null)}
 }
 
 export const doudizhuComboLabel = (c: Combo) => c.type

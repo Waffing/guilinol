@@ -1,6 +1,7 @@
 // Sentry 前端错误上报。DSN 由构建期注入（VITE_SENTRY_DSN），公开仓库里不存任何 key。
 // 只在有 DSN 时初始化：本地开发或没配 DSN 的构建保持原来的行为，不额外加载 SDK。
 import * as Sentry from '@sentry/browser'
+import type {SeverityLevel} from '@sentry/browser'
 import {EXPECTED_ABORT_MESSAGE_RE, INJECTED_JSBRIDGE_RE, THIRD_PARTY_WEBVIEW_ERROR_RE, hasOwnOriginFrame, isExpectedAbort, isFramelessSyntaxError, isInjectedRejectionObject, isThirdPartyWebViewError} from './lib/error-normalize'
 
 const PRODUCTION_HOSTNAMES = new Set(['glol.rcpd.cc'])
@@ -97,15 +98,39 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
 }
 
 /** 业务里已经判定为异常、但被 catch 住不想抛的地方，用这个显式上报。 */
-export function captureError(error: unknown, context?: Record<string, unknown>) {
-  if (!sentryEnabled) return
-  Sentry.captureException(error, context ? { extra: context } : undefined)
+/** 非 Error 的抛出（Firefox 内存耗尽会抛字符串 'out of memory'）归一成 Error，避免上报成不可读事件。 */
+function normalizeThrown(error: unknown): Error {
+  if (error instanceof Error) return error
+  let text: string
+  if (typeof error === 'string') text = error
+  else {
+    try { text = JSON.stringify(error) ?? String(error) } catch { text = String(error) }
+  }
+  const normalized = new Error(text || 'Non-Error thrown')
+  normalized.name = 'NonError'
+  return normalized
 }
 
-/** 非异常信号（WebGL 上下文丢失等），发一条带标签的 message，不做指纹聚合之外的噪音。 */
-export function captureSignal(message: string, context?: Record<string, unknown>) {
+export function captureError(error: unknown, context?: Record<string, unknown>) {
   if (!sentryEnabled) return
-  Sentry.captureMessage(message, { level: 'warning', extra: context })
+  Sentry.captureException(normalizeThrown(error), context ? { extra: context } : undefined)
+}
+
+/** 非异常信号（WebGL 上下文丢失等）。用 captureEvent 而不是 captureMessage：
+ *  Sentry v11 默认 attachStacktrace，captureMessage 会被合成为无类型的 exception，
+ *  标题变成 captureSignal 这类函数名，一条信号被拆成多条 issue（IDOK-715 F-J/H/9/W）。 */
+export function captureSignal(
+  message: string,
+  context?: Record<string, unknown>,
+  options: { level?: SeverityLevel; fingerprint?: string[] } = {},
+) {
+  if (!sentryEnabled) return
+  Sentry.captureEvent({
+    message,
+    level: options.level ?? 'warning',
+    extra: context,
+    fingerprint: options.fingerprint ?? ['signal', message],
+  })
 }
 
 /** 现有的自定义遥测事件转成 breadcrumb：出错时能看到当时在干什么。 */

@@ -1,5 +1,5 @@
 import {cacheResponse,fault} from './telemetry'
-import {captureError,captureSignal} from './sentry'
+import {breadcrumb,captureError,captureSignal} from './sentry'
 import {allocateWithDowngrade} from './lib/memory-alloc'
 import {fetchValidatedAsset,setAssetFailureReporter} from './lib/rapier-wasm'
 import * as THREE from 'three'
@@ -56,6 +56,7 @@ export interface Manifest {
 }
 export let bytes = 0
 type ByteProgress=(done:number,total:number)=>void
+let transportWarned = false
 setAssetFailureReporter((info, error) => {
   const summary =
     `${info.reason} url=${info.url}` +
@@ -63,6 +64,14 @@ setAssetFailureReporter((info, error) => {
     (info.bytes !== undefined ? ` bytes=${info.bytes}` : '') +
     (info.expectedBytes !== undefined ? ` expected=${info.expectedBytes}` : '') +
     (info.contentType ? ` type=${info.contentType}` : '')
+  // 纯传输失败（断网/连接中断）不是代码缺陷：每会话一条 warning + breadcrumb，不 ignore，也不刷 error
+  if (info.reason === 'network-transport') {
+    breadcrumb('assetTransportFailure', { ...info })
+    if (transportWarned) return
+    transportWarned = true
+    captureSignal('asset_network_failure', { ...info, sample: summary })
+    return
+  }
   fault('error', info.url, info.status ?? 0, error)
   captureError(error instanceof Error ? error : new Error(summary), { ...info })
 })
