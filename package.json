@@ -110,7 +110,8 @@
     "test:chat": "node --test scripts/chat-test.mjs scripts/chat-lexicon-test.mjs scripts/chat-corpus-test.mjs",
     "bench:chat": "node scripts/chat-bench.mjs",
     "bench:rt": "node scripts/rt-load.mjs",
-    "audit:station-road-grades": "tsx scripts/audit-station-road-grades.ts"
+    "audit:station-road-grades": "tsx scripts/audit-station-road-grades.ts",
+    "verify:fishing:suspend": "node scripts/verify-fishing-suspend.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1173.0",

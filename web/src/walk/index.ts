@@ -930,6 +930,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   function mountOverlay(mountShopOverlay: typeof import('../ui/shop-overlay').mountShopOverlay){
     return mountShopOverlay({
     onBeforeOpen(shop,overlayMode){
+      fishing?.suspend()
       input.clearTransientInput(true)
       held=true;external=null;rides?.stop();vx=vz=0
       savedStreetPose={
@@ -1076,6 +1077,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
       held=false
       input.clearTransientInput(true)
+      fishing?.resume()
     },
   })
 
