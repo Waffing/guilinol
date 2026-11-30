@@ -1,7 +1,7 @@
 /**
  * 桂柳麻将（柳州玩法）简化规则：136 张无花牌，四人 13/14 张起手，吃碰杠胡、缺一门。
  * 番型：平胡 1、碰碰胡 +2、七对 +4、清一色 +4、混一色 +2、门清 +1、自摸 +1、海底 +1。
- * 单机收敛：一炮一响、不做抢杠与互包；杠后补牌走普通摸牌，计杠上开花 +1。
+ * 收敛：一炮一响、不做抢杠与互包；杠后补牌走普通摸牌，计杠上开花 +1。actor 显式化后真人可坐任意座位。
  */
 import {card, draw, removeAt, shuffle, sortHand} from '../deck'
 import {clearSelection, log, seats, setActions, type CardGame, type CardView, type GameState, type MeldView} from '../types'
@@ -14,6 +14,8 @@ interface MjData {
   stake: number
   dealer: number
   pending: {card: CardView; from: number} | null
+  claimSeat: number
+  passMask: number[]
   fan: number
   winner: number
   selfDraw: boolean
@@ -146,10 +148,7 @@ export function mahjongFan(hand: CardView[], melds: MeldView[], extra?: CardView
       if (idx >= 0) rest.splice(idx, 1)
     }
     allPungs = melds.every(m => m.cards.length === 3)
-    if (walk(rest, need)) {
-      found = true
-      break
-    }
+    if (walk(rest, need)) { found = true; break }
   }
   if (!found) return -1
   return 1 + (allPungs ? 2 : 0) + suitFan + baseExtra
@@ -177,9 +176,9 @@ function settle(state: GameState, winner: number, selfDraw: boolean, fan: number
   const d = data(state)
   const stake = d.stake
   const total = Math.max(1, fan) * stake
-  const delta = winner === 0 ? total * 2 : -total
+  const deltas = state.seats.map((_, i) => i === winner ? total * 2 : -total)
   state.seats[winner].score += total * 2
-  for (let i = 0; i < 4; i++) if (i !== winner) state.seats[i].score -= total
+  for (let i = 0; i < state.seats.length; i++) if (i !== winner) state.seats[i].score -= total
   d.winner = winner
   d.selfDraw = selfDraw
   d.fan = fan
@@ -190,8 +189,9 @@ function settle(state: GameState, winner: number, selfDraw: boolean, fan: number
   state.result = {
     title: winner === 0 ? '胡牌！' : `${state.seats[winner].name}胡牌`,
     detail: `${fan} 番 · ${selfDraw ? '自摸' : '点炮'} · 底注 ¥${stake}`,
-    delta,
+    delta: deltas[0],
     win: winner === 0,
+    deltas,
   }
   log(state, `${state.seats[winner].name}${selfDraw ? '自摸' : '点炮'}，${fan} 番`)
 }
@@ -200,10 +200,12 @@ function turnStart(state: GameState, idx: number, kongDraw = false): void {
   const d = data(state)
   state.turn = idx
   d.pending = null
+  d.claimSeat = -1
+  d.passMask = []
   d.kongDraw = kongDraw
   if (!state.pool.length) {
     state.phase = 'over'
-    state.result = {title: '荒庄', detail: '牌墙摸完无人胡牌，本局不计盈亏', delta: 0, win: false}
+    state.result = {title: '荒庄', detail: '牌墙摸完无人胡牌，本局不计盈亏', delta: 0, win: false, deltas: state.seats.map(() => 0)}
     state.actions = []
     return
   }
@@ -212,15 +214,14 @@ function turnStart(state: GameState, idx: number, kongDraw = false): void {
   sortHand(state.seats[idx].hand)
   const last = state.pool.length === 0
   const fan = mahjongFan(state.seats[idx].hand, state.seats[idx].melds, undefined, true, last, kongDraw)
+  state.phase = 'discard'
   if (state.seats[idx].human) {
-    state.phase = 'discard'
     state.prompt = fan >= 0 ? `摸到胡牌！${fan} 番` : '摸牌后请点一张打出'
     setActions(state,
       {id: 'discard', label: '打出选中牌', tone: 'primary'},
       ...(fan >= 0 ? [{id: 'hu', label: `自摸（${fan} 番）`, tone: 'seal' as const}] : []),
     )
   } else {
-    state.phase = 'discard'
     state.prompt = `${state.seats[idx].name}摸牌中`
     state.actions = []
   }
@@ -234,7 +235,10 @@ function claimMeld(state: GameState, idx: number, kind: '碰' | '杠' | '吃', t
   seat.melds.push({label: `${kind} ${all.map(label).join(' ')}`, cards: all})
   state.discard = state.discard.filter((c, i) => i !== state.discard.length - 1 || c.id !== thrown?.id)
   state.turn = idx
-  data(state).pending = null
+  const d = data(state)
+  d.pending = null
+  d.claimSeat = -1
+  d.passMask = []
   state.phase = 'discard'
   state.selection = []
   log(state, `${seat.name}${kind} ${thrown ? label(thrown) : ''}`)
@@ -259,6 +263,12 @@ function scoreTile(c: CardView, hand: CardView[]): number {
 
 function aiDiscard(state: GameState, idx: number): void {
   const seat = state.seats[idx]
+  if (!seat.hand.length) {
+    state.phase = 'over'
+    state.result = {title: '荒庄', detail: `${seat.name}无牌可出，本局不计盈亏`, delta: 0, win: false, deltas: state.seats.map(() => 0)}
+    state.actions = []
+    return
+  }
   let worst = 0
   let score = Infinity
   seat.hand.forEach((c, i) => {
@@ -270,51 +280,53 @@ function aiDiscard(state: GameState, idx: number): void {
   afterDiscard(state, idx, thrown)
 }
 
+/** 下家优先；真人给选择按钮，电脑直接按规则吃碰杠胡。 */
 function resolveClaims(state: GameState): void {
   const d = data(state)
   const pending = d.pending
   if (!pending) { turnStart(state, (state.turn + 1) % 4); return }
   const {card: thrown, from} = pending
+  const last = state.pool.length === 0
   for (let step = 1; step <= 3; step++) {
     const idx = (from + step) % 4
+    if (d.passMask.includes(idx)) continue
     const seat = state.seats[idx]
-    const fan = mahjongFan(seat.hand, seat.melds, thrown, false, state.pool.length === 0)
-    if (fan >= 0) { settle(state, idx, false, fan); return }
-    const same = seat.hand.filter(c => key(c) === key(thrown))
-    if (same.length >= 3) { claimMeld(state, idx, '杠', same.slice(0, 3)); return }
-    if (same.length >= 2) { claimMeld(state, idx, '碰', same.slice(0, 2)); return }
-    if (step === 1) {
-      const eaten = eatGroup(seat.hand, thrown)
-      if (eaten) { claimMeld(state, idx, '吃', eaten); return }
+    const fan = mahjongFan(seat.hand, seat.melds, thrown, false, last)
+    const gang = canGang(seat.hand, thrown)
+    const peng = canPeng(seat.hand, thrown)
+    const eat = step === 1 ? eatGroup(seat.hand, thrown) : null
+    if (fan < 0 && !gang && !peng && !eat) continue
+    if (seat.human) {
+      d.claimSeat = idx
+      state.phase = 'claim'
+      state.prompt = `${seat.name}看到 ${label(thrown)}，可${fan >= 0 ? '胡' : ''}${gang ? '杠' : ''}${peng ? '碰' : ''}${eat ? '吃' : ''}`
+      setActions(state,
+        ...(fan >= 0 ? [{id: 'huClaim', label: `胡（${fan} 番）`, tone: 'seal' as const}] : []),
+        ...(gang ? [{id: 'gang', label: '杠', tone: 'primary' as const}] : []),
+        ...(peng ? [{id: 'peng', label: '碰', tone: 'primary' as const}] : []),
+        ...(eat ? [{id: 'eat', label: '吃', tone: 'ghost' as const}] : []),
+        {id: 'pass', label: '过', tone: 'ghost'},
+      )
+      return
     }
+    if (fan >= 0) { settle(state, idx, false, fan); return }
+    if (gang) { claimMeld(state, idx, '杠', seat.hand.filter(c => key(c) === key(thrown)).slice(0, 3)); return }
+    if (peng) { claimMeld(state, idx, '碰', seat.hand.filter(c => key(c) === key(thrown)).slice(0, 2)); return }
+    if (eat) { claimMeld(state, idx, '吃', eat); return }
   }
   d.pending = null
+  d.passMask = []
+  d.claimSeat = -1
   turnStart(state, (from + 1) % 4)
 }
 
 function afterDiscard(state: GameState, from: number, thrown: CardView): void {
   const d = data(state)
   d.pending = {card: thrown, from}
+  d.passMask = []
+  d.claimSeat = -1
   state.discard.push(thrown)
-  const me = state.seats[0]
-  if (from === 0) { resolveClaims(state); return }
-  const fan = mahjongFan(me.hand, me.melds, thrown, false, state.pool.length === 0)
-  const peng = canPeng(me.hand, thrown)
-  const gang = canGang(me.hand, thrown)
-  const eat = from === 3 ? eatGroup(me.hand, thrown) : null
-  if (fan >= 0 || peng || gang || eat) {
-    state.phase = 'claim'
-    state.prompt = `${me.name}看到 ${label(thrown)}，可碰杠胡${eat ? '吃' : ''}`
-    setActions(state,
-      ...(fan >= 0 ? [{id: 'huClaim', label: `胡（${fan} 番）`, tone: 'seal' as const}] : []),
-      ...(gang ? [{id: 'gang', label: '杠', tone: 'primary' as const}] : []),
-      ...(peng ? [{id: 'peng', label: '碰', tone: 'primary' as const}] : []),
-      ...(eat ? [{id: 'eat', label: '吃', tone: 'ghost' as const}] : []),
-      {id: 'pass', label: '过', tone: 'ghost'},
-    )
-  } else {
-    resolveClaims(state)
-  }
+  resolveClaims(state)
 }
 
 export const mahjong: CardGame = {
@@ -325,72 +337,90 @@ export const mahjong: CardGame = {
     '136 张：万筒条各 1～9、东南西北中发白，四人各 13 张，庄家 14 张。',
     '胡牌需缺一门（万条筒不能三门齐全），4 句 + 1 对将，或七小对。',
     '番数：平胡 1、碰碰胡 +2、七对 +4、清一色 +4、混一色 +2、门清 +1、自摸 +1、海底 +1。',
-    '点炮由放铳家付分，自摸三家付；单机版一炮一响。',
+    '点炮由放铳家付分，自摸三家付；一炮一响。',
   ],
-  newGame(stake, rng, roundId): GameState {
+  newGame(stake, rng, roundId, setup): GameState {
     const deck = shuffle(buildDeck(), rng)
+    const names = setup?.seatNames ?? ['你（庄）', '阿秀', '老表', '阿婆']
     const state: GameState = {
       game: 'mahjong', roundId, phase: 'discard', prompt: '庄家先出牌',
-      seats: seats(['你（庄）', '阿秀', '老表', '阿婆']), turn: 0, deckCount: deck.length - 54,
+      seats: seats(names, setup?.humans), turn: 0, deckCount: deck.length - 54,
       pool: deck, discard: [], bottom: [], selection: [], actions: [], log: [], result: null,
       rule: {门槛: '缺一门', 番数: 0, 底注: stake},
-      data: {stake, dealer: 0, pending: null, fan: 0, winner: -1, selfDraw: false, kongDraw: false} satisfies MjData,
+      data: {stake, dealer: 0, pending: null, claimSeat: -1, passMask: [], fan: 0, winner: -1, selfDraw: false, kongDraw: false} satisfies MjData,
     }
-    for (let i = 0; i < 4; i++) state.seats[i].hand = sortHand(draw(state.pool, 13))
+    for (let i = 0; i < state.seats.length; i++) state.seats[i].hand = sortHand(draw(state.pool, 13))
     draw(state.pool, 1).forEach(c => state.seats[0].hand.push(c))
     sortHand(state.seats[0].hand)
     state.deckCount = state.pool.length
     state.rule.番数 = mahjongFan(state.seats[0].hand, [])
     log(state, `开牌 13 张，庄家补 1 张；记得到手就打缺一门`)
-    setActions(state, {id: 'discard', label: '打出选中牌', tone: 'primary'})
+    if (state.seats[0].human) setActions(state, {id: 'discard', label: '打出选中牌', tone: 'primary'})
     return state
   },
-  action(state, action) {
+  action(state, action, actor = 0) {
     if (state.phase === 'over') return
     const d = data(state)
     if (state.phase === 'claim') {
-      if (action === 'pass') { d.pending = null; resolveClaims(state); return }
-      const thrown = d.pending?.card
-      if (!thrown) return
-      const me = state.seats[0]
-      if (action === 'huClaim') {
-        const fan = mahjongFan(me.hand, me.melds, thrown, false, state.pool.length === 0)
-        if (fan >= 0) settle(state, 0, false, fan)
+      if (d.claimSeat !== actor) return
+      if (action === 'pass') {
+        d.passMask.push(actor)
+        d.claimSeat = -1
+        clearSelection(state)
+        resolveClaims(state)
         return
       }
-      if (action === 'peng' && canPeng(me.hand, thrown)) { claimMeld(state, 0, '碰', me.hand.filter(c => key(c) === key(thrown)).slice(0, 2)); return }
-      if (action === 'gang' && canGang(me.hand, thrown)) { claimMeld(state, 0, '杠', me.hand.filter(c => key(c) === key(thrown)).slice(0, 3)); return }
+      const thrown = d.pending?.card
+      if (!thrown) return
+      const me = state.seats[actor]
+      if (action === 'huClaim') {
+        const fan = mahjongFan(me.hand, me.melds, thrown, false, state.pool.length === 0)
+        if (fan >= 0) settle(state, actor, false, fan)
+        return
+      }
+      if (action === 'peng' && canPeng(me.hand, thrown)) { claimMeld(state, actor, '碰', me.hand.filter(c => key(c) === key(thrown)).slice(0, 2)); return }
+      if (action === 'gang' && canGang(me.hand, thrown)) { claimMeld(state, actor, '杠', me.hand.filter(c => key(c) === key(thrown)).slice(0, 3)); return }
       if (action === 'eat') {
         const eaten = eatGroup(me.hand, thrown)
-        if (eaten) claimMeld(state, 0, '吃', eaten)
+        if (eaten) claimMeld(state, actor, '吃', eaten)
       }
       return
     }
-    if (state.phase !== 'discard') return
+    if (state.phase !== 'discard' || state.turn !== actor) return
     if (action === 'select') return
     if (action === 'hu') {
-      const fan = mahjongFan(me(state).hand, me(state).melds, undefined, true, state.pool.length === 0, d.kongDraw)
-      if (fan >= 0) settle(state, 0, true, fan)
+      const fan = mahjongFan(me(actor, state).hand, me(actor, state).melds, undefined, true, state.pool.length === 0, d.kongDraw)
+      if (fan >= 0) settle(state, actor, true, fan)
       return
     }
     if (action === 'discard' && state.selection.length === 1) {
-      const thrown = removeAt(me(state).hand, state.selection[0])
+      const thrown = removeAt(me(actor, state).hand, state.selection[0])
       if (!thrown) return
       clearSelection(state)
       d.kongDraw = false
-      afterDiscard(state, 0, thrown)
+      afterDiscard(state, actor, thrown)
     }
   },
-  aiStep(state) {
-    if (state.phase === 'over' || state.turn === 0) return
-    if (state.phase === 'claim') { resolveClaims(state); return }
-    if (state.phase !== 'discard') return
+  aiStep(state, actor = state.turn) {
     const d = data(state)
-    const seat = state.seats[state.turn]
+    if (state.phase === 'over') return
+    if (state.phase === 'claim') {
+      // 联机时只有 AI 座位会走到这里；单机脚本也可能用 aiStep 代打真人，统一按「过」处理。
+      const idx = d.claimSeat
+      if (idx >= 0) {
+        d.passMask.push(idx)
+        d.claimSeat = -1
+        resolveClaims(state)
+      }
+      return
+    }
+    if (actor !== state.turn || state.seats[actor]?.human) return
+    if (state.phase !== 'discard') return
+    const seat = state.seats[actor]
     const fan = mahjongFan(seat.hand, seat.melds, undefined, true, state.pool.length === 0, d.kongDraw)
-    if (fan >= 0) { settle(state, state.turn, true, fan); return }
-    aiDiscard(state, state.turn)
+    if (fan >= 0) { settle(state, actor, true, fan); return }
+    aiDiscard(state, actor)
   },
 }
 
-const me = (state: GameState) => state.seats[0]
+const me = (actor: number, state: GameState) => state.seats[actor]

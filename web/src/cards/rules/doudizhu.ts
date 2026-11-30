@@ -198,8 +198,10 @@ function settle(state: GameState, winner: number): void {
   const d = data(state)
   const mult = Math.min(8, 2 ** d.bombs)
   const landlordWin = winner === d.landlord
-  const humanLandlord = d.landlord === 0
-  const delta = (landlordWin === humanLandlord ? 1 : -1) * (humanLandlord ? 2 : 1) * d.stake * mult
+  const deltas = state.seats.map((_, i) => {
+    const landlord = i === d.landlord
+    return (landlordWin === landlord ? 1 : -1) * (landlord ? 2 : 1) * d.stake * mult
+  })
   state.phase = 'over'
   state.turn = winner
   state.actions = []
@@ -207,8 +209,9 @@ function settle(state: GameState, winner: number): void {
   state.result = {
     title: winner === 0 ? '你先出完了！' : `${state.seats[winner].name}先出完`,
     detail: `${state.seats[d.landlord].name}是地主 · ${landlordWin ? '地主胜' : '农民胜'} · ${mult} 倍`,
-    delta,
+    delta: deltas[0],
     win: winner === 0,
+    deltas,
   }
   log(state, `${state.seats[winner].name}出完牌，${landlordWin ? '地主' : '农民'}胜（${mult} 倍）`)
 }
@@ -219,7 +222,7 @@ function promptPlay(state: GameState, seatIdx: number): void {
   state.phase = 'play'
   state.selection = []
   const canPass = !!d.lastPlay && d.lastPlay.seat !== seatIdx
-  if (seatIdx === 0) {
+  if (state.seats[seatIdx].human) {
     state.prompt = canPass
       ? `${state.seats[d.lastPlay!.seat].name}出了${d.lastPlay!.combo.cards.map(c => c.label).join(' ')}，请跟牌`
       : '轮到你出牌，点选手牌后出牌'
@@ -279,15 +282,15 @@ function advanceBid(state: GameState): void {
     d.bidTurn++
     askBid(state, d.bidTurn)
   } else {
-    d.landlord = 0
+    d.landlord = Math.max(0, state.seats.findIndex(seat => seat.human))
     const bottom = draw(state.pool, 3)
     d.bottom = bottom
     state.bottom = bottom
-    state.seats[0].hand.push(...bottom)
-    sortHand(state.seats[0].hand)
+    state.seats[d.landlord].hand.push(...bottom)
+    sortHand(state.seats[d.landlord].hand)
     state.phase = 'play'
-    log(state, '无人叫地主，你被迫坐庄')
-    promptPlay(state, 0)
+    log(state, `无人叫地主，${state.seats[d.landlord].name}被迫坐庄`)
+    promptPlay(state, d.landlord)
   }
 }
 
@@ -296,8 +299,8 @@ function askBid(state: GameState, idx: number): void {
   d.bidTurn = idx
   state.phase = 'bid'
   state.turn = idx
-  if (idx === 0) {
-    state.prompt = `叫地主吗？手牌评分 ${strength(state.seats[0].hand)}`
+  if (state.seats[idx].human) {
+    state.prompt = `叫地主吗？手牌评分 ${strength(state.seats[idx].hand)}`
     setActions(state, {id: 'bid', label: '叫地主', tone: 'seal'}, {id: 'nobid', label: '不叫', tone: 'ghost'})
   } else {
     state.prompt = `${state.seats[idx].name}考虑叫地主`
@@ -315,48 +318,49 @@ export const doudizhu: CardGame = {
     '跟牌需同类型同张数且更大，炸弹压普通牌，王炸最大；两家不要后重新自由出牌。',
     '地主先出完赢 2 倍底注，农民赢各得 1 倍；每个炸弹或王炸翻倍，最多 8 倍。',
   ],
-  newGame(stake, rng, roundId): GameState {
+  newGame(stake, rng, roundId, setup): GameState {
     const deck = shuffle(buildDeck(), rng)
+    const names = setup?.seatNames ?? ['你', '阿秀', '老表']
     const state: GameState = {
       game: 'doudizhu', roundId, phase: 'bid', prompt: '叫地主',
-      seats: seats(['你', '阿秀', '老表']), turn: 0, deckCount: 3,
+      seats: seats(names, setup?.humans), turn: 0, deckCount: 3,
       pool: deck, discard: [], bottom: [], selection: [], actions: [], log: [], result: null,
       rule: {身份: '待定', 倍数: 1, 底注: stake},
       data: {stake, bids: [0, 0, 0], bidTurn: 0, landlord: -1, bottom: [], lastPlay: null, passes: 0, bombs: 0, winner: -1} satisfies DdData,
     }
-    for (let i = 0; i < 3; i++) state.seats[i].hand = sortHand(draw(state.pool, 17))
+    for (let i = 0; i < state.seats.length; i++) state.seats[i].hand = sortHand(draw(state.pool, 17))
     log(state, '发牌完成：每人 17 张，底牌 3 张')
     askBid(state, 0)
     return state
   },
-  action(state, action) {
+  action(state, action, actor = 0) {
     if (state.phase === 'over') return
     const d = data(state)
     if (state.phase === 'bid') {
-      if (state.turn !== 0) return
-      d.bids[0] = action === 'bid' ? 1 : 0
-      log(state, action === 'bid' ? '你叫了地主' : '你选择不叫')
+      if (state.turn !== actor) return
+      d.bids[actor] = action === 'bid' ? 1 : 0
+      log(state, action === 'bid' ? `${state.seats[actor].name}叫了地主` : `${state.seats[actor].name}选择不叫`)
       advanceBid(state)
       return
     }
-    if (state.phase !== 'play' || state.turn !== 0) return
+    if (state.phase !== 'play' || state.turn !== actor) return
     if (action === 'select') return
     if (action === 'pass') {
-      if (d.lastPlay && d.lastPlay.seat !== 0) afterPass(state, 0)
+      if (d.lastPlay && d.lastPlay.seat !== actor) afterPass(state, actor)
       return
     }
     if (action === 'play') {
-      const selected = state.selection.map(i => state.seats[0].hand[i]).filter(Boolean)
+      const selected = state.selection.map(i => state.seats[actor].hand[i]).filter(Boolean)
       const combo = identify(selected)
       if (!combo) { state.prompt = '这组牌不成牌型，重新选'; return }
       if (!beats(combo, d.lastPlay?.combo ?? null)) { state.prompt = '牌不够大，要不出或换一组'; return }
       clearSelection(state)
-      afterPlay(state, 0, combo)
+      afterPlay(state, actor, combo)
     }
   },
-  aiStep(state) {
+  aiStep(state, actor = state.turn) {
     const d = data(state)
-    if (state.phase === 'over' || state.turn === 0) return
+    if (state.phase === 'over' || actor !== state.turn || state.seats[actor]?.human) return
     if (state.phase === 'bid') {
       const idx = state.turn
       const s = strength(state.seats[idx].hand)
@@ -387,10 +391,10 @@ export const doudizhu: CardGame = {
 }
 
 /** 给验证脚本 / 后续提示按钮用：当前手牌按 AI 策略能出的最小牌。 */
-export function doudizhuSuggest(state: GameState): CardView[] | null {
+export function doudizhuSuggest(state: GameState, actor = 0): CardView[] | null {
   const d = data(state)
-  if (state.phase !== 'play' || state.turn !== 0) return null
-  const hand = state.seats[0].hand
+  if (state.phase !== 'play' || state.turn !== actor) return null
+  const hand = state.seats[actor].hand
   const beat = d.lastPlay?.combo ?? null
   const valid = candidates(hand).filter(c => !beat || beats(c, beat))
   const plain = valid.filter(c => c.type !== 'bomb' && c.type !== 'rocket')

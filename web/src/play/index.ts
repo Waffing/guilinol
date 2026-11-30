@@ -227,9 +227,15 @@ export function play(host:Host) {
   // 桂林牌局：字牌 / 桂柳麻将 / 斗地主，点开时才加载规则引擎与牌桌。
   const cardsEntry = button('牌局','桂林牌局：字牌 / 麻将 / 斗地主','dock-cards')
   cardsEntry.onclick = () => void import('../cards').then(module => {
+    const net = host.walker()?.net
     module.configureCards({
       hold: on => { const walker = host.walker(); if (walker?.active) walker.hold(on) },
       toast: text => window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text, ms: 2600}})),
+      net: net ? {
+        send: packet => net.send(packet),
+        self: () => net.me?.() ?? {uid: 0, id: '', name: '你'},
+        peers: () => (net.list?.() ?? []).filter(p => !!p.uid).map(p => ({uid: p.uid!, name: p.name})),
+      } : undefined,
     })
     module.openCards()
   }).catch(error => console.error('cards open failed', error))

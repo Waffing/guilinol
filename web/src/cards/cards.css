@@ -24,8 +24,40 @@
 .cd-tab.on { background: #a8372b; color: #fff6e4; border-color: #8b2b21; box-shadow: 0 3px 0 #732319; }
 .cd-close { width: 36px; height: 36px; border: 1px solid #b3986b; background: rgba(255, 252, 240, .7); font-size: 22px; line-height: 1; }
 .cards-body { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 16px 20px 20px; }
-.cd-lobby { display: grid; grid-template-columns: 1.15fr .85fr; gap: 18px; height: 100%; }
-.cd-intro, .cd-setup { background: rgba(255, 252, 242, .65); border: 1px solid rgba(124, 96, 56, .32); border-radius: 12px; padding: 20px; }
+.cd-lobby { display: grid; grid-template-columns: 1.15fr .85fr; grid-template-rows: minmax(0, 1fr) auto; gap: 14px 18px; height: 100%; }
+.cd-intro, .cd-setup, .cd-net { background: rgba(255, 252, 242, .65); border: 1px solid rgba(124, 96, 56, .32); border-radius: 12px; padding: 20px; }
+.cd-net { grid-column: 1 / -1; }
+.cd-net h4 { margin: 0 0 6px; font-size: 17px; letter-spacing: 2px; }
+.cd-net-hint { margin: 0 0 10px; font-size: 12px; color: #6d573a; line-height: 1.6; }
+.cd-net-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.cd-room-input { flex: 1; min-width: 180px; padding: 9px 12px; border: 1px solid #b3986b; border-radius: 8px; background: #fffaf0; color: #2b2118; font: inherit; font-size: 14px; }
+.cd-net-btn { padding: 9px 16px; border: 1px solid #b3986b; border-radius: 8px; background: #2f6b5d; color: #fff; font: inherit; font-size: 14px; cursor: pointer; }
+.cd-net-btn.cd-primary { background: #a8372b; border-color: #8b2b21; }
+.cd-net-btn.cd-ghost { background: transparent; color: #5a442a; }
+.cd-peers { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; font-size: 12px; color: #6d573a; }
+.cd-peers em { opacity: .65; }
+.cd-peer { padding: 4px 10px; border: 1px dashed #b3986b; border-radius: 20px; background: rgba(255, 255, 255, .5); color: #5a442a; font: inherit; font-size: 12px; cursor: pointer; }
+.cd-peer:hover { border-color: #a8372b; color: #a8372b; }
+.cd-room { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.cd-room-head { text-align: center; }
+.cd-room-head h3 { margin: 4px 0 6px; font-size: 26px; letter-spacing: 3px; }
+.cd-room-head p { margin: 0; font-size: 13px; color: #6d573a; }
+.cd-room-head code { padding: 2px 8px; border-radius: 4px; background: rgba(47, 107, 93, .12); color: #2f6b5d; user-select: all; }
+.cd-room-seats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.cd-room-seat { display: flex; flex-direction: column; gap: 4px; padding: 14px; border: 1px solid rgba(124, 96, 56, .32); border-radius: 10px; background: rgba(255, 252, 242, .72); font-size: 13px; }
+.cd-room-seat.me { border-color: #2f6b5d; box-shadow: inset 3px 0 0 #2f6b5d; }
+.cd-room-seat span { color: #8a7355; font-size: 12px; }
+.cd-room-seat em { color: #a8372b; font-style: normal; font-size: 11px; }
+.cd-room-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.cd-invite { position: fixed; z-index: 90; left: 50%; top: 24px; transform: translateX(-50%); pointer-events: auto; }
+.cd-invite[hidden] { display: none !important; }
+.cd-invite-card { min-width: 320px; padding: 16px 20px; border: 2px solid #9b7a4a; border-radius: 12px; background: #fff8e6; box-shadow: 0 18px 50px rgba(20, 14, 8, .45); }
+.cd-invite-card h3 { margin: 4px 0; font-size: 19px; }
+.cd-invite-card p { margin: 0 0 12px; font-size: 12px; color: #6d573a; }
+.cd-invite-card div { display: flex; gap: 10px; }
+.cd-net-tag { color: #ffdca0; font-size: 11px; }
+.cd-resync { margin-top: auto; align-self: flex-end; padding: 4px 10px; border: 1px solid rgba(247, 240, 223, .5); border-radius: 6px; background: transparent; color: #f7f0df; font: inherit; font-size: 11px; cursor: pointer; }
+.cd-seat.me { border-color: #2f6b5d; box-shadow: inset 3px 0 0 #2f6b5d; }
 .cd-intro-kicker { color: #a8372b; font-size: 12px; letter-spacing: 2px; }
 .cd-intro h3 { margin: 6px 0 14px; font-size: 30px; letter-spacing: 4px; }
 .cd-intro ul { margin: 0; padding-left: 20px; color: #56432d; line-height: 1.9; font-size: 14px; }

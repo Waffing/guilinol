@@ -223,6 +223,8 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
           // IDOK-613: 无人机挂真人需要在场的本人确认；服务端只做定向转发。
           case 'drone_mount_req':window.dispatchEvent(new CustomEvent('glol:drone-mount-req',{detail:{from:msg.from,name:msg.name,req:msg.req}}));break
           case 'drone_mount_res':window.dispatchEvent(new CustomEvent('glol:drone-mount-res',{detail:{from:msg.from,req:msg.req,ok:!!msg.ok}}));break
+          // 牌局联机：服务端只转发 cards 信封，业务校验在 cards/room.ts（host 权威）。
+          case 'cards':window.dispatchEvent(new CustomEvent('glol:cards-net',{detail:msg}));break
           case 'avatar':peers.avatar(msg.id,msg.avatar);break
         }
       }
@@ -287,6 +289,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   const manual=()=>{if(!disposed){stop();attempt=0;void connect()}}
   window.addEventListener('glol:mp-reconnect',manual)
   return {list:peers.list,send,emote,status,tick,who:()=>send({t:'who'}),probe:peers.probe,reconnect:manual,
+    me:()=>({id:myId,uid:myUid,name:myName}),
     dispose(){disposed=true;unsubscribe();stop();clearTimeout(timer);clearTimeout(rejoinTimer)
       bindTravel();travelReply?.({ok:false})
       if(socket){const ws=socket;socket=undefined;ws.onopen=ws.onmessage=ws.onclose=ws.onerror=null;try{ws.close(1000,'dispose')}catch{}}

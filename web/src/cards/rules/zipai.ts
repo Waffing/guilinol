@@ -1,9 +1,9 @@
 /**
  * 桂林字牌（扯大二）简化规则：80 张大小写数字牌，庄家 21 张 / 闲家 20 张，摸到 21 张成 7 句胡牌。
  * 保留地域特色：二七十 / 一五十特殊顺、大小混搭三张、同字同大小写四张、红字加油、吃碰罩胡。
- * 为单机牌桌做了两点收敛：油数门槛固定 15 油；一炮一响（不实现三家公司）。
+ * 收敛：油数门槛固定 15 油；一炮一响（不实现三家公司）。actor 显式化后真人可坐任意座位。
  */
-import {card, draw, removeAt, shuffle, sortHand} from '../deck'
+import {draw, removeAt, shuffle, sortHand} from '../deck'
 import {clearSelection, log, seats, setActions, type CardGame, type CardView, type GameState, type MeldView} from '../types'
 
 const SMALL = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
@@ -15,6 +15,10 @@ interface ZiData {
   target: number
   dealer: number
   pending: {at: number; card: CardView} | null
+  /** 当前可以吃碰胡的座位（-1 表示无人）。 */
+  claimSeat: number
+  /** 已经选择「过」的座位，避免同一张牌反复询问。 */
+  passMask: number[]
   winner: number
   selfDraw: boolean
   oil: number
@@ -135,24 +139,19 @@ function canWin(hand: CardView[], melds: MeldView[], extra?: CardView): number {
   if (all.length !== 21) return -1
   const concealed = [...hand]
   if (extra) concealed.push(extra)
-  // 吃碰罩把暗牌全部转成明句时，七句直接成牌。
-  if (!concealed.length) {
-    return all.length === 21 ? seatMeldsOil(melds) : -1
-  }
-  // 明句已经是固定组合，只给剩余手牌做划分。
+  if (!concealed.length) return seatMeldsOil(melds)
   return bestOil(concealed) + seatMeldsOil(melds)
 }
 
-const meldName = (g: CardView[], kind: string) =>
-  `${g.map(c => c.label).join(' ')}（${kind}）`
+const meldName = (g: CardView[], kind: string) => `${g.map(c => c.label).join(' ')}（${kind}）`
 
 function applyWin(state: GameState, seatIdx: number, selfDraw: boolean, oil: number): void {
   const d = data(state)
   const stake = d.stake
   const bonus = oil >= d.target + 10 ? Math.max(1, Math.floor(stake / 2)) : 0
-  const delta = seatIdx === 0
-    ? stake * 2 + bonus + (selfDraw ? Math.floor(stake / 2) : 0)
-    : -stake - (selfDraw ? Math.floor(stake / 2) : 0)
+  const extra = selfDraw ? Math.floor(stake / 2) : 0
+  // 每个座位各算一份盈亏：联机时每个真人按自己的座位结算，单机仍取 deltas[0]。
+  const deltas = state.seats.map((_, i) => i === seatIdx ? stake * 2 + bonus + extra : -stake - extra)
   state.seats[seatIdx].score += stake * 2
   for (let i = 0; i < state.seats.length; i++) if (i !== seatIdx) state.seats[i].score -= stake
   state.phase = 'over'
@@ -162,8 +161,9 @@ function applyWin(state: GameState, seatIdx: number, selfDraw: boolean, oil: num
   state.result = {
     title: seatIdx === 0 ? '胡牌！' : `${state.seats[seatIdx].name}胡牌`,
     detail: `${oil} 油 / 门槛 ${d.target} 油 · ${selfDraw ? '自摸' : '点炮'} · ${state.seats[seatIdx].hand.length + state.seats[seatIdx].melds.length * 3} 张成句`,
-    delta,
+    delta: deltas[0],
     win: seatIdx === 0,
+    deltas,
   }
   state.turn = seatIdx
   state.actions = []
@@ -172,8 +172,9 @@ function applyWin(state: GameState, seatIdx: number, selfDraw: boolean, oil: num
 }
 
 function finishDraw(state: GameState, detail: string): void {
+  const deltas = state.seats.map(() => 0)
   state.phase = 'over'
-  state.result = {title: '荒庄', detail, delta: 0, win: false}
+  state.result = {title: '荒庄', detail, delta: 0, win: false, deltas}
   state.actions = []
   state.selection = []
 }
@@ -182,6 +183,8 @@ function beginTurn(state: GameState, seatIdx: number): void {
   const d = data(state)
   state.turn = seatIdx
   d.pending = null
+  d.claimSeat = -1
+  d.passMask = []
   if (state.deckCount === 0) {
     finishDraw(state, '牌摸完仍无人胡牌，本局不计盈亏')
     return
@@ -191,74 +194,17 @@ function beginTurn(state: GameState, seatIdx: number): void {
   if (drawn) seat.hand.push(drawn)
   sortHand(seat.hand)
   const oil = canWin(seat.hand, seat.melds)
+  state.phase = 'discard'
   if (seat.human) {
-    state.phase = 'discard'
     state.prompt = oil >= d.target ? `摸到成牌，${oil} 油，可胡` : '摸牌后请点一张打出'
     setActions(state,
       {id: 'discard', label: '打出选中牌', tone: 'primary'},
       ...(oil >= d.target ? [{id: 'hu', label: `胡牌（${oil} 油）`, tone: 'seal' as const}] : []),
     )
   } else {
-    state.phase = 'discard'
     state.prompt = `${seat.name}摸牌后出牌`
     state.actions = []
   }
-}
-
-function resolveClaims(state: GameState): void {
-  const d = data(state)
-  const pending = d.pending
-  if (!pending) {
-    beginTurn(state, (state.turn + 1) % 3)
-    return
-  }
-  const {card: thrown, at: from} = pending
-  for (let step = 1; step <= 2; step++) {
-    const idx = (from + step) % 3
-    const seat = state.seats[idx]
-    const winOil = canWin(seat.hand, seat.melds, thrown)
-    if (winOil >= d.target) {
-      seat.melds.push({label: meldName([...seat.hand.slice(-2), thrown], '胡'), cards: [thrown]})
-      applyWin(state, idx, false, winOil)
-      return
-    }
-    const same = seat.hand.filter(c => c.rank === thrown.rank)
-    if (same.length >= 2) {
-      const pair = same.slice(0, 2)
-      seat.hand = seat.hand.filter(c => !pair.some(p => p.id === c.id))
-      seat.melds.push({label: meldName([...pair, thrown], '碰'), cards: [...pair, thrown]})
-      state.prompt = `${seat.name}碰了${thrown.label}，请出牌`
-      log(state, `${seat.name}碰 ${thrown.label}`)
-      d.pending = null
-      if (seat.human) {
-        state.phase = 'discard'
-        setActions(state, {id: 'discard', label: '打出选中牌', tone: 'primary'})
-        state.selection = []
-      } else {
-        aiDiscard(state, idx)
-      }
-      return
-    }
-    if (step === 1) {
-      const eaten = eatGroup(seat.hand, thrown)
-      if (eaten) {
-        seat.hand = seat.hand.filter(c => !eaten.some(p => p.id === c.id))
-        seat.melds.push({label: meldName([...eaten, thrown], '吃'), cards: [...eaten, thrown]})
-        state.prompt = `${seat.name}吃了${thrown.label}，请出牌`
-        log(state, `${seat.name}吃 ${thrown.label}`)
-        d.pending = null
-        if (seat.human) {
-          state.phase = 'discard'
-          setActions(state, {id: 'discard', label: '打出选中牌', tone: 'primary'})
-          state.selection = []
-        } else {
-          aiDiscard(state, idx)
-        }
-        return
-      }
-    }
-  }
-  beginTurn(state, (from + 1) % 3)
 }
 
 function eatGroup(hand: CardView[], thrown: CardView): CardView[] | null {
@@ -273,26 +219,78 @@ function eatGroup(hand: CardView[], thrown: CardView): CardView[] | null {
   return null
 }
 
+/** 下家优先；真人给选择按钮，电脑直接按规则吃碰胡。 */
+function resolveClaims(state: GameState): void {
+  const d = data(state)
+  const pending = d.pending
+  if (!pending) { beginTurn(state, (state.turn + 1) % 3); return }
+  const {card: thrown, at: from} = pending
+  for (let step = 1; step <= 2; step++) {
+    const idx = (from + step) % 3
+    if (d.passMask.includes(idx)) continue
+    const seat = state.seats[idx]
+    const winOil = canWin(seat.hand, seat.melds, thrown)
+    if (winOil >= d.target) {
+      if (seat.human) {
+        d.claimSeat = idx
+        state.phase = 'claim'
+        state.prompt = `${seat.name}看到 ${thrown.label}，可胡（${winOil} 油）`
+        setActions(state, {id: 'huClaim', label: `胡（${winOil} 油）`, tone: 'seal'}, {id: 'pass', label: '过', tone: 'ghost'})
+        return
+      }
+      seat.melds.push({label: meldName([...seat.hand.slice(-2), thrown], '胡'), cards: [thrown]})
+      applyWin(state, idx, false, winOil)
+      return
+    }
+    const same = seat.hand.filter(c => c.rank === thrown.rank)
+    if (same.length >= 2) {
+      const pair = same.slice(0, 2)
+      if (seat.human) {
+        d.claimSeat = idx
+        state.phase = 'claim'
+        state.prompt = `${seat.name}看到 ${thrown.label}，可碰`
+        setActions(state, {id: 'peng', label: '碰', tone: 'primary'}, {id: 'pass', label: '过', tone: 'ghost'})
+        return
+      }
+      seat.hand = seat.hand.filter(c => !pair.some(p => p.id === c.id))
+      seat.melds.push({label: meldName([...pair, thrown], '碰'), cards: [...pair, thrown]})
+      log(state, `${seat.name}碰 ${thrown.label}`)
+      d.pending = null
+      aiDiscard(state, idx)
+      return
+    }
+    if (step === 1) {
+      const eaten = eatGroup(seat.hand, thrown)
+      if (eaten) {
+        if (seat.human) {
+          d.claimSeat = idx
+          state.phase = 'claim'
+          state.prompt = `${seat.name}看到 ${thrown.label}，可吃`
+          setActions(state, {id: 'eat', label: '吃', tone: 'ghost'}, {id: 'pass', label: '过', tone: 'ghost'})
+          return
+        }
+        seat.hand = seat.hand.filter(c => !eaten.some(p => p.id === c.id))
+        seat.melds.push({label: meldName([...eaten, thrown], '吃'), cards: [...eaten, thrown]})
+        log(state, `${seat.name}吃 ${thrown.label}`)
+        d.pending = null
+        aiDiscard(state, idx)
+        return
+      }
+    }
+  }
+  d.pending = null
+  d.passMask = []
+  d.claimSeat = -1
+  beginTurn(state, (from + 1) % 3)
+}
+
 function afterDiscard(state: GameState, from: number, thrown: CardView): void {
   const d = data(state)
   d.pending = {card: thrown, at: from}
+  d.passMask = []
+  d.claimSeat = -1
   state.discard.push(thrown)
-  const human = state.seats[0]
-  const humanWin = canWin(human.hand, human.melds, thrown)
-  const humanPeng = human.hand.filter(c => c.rank === thrown.rank).length >= 2 && from !== 0
-  const humanEat = from === 2 ? !!eatGroup(human.hand, thrown) : false
-  if (from !== 0 && (humanWin >= d.target || humanPeng || humanEat)) {
-    state.phase = 'claim'
-    state.prompt = `${state.seats[from].name}打出 ${thrown.label}，是否吃碰胡？`
-    setActions(state,
-      ...(humanWin >= d.target ? [{id: 'huClaim', label: `胡（${humanWin} 油）`, tone: 'seal' as const}] : []),
-      ...(humanPeng ? [{id: 'peng', label: '碰', tone: 'primary' as const}] : []),
-      ...(humanEat ? [{id: 'eat', label: '吃', tone: 'ghost' as const}] : []),
-      {id: 'pass', label: '过', tone: 'ghost'},
-    )
-  } else {
-    resolveClaims(state)
-  }
+  resolveClaims(state)
 }
 
 function scoreCard(c: CardView, hand: CardView[]): number {
@@ -328,87 +326,112 @@ export const zipai: CardGame = {
     '庄家 21 张、闲家 20 张，摸足 21 张凑七句胡牌；顺子 / 二七十 / 一五十 / 三张 / 四张均可成句。',
     '油数：顺子 2、特殊顺 4、三张 3、四张 6，每张红字再 +1；满 15 油可胡，点炮由放铳者付。',
   ],
-  newGame(stake, rng, roundId): GameState {
+  newGame(stake, rng, roundId, setup): GameState {
     const deck = shuffle(buildDeck(), rng)
+    const names = setup?.seatNames ?? ['你（庄）', '阿秀', '老表']
     const state: GameState = {
       game: 'zipai', roundId, phase: 'discard', prompt: '庄家先出牌',
-      seats: seats(['你（庄）', '阿秀', '老表']), turn: 0, deckCount: deck.length - 61,
+      seats: seats(names, setup?.humans), turn: 0, deckCount: deck.length - 61,
       pool: deck, discard: [], bottom: [], selection: [], actions: [], log: [], result: null,
       rule: {门槛: '15 油', 油数: 0, 底注: stake},
-      data: {stake, target: 15, dealer: 0, pending: null, winner: -1, selfDraw: false, oil: 0} satisfies ZiData,
+      data: {stake, target: 15, dealer: 0, pending: null, claimSeat: -1, passMask: [], winner: -1, selfDraw: false, oil: 0} satisfies ZiData,
     }
     state.seats[0].hand = sortHand(draw(state.pool, 21))
     state.seats[1].hand = sortHand(draw(state.pool, 20))
     state.seats[2].hand = sortHand(draw(state.pool, 20))
     state.deckCount = state.pool.length
     state.rule.油数 = Math.max(0, bestOil(state.seats[0].hand))
-    log(state, `开牌：你摸 21 张，当前约 ${state.rule.油数} 油`)
-    setActions(state, {id: 'discard', label: '打出选中牌', tone: 'primary'})
+    log(state, `开牌：${names[0]}摸 21 张，当前约 ${state.rule.油数} 油`)
+    if (state.seats[0].human) setActions(state, {id: 'discard', label: '打出选中牌', tone: 'primary'})
     return state
   },
-  action(state, action) {
+  action(state, action, actor = 0) {
     if (state.phase === 'over') return
     const d = data(state)
     if (state.phase === 'draw' && action === 'draw') { beginTurn(state, state.turn); return }
     if (state.phase === 'claim') {
-      if (action === 'pass') { resolveClaims(state); return }
-      const pending = d.pending
-      if (!pending) return
-      const me = state.seats[0]
-      if (action === 'huClaim') {
-        const oil = canWin(me.hand, me.melds, pending.card)
-        if (oil >= d.target) applyWin(state, 0, false, oil)
+      if (d.claimSeat !== actor) return
+      if (action === 'pass') {
+        d.passMask.push(actor)
+        d.claimSeat = -1
+        clearSelection(state)
+        resolveClaims(state)
         return
       }
-      if (action === 'peng' && pending.at !== 0) {
+      const pending = d.pending
+      if (!pending) return
+      const me = state.seats[actor]
+      if (action === 'huClaim') {
+        const oil = canWin(me.hand, me.melds, pending.card)
+        if (oil >= d.target) applyWin(state, actor, false, oil)
+        return
+      }
+      if (action === 'peng' && pending.at !== actor) {
         const pair = me.hand.filter(c => c.rank === pending.card.rank).slice(0, 2)
+        if (pair.length < 2) return
         me.hand = me.hand.filter(c => !pair.some(p => p.id === c.id))
         me.melds.push({label: meldName([...pair, pending.card], '碰'), cards: [...pair, pending.card]})
         d.pending = null
+        d.claimSeat = -1
         state.phase = 'discard'
         state.selection = []
+        state.turn = actor
         state.prompt = '碰完请出牌'
         setActions(state, {id: 'discard', label: '打出选中牌', tone: 'primary'})
-        log(state, `你碰 ${pending.card.label}`)
+        log(state, `${me.name}碰 ${pending.card.label}`)
         return
       }
-      if (action === 'eat' && pending.at === 2) {
+      if (action === 'eat' && pending.at === (actor + 2) % 3) {
         const eaten = eatGroup(me.hand, pending.card)
         if (!eaten) return
         me.hand = me.hand.filter(c => !eaten.some(p => p.id === c.id))
         me.melds.push({label: meldName([...eaten, pending.card], '吃'), cards: [...eaten, pending.card]})
         d.pending = null
+        d.claimSeat = -1
         state.phase = 'discard'
         state.selection = []
+        state.turn = actor
         state.prompt = '吃完请出牌'
         setActions(state, {id: 'discard', label: '打出选中牌', tone: 'primary'})
-        log(state, `你吃 ${pending.card.label}`)
+        log(state, `${me.name}吃 ${pending.card.label}`)
       }
       return
     }
-    if (state.phase !== 'discard') return
+    if (state.phase !== 'discard' || state.turn !== actor) return
     if (action === 'select') return
     if (action === 'hu') {
-      const oil = canWin(state.seats[0].hand, state.seats[0].melds)
-      if (oil >= d.target) applyWin(state, 0, true, oil)
+      const seat = state.seats[actor]
+      const oil = canWin(seat.hand, seat.melds)
+      if (oil >= d.target) applyWin(state, actor, true, oil)
       return
     }
     if (action === 'discard' && state.selection.length === 1) {
-      if (!state.seats[0].hand.length) { finishDraw(state, '你无牌可出，本局不计盈亏'); return }
-      const thrown = removeAt(state.seats[0].hand, state.selection[0])
+      const seat = state.seats[actor]
+      if (!seat.hand.length) { finishDraw(state, `${seat.name}无牌可出，本局不计盈亏`); return }
+      const thrown = removeAt(seat.hand, state.selection[0])
       if (!thrown) return
       clearSelection(state)
-      afterDiscard(state, 0, thrown)
+      afterDiscard(state, actor, thrown)
     }
   },
-  aiStep(state) {
-    if (state.phase === 'over' || state.turn === 0) return
-    if (state.phase === 'claim') { resolveClaims(state); return }
-    if (state.phase !== 'discard') return
+  aiStep(state, actor = state.turn) {
     const d = data(state)
-    const seat = state.seats[state.turn]
+    if (state.phase === 'over') return
+    if (state.phase === 'claim') {
+      // 联机时只有 AI 座位会走到这里；单机脚本也可能用 aiStep 代打真人，统一按「过」处理。
+      const idx = d.claimSeat
+      if (idx >= 0) {
+        d.passMask.push(idx)
+        d.claimSeat = -1
+        resolveClaims(state)
+      }
+      return
+    }
+    if (actor !== state.turn || state.seats[actor]?.human) return
+    if (state.phase !== 'discard') return
+    const seat = state.seats[actor]
     const oil = canWin(seat.hand, seat.melds)
-    if (oil >= d.target) { applyWin(state, state.turn, true, oil); return }
-    aiDiscard(state, state.turn)
+    if (oil >= d.target) { applyWin(state, actor, true, oil); return }
+    aiDiscard(state, actor)
   },
 }

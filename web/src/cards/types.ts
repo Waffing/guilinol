@@ -37,6 +37,8 @@ export interface GameResult {
   detail: string
   delta: number
   win: boolean
+  /** 每个座位的盈亏；单机时等于 delta。联机时各玩家按自己的座位取数。 */
+  deltas?: number[]
 }
 
 export interface GameState {
@@ -61,16 +63,22 @@ export interface GameState {
   data: Record<string, unknown>
 }
 
+/** 联机开房时由房间层提供的座位配置；不传就是原来的单机座位。 */
+export interface GameSetup {
+  seatNames?: string[]
+  humans?: boolean[]
+}
+
 export interface CardGame {
   id: CardGameId
   name: string
   subtitle: string
   rules: string[]
-  newGame(stake: number, rng: () => number, roundId: string): GameState
-  /** 处理按钮动作；直接原地修改 state。 */
-  action(state: GameState, action: string): void
-  /** 只走一步电脑动作；轮到玩家或已结算时不做事。 */
-  aiStep(state: GameState): void
+  newGame(stake: number, rng: () => number, roundId: string, setup?: GameSetup): GameState
+  /** 处理按钮动作；直接原地修改 state。actor 是操作座位，默认 0（单机）。 */
+  action(state: GameState, action: string, actor?: number): void
+  /** 只走一步电脑动作；actor 默认用 state.turn。 */
+  aiStep(state: GameState, actor?: number): void
 }
 
 export function log(state: GameState, text: string): void {
@@ -86,6 +94,6 @@ export function setActions(state: GameState, ...actions: ActionView[]): void {
   state.actions = actions
 }
 
-export function seats(names: string[]): SeatView[] {
-  return names.map((name, i) => ({name, hand: [], melds: [], score: 0, human: i === 0, tag: ''}))
+export function seats(names: string[], humans?: boolean[]): SeatView[] {
+  return names.map((name, i) => ({name, hand: [], melds: [], score: 0, human: humans ? !!humans[i] : i === 0, tag: ''}))
 }
