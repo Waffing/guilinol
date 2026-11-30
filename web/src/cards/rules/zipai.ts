@@ -29,7 +29,7 @@ interface ZiData {
 const data = (s: GameState): ZiData => s.data as unknown as ZiData
 const nameOf = (caseId: 's' | 'b', rank: number) => (caseId === 's' ? SMALL : BIG)[rank - 1]
 
-function buildDeck(): CardView[] {
+export function buildDeck(): CardView[] {
   const out: CardView[] = []
   for (const caseId of ['s', 'b'] as const) {
     for (let rank = 1; rank <= 10; rank++) {

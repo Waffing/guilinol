@@ -5,6 +5,7 @@
  */
 import type {CardGameId} from './save-block'
 import type {CardView, GameState} from './types'
+import {packState, unpackState} from './codec'
 import {parseCardsPacket, type CardsPacket, type CardsRoomSeat} from './net-types'
 
 export interface RoomSeatView extends CardsRoomSeat {index: number; me: boolean}
@@ -58,6 +59,14 @@ let watchdogAsked = false
 let aiClock = 0
 let claimClock = 0
 
+/** 房号：玩家号转 36 进制 + 随机串，不能有 5 位以上连续数字（聊天会当成 QQ 号拦下）。 */
+export function roomIdFor(uid: number): string {
+  for (;;) {
+    const id = `cr-${uid.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    if (!/\d{5}/.test(id)) return id
+  }
+}
+
 function seatCount(game: CardGameId): number { return game === 'mahjong' ? 4 : 3 }
 
 function isHost(): boolean {
@@ -70,7 +79,7 @@ function emitRoom(): void { hooks?.onRoom(room ? {...room, seats: room.seats.map
 function send(p: Omit<CardsPacket, 't' | 'from' | 'name'>): void {
   if (!hooks) return
   const self = hooks.self()
-  hooks.send({t: 'cards', ...p, from: self.uid, name: self.name})
+  hooks.send({t: 'cards', ...p, ...(p.state ? {state: packState(p.state)} : {}), from: self.uid, name: self.name})
 }
 
 function viewSeats(seats: CardsRoomSeat[], myUid: number): RoomSeatView[] {
@@ -84,6 +93,8 @@ function hidden(count: number, prefix: string): CardView[] {
 /** 只把发给 viewer 的手牌留真，其余真人座位换成等长牌背；斗地主底牌在定地主前也隐藏。 */
 function maskState(full: GameState, viewer: number): GameState {
   const copy = JSON.parse(JSON.stringify(full)) as GameState
+  // 牌墙谁都不发，不然客人能看到后面摸什么。
+  copy.pool = []
   copy.seats.forEach((seat, i) => {
     if (i !== viewer && seat.human) seat.hand = hidden(seat.hand.length, `back-${i}`)
   })
@@ -123,7 +134,7 @@ function broadcastState(): void {
   room.seq = ++localSeq
   for (const seat of room.seats) {
     if (!seat.human) continue
-    send({k: 'state', roomId: room.id, seq: localSeq, viewer: seat.index, state: maskState(full, seat.index)})
+    send({k: 'state', roomId: room.id, to: seat.uid, seq: localSeq, viewer: seat.index, state: maskState(full, seat.index)})
   }
 }
 
@@ -156,7 +167,17 @@ function onPacket(raw: unknown): void {
   if (!hooks) return
   const p = parseCardsPacket(raw)
   if (!p) return
+  if (p.state) p.state = unpackState(p.state)
   const self = hooks.self()
+  // 聊天里的邀请卡片来问人数：只有房主回答。
+  if (p.k === 'peek') {
+    if (room && p.roomId === room.id && isHost() && p.from !== self.uid) {
+      send({k: 'info', roomId: room.id, to: p.from, game: room.game, stake: room.stake,
+        seats: room.seats.map(({uid, name, human, ready}) => ({uid, name, human, ready})), reason: room.stage})
+    }
+    return
+  }
+  if (p.k === 'info') return
   if (p.k === 'invite') {
     if (p.to !== self.uid) return
     invites.set(p.req ?? '', {roomId: p.roomId, game: p.game ?? 'zipai', stake: p.stake ?? 50, at: Date.now()})
@@ -298,7 +319,7 @@ export function createRoom(game: CardGameId, stake: number): RoomView | null {
   const seats = Array.from({length: count}, (_, i): CardsRoomSeat => i === 0
     ? {uid: self.uid, name: self.name, human: true, ready: true}
     : {uid: 0, name: AI_NAMES[i % AI_NAMES.length], human: false, ready: true})
-  room = {id: `cr-${self.uid}-${Date.now().toString(36)}`, game, stake, hostUid: self.uid,
+  room = {id: roomIdFor(self.uid), game, stake, hostUid: self.uid,
     seats: viewSeats(seats, self.uid), mySeat: 0, seq: 0, stage: 'waiting'}
   localSeq = 0
   joinedRoomId = ''

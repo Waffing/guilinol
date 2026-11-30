@@ -245,3 +245,16 @@ body:has(.mp-roster:not([hidden])) .chat-dock { display: none; }
   }
 }
 @media (prefers-reduced-motion: reduce) { .chat-bubble, .chat-panel { transition: none; } }
+
+/* 牌局邀请卡片（cards/chat-invite.ts） */
+.chat-cards { display: flex; align-items: center; gap: 10px; margin-top: 5px; padding: 9px 10px; border-radius: 10px; background: rgba(255, 246, 228, .08); box-shadow: inset 0 0 0 1px rgba(255, 220, 160, .22); }
+.chat-cards-seal { flex: none; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 8px; background: #2f6b5d; color: #fff6e4; font-size: 18px; font-weight: 700; }
+.chat-cards-seal[data-game="zipai"] { background: #a8372b; }
+.chat-cards-seal[data-game="doudizhu"] { background: #27506f; }
+.chat-cards-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.chat-cards-info b { color: var(--ui-text); font-size: 14px; }
+.chat-cards-info span { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--ui-text-2, var(--ui-text)); font-size: 12px; }
+.chat-cards-info em { font-style: normal; }
+.chat-cards-count { color: #ffd782; font-weight: 700; }
+.chat-cards-join { flex: none; min-width: 64px; min-height: 34px; padding: 6px 12px; border: 0; border-radius: 8px; background: #d9a441; color: #3a2508; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.chat-cards-join:disabled { background: rgba(255, 246, 228, .14); color: var(--ui-text-3, #aaa); cursor: default; }

@@ -288,6 +288,8 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   window.addEventListener('pageshow',pageShow)
   const manual=()=>{if(!disposed){stop();attempt=0;void connect()}}
   window.addEventListener('glol:mp-reconnect',manual)
+  // 聊天里的牌局邀请卡片问人数用；只放行牌局包。
+  window.addEventListener('glol:cards-send',event=>{const p=(event as CustomEvent<{t?:string}>).detail;if(p?.t==='cards')send(p)})
   return {list:peers.list,send,emote,status,tick,who:()=>send({t:'who'}),probe:peers.probe,reconnect:manual,
     me:()=>({id:myId,uid:myUid,name:myName}),
     dispose(){disposed=true;unsubscribe();stop();clearTimeout(timer);clearTimeout(rejoinTimer)

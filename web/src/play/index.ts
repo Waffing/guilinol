@@ -247,7 +247,7 @@ export function play(host:Host) {
   bindRackGuard(on=>{const walker = host.walker(); if(!walker?.active) return; walker.hold(on); if(!on) walker.hold(false)})
   // 桂林牌局：字牌 / 桂柳麻将 / 斗地主，点开时才加载规则引擎与牌桌。
   const cardsEntry = button('牌局','桂林牌局：字牌 / 麻将 / 斗地主','dock-cards')
-  cardsEntry.onclick = () => void import('../cards').then(module => {
+  const loadCards = (then: (module: typeof import('../cards')) => void) => void import('../cards').then(module => {
     const net = host.walker()?.net
     module.configureCards({
       hold: on => { const walker = host.walker(); if (walker?.active) walker.hold(on) },
@@ -258,8 +258,14 @@ export function play(host:Host) {
         peers: () => (net.list?.() ?? []).filter(p => !!p.uid).map(p => ({uid: p.uid!, name: p.name})),
       } : undefined,
     })
-    module.openCards()
+    then(module)
   }).catch(error => console.error('cards open failed', error))
+  cardsEntry.onclick = () => loadCards(module => module.openCards())
+  // 聊天里点了牌局邀请卡片的「加入」。
+  window.addEventListener('glol:cards-join', event => {
+    const {roomId, game, stake} = (event as CustomEvent<{roomId: string; game: 'mahjong' | 'zipai' | 'doudizhu'; stake: number}>).detail
+    loadCards(module => module.joinCardsRoom(roomId, game, stake))
+  })
   buttons.append(cardsEntry)
 
   // --- Card

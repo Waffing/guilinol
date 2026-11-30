@@ -33,7 +33,7 @@ const SUITS = ['S', 'H', 'C', 'D'] as const
 const RANK_LABEL = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2']
 const rankLabel = (r: number) => r === 17 ? '大王' : r === 16 ? '小王' : RANK_LABEL[r - 3] ?? String(r)
 
-function buildDeck(): CardView[] {
+export function buildDeck(): CardView[] {
   const out: CardView[] = []
   for (const suit of SUITS) {
     for (let n = 0; n < 13; n++) {

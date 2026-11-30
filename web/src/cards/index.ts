@@ -7,6 +7,8 @@ import {beijingDay, CARD_GAME_IDS, DAILY_WIN_BONUS, recordRound, type CardGameId
 import {renderBoard, resetBoard, setBoard} from './board'
 import {createTable3D, type Table3D} from './table3d'
 import {faceHtml, fontsReady} from './faces'
+import {inviteText} from './chat-invite'
+import {chatStore} from '../chat-store'
 import {hasTutorial, mountTutorial, tutorialDone} from './tutorial'
 import {afterRender, beforeRender, DEAL_SECONDS, enterView, forgetTable} from './anim'
 import type {CardGame, CardView, GameState} from './types'
@@ -156,6 +158,7 @@ function onClick(event: Event): void {
     return
   }
   if (act === 'ready') { toggleReady(); return }
+  if (act === 'post-invite') { void postInvite(); return }
   if (act === 'start-room') { startRoom(); return }
   if (act === 'leave-room') {
     if (isRoomActive()) leaveRoom()
@@ -240,8 +243,35 @@ function renderRoom(room: RoomView): string {
         ${host ? '<button class="cd-net-btn cd-primary" data-act="start-room">开始牌局</button>' : ''}
         <button class="cd-net-btn cd-ghost" data-act="leave-room">离开房间</button>
       </div>
+      ${room.stage === 'waiting' && room.seats.some(s => !s.human) ? `<button class="cd-net-btn cd-chat-post" data-act="post-invite"${Date.now() < postedUntil ? ' disabled' : ''}>${Date.now() < postedUntil ? '已发到世界聊天' : '邀请到世界聊天'}</button>` : ''}
       <p class="cd-net-hint">${host ? '所有真人都准备好后即可开局；空位由电脑代打。' : '准备后等待房主开局。'}</p>
     </div>`
+}
+
+/** 把房间发到世界聊天，别人在聊天里点卡片就能直接加入；30 秒内不重复发。 */
+let postedUntil = 0
+async function postInvite(): Promise<void> {
+  const room = currentRoom()
+  if (!room || Date.now() < postedUntil) return
+  postedUntil = Date.now() + 30000
+  render()
+  const ack = await chatStore.send('world', inviteText({game: room.game, stake: room.stake,
+    humans: room.seats.filter(s => s.human).length, size: room.seats.length, roomId: room.id}))
+  if (ack.ok) toast('已发到世界聊天，等人加入吧')
+  else { postedUntil = 0; toast(ack.msg || '发送失败，联机后再试') }
+  setTimeout(render, 30100)
+  render()
+}
+
+/** 从聊天卡片进来：直接打开对应棋牌并加入房间。 */
+export function joinCardsRoom(roomId: string, game: CardGameId, stake: number): void {
+  openCards(game)
+  if (currentRoom()?.id === roomId) return
+  if (isRoomActive()) { toast('你已经在别的牌桌里，先离开再加入'); return }
+  if (state && state.phase !== 'over') { toast('这局还没打完，先打完再加入'); return }
+  state = null
+  joinRoom(roomId, game, stake)
+  render()
 }
 
 function uidIsHost(room: RoomView, uid: number): boolean { return !!uid && uid === room.hostUid }
@@ -380,7 +410,7 @@ function renderTable(): string {
     s.game === 'zipai' ? '15 油起胡' : '',
     s.game === 'doudizhu' ? `${Math.min(8, 2 ** ((s.data as {bombs?: number}).bombs ?? 0))} 倍` : '',
     `底注 ¥${currentRoom()?.stake ?? stake}`,
-    s.game === 'doudizhu' ? '' : `剩 ${s.pool.length} 张`,
+    s.game === 'doudizhu' ? '' : `剩 ${s.deckCount} 张`,
   ].filter(Boolean).map(v => `<span>${escape(v)}</span>`).join('')
   const waits = hints.waits.length ? `
     <div class="cd-waits"><b>${hints.ready.size ? '打这张，胡' : '听牌，胡'}</b>${hints.waits.slice(0, 9).map(w => `<span>${faceHtml(s.game, w.card, ' cd-mini')}<i>${w.left} 张</i></span>`).join('')}</div>` : ''

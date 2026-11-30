@@ -4,7 +4,7 @@ import type {GameState} from './types'
 
 export type CardsPacketKind =
   | 'create' | 'join' | 'leave' | 'ready' | 'invite' | 'invite_res'
-  | 'start' | 'action' | 'state' | 'resync' | 'dismiss'
+  | 'start' | 'action' | 'state' | 'resync' | 'dismiss' | 'peek' | 'info'
 
 export interface CardsRoomSeat {
   uid: number
@@ -39,7 +39,7 @@ export interface CardsPacket {
 }
 
 const KINDS = new Set<CardsPacketKind>([
-  'create', 'join', 'leave', 'ready', 'invite', 'invite_res', 'start', 'action', 'state', 'resync', 'dismiss',
+  'create', 'join', 'leave', 'ready', 'invite', 'invite_res', 'start', 'action', 'state', 'resync', 'dismiss', 'peek', 'info',
 ])
 
 /** 服务端转发的包不可信：只认这里白名单里的字段与类型。 */

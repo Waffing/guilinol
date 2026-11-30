@@ -32,7 +32,7 @@ const label = (c: CardView) => c.label
 /** 按万、筒、条、字归类排好。 */
 const arrange = (hand: CardView[]): CardView[] => [...hand].sort((a, b) => kindOf(a) - kindOf(b) || a.id.localeCompare(b.id))
 
-function buildDeck(): CardView[] {
+export function buildDeck(): CardView[] {
   const out: CardView[] = []
   for (const suit of SUITS) {
     for (let rank = 1; rank <= 9; rank++) {
