@@ -3,6 +3,7 @@
  * with Guilin street-level fidelity and triangle-draping over rendered road surfaces.
  */
 
+import type { DividedCrossing } from './crossing-openings.ts'
 import { ALIGNED_CROSSINGS, CROSSING_DIR } from './aligned-crossings.ts'
 
 export interface RoadMarkingNode {
@@ -70,6 +71,8 @@ export interface RoadMarkingBuildInput {
 export interface RoadMarkingBuildResult {
   emittedTriangles: number
   replacedDecor10: boolean
+  /** Zebras drawn across a central median, which must be open there. */
+  crossings: DividedCrossing[]
 }
 
 type Pt = readonly [number, number]
@@ -1846,14 +1849,14 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
   const deckXyz = input.deckXyz ?? []
   const deckGrid = new SpatialTriGrid(deckXyz, Array.from({ length: Math.floor(deckXyz.length / 9) }, (_, i) => i * 9))
   if (!roadGrid.count && !cycleGrid.count && !deckGrid.count) {
-    return { emittedTriangles: 0, replacedDecor10: false }
+    return { emittedTriangles: 0, replacedDecor10: false, crossings: [] }
   }
 
   const emitter = new MarkingEmitter(roadGrid, cycleGrid, obstacleGrid, xyz, rgb, surfaceKinds, alongVals)
   emitter.deckGrid = deckGrid.count ? deckGrid : null
   if (!roadGraph || !roadGraph.lanes.length || !roadGraph.nodes.length) {
     const replaced = buildFallbackMarkings(origin, legacyKind2, decor, roadGrid, emitter, shouldSuppressCrosswalk)
-    return { emittedTriangles: emitter.emittedTriangles, replacedDecor10: replaced }
+    return { emittedTriangles: emitter.emittedTriangles, replacedDecor10: replaced, crossings: [] }
   }
 
   const { nodeMap, edges, allOutByNode, allInByNode, signalNodes, signalGroupByNode } = buildGraphEdges(origin, roadGraph)
@@ -1932,6 +1935,9 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
     }
   }
 
+  const crossings: DividedCrossing[] = []
+  /** Lane lines run after every zebra is placed, so they also break for one drawn from the opposite carriageway. */
+  const linePasses: (() => void)[] = []
   const drawnAuxStrips: { x: number; z: number }[] = []
   const drawnWaitPockets: { x: number; z: number }[] = []
 
@@ -2211,6 +2217,7 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
               }
               if (adjOpp) {
                 tSpanL = adjOpp[0] + 0.25
+                crossings.push({ x: cwPt[0], z: cwPt[1], ux: e.ux, uz: e.uz, rx: e.rx, rz: e.rz, tMin: tSpanL, tMax: samp.tL + 0.6, depth: cwDepth })
                 const hasMedObstacles = hasMedianDecorNear(decor, cwPt[0], cwPt[1], e.rx, e.rz, adjOpp[1] - 0.2, samp.tL + 0.2, 3.0)
                 if (hasMedObstacles && samp.tL - adjOpp[1] > 0.35) {
                   medSkipT = [adjOpp[1] - 0.2, samp.tL + 0.2]
@@ -2386,301 +2393,317 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
       }
     }
 
-    // 4. Longitudinal Centerlines, Same-Direction Lane Dividers & Edge Lines
-    const sStart = startSB.trim, sEnd = e.len - endSB.trim
-    const hasTTopContinuousCurb = e.forwardOnly && e.clsRank >= 4 &&
-      ((endHop && !coreHasRightArm(e, endHop.core, e.len)) || (startHop && !coreHasRightArm(e, startHop.core, 0)))
-    if (sEnd - sStart < 1.0) {
-      if (hasTTopContinuousCurb) {
-        for (const [a0, b0] of subtractIntervals(0, e.len, curbOuterSkipZones)) {
-          if (b0 - a0 < 0.8) continue
-          const pa = midP(a0), pb = midP(b0)
-          const ta = interpAt(a0).tR - rightEdgeInset, tb = interpAt(b0).tR - rightEdgeInset
-          emitter.drapeStrip(pa[0] + e.rx * ta, pa[1] + e.rz * ta, pb[0] + e.rx * tb, pb[1] + e.rz * tb, e.rx, e.rz, 0.075, 'road', PAINT_WHITE)
+    linePasses.push(() => {
+      if (e.forwardOnly) {
+        for (const c of crossings) {
+          if (c.ux * e.ux + c.uz * e.uz > -0.94) continue
+          const s = (c.x - e.ax) * e.ux + (c.z - e.az) * e.uz
+          if (s < -4 || s > e.len + 4) continue
+          const t = (e.ax + e.ux * s - c.x) * c.rx + (e.az + e.uz * s - c.z) * c.rz
+          if (t < c.tMin || t > c.tMax) continue
+          const zone: [number, number] = [Math.max(0, s - c.depth * 0.5 - 0.6), Math.min(e.len, s + c.depth * 0.5 + 0.6)]
+          if (zone[1] <= zone[0]) continue
+          skipZones.push(zone)
+          curbOuterSkipZones.push(zone)
         }
       }
-      continue
-    }
-    const cleanSegments = subtractIntervals(sStart, sEnd, skipZones)
-    if (!cleanSegments.length) continue
-
-    const isZhongshan = inBox(midWX, midWZ, ZHONGSHAN_PLANTER_BOX)
-    const isNarrow = nomW < 5.6 || (e.clsRank <= 2 && nomW < 6.5)
-
-    const emitLinePass = (
-      tFn: (samp: CrossSectionSample) => number,
-      halfWidth: number,
-      color: RGB,
-      dashLen: number,
-      gapLen: number,
-      segMin: number,
-      segMax: number,
-      target: 'road' | 'cycle' = 'road',
-      extraSkips?: readonly [number, number][],
-      baseSkips: readonly [number, number][] = skipZones,
-    ) => {
-      const combSkips = extraSkips?.length ? [...baseSkips, ...extraSkips] : baseSkips
-      const subSegs = subtractIntervals(segMin, segMax, combSkips)
-      for (let si = 0; si < subSegs.length; si++) {
-        const [a0, b0] = subSegs[si]
-        if (b0 - a0 < 0.35) continue
-        if (dashLen <= 0) {
-          const knots = [a0]
-          for (let pi = 0; pi < profile.length; pi++) {
-            if (profile[pi].s > a0 + 0.4 && profile[pi].s < b0 - 0.4) knots.push(profile[pi].s)
+      // 4. Longitudinal Centerlines, Same-Direction Lane Dividers & Edge Lines
+      const sStart = startSB.trim, sEnd = e.len - endSB.trim
+      const hasTTopContinuousCurb = e.forwardOnly && e.clsRank >= 4 &&
+        ((endHop && !coreHasRightArm(e, endHop.core, e.len)) || (startHop && !coreHasRightArm(e, startHop.core, 0)))
+      if (sEnd - sStart < 1.0) {
+        if (hasTTopContinuousCurb) {
+          for (const [a0, b0] of subtractIntervals(0, e.len, curbOuterSkipZones)) {
+            if (b0 - a0 < 0.8) continue
+            const pa = midP(a0), pb = midP(b0)
+            const ta = interpAt(a0).tR - rightEdgeInset, tb = interpAt(b0).tR - rightEdgeInset
+            emitter.drapeStrip(pa[0] + e.rx * ta, pa[1] + e.rz * ta, pb[0] + e.rx * tb, pb[1] + e.rz * tb, e.rx, e.rz, 0.075, 'road', PAINT_WHITE)
           }
-          knots.push(b0)
-          for (let ki = 1; ki < knots.length; ki++) {
-            const sa = knots[ki - 1], sb = knots[ki]
-            const pa = midP(sa), pb = midP(sb)
-            const ta = tFn(interpAt(sa)), tb = tFn(interpAt(sb))
-            if (Number.isFinite(ta) && Number.isFinite(tb)) {
-              emitter.drapeStrip(pa[0] + e.rx * ta, pa[1] + e.rz * ta, pb[0] + e.rx * tb, pb[1] + e.rz * tb, e.rx, e.rz, halfWidth, target, color)
+        }
+        return
+      }
+      const cleanSegments = subtractIntervals(sStart, sEnd, skipZones)
+      if (!cleanSegments.length) return
+
+      const isZhongshan = inBox(midWX, midWZ, ZHONGSHAN_PLANTER_BOX)
+      const isNarrow = nomW < 5.6 || (e.clsRank <= 2 && nomW < 6.5)
+
+      const emitLinePass = (
+        tFn: (samp: CrossSectionSample) => number,
+        halfWidth: number,
+        color: RGB,
+        dashLen: number,
+        gapLen: number,
+        segMin: number,
+        segMax: number,
+        target: 'road' | 'cycle' = 'road',
+        extraSkips?: readonly [number, number][],
+        baseSkips: readonly [number, number][] = skipZones,
+      ) => {
+        const combSkips = extraSkips?.length ? [...baseSkips, ...extraSkips] : baseSkips
+        const subSegs = subtractIntervals(segMin, segMax, combSkips)
+        for (let si = 0; si < subSegs.length; si++) {
+          const [a0, b0] = subSegs[si]
+          if (b0 - a0 < 0.35) continue
+          if (dashLen <= 0) {
+            const knots = [a0]
+            for (let pi = 0; pi < profile.length; pi++) {
+              if (profile[pi].s > a0 + 0.4 && profile[pi].s < b0 - 0.4) knots.push(profile[pi].s)
             }
-          }
-        } else {
-          for (const [dStart, dEnd] of dashSpans(e.len, dashLen, gapLen)) {
-            if (dStart >= b0 - 0.1) break
-            const s0 = Math.max(a0, dStart), s1 = Math.min(b0, dEnd)
-            // Drop stubs: a cut-off dash reads as a stray tick, not as part of the line
-            if (s1 - s0 >= Math.min(0.45, 0.6 * (dEnd - dStart)) && s1 - s0 >= 0.4 * (dEnd - dStart)) {
-              const pa = midP(s0), pb = midP(s1)
-              const ta = tFn(interpAt(s0)), tb = tFn(interpAt(s1))
+            knots.push(b0)
+            for (let ki = 1; ki < knots.length; ki++) {
+              const sa = knots[ki - 1], sb = knots[ki]
+              const pa = midP(sa), pb = midP(sb)
+              const ta = tFn(interpAt(sa)), tb = tFn(interpAt(sb))
               if (Number.isFinite(ta) && Number.isFinite(tb)) {
                 emitter.drapeStrip(pa[0] + e.rx * ta, pa[1] + e.rz * ta, pb[0] + e.rx * tb, pb[1] + e.rz * tb, e.rx, e.rz, halfWidth, target, color)
+              }
+            }
+          } else {
+            for (const [dStart, dEnd] of dashSpans(e.len, dashLen, gapLen)) {
+              if (dStart >= b0 - 0.1) break
+              const s0 = Math.max(a0, dStart), s1 = Math.min(b0, dEnd)
+              // Drop stubs: a cut-off dash reads as a stray tick, not as part of the line
+              if (s1 - s0 >= Math.min(0.45, 0.6 * (dEnd - dStart)) && s1 - s0 >= 0.4 * (dEnd - dStart)) {
+                const pa = midP(s0), pb = midP(s1)
+                const ta = tFn(interpAt(s0)), tb = tFn(interpAt(s1))
+                if (Number.isFinite(ta) && Number.isFinite(tb)) {
+                  emitter.drapeStrip(pa[0] + e.rx * ta, pa[1] + e.rz * ta, pb[0] + e.rx * tb, pb[1] + e.rz * tb, e.rx, e.rz, halfWidth, target, color)
+                }
               }
             }
           }
         }
       }
-    }
 
-    // Where lane changes are not allowed the dividers turn solid: junction approaches (also across short OSM pieces),
-    // both sides of mid-block crosswalks, and bridges / tunnels along their whole length.
-    const approachSpan = (controlled: boolean, nid: number, ux: number, uz: number, forward: boolean): number => {
-      if (controlled) return JUNCTION_SOLID_M
-      const dist = distanceToControl(nid, ux, uz, e.clsRank, forward, nodeMap, allInByNode, allOutByNode, signalNodes)
-      return Math.max(0, JUNCTION_SOLID_M + STOP_SETBACK_M - dist)
-    }
-    const endSolidM = approachSpan(endCtrl.isControlled, e.v, e.ux, e.uz, true)
-    const startSolidM = e.isTwoWay ? approachSpan(startCtrl.isControlled, e.u, -e.ux, -e.uz, true) : 0
-    const crossingSolids: [number, number][] = []
-    for (const cl of legacyClusters) {
-      if (cl.bars.length < 3 || junctionCores.some(c => hypot2(cl.cx - c.cx, cl.cz - c.cz) < c.r + 22.0)) continue
-      const along = (cl.cx - e.ax) * e.ux + (cl.cz - e.az) * e.uz
-      if (Math.abs((cl.cx - e.ax) * e.rx + (cl.cz - e.az) * e.rz) > nomW * 0.78) continue
-      if (along > -CROSSWALK_SOLID_M && along < e.len + CROSSWALK_SOLID_M) crossingSolids.push([along - CROSSWALK_SOLID_M, along + CROSSWALK_SOLID_M])
-    }
-    /** Solid inside no-lane-change zones, dashed elsewhere. `toEnd` / `toStart`: which ends this lane's traffic approaches. */
-    const emitDivider = (
-      tFn: (samp: CrossSectionSample) => number,
-      color: RGB,
-      dashLen: number,
-      gapLen: number,
-      toEnd: boolean,
-      toStart: boolean,
-      extraSkips?: readonly [number, number][],
-    ) => {
-      const solids: [number, number][] = [...crossingSolids]
-      if (e.gradeSeparated) solids.push([sStart, sEnd])
-      if (toEnd && endSolidM > 0) solids.push([sEnd - endSolidM, sEnd])
-      if (toStart && startSolidM > 0) solids.push([sStart, sStart + startSolidM])
-      const dashed = subtractIntervals(sStart, sEnd, solids)
-      for (const [a, b] of dashed) emitLinePass(tFn, 0.07, color, dashLen, gapLen, a, b, 'road', extraSkips)
-      for (const [a, b] of subtractIntervals(sStart, sEnd, dashed)) emitLinePass(tFn, 0.074, color, 0, 0, a, b, 'road', extraSkips)
-    }
+      // Where lane changes are not allowed the dividers turn solid: junction approaches (also across short OSM pieces),
+      // both sides of mid-block crosswalks, and bridges / tunnels along their whole length.
+      const approachSpan = (controlled: boolean, nid: number, ux: number, uz: number, forward: boolean): number => {
+        if (controlled) return JUNCTION_SOLID_M
+        const dist = distanceToControl(nid, ux, uz, e.clsRank, forward, nodeMap, allInByNode, allOutByNode, signalNodes)
+        return Math.max(0, JUNCTION_SOLID_M + STOP_SETBACK_M - dist)
+      }
+      const endSolidM = approachSpan(endCtrl.isControlled, e.v, e.ux, e.uz, true)
+      const startSolidM = e.isTwoWay ? approachSpan(startCtrl.isControlled, e.u, -e.ux, -e.uz, true) : 0
+      const crossingSolids: [number, number][] = []
+      for (const cl of legacyClusters) {
+        if (cl.bars.length < 3 || junctionCores.some(c => hypot2(cl.cx - c.cx, cl.cz - c.cz) < c.r + 22.0)) continue
+        const along = (cl.cx - e.ax) * e.ux + (cl.cz - e.az) * e.uz
+        if (Math.abs((cl.cx - e.ax) * e.rx + (cl.cz - e.az) * e.rz) > nomW * 0.78) continue
+        if (along > -CROSSWALK_SOLID_M && along < e.len + CROSSWALK_SOLID_M) crossingSolids.push([along - CROSSWALK_SOLID_M, along + CROSSWALK_SOLID_M])
+      }
+      /** Solid inside no-lane-change zones, dashed elsewhere. `toEnd` / `toStart`: which ends this lane's traffic approaches. */
+      const emitDivider = (
+        tFn: (samp: CrossSectionSample) => number,
+        color: RGB,
+        dashLen: number,
+        gapLen: number,
+        toEnd: boolean,
+        toStart: boolean,
+        extraSkips?: readonly [number, number][],
+      ) => {
+        const solids: [number, number][] = [...crossingSolids]
+        if (e.gradeSeparated) solids.push([sStart, sEnd])
+        if (toEnd && endSolidM > 0) solids.push([sEnd - endSolidM, sEnd])
+        if (toStart && startSolidM > 0) solids.push([sStart, sStart + startSolidM])
+        const dashed = subtractIntervals(sStart, sEnd, solids)
+        for (const [a, b] of dashed) emitLinePass(tFn, 0.07, color, dashLen, gapLen, a, b, 'road', extraSkips)
+        for (const [a, b] of subtractIntervals(sStart, sEnd, dashed)) emitLinePass(tFn, 0.074, color, 0, 0, a, b, 'road', extraSkips)
+      }
 
-    if (e.isTwoWay) {
-      if (isNarrow) {
-        // GB 5768: <5.6m shared narrow street has no centerline; omit curb-hugging edge lines to stay clear of kerb gully grates
-      } else {
-        const is4Plus = nomW >= 10.6
-        if (is4Plus) {
-          // Double yellow solid centerline (双黄实线)
-          emitLinePass(sp => 0.5 * (sp.tL + sp.tR) - 0.15, 0.072, PAINT_YELLOW, 0, 0, sStart, sEnd)
-          emitLinePass(sp => 0.5 * (sp.tL + sp.tR) + 0.15, 0.072, PAINT_YELLOW, 0, 0, sStart, sEnd)
+      if (e.isTwoWay) {
+        if (isNarrow) {
+          // GB 5768: <5.6m shared narrow street has no centerline; omit curb-hugging edge lines to stay clear of kerb gully grates
         } else {
-          // 2-lane or 3-lane two-way: yellow 4/6 dashes, solid in no-overtaking zones
-          emitDivider(sp => 0.5 * (sp.tL + sp.tR), PAINT_YELLOW, 4.0, 6.0, true, true)
-        }
+          const is4Plus = nomW >= 10.6
+          if (is4Plus) {
+            // Double yellow solid centerline (双黄实线)
+            emitLinePass(sp => 0.5 * (sp.tL + sp.tR) - 0.15, 0.072, PAINT_YELLOW, 0, 0, sStart, sEnd)
+            emitLinePass(sp => 0.5 * (sp.tL + sp.tR) + 0.15, 0.072, PAINT_YELLOW, 0, 0, sStart, sEnd)
+          } else {
+            // 2-lane or 3-lane two-way: yellow 4/6 dashes, solid in no-overtaking zones
+            emitDivider(sp => 0.5 * (sp.tL + sp.tR), PAINT_YELLOW, 4.0, 6.0, true, true)
+          }
 
-        // Subdivide each half if >= 5.3m (2+ motor lanes per direction)
-        const halfW = nomW * 0.5
-        const nDir = halfW >= 8.5 ? 3 : halfW >= 5.3 ? 2 : 1
-        for (const side of [-1, 1] as const) {
-          for (let li = 1; li < nDir; li++) {
-            const frac = li / nDir
-            const tLane = (sp: CrossSectionSample) => {
-              const tMid = 0.5 * (sp.tL + sp.tR)
-              return side > 0 ? tMid + (sp.tR - tMid) * frac : tMid - (tMid - sp.tL) * frac
+          // Subdivide each half if >= 5.3m (2+ motor lanes per direction)
+          const halfW = nomW * 0.5
+          const nDir = halfW >= 8.5 ? 3 : halfW >= 5.3 ? 2 : 1
+          for (const side of [-1, 1] as const) {
+            for (let li = 1; li < nDir; li++) {
+              const frac = li / nDir
+              const tLane = (sp: CrossSectionSample) => {
+                const tMid = 0.5 * (sp.tL + sp.tR)
+                return side > 0 ? tMid + (sp.tR - tMid) * frac : tMid - (tMid - sp.tL) * frac
+              }
+              const [dash, gap] = laneDash(e.cls, e.speedKmh)
+              emitDivider(tLane, PAINT_WHITE, dash, gap, side > 0, side < 0)
             }
-            const [dash, gap] = laneDash(e.cls, e.speedKmh)
-            emitDivider(tLane, PAINT_WHITE, dash, gap, side > 0, side < 0)
+          }
+          // Motor/non-motor divider or outer white edge line on wide two-way streets (clear of curb gully grates & hedge overhangs)
+          if (nomW >= 9.0 && !profile[0].cycleRight) {
+            emitLinePass(sp => sp.tL + leftEdgeInset, 0.072, PAINT_WHITE, 0, 0, sStart, sEnd)
+            emitLinePass(sp => sp.tR - rightEdgeInset, 0.072, PAINT_WHITE, 0, 0, sStart, sEnd, 'road', undefined, curbOuterSkipZones)
+          } else if (e.clsRank >= 4) {
+            emitLinePass(sp => sp.tL + leftEdgeInset, 0.068, PAINT_WHITE, 0, 0, sStart, sEnd)
+            emitLinePass(sp => sp.tR - rightEdgeInset, 0.068, PAINT_WHITE, 0, 0, sStart, sEnd, 'road', undefined, curbOuterSkipZones)
           }
         }
-        // Motor/non-motor divider or outer white edge line on wide two-way streets (clear of curb gully grates & hedge overhangs)
-        if (nomW >= 9.0 && !profile[0].cycleRight) {
-          emitLinePass(sp => sp.tL + leftEdgeInset, 0.072, PAINT_WHITE, 0, 0, sStart, sEnd)
-          emitLinePass(sp => sp.tR - rightEdgeInset, 0.072, PAINT_WHITE, 0, 0, sStart, sEnd, 'road', undefined, curbOuterSkipZones)
-        } else if (e.clsRank >= 4) {
-          emitLinePass(sp => sp.tL + leftEdgeInset, 0.068, PAINT_WHITE, 0, 0, sStart, sEnd)
-          emitLinePass(sp => sp.tR - rightEdgeInset, 0.068, PAINT_WHITE, 0, 0, sStart, sEnd, 'road', undefined, curbOuterSkipZones)
-        }
-      }
-    } else {
-      // ONE-WAY CARRIAGEWAY (including divided paired trunk/primary/secondary carriageways, Rongyin, Binjiang)
-      // Near Shizijie core (<70m), only major cardinal divided arterials (len >= 32m) keep yellow left edge; plaza slip arcs stay white
-      const inSzjPlaza = hypot2(midWX - SHIZIJIE_CENTER[0], midWZ - SHIZIJIE_CENTER[1]) < 70
-      const hasMed = profile.some(p => p.hasMedianLeft) && (!inSzjPlaza || e.len >= 32.0)
-      const nLanes = nomW < 4.5 ? 1 : clamp(Math.round(nomW / 3.2), 2, 5)
-      const finalN = nLanes > 1 && nomW / nLanes < 2.65 ? nLanes - 1 : nLanes
-      const [dashLen, gapLen] = laneDash(e.cls, e.speedKmh)
+      } else {
+        // ONE-WAY CARRIAGEWAY (including divided paired trunk/primary/secondary carriageways, Rongyin, Binjiang)
+        // Near Shizijie core (<70m), only major cardinal divided arterials (len >= 32m) keep yellow left edge; plaza slip arcs stay white
+        const inSzjPlaza = hypot2(midWX - SHIZIJIE_CENTER[0], midWZ - SHIZIJIE_CENTER[1]) < 70
+        const hasMed = profile.some(p => p.hasMedianLeft) && (!inSzjPlaza || e.len >= 32.0)
+        const nLanes = nomW < 4.5 ? 1 : clamp(Math.round(nomW / 3.2), 2, 5)
+        const finalN = nLanes > 1 && nomW / nLanes < 2.65 ? nLanes - 1 : nLanes
+        const [dashLen, gapLen] = laneDash(e.cls, e.speedKmh)
 
-      // Left edge line: yellow/white 0.28m beside physical central median (no gullies); 0.60m clear of outer curb otherwise
-      const leftEdgeActual = hasMed ? 0.28 : leftEdgeInset
-      emitLinePass(sp => sp.tL + leftEdgeActual, 0.078, hasMed ? PAINT_YELLOW : PAINT_WHITE, 0, 0, sStart, sEnd)
-      // Right edge line (white solid motor edge, clear of curb gullies & hedge overhang, breaking around yellow bus bay boxes & right-arm openings)
-      const curbS0 = hasTTopContinuousCurb ? 0 : sStart
-      const curbS1 = hasTTopContinuousCurb ? e.len : sEnd
-      emitLinePass(sp => sp.tR - rightEdgeInset, 0.075, PAINT_WHITE, 0, 0, curbS0, curbS1, 'road', busBaySkips, curbOuterSkipZones)
+        // Left edge line: yellow/white 0.28m beside physical central median (no gullies); 0.60m clear of outer curb otherwise
+        const leftEdgeActual = hasMed ? 0.28 : leftEdgeInset
+        emitLinePass(sp => sp.tL + leftEdgeActual, 0.078, hasMed ? PAINT_YELLOW : PAINT_WHITE, 0, 0, sStart, sEnd)
+        // Right edge line (white solid motor edge, clear of curb gullies & hedge overhang, breaking around yellow bus bay boxes & right-arm openings)
+        const curbS0 = hasTTopContinuousCurb ? 0 : sStart
+        const curbS1 = hasTTopContinuousCurb ? e.len : sEnd
+        emitLinePass(sp => sp.tR - rightEdgeInset, 0.075, PAINT_WHITE, 0, 0, curbS0, curbS1, 'road', busBaySkips, curbOuterSkipZones)
 
-      for (let li = 1; li < finalN; li++) {
-        // On Zhongshan Middle Rd where planters occupy the outermost mid-block lane divider, omit it consistently across block & approach
-        const isPlanterDivider = isZhongshan && finalN >= 4 && li === finalN - 1
-        if (isPlanterDivider) continue
-        const frac = li / finalN
-        const tDiv = (sp: CrossSectionSample) => sp.tL + (sp.tR - sp.tL) * frac
-        emitDivider(tDiv, PAINT_WHITE, dashLen, gapLen, true, false, busBaySkips)
-      }
-      // Mid-block straight directional arrows on undivided one-way multi-lane streets (Binjiang/Rongyin clarity)
-      if (!hasMed && finalN >= 3 && sEnd - sStart >= 45) {
-        const sMid = 0.5 * (sStart + sEnd)
-        const mp = midP(sMid)
-        if (subtractIntervals(sMid - 3, sMid + 3, skipZones).length === 1 && !junctionCores.some(c => hypot2(mp[0] - c.cx, mp[1] - c.cz) < c.r + 8)) {
-          const sp = interpAt(sMid)
-          for (let li = 0; li < finalN; li++) {
-            const tC = sp.tL + sp.w * ((li + 0.5) / finalN)
-            emitArrow(emitter, mp[0] + e.rx * tC, mp[1] + e.rz * tC, e.ux, e.uz, e.rx, e.rz, 'straight', 'road')
-          }
+        for (let li = 1; li < finalN; li++) {
+          // On Zhongshan Middle Rd where planters occupy the outermost mid-block lane divider, omit it consistently across block & approach
+          const isPlanterDivider = isZhongshan && finalN >= 4 && li === finalN - 1
+          if (isPlanterDivider) continue
+          const frac = li / finalN
+          const tDiv = (sp: CrossSectionSample) => sp.tL + (sp.tR - sp.tL) * frac
+          emitDivider(tDiv, PAINT_WHITE, dashLen, gapLen, true, false, busBaySkips)
         }
-      }
-    }
-
-    // 5. Exclusive Cycleway (kind=5) & Auxiliary Frontage Lane (flanking k0) Bike Icons
-    if (!isZhongshan) {
-      for (const side of ['R', 'L'] as const) {
-        const hasCyc = profile.some(p => (side === 'R' ? p.cycleRight : p.cycleLeft) !== null)
-        const hasAux = !hasCyc && profile.some(p => (side === 'R' ? p.auxRight : p.auxLeft) !== null)
-        if (!hasCyc && !hasAux) continue
-        if (side === 'L' && !e.isTwoWay && hasCyc) {
-          // Check if opposite road already exists on left (skip duplicate stamp on opposing cycleway unless no opposite road)
-          if (profile.some(p => p.hasMedianLeft)) continue
-        }
-        const target: 'cycle' | 'road' = hasCyc ? 'cycle' : 'road'
-        const getSpan = (sp: CrossSectionSample) =>
-          side === 'R' ? (sp.cycleRight ?? sp.auxRight) : (sp.cycleLeft ?? sp.auxLeft)
-        const dirTravel = e.isTwoWay && side === 'L' ? -1 : 1
-        // Aux frontage lanes get clean white edge lines (0.60m clear of both flanking curbs so kerb gullies never overlap)
-        if (hasAux) {
-          emitLinePass(sp => { const s = getSpan(sp); return s && s[1] - s[0] >= 2.8 ? s[0] + 0.60 : NaN }, 0.068, PAINT_WHITE, 0, 0, sStart, sEnd, 'road')
-          emitLinePass(sp => { const s = getSpan(sp); return s && s[1] - s[0] >= 2.8 ? s[1] - 0.60 : NaN }, 0.068, PAINT_WHITE, 0, 0, sStart, sEnd, 'road')
-        }
-        for (let s = sStart + 10; s <= sEnd - 8; s += 32) {
-          if (subtractIntervals(s - 1.5, s + 1.5, skipZones).length !== 1) continue
-          const sp = interpAt(s)
-          const span = getSpan(sp)
-          if (!span || span[1] - span[0] < 1.7) continue
-          const tC = 0.5 * (span[0] + span[1])
-          const mp = midP(s)
-          const bx = mp[0] + e.rx * tC, bz = mp[1] + e.rz * tC
-          if (drawnAuxStrips.some(p => hypot2(p.x - bx, p.z - bz) < 12)) continue
-          drawnAuxStrips.push({ x: bx, z: bz })
-          emitBikeIcon(emitter, bx, bz, e.ux * dirTravel, e.uz * dirTravel, e.rx * dirTravel, e.rz * dirTravel, target)
-        }
-      }
-    }
-
-    // 6. Shizijie Outer Approach Red-Yellow Non-Motorized Waiting Pockets (strictly clear of shrub planters & corner slip islands)
-    const hasObstacleBox = (cx: number, cz: number, planterR = 4.2, railR = 1.4): boolean => {
-      for (let di = 0; di < decor.length; di++) {
-        const dk = decor[di][0]
-        if (dk < 1 || dk > 9) continue
-        const r = (dk === 5 || dk === 6 || dk === 9) ? planterR : railR
-        if (hypot2(decor[di][1] / 10 - cx, decor[di][2] / 10 - cz) < r) return true
-      }
-      if (obstacleGrid.count) {
-        const oy = obstacleGrid.maxHeightAt(cx, cz)
-        const ry = cycleGrid.maxHeightAt(cx, cz) ?? roadGrid.maxHeightAt(cx, cz)
-        if (oy !== null && (ry === null || oy > ry + 0.04)) return true
-      }
-      return false
-    }
-    const isClearWaitBox = (pA: Pt, pB: Pt, t0: number, t1: number, pR = 4.2, rR = 1.4): boolean => {
-      const tM = 0.5 * (t0 + t1)
-      const pM: Pt = [0.5 * (pA[0] + pB[0]), 0.5 * (pA[1] + pB[1])]
-      return !hasObstacleBox(pM[0] + e.rx * tM, pM[1] + e.rz * tM, pR, rR) &&
-        !hasObstacleBox(pA[0] + e.rx * t0, pA[1] + e.rz * t0, pR - 0.2, rR - 0.2) &&
-        !hasObstacleBox(pA[0] + e.rx * t1, pA[1] + e.rz * t1, pR - 0.2, rR - 0.2) &&
-        !hasObstacleBox(pB[0] + e.rx * t0, pB[1] + e.rz * t0, pR - 0.2, rR - 0.2) &&
-        !hasObstacleBox(pB[0] + e.rx * t1, pB[1] + e.rz * t1, pR - 0.2, rR - 0.2)
-    }
-    if (hypot2(midWX - SHIZIJIE_CENTER[0], midWZ - SHIZIJIE_CENTER[1]) < 95 && endCtrl.isControlled && signalNodes.has(e.v) && e.clsRank >= 6 && e.len >= 32.0) {
-      const sStop = e.len - endSB.stopDist
-      for (const sTry of [sStop - 2.2, e.len - 22, e.len - 26, e.len - 30, e.len - 34, e.len - 38, e.len - 42, e.len - 46]) {
-        if (sTry < 4 || sTry > e.len - 4) continue
-        const pMid = midP(sTry)
-        const dPlaza = hypot2(origin[0] + pMid[0] - SHIZIJIE_CENTER[0], origin[1] + pMid[1] - SHIZIJIE_CENTER[1])
-        if (dPlaza < 22 || dPlaza > 65) continue
-        const sp = interpAt(sTry)
-        let pocketSpan: [number, number] | null = null
-        let pocketTarget: 'cycle' | 'road' = 'cycle'
-        const p0 = midP(sTry - 2.2), p1 = midP(sTry + 2.0)
-        const cycRight = cycleGrid.scanLineIntervals(pMid[0], pMid[1], e.rx, e.rz, sp.tR - 0.5, sp.tR + 15, candBuf)
-        for (const cand of cycRight) {
-          if (cand[0] < sp.tR - 0.5 || cand[1] - cand[0] < 1.5) continue
-          const tC0 = cand[0] + 0.14, tC1 = Math.min(cand[1] - 0.14, cand[0] + 3.4)
-          if (tC1 - tC0 >= 1.3 && isClearWaitBox(p0, p1, tC0, tC1, 3.4, 1.1)) {
-            pocketSpan = cand; pocketTarget = 'cycle'; break
-          }
-        }
-        if (!pocketSpan) {
-          const auxScans = roadGrid.scanLineIntervals(pMid[0], pMid[1], e.rx, e.rz, sp.tR + 0.6, sp.tR + 15, candBuf)
-          const candList = sp.auxRight ? [...auxScans, sp.auxRight] : auxScans
-          for (const cand of candList) {
-            if (cand[0] < sp.tR + 0.6 || cand[1] - cand[0] < 1.8 || cand[1] - cand[0] > 5.5) continue
-            const tC0 = cand[0] + 0.16, tC1 = Math.min(cand[1] - 0.16, cand[0] + 3.4)
-            if (tC1 - tC0 >= 1.4 && isClearWaitBox(p0, p1, tC0, tC1, 4.2, 1.4)) {
-              pocketSpan = cand; pocketTarget = 'road'; break
+        // Mid-block straight directional arrows on undivided one-way multi-lane streets (Binjiang/Rongyin clarity)
+        if (!hasMed && finalN >= 3 && sEnd - sStart >= 45) {
+          const sMid = 0.5 * (sStart + sEnd)
+          const mp = midP(sMid)
+          if (subtractIntervals(sMid - 3, sMid + 3, skipZones).length === 1 && !junctionCores.some(c => hypot2(mp[0] - c.cx, mp[1] - c.cz) < c.r + 8)) {
+            const sp = interpAt(sMid)
+            for (let li = 0; li < finalN; li++) {
+              const tC = sp.tL + sp.w * ((li + 0.5) / finalN)
+              emitArrow(emitter, mp[0] + e.rx * tC, mp[1] + e.rz * tC, e.ux, e.uz, e.rx, e.rz, 'straight', 'road')
             }
           }
         }
-        if (pocketSpan && pocketSpan[1] - pocketSpan[0] >= 1.6) {
-          const tC0 = pocketSpan[0] + 0.16, tC1 = Math.min(pocketSpan[1] - 0.16, pocketSpan[0] + 3.4)
-          const bx0 = p0[0] + e.rx * tC0, bz0 = p0[1] + e.rz * tC0
-          const bx1 = p1[0] + e.rx * tC1, bz1 = p1[1] + e.rz * tC1
-          const checkGrid = pocketTarget === 'cycle' ? cycleGrid : roadGrid
-          if (tC1 - tC0 >= 1.4 && checkGrid.containsPoint(0.5 * (bx0 + bx1), 0.5 * (bz0 + bz1)) && !drawnWaitPockets.some(p => hypot2(p.x - bx0, p.z - bz0) < 10)) {
-            drawnWaitPockets.push({ x: bx0, z: bz0 })
-            emitter.drapeQuad(
-              [p0[0] + e.rx * tC0, p0[1] + e.rz * tC0],
-              [p1[0] + e.rx * tC0, p1[1] + e.rz * tC0],
-              [p1[0] + e.rx * tC1, p1[1] + e.rz * tC1],
-              [p0[0] + e.rx * tC1, p0[1] + e.rz * tC1],
-              pocketTarget,
-              PAINT_WAIT_RED,
-              MARKING_LIFT_M + 0.002,
-            )
-            emitter.drapeStrip(
-              p1[0] + e.rx * tC0, p1[1] + e.rz * tC0,
-              p1[0] + e.rx * tC1, p1[1] + e.rz * tC1,
-              e.ux, e.uz, 0.24, pocketTarget, PAINT_WAIT_YELLOW, MARKING_LIFT_M + 0.003,
-            )
-            break
+      }
+
+      // 5. Exclusive Cycleway (kind=5) & Auxiliary Frontage Lane (flanking k0) Bike Icons
+      if (!isZhongshan) {
+        for (const side of ['R', 'L'] as const) {
+          const hasCyc = profile.some(p => (side === 'R' ? p.cycleRight : p.cycleLeft) !== null)
+          const hasAux = !hasCyc && profile.some(p => (side === 'R' ? p.auxRight : p.auxLeft) !== null)
+          if (!hasCyc && !hasAux) continue
+          if (side === 'L' && !e.isTwoWay && hasCyc) {
+            // Check if opposite road already exists on left (skip duplicate stamp on opposing cycleway unless no opposite road)
+            if (profile.some(p => p.hasMedianLeft)) continue
+          }
+          const target: 'cycle' | 'road' = hasCyc ? 'cycle' : 'road'
+          const getSpan = (sp: CrossSectionSample) =>
+            side === 'R' ? (sp.cycleRight ?? sp.auxRight) : (sp.cycleLeft ?? sp.auxLeft)
+          const dirTravel = e.isTwoWay && side === 'L' ? -1 : 1
+          // Aux frontage lanes get clean white edge lines (0.60m clear of both flanking curbs so kerb gullies never overlap)
+          if (hasAux) {
+            emitLinePass(sp => { const s = getSpan(sp); return s && s[1] - s[0] >= 2.8 ? s[0] + 0.60 : NaN }, 0.068, PAINT_WHITE, 0, 0, sStart, sEnd, 'road')
+            emitLinePass(sp => { const s = getSpan(sp); return s && s[1] - s[0] >= 2.8 ? s[1] - 0.60 : NaN }, 0.068, PAINT_WHITE, 0, 0, sStart, sEnd, 'road')
+          }
+          for (let s = sStart + 10; s <= sEnd - 8; s += 32) {
+            if (subtractIntervals(s - 1.5, s + 1.5, skipZones).length !== 1) continue
+            const sp = interpAt(s)
+            const span = getSpan(sp)
+            if (!span || span[1] - span[0] < 1.7) continue
+            const tC = 0.5 * (span[0] + span[1])
+            const mp = midP(s)
+            const bx = mp[0] + e.rx * tC, bz = mp[1] + e.rz * tC
+            if (drawnAuxStrips.some(p => hypot2(p.x - bx, p.z - bz) < 12)) continue
+            drawnAuxStrips.push({ x: bx, z: bz })
+            emitBikeIcon(emitter, bx, bz, e.ux * dirTravel, e.uz * dirTravel, e.rx * dirTravel, e.rz * dirTravel, target)
           }
         }
       }
-    }
+
+      // 6. Shizijie Outer Approach Red-Yellow Non-Motorized Waiting Pockets (strictly clear of shrub planters & corner slip islands)
+      const hasObstacleBox = (cx: number, cz: number, planterR = 4.2, railR = 1.4): boolean => {
+        for (let di = 0; di < decor.length; di++) {
+          const dk = decor[di][0]
+          if (dk < 1 || dk > 9) continue
+          const r = (dk === 5 || dk === 6 || dk === 9) ? planterR : railR
+          if (hypot2(decor[di][1] / 10 - cx, decor[di][2] / 10 - cz) < r) return true
+        }
+        if (obstacleGrid.count) {
+          const oy = obstacleGrid.maxHeightAt(cx, cz)
+          const ry = cycleGrid.maxHeightAt(cx, cz) ?? roadGrid.maxHeightAt(cx, cz)
+          if (oy !== null && (ry === null || oy > ry + 0.04)) return true
+        }
+        return false
+      }
+      const isClearWaitBox = (pA: Pt, pB: Pt, t0: number, t1: number, pR = 4.2, rR = 1.4): boolean => {
+        const tM = 0.5 * (t0 + t1)
+        const pM: Pt = [0.5 * (pA[0] + pB[0]), 0.5 * (pA[1] + pB[1])]
+        return !hasObstacleBox(pM[0] + e.rx * tM, pM[1] + e.rz * tM, pR, rR) &&
+          !hasObstacleBox(pA[0] + e.rx * t0, pA[1] + e.rz * t0, pR - 0.2, rR - 0.2) &&
+          !hasObstacleBox(pA[0] + e.rx * t1, pA[1] + e.rz * t1, pR - 0.2, rR - 0.2) &&
+          !hasObstacleBox(pB[0] + e.rx * t0, pB[1] + e.rz * t0, pR - 0.2, rR - 0.2) &&
+          !hasObstacleBox(pB[0] + e.rx * t1, pB[1] + e.rz * t1, pR - 0.2, rR - 0.2)
+      }
+      if (hypot2(midWX - SHIZIJIE_CENTER[0], midWZ - SHIZIJIE_CENTER[1]) < 95 && endCtrl.isControlled && signalNodes.has(e.v) && e.clsRank >= 6 && e.len >= 32.0) {
+        const sStop = e.len - endSB.stopDist
+        for (const sTry of [sStop - 2.2, e.len - 22, e.len - 26, e.len - 30, e.len - 34, e.len - 38, e.len - 42, e.len - 46]) {
+          if (sTry < 4 || sTry > e.len - 4) continue
+          const pMid = midP(sTry)
+          const dPlaza = hypot2(origin[0] + pMid[0] - SHIZIJIE_CENTER[0], origin[1] + pMid[1] - SHIZIJIE_CENTER[1])
+          if (dPlaza < 22 || dPlaza > 65) continue
+          const sp = interpAt(sTry)
+          let pocketSpan: [number, number] | null = null
+          let pocketTarget: 'cycle' | 'road' = 'cycle'
+          const p0 = midP(sTry - 2.2), p1 = midP(sTry + 2.0)
+          const cycRight = cycleGrid.scanLineIntervals(pMid[0], pMid[1], e.rx, e.rz, sp.tR - 0.5, sp.tR + 15, candBuf)
+          for (const cand of cycRight) {
+            if (cand[0] < sp.tR - 0.5 || cand[1] - cand[0] < 1.5) continue
+            const tC0 = cand[0] + 0.14, tC1 = Math.min(cand[1] - 0.14, cand[0] + 3.4)
+            if (tC1 - tC0 >= 1.3 && isClearWaitBox(p0, p1, tC0, tC1, 3.4, 1.1)) {
+              pocketSpan = cand; pocketTarget = 'cycle'; break
+            }
+          }
+          if (!pocketSpan) {
+            const auxScans = roadGrid.scanLineIntervals(pMid[0], pMid[1], e.rx, e.rz, sp.tR + 0.6, sp.tR + 15, candBuf)
+            const candList = sp.auxRight ? [...auxScans, sp.auxRight] : auxScans
+            for (const cand of candList) {
+              if (cand[0] < sp.tR + 0.6 || cand[1] - cand[0] < 1.8 || cand[1] - cand[0] > 5.5) continue
+              const tC0 = cand[0] + 0.16, tC1 = Math.min(cand[1] - 0.16, cand[0] + 3.4)
+              if (tC1 - tC0 >= 1.4 && isClearWaitBox(p0, p1, tC0, tC1, 4.2, 1.4)) {
+                pocketSpan = cand; pocketTarget = 'road'; break
+              }
+            }
+          }
+          if (pocketSpan && pocketSpan[1] - pocketSpan[0] >= 1.6) {
+            const tC0 = pocketSpan[0] + 0.16, tC1 = Math.min(pocketSpan[1] - 0.16, pocketSpan[0] + 3.4)
+            const bx0 = p0[0] + e.rx * tC0, bz0 = p0[1] + e.rz * tC0
+            const bx1 = p1[0] + e.rx * tC1, bz1 = p1[1] + e.rz * tC1
+            const checkGrid = pocketTarget === 'cycle' ? cycleGrid : roadGrid
+            if (tC1 - tC0 >= 1.4 && checkGrid.containsPoint(0.5 * (bx0 + bx1), 0.5 * (bz0 + bz1)) && !drawnWaitPockets.some(p => hypot2(p.x - bx0, p.z - bz0) < 10)) {
+              drawnWaitPockets.push({ x: bx0, z: bz0 })
+              emitter.drapeQuad(
+                [p0[0] + e.rx * tC0, p0[1] + e.rz * tC0],
+                [p1[0] + e.rx * tC0, p1[1] + e.rz * tC0],
+                [p1[0] + e.rx * tC1, p1[1] + e.rz * tC1],
+                [p0[0] + e.rx * tC1, p0[1] + e.rz * tC1],
+                pocketTarget,
+                PAINT_WAIT_RED,
+                MARKING_LIFT_M + 0.002,
+              )
+              emitter.drapeStrip(
+                p1[0] + e.rx * tC0, p1[1] + e.rz * tC0,
+                p1[0] + e.rx * tC1, p1[1] + e.rz * tC1,
+                e.ux, e.uz, 0.24, pocketTarget, PAINT_WAIT_YELLOW, MARKING_LIFT_M + 0.003,
+              )
+              break
+            }
+          }
+        }
+      }
+      })
   }
+  for (const pass of linePasses) pass()
 
   // Drape unconsumed legacy crosswalk clusters strictly outside core centers & existing edges, and synthesize ungraphed arm approach markings
   for (let i = 0; i < legacyClusters.length; i++) {
@@ -2848,5 +2871,6 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
   return {
     emittedTriangles: emitter.emittedTriangles,
     replacedDecor10: hasRawDecor10 && placedSchoolBoxes.length > 0,
+    crossings,
   }
 }

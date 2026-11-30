@@ -11,6 +11,7 @@ import {stationRoadSurface,type StationRoadSegment} from './station-road-surface
 import {railwayGeometry,type RailSection,type RailFace,type CrossingSign} from './railways'
 import {buildRoadBarriers} from './road-barriers'
 import {emitMinzuUnderpass,isMinzuUnderpassTile,retainEmbankment} from './minzu-underpass'
+import {openDividersAtCrossings} from './crossing-openings.ts'
 import {dividerBaseLevel,type DeckLine} from './lize-median.ts'
 import {emitRoadDividers,jiefangBridgeheadBaseLevel} from './road-divider-profiles'
 import {isShizijieCrosswalkRing,isShizijieDecorSuppressed,isShizijieSignalSuppressed,touchesShizijieTile} from './shizijie-zone.ts'
@@ -389,6 +390,17 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     surfaceKinds.push(7,7,7)
     alongVals.push(0,0,0)
   }
+  const paintMarkings=()=>{
+    if(!roadTriOffsets.length&&!cycleTriOffsets.length&&!deckXyz?.length)return []
+    const markOrigin=origin??([0,0] as const)
+    return buildRoadMarkings({
+      origin:markOrigin,xyz,rgb,surfaceKinds,alongVals,roadTriOffsets,cycleTriOffsets,obstacleTriOffsets,legacyKind2,decor,roadGraph,deckXyz,
+      shizijieCheck:checkShizijie,
+      shouldSuppressCrosswalk:checkShizijie&&origin?ring=>isShizijieCrosswalkRing(ring,origin[0],origin[1]):undefined,
+    }).crossings
+  }
+  // Dividers open where the painted zebras cross them. Station paving refits kerb returns first, so it paints last.
+  if(!paving?.curbReturns)decor=openDividersAtCrossings(decor,paintMarkings()) as typeof decor
   emitRoadDividers(decor,activePaths,suppressDecor,railLevel,origin,box,{
     railing:tone.railing,
     stoneLight,
@@ -617,14 +629,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     }
   }
   if(paving?.curbReturns)fitCurbReturns(paving.curbReturns,xyz,rgb,surfaceKinds,alongVals,road,sidewalk,k=>colors[k].toArray(),retained)
-  if(roadTriOffsets.length||cycleTriOffsets.length||deckXyz?.length){
-    const markOrigin=origin??([0,0] as const)
-    buildRoadMarkings({
-      origin:markOrigin,xyz,rgb,surfaceKinds,alongVals,roadTriOffsets,cycleTriOffsets,obstacleTriOffsets,legacyKind2,decor,roadGraph,deckXyz,
-      shizijieCheck:checkShizijie,
-      shouldSuppressCrosswalk:checkShizijie&&origin?ring=>isShizijieCrosswalkRing(ring,origin[0],origin[1]):undefined,
-    })
-  }
+  if(paving?.curbReturns)paintMarkings()
   const positions=new Float32Array(xyz)
   const surface=new THREE.BufferGeometry()
   surface.setAttribute('position',new THREE.BufferAttribute(positions,3))
