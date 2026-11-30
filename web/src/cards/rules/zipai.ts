@@ -22,6 +22,8 @@ interface ZiData {
   winner: number
   selfDraw: boolean
   oil: number
+  /** 刚摸到的牌，界面单独摆在右边 */
+  drawn: string
 }
 
 const data = (s: GameState): ZiData => s.data as unknown as ZiData
@@ -57,78 +59,66 @@ export function zipaiOil(group: CardView[]): number {
   return 2 + red
 }
 
-const isQuad = (g: CardView[]) => g.length === 4 && g.every(c => c.rank === g[0].rank && c.suit === g[0].suit)
-const isRun = (g: CardView[]) => g.length === 3 && g.every(c => c.suit === g[0].suit) &&
-  (g[1].rank === g[0].rank + 1 && g[2].rank === g[1].rank + 1 ||
-    [g[0].rank, g[1].rank, g[2].rank].sort((a, b) => a - b).join(',') === '2,7,10' ||
-    [g[0].rank, g[1].rank, g[2].rank].sort((a, b) => a - b).join(',') === '1,5,10')
+const SPECIALS = [[2, 7, 10], [1, 5, 10]]
+/** 同一种大小写里，含 rank 的所有三张句子（顺子、二七十、一五十），返回点数。 */
+const runsWith = (rank: number): number[][] =>
+  [[rank - 2, rank - 1, rank], [rank - 1, rank, rank + 1], [rank, rank + 1, rank + 2], ...SPECIALS]
+    .filter(g => g.includes(rank) && g[0] >= 1 && g[2] <= 10)
+const isRun = (g: CardView[]): boolean => {
+  if (g.length !== 3 || g.some(c => c.suit !== g[0].suit)) return false
+  const ranks = g.map(c => c.rank).sort((a, b) => a - b).join(',')
+  return runsWith(g[0].rank).some(run => run.join(',') === ranks)
+}
+/** 三张能不能成一句：顺子 / 二七十 / 一五十，或同一个字三张（大小写可混）。 */
+export const zipaiIsGroup = (g: CardView[]): boolean => isRun(g) ||
+  (g.length === 3 && g.every(c => c.rank === g[0].rank)) ||
+  (g.length === 4 && g.every(c => c.rank === g[0].rank && c.suit === g[0].suit))
 
-function candidates(cards: CardView[]): CardView[][] {
-  const out: CardView[][] = []
-  const byRank = new Map<number, CardView[]>()
-  for (const c of cards) {
-    const list = byRank.get(c.rank) ?? []
-    list.push(c)
-    byRank.set(c.rank, list)
-  }
-  for (const list of byRank.values()) {
-    if (list.length >= 3) {
-      for (let i = 0; i < list.length - 2; i++) {
-        for (let j = i + 1; j < list.length - 1; j++) {
-          for (let k = j + 1; k < list.length; k++) out.push([list[i], list[j], list[k]])
-        }
-      }
+const kindOf = (c: CardView): number => (c.suit === 'b' ? 10 : 0) + c.rank - 1
+
+/** 全部拆成句子时最多能有多少油；拆不完返回 -1。 */
+export function bestOil(cards: CardView[]): number {
+  const n = new Array<number>(20).fill(0)
+  for (const c of cards) n[kindOf(c)]++
+  const red = (kind: number): number => RED.has(kind % 10 + 1) ? 1 : 0
+  const memo = new Map<string, number>()
+  const walk = (): number => {
+    const first = n.findIndex(v => v > 0)
+    if (first < 0) return 0
+    const key = n.join('')
+    const known = memo.get(key)
+    if (known !== undefined) return known
+    let best = -1
+    const tryGroup = (kinds: number[], base: number): void => {
+      const need = new Map<number, number>()
+      for (const k of kinds) need.set(k, (need.get(k) ?? 0) + 1)
+      for (const [k, v] of need) if (n[k] < v) return
+      for (const k of kinds) n[k]--
+      const rest = walk()
+      for (const k of kinds) n[k]++
+      if (rest >= 0) best = Math.max(best, rest + base + kinds.reduce((sum, k) => sum + red(k), 0))
     }
-    if (list.length === 4 && list.every(c => c.suit === list[0].suit)) out.push([...list])
-  }
-  for (const caseId of ['s', 'b'] as const) {
-    const own = cards.filter(c => c.suit === caseId)
-    const ranks = [...new Set(own.map(c => c.rank))].sort((a, b) => a - b)
-    for (let i = 0; i + 2 < ranks.length; i++) {
-      if (ranks[i + 1] === ranks[i] + 1 && ranks[i + 2] === ranks[i] + 2) {
-        const g = ranks.slice(i, i + 3).map(r => own.find(c => c.rank === r)!)
-        out.push(g)
-      }
+    const suit = first < 10 ? 0 : 10
+    const other = first < 10 ? first + 10 : -1
+    tryGroup([first, first, first], 3)
+    if (other >= 0) { tryGroup([first, first, other], 3); tryGroup([first, other, other], 3) }
+    tryGroup([first, first, first, first], 6)
+    for (const run of runsWith(first - suit + 1)) {
+      if (run[0] === first - suit + 1) tryGroup(run.map(r => suit + r - 1), run[1] === run[0] + 1 ? 2 : 4)
     }
-    for (const special of [[2, 7, 10], [1, 5, 10]]) {
-      const g = special.map(r => own.find(c => c.rank === r))
-      if (g.every(Boolean)) out.push(g as CardView[])
-    }
+    memo.set(key, best)
+    return best
   }
-  return out.filter(g => g.length >= 3 && (g.every(c => c.rank === g[0].rank) || isRun(g) || isQuad(g)))
+  return walk()
 }
 
-/** 返回能胡的最少油数（找不到返回 -1）。 */
-export function bestOil(cards: CardView[]): number {
-  if (cards.length === 0) return 0
-  if (cards.length % 3 === 2) return -1
-  const pool = candidates(cards)
-  const first = cards[0].id
-  let best = -1
-  const visited = new Map<string, number>()
-  const walk = (remaining: CardView[], oil: number): void => {
-    if (!remaining.length) {
-      best = Math.max(best, oil)
-      return
-    }
-    const key = remaining.map(c => c.id).sort().join('|')
-    if ((visited.get(key) ?? -1) >= oil) return
-    visited.set(key, oil)
-    const must = remaining.some(c => c.id === first)
-    for (const g of pool) {
-      if (must && !g.some(c => c.id === first)) continue
-      const left = [...remaining]
-      let ok = true
-      for (const c of g) {
-        const idx = left.findIndex(x => x.id === c.id)
-        if (idx < 0) { ok = false; break }
-        left.splice(idx, 1)
-      }
-      if (ok) walk(left, oil + zipaiOil(g))
-    }
-  }
-  walk([...cards], 0)
-  return best
+const KINDS: CardView[] = []
+/** 打出 hand[index] 后能胡哪些牌（够 15 油）；空数组 = 没听。 */
+export function zipaiWaits(hand: CardView[], melds: MeldView[], index = -1, target = 15): CardView[] {
+  const rest = index < 0 ? hand : hand.filter((_, i) => i !== index)
+  if (rest.length + melds.reduce((sum, m) => sum + m.cards.length, 0) !== 20) return []
+  if (!KINDS.length) KINDS.push(...buildDeck().filter(c => c.id.endsWith('-0')))
+  return KINDS.filter(c => canWin(rest, melds, c) >= target)
 }
 
 const seatMeldsOil = (melds: MeldView[]): number => melds.reduce((sum, m) => sum + zipaiOil(m.cards), 0)
@@ -140,7 +130,8 @@ function canWin(hand: CardView[], melds: MeldView[], extra?: CardView): number {
   const concealed = [...hand]
   if (extra) concealed.push(extra)
   if (!concealed.length) return seatMeldsOil(melds)
-  return bestOil(concealed) + seatMeldsOil(melds)
+  const oil = bestOil(concealed)
+  return oil < 0 ? -1 : oil + seatMeldsOil(melds)
 }
 
 const meldName = (g: CardView[], kind: string) => `${g.map(c => c.label).join(' ')}（${kind}）`
@@ -160,7 +151,7 @@ function applyWin(state: GameState, seatIdx: number, selfDraw: boolean, oil: num
   d.selfDraw = selfDraw
   state.result = {
     title: seatIdx === 0 ? '胡牌！' : `${state.seats[seatIdx].name}胡牌`,
-    detail: `${oil} 油 / 门槛 ${d.target} 油 · ${selfDraw ? '自摸' : '点炮'} · ${state.seats[seatIdx].hand.length + state.seats[seatIdx].melds.length * 3} 张成句`,
+    detail: `${oil} 油（${d.target} 油起胡） · ${selfDraw ? '自摸' : '胡别人打的牌'}`,
     delta: deltas[0],
     win: seatIdx === 0,
     deltas,
@@ -185,18 +176,20 @@ function beginTurn(state: GameState, seatIdx: number): void {
   d.pending = null
   d.claimSeat = -1
   d.passMask = []
-  if (state.deckCount === 0) {
+  d.drawn = ''
+  if (!state.pool.length) {
     finishDraw(state, '牌摸完仍无人胡牌，本局不计盈亏')
     return
   }
   const seat = state.seats[seatIdx]
   const drawn = draw(state.pool, 1)[0]
-  if (drawn) seat.hand.push(drawn)
-  sortHand(seat.hand)
+  if (drawn) { seat.hand.push(drawn); d.drawn = drawn.id }
+  seat.hand = sortHand(seat.hand)
+  state.deckCount = state.pool.length
   const oil = canWin(seat.hand, seat.melds)
   state.phase = 'discard'
   if (seat.human) {
-    state.prompt = oil >= d.target ? `摸到成牌，${oil} 油，可胡` : '摸牌后请点一张打出'
+    state.prompt = oil >= d.target ? `可以自摸，${oil} 油` : '轮到你，打出一张牌'
     setActions(state,
       {id: 'discard', label: '打出选中牌', tone: 'primary'},
       ...(oil >= d.target ? [{id: 'hu', label: `胡牌（${oil} 油）`, tone: 'seal' as const}] : []),
@@ -207,81 +200,75 @@ function beginTurn(state: GameState, seatIdx: number): void {
   }
 }
 
-function eatGroup(hand: CardView[], thrown: CardView): CardView[] | null {
-  const own = hand.filter(c => c.suit === thrown.suit)
-  for (const a of own) {
-    for (const b of own) {
-      if (a.id === b.id) continue
-      const g = [a, b, thrown]
-      if (isRun(g)) return [a, b]
-    }
-  }
-  return null
+/** 所有吃法。 */
+function eatGroups(hand: CardView[], thrown: CardView): CardView[][] {
+  const at = (rank: number): CardView | undefined => hand.find(c => c.suit === thrown.suit && c.rank === rank)
+  return runsWith(thrown.rank).map(run => run.filter(r => r !== thrown.rank).map(at))
+    .filter((g): g is CardView[] => !!g[0] && !!g[1])
 }
 
-/** 下家优先；真人给选择按钮，电脑直接按规则吃碰胡。 */
+function claimMeld(state: GameState, idx: number, kind: '碰' | '吃', tiles: CardView[]): void {
+  const d = data(state)
+  const seat = state.seats[idx]
+  const thrown = d.pending!.card
+  const cards = [...tiles, thrown].sort((a, b) => a.rank - b.rank)
+  seat.hand = seat.hand.filter(c => !tiles.some(t => t.id === c.id))
+  seat.melds.push({label: meldName(cards, kind), cards})
+  state.discard = state.discard.filter(c => c.id !== thrown.id)
+  log(state, `${seat.name}${kind} ${thrown.label}`)
+  d.pending = null
+  d.claimSeat = -1
+  d.passMask = []
+  d.drawn = ''
+  state.turn = idx
+  state.phase = 'discard'
+  state.selection = []
+  if (!seat.human) { aiDiscard(state, idx); return }
+  state.prompt = `${kind}完请出牌`
+  setActions(state, {id: 'discard', label: '打出选中牌', tone: 'primary'})
+}
+
+/** 胡 > 碰 > 吃，同级下家优先；真人给选择按钮，电脑直接按规则来。 */
 function resolveClaims(state: GameState): void {
   const d = data(state)
   const pending = d.pending
   if (!pending) { beginTurn(state, (state.turn + 1) % 3); return }
   const {card: thrown, at: from} = pending
-  for (let step = 1; step <= 2; step++) {
-    const idx = (from + step) % 3
-    if (d.passMask.includes(idx)) continue
+  const options = [1, 2].map(step => (from + step) % 3).filter(idx => !d.passMask.includes(idx)).map(idx => {
     const seat = state.seats[idx]
-    const winOil = canWin(seat.hand, seat.melds, thrown)
-    if (winOil >= d.target) {
-      if (seat.human) {
-        d.claimSeat = idx
-        state.phase = 'claim'
-        state.prompt = `${seat.name}看到 ${thrown.label}，可胡（${winOil} 油）`
-        setActions(state, {id: 'huClaim', label: `胡（${winOil} 油）`, tone: 'seal'}, {id: 'pass', label: '过', tone: 'ghost'})
-        return
-      }
-      seat.melds.push({label: meldName([...seat.hand.slice(-2), thrown], '胡'), cards: [thrown]})
-      applyWin(state, idx, false, winOil)
-      return
-    }
     const same = seat.hand.filter(c => c.rank === thrown.rank)
-    if (same.length >= 2) {
-      const pair = same.slice(0, 2)
-      if (seat.human) {
-        d.claimSeat = idx
-        state.phase = 'claim'
-        state.prompt = `${seat.name}看到 ${thrown.label}，可碰`
-        setActions(state, {id: 'peng', label: '碰', tone: 'primary'}, {id: 'pass', label: '过', tone: 'ghost'})
-        return
-      }
-      seat.hand = seat.hand.filter(c => !pair.some(p => p.id === c.id))
-      seat.melds.push({label: meldName([...pair, thrown], '碰'), cards: [...pair, thrown]})
-      log(state, `${seat.name}碰 ${thrown.label}`)
-      d.pending = null
-      aiDiscard(state, idx)
-      return
+    return {
+      idx, seat,
+      oil: canWin(seat.hand, seat.melds, thrown),
+      pair: same.length >= 2 ? same.slice(0, 2) : null,
+      eats: idx === (from + 1) % 3 ? eatGroups(seat.hand, thrown) : [],
     }
-    if (step === 1) {
-      const eaten = eatGroup(seat.hand, thrown)
-      if (eaten) {
-        if (seat.human) {
-          d.claimSeat = idx
-          state.phase = 'claim'
-          state.prompt = `${seat.name}看到 ${thrown.label}，可吃`
-          setActions(state, {id: 'eat', label: '吃', tone: 'ghost'}, {id: 'pass', label: '过', tone: 'ghost'})
-          return
-        }
-        seat.hand = seat.hand.filter(c => !eaten.some(p => p.id === c.id))
-        seat.melds.push({label: meldName([...eaten, thrown], '吃'), cards: [...eaten, thrown]})
-        log(state, `${seat.name}吃 ${thrown.label}`)
-        d.pending = null
-        aiDiscard(state, idx)
-        return
-      }
-    }
+  })
+  const pick = options.find(o => o.oil >= d.target) ?? options.find(o => o.pair) ?? options.find(o => o.eats.length)
+  if (!pick) {
+    d.pending = null
+    d.passMask = []
+    d.claimSeat = -1
+    beginTurn(state, (from + 1) % 3)
+    return
   }
-  d.pending = null
-  d.passMask = []
-  d.claimSeat = -1
-  beginTurn(state, (from + 1) % 3)
+  const {idx, seat, oil, pair, eats} = pick
+  const wins = oil >= d.target
+  if (seat.human) {
+    d.claimSeat = idx
+    state.phase = 'claim'
+    state.prompt = `${state.seats[from].name}打出 ${thrown.label}`
+    setActions(state,
+      ...(wins ? [{id: 'huClaim', label: `胡（${oil} 油）`, tone: 'seal' as const}] : []),
+      ...(pair ? [{id: 'peng', label: '碰', tone: 'primary' as const}] : []),
+      ...eats.map((g, i) => ({id: i ? `eat:${i}` : 'eat', label: `吃 ${[...g, thrown].sort((a, b) => a.rank - b.rank).map(c => c.label).join('')}`, tone: 'ghost' as const})),
+      {id: 'pass', label: '过', tone: 'ghost'},
+    )
+    return
+  }
+  if (wins) { applyWin(state, idx, false, oil); return }
+  if (pair) { claimMeld(state, idx, '碰', pair); return }
+  claimMeld(state, idx, '吃', eats[0])
 }
 
 function afterDiscard(state: GameState, from: number, thrown: CardView): void {
@@ -289,19 +276,31 @@ function afterDiscard(state: GameState, from: number, thrown: CardView): void {
   d.pending = {card: thrown, at: from}
   d.passMask = []
   d.claimSeat = -1
+  d.drawn = ''
   state.discard.push(thrown)
   resolveClaims(state)
 }
 
 function scoreCard(c: CardView, hand: CardView[]): number {
-  let s = 0
+  let s = c.color === 'red' ? 1 : 0
   for (const other of hand) {
     if (other.id === c.id) continue
     if (other.rank === c.rank) s += 3
-    if (other.suit === c.suit && Math.abs(other.rank - c.rank) <= 2) s += 2
+    else if (other.suit === c.suit && runsWith(c.rank).some(run => run.includes(other.rank))) s += 2
   }
-  if (c.color === 'red') s += 1
   return s
+}
+
+/** 建议打哪张：能听就选剩牌最多的听法，否则打最孤的牌。 */
+export function zipaiAdvice(hand: CardView[], melds: MeldView[]): number {
+  let best = -1, most = 0
+  hand.forEach((_, i) => {
+    const waits = zipaiWaits(hand, melds, i).length
+    if (waits > most) { most = waits; best = i }
+  })
+  if (best >= 0) return best
+  const scores = hand.map(c => scoreCard(c, hand))
+  return scores.indexOf(Math.min(...scores))
 }
 
 function aiDiscard(state: GameState, idx: number): void {
@@ -323,8 +322,8 @@ export const zipai: CardGame = {
   subtitle: '扯大二 · 十五油起胡',
   rules: [
     '80 张：小写一～十、大写壹～拾各四张；二七十、贰柒拾为红字，红字加油。',
-    '庄家 21 张、闲家 20 张，摸足 21 张凑七句胡牌；顺子 / 二七十 / 一五十 / 三张 / 四张均可成句。',
-    '油数：顺子 2、特殊顺 4、三张 3、四张 6，每张红字再 +1；满 15 油可胡，点炮由放铳者付。',
+    '庄家 21 张、闲家 20 张，凑满 21 张、分成七句就能胡；顺子 / 二七十 / 一五十 / 三张 / 四张均可成句。',
+    '油数：顺子 2、特殊顺 4、三张 3、四张 6，每张红字再 +1；满 15 油可胡，胡牌后另外两家都要付。',
   ],
   newGame(stake, rng, roundId, setup): GameState {
     const deck = shuffle(buildDeck(), rng)
@@ -334,7 +333,7 @@ export const zipai: CardGame = {
       seats: seats(names, setup?.humans), turn: 0, deckCount: deck.length - 61,
       pool: deck, discard: [], bottom: [], selection: [], actions: [], log: [], result: null,
       rule: {门槛: '15 油', 油数: 0, 底注: stake},
-      data: {stake, target: 15, dealer: 0, pending: null, claimSeat: -1, passMask: [], winner: -1, selfDraw: false, oil: 0} satisfies ZiData,
+      data: {stake, target: 15, dealer: 0, pending: null, claimSeat: -1, passMask: [], winner: -1, selfDraw: false, oil: 0, drawn: ''} satisfies ZiData,
     }
     state.seats[0].hand = sortHand(draw(state.pool, 21))
     state.seats[1].hand = sortHand(draw(state.pool, 20))
@@ -366,34 +365,14 @@ export const zipai: CardGame = {
         if (oil >= d.target) applyWin(state, actor, false, oil)
         return
       }
-      if (action === 'peng' && pending.at !== actor) {
+      if (action === 'peng') {
         const pair = me.hand.filter(c => c.rank === pending.card.rank).slice(0, 2)
-        if (pair.length < 2) return
-        me.hand = me.hand.filter(c => !pair.some(p => p.id === c.id))
-        me.melds.push({label: meldName([...pair, pending.card], '碰'), cards: [...pair, pending.card]})
-        d.pending = null
-        d.claimSeat = -1
-        state.phase = 'discard'
-        state.selection = []
-        state.turn = actor
-        state.prompt = '碰完请出牌'
-        setActions(state, {id: 'discard', label: '打出选中牌', tone: 'primary'})
-        log(state, `${me.name}碰 ${pending.card.label}`)
+        if (pair.length === 2) claimMeld(state, actor, '碰', pair)
         return
       }
-      if (action === 'eat' && pending.at === (actor + 2) % 3) {
-        const eaten = eatGroup(me.hand, pending.card)
-        if (!eaten) return
-        me.hand = me.hand.filter(c => !eaten.some(p => p.id === c.id))
-        me.melds.push({label: meldName([...eaten, pending.card], '吃'), cards: [...eaten, pending.card]})
-        d.pending = null
-        d.claimSeat = -1
-        state.phase = 'discard'
-        state.selection = []
-        state.turn = actor
-        state.prompt = '吃完请出牌'
-        setActions(state, {id: 'discard', label: '打出选中牌', tone: 'primary'})
-        log(state, `${me.name}吃 ${pending.card.label}`)
+      if ((action === 'eat' || action.startsWith('eat:')) && pending.at === (actor + 2) % 3) {
+        const eaten = eatGroups(me.hand, pending.card)[Number(action.slice(4)) || 0]
+        if (eaten) claimMeld(state, actor, '吃', eaten)
       }
       return
     }

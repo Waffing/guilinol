@@ -6,12 +6,13 @@ import {makeRng} from './deck'
 import {beijingDay, CARD_GAME_IDS, DAILY_WIN_BONUS, recordRound, type CardGameId} from './save-block'
 import {renderBoard, resetBoard, setBoard} from './board'
 import {createTable3D, type Table3D} from './table3d'
-import {faceUrl, fontsReady} from './faces'
+import {faceHtml, fontsReady} from './faces'
+import {mountTutorial, tutorialDone} from './tutorial'
 import {afterRender, beforeRender, DEAL_SECONDS, enterView, forgetTable} from './anim'
 import type {CardGame, CardView, GameState} from './types'
-import {doudizhu, doudizhuSuggest} from './rules/doudizhu'
-import {mahjong, mahjongWaits} from './rules/mahjong'
-import {zipai} from './rules/zipai'
+import {doudizhu, doudizhuCheck, doudizhuOptions, doudizhuSuggest} from './rules/doudizhu'
+import {mahjong, mahjongAdvice, mahjongWaits} from './rules/mahjong'
+import {zipai, zipaiAdvice, zipaiWaits} from './rules/zipai'
 import {
   answerInvite, configureRoom, createRoom, currentRoom, inviteUid, isRoomActive, isRoomHost,
   joinRoom, leaveRoom, resyncRoom, roomAction, roomDebug, roomMySeat, roomTick, startRoom,
@@ -37,6 +38,11 @@ let boardOpen = false
 let shownView = ''
 /** hall = 三款棋牌的大厅；其余是各自的独立页面 */
 let page: 'hall' | CardGameId = 'hall'
+let tutorialOpen = false
+/** 斗地主「提示」轮到第几种出法；牌面一变就从头来 */
+let hintAt = {key: '', index: -1}
+/** 要不起时的自动过：同一手只过一次 */
+let autoPass = {key: '', left: 0}
 let table3d: Table3D | null = null
 let table3dFailed = false
 let stageSize: ResizeObserver | null = null
@@ -47,11 +53,9 @@ const escape = (s: string) => s.replace(/[&<>"]/g, ch => ({'&': '&amp;', '<': '&
 
 function mySeat(): number { return isRoomActive() ? roomMySeat() : 0 }
 
-function cardFace(game: CardGameId, c: CardView, extra = '', index = -1): string {
-  const pick = index >= 0 ? ` data-act="select" data-index="${index}"` : ''
-  const tag = index >= 0 ? 'button' : 'span'
-  return `<${tag} class="cd-card cd-face cd-k-${game}${extra}"${pick} data-cid="${escape(c.id)}" aria-label="${escape(c.label + (c.sub ?? ''))}" style="--face:url(${faceUrl(game, c)})"></${tag}>`
-}
+/** 手牌：带牌 ID，动画靠它认牌。 */
+const handFace = (game: CardGameId, c: CardView, extra: string, index: number): string =>
+  faceHtml(game, c, extra, `data-act="select" data-index="${index}" data-cid="${escape(c.id)}"`)
 
 const SUMMARY: Record<CardGameId, {tagline: string; seats: string; sample: () => CardView[]}> = {
   mahjong: {tagline: '四人桌 · 缺一门 · 吃碰杠胡', seats: '4 人', sample: () => [
@@ -67,7 +71,7 @@ function renderHall(): string {
   const games = getActiveSaveSnapshot().cards.games
   return `<div class="cd-hall">${HALL_ORDER.map(id => `
     <button class="cd-door cd-door-${id}" data-act="page" data-id="${id}">
-      <span class="cd-door-cards">${SUMMARY[id].sample().map(c => cardFace(id, c).replace(/ data-cid="[^"]*"/, '')).join('')}</span>
+      <span class="cd-door-cards">${SUMMARY[id].sample().map(c => faceHtml(id, c)).join('')}</span>
       <b>${escape(GAMES[id].name)}</b>
       <span>${escape(SUMMARY[id].tagline)}</span>
       <small>${games[id].plays ? `${games[id].plays} 局 · ${games[id].wins} 胜` : '还没玩过'}</small>
@@ -113,6 +117,7 @@ function onClick(event: Event): void {
   }
   if (act === 'back') {
     if (boardOpen) { boardOpen = false; render(); return }
+    if (tutorialOpen) { tutorialOpen = false; render(); return }
     if (isRoomActive()) { toast('先离开房间再返回'); return }
     if (state && state.phase !== 'over') { toast('这局还没打完，点 × 可以先收起牌桌'); return }
     if (state) state = null
@@ -125,6 +130,7 @@ function onClick(event: Event): void {
     if (isRoomActive()) { toast('先离开房间再看排行榜'); return }
     state = null
     boardOpen = !boardOpen
+    tutorialOpen = false
     if (boardOpen) setBoard(page === 'hall' ? 'all' : page)
     render()
     return
@@ -135,6 +141,8 @@ function onClick(event: Event): void {
     return
   }
   if (act === 'start') { newRound(); return }
+  if (act === 'tutorial') { tutorialOpen = true; render(); return }
+  if (act === 'hint') { hint(); return }
   if (act === 'create-room') { createRoom(gameId, stake); return }
   if (act === 'join-room') {
     const value = (root.querySelector('.cd-room-input') as HTMLInputElement | null)?.value ?? ''
@@ -185,6 +193,7 @@ function renderLobby(): string {
         <span class="cd-intro-kicker">${escape(g.subtitle)}</span>
         <h3>${escape(g.name)}</h3>
         <ul>${g.rules.map(r => `<li>${escape(r)}</li>`).join('')}</ul>
+        ${gameId === 'zipai' ? `<button class="cd-learn${tutorialDone() ? '' : ' fresh'}" data-act="tutorial">${tutorialDone() ? '再看一遍教学' : '第一次玩？先看教学'}</button>` : ''}
       </section>
       <section class="cd-setup">
         <h4>开局设置</h4>
@@ -240,22 +249,24 @@ function uidIsHost(room: RoomView, uid: number): boolean { return !!uid && uid =
 /** 麻将手牌提示：打哪张能听，选中后能胡什么、还剩几张。 */
 function waitHints(s: GameState, me: number): {ready: Set<number>; waits: {card: CardView; left: number}[]} {
   const none = {ready: new Set<number>(), waits: []}
-  if (s.game !== 'mahjong' || s.phase === 'over') return none
+  if (s.game === 'doudizhu' || s.phase === 'over') return none
   const {hand, melds} = s.seats[me]
+  const waitsOf = s.game === 'mahjong' ? mahjongWaits : zipaiWaits
   const ready = new Set<number>()
   let waits: CardView[] = []
-  if (hand.length % 3 === 2) {
+  // 麻将 14 张、字牌 21 张时该打一张。
+  if (hand.length % 3 === (s.game === 'mahjong' ? 2 : 0)) {
     if (s.turn !== me || s.phase !== 'discard') return none
     const memo = new Map<string, CardView[]>()
     hand.forEach((c, i) => {
       const key = `${c.suit}${c.rank}`
-      const list = memo.get(key) ?? mahjongWaits(hand, melds, i)
+      const list = memo.get(key) ?? waitsOf(hand, melds, i)
       memo.set(key, list)
       if (list.length) ready.add(i)
       if (s.selection[0] === i) waits = list
     })
-  } else waits = mahjongWaits(hand, melds)
-  const rivers = (s.data as {rivers?: CardView[][]}).rivers ?? []
+  } else waits = waitsOf(hand, melds)
+  const rivers = (s.data as {rivers?: CardView[][]}).rivers ?? [s.discard]
   const open = [...hand, ...rivers.flat(), ...s.seats.flatMap(seat => seat.melds.flatMap(m => m.cards))]
   return {ready, waits: waits.map(card => ({card, left: Math.max(0, 4 - open.filter(c => c.suit === card.suit && c.rank === card.rank).length)}))}
 }
@@ -266,6 +277,53 @@ function suitNote(s: GameState, me: number): string {
   const parts = ([['m', '万'], ['p', '筒'], ['s', '条']] as const).map(([suit, name]) => ({name, n: all.filter(c => c.suit === suit).length}))
   const missing = parts.find(v => !v.n)
   return missing ? `已缺${missing.name}` : `还没缺门：${parts.map(v => v.name + v.n).join(' ')}`
+}
+
+/** 斗地主每家刚说的话：不叫 / 叫地主 / 不要。 */
+function speech(s: GameState): Record<number, string> {
+  if (s.game !== 'doudizhu' || s.result) return {}
+  const d = s.data as {bidTurn: number; landlord: number; passes: number; lastPlay: unknown}
+  const out: Record<number, string> = {}
+  if (s.phase === 'bid') for (let i = 0; i < d.bidTurn; i++) out[i] = '不叫'
+  else if (d.lastPlay && d.passes === 1) out[(s.turn + 2) % 3] = '不要'
+  return out
+}
+
+/** 斗地主轮到自己，但一手能压的都没有。 */
+function mustPass(s: GameState, me: number): boolean {
+  if (s.game !== 'doudizhu' || s.phase !== 'play' || s.turn !== me) return false
+  const last = (s.data as {lastPlay: {seat: number} | null}).lastPlay
+  return !!last && last.seat !== me && !doudizhuOptions(s, me).length
+}
+
+/** 要不起就替自己点「不要」，留一秒多让人看清上家出了什么。 */
+function tickAutoPass(dt: number): void {
+  const s = state
+  if (!s || !mustPass(s, mySeat())) { autoPass.key = ''; return }
+  const last = (s.data as {lastPlay: {combo: {cards: CardView[]}}}).lastPlay
+  const key = `${s.roundId}:${last.combo.cards.map(c => c.id).join()}:${s.seats[mySeat()].hand.length}`
+  if (autoPass.key !== key) { autoPass = {key, left: 1.3}; return }
+  if (autoPass.left <= 0) return
+  autoPass.left -= dt
+  if (autoPass.left <= 0) dispatch('pass')
+}
+
+/** 帮忙选牌：斗地主连点换下一种出法，麻将、字牌选建议打的那张。 */
+function hint(): void {
+  const s = state
+  if (!s || s.turn !== mySeat()) return
+  const seat = s.seats[mySeat()]
+  if (s.game === 'doudizhu') {
+    const options = doudizhuOptions(s, mySeat())
+    if (!options.length) return
+    const key = `${s.roundId}:${s.log.length}:${seat.hand.length}`
+    hintAt = {key, index: hintAt.key === key ? (hintAt.index + 1) % options.length : 0}
+    const ids = new Set(options[hintAt.index].map(c => c.id))
+    s.selection = seat.hand.flatMap((c, i) => ids.has(c.id) ? [i] : [])
+  } else {
+    s.selection = [s.game === 'mahjong' ? mahjongAdvice(seat.hand, seat.melds) : zipaiAdvice(seat.hand, seat.melds)]
+  }
+  render()
 }
 
 const meldName = (label: string): string => ['暗杠', '杠', '碰', '吃', '胡'].find(w => label.includes(w)) ?? ''
@@ -284,8 +342,9 @@ function renderTable(): string {
     <div class="cd-seat cd-at-${places[(i - me + s.seats.length) % s.seats.length]}${i === acting && s.phase !== 'over' ? ' turn' : ''}" data-seat="${i}">
       <span class="cd-seat-tag">${escape(tagOf(i))}</span>
       <b class="cd-seat-name">${escape(seat.name.replace('（庄）', ''))}${s.game !== 'doudizhu' && i === 0 ? '<em>庄</em>' : ''}</b>
-      <span class="cd-seat-hand"><b>${seat.hand.length}</b> 张</span>
+      <span class="cd-seat-hand${s.game === 'doudizhu' && seat.hand.length <= 2 ? ' low' : ''}">${s.game === 'doudizhu' && seat.hand.length <= 2 ? '只剩 ' : ''}<b>${seat.hand.length}</b> 张</span>
       <span class="cd-seat-score">${seat.score > 0 ? '+' : ''}${seat.score}</span>
+      ${speech(s)[i] ? `<span class="cd-say">${speech(s)[i]}</span>` : ''}
       <span class="cd-seat-melds">${seat.melds.map(m => `<em>${meldName(m.label)}</em>`).join('')}</span>
     </div>`).join('')
 
@@ -293,7 +352,7 @@ function renderTable(): string {
   const lastPlay = (s.data as {lastPlay?: {combo: {cards: CardView[]}} | null}).lastPlay
   const onTable = s.game === 'doudizhu' ? lastPlay?.combo.cards ?? [] : s.discard.slice(-24)
   const flat = table3dFailed
-    ? `<div class="cd-discard">${onTable.map(c => cardFace(s.game, c, ' cd-mini')).join('')}</div>` : ''
+    ? `<div class="cd-discard">${onTable.map(c => faceHtml(s.game, c, ' cd-mini')).join('')}</div>` : ''
 
   const mine = s.seats[me]
   const hints = waitHints(s, me)
@@ -301,22 +360,30 @@ function renderTable(): string {
   const order = mine.hand.map((c, i) => ({c, i}))
   if (s.game !== 'mahjong') order.sort((a, b) => (s.game === 'doudizhu' ? b.c.rank - a.c.rank : a.c.rank - b.c.rank) || (a.c.suit ?? '').localeCompare(b.c.suit ?? ''))
   if (drawn) order.sort((a, b) => Number(a.c.id === drawn) - Number(b.c.id === drawn))
-  const hand = order.map(({c, i}) => cardFace(s.game, c,
+  const hand = order.map(({c, i}) => handFace(s.game, c,
     `${s.selection.includes(i) ? ' on' : ''}${hints.ready.has(i) ? ' ready' : ''}${c.id === drawn ? ' drawn' : ''}`, i)).join('')
   const canAct = acting === me && s.phase !== 'over'
-  // 麻将、字牌没选牌时「打出选中牌」点了没反应，先不显示。
-  const buttons = canAct ? s.actions.filter(a => a.id !== 'discard' || s.selection.length === 1) : []
+  const stuck = mustPass(s, me)
+  const chosen = s.game === 'doudizhu' && s.selection.length ? doudizhuCheck(s, me) : null
+  // 点了没反应的按钮不给点：没选牌不能打，斗地主选的牌出不了就置灰。
+  const buttons = canAct && !stuck ? s.actions.map(a => ({...a, off:
+    a.id === 'discard' ? s.selection.length !== 1 : a.id === 'play' ? !chosen?.ok : false})) : []
+  const canHint = canAct && !stuck && (s.phase === 'discard' || s.phase === 'play')
   const claimed = s.phase === 'claim' && canAct ? (s.data as {pending?: {card: CardView} | null}).pending?.card : undefined
-  const actions = buttons.map(a => `<button class="cd-act${a.tone ? ` cd-${a.tone}` : ''}" data-act="action" data-id="${escape(a.id)}">${escape(a.id === 'discard' ? '打出' : a.label)}</button>`).join('')
+  const actions = (canHint ? '<button class="cd-act cd-tip" data-act="hint">提示</button>' : '') + buttons.map(a =>
+    `<button class="cd-act${a.tone ? ` cd-tone-${a.tone}` : ''}" data-act="action" data-id="${escape(a.id)}"${a.off ? ' disabled' : ''}>${escape(a.id === 'discard' ? '打出' : a.label)}</button>`).join('')
+  const prompt = stuck ? '要不起，自动过' : s.selection.length && s.game === 'doudizhu' && canAct && s.phase === 'play'
+    ? chosen ? chosen.ok ? chosen.name : `${chosen.name}，压不过上家` : '这几张凑不成牌型'
+    : s.prompt
   const notes = [
     s.game === 'mahjong' ? suitNote(s, me) : '',
-    s.game === 'zipai' ? `${s.rule.门槛}起胡` : '',
+    s.game === 'zipai' ? '15 油起胡' : '',
     s.game === 'doudizhu' ? `${Math.min(8, 2 ** ((s.data as {bombs?: number}).bombs ?? 0))} 倍` : '',
     `底注 ¥${currentRoom()?.stake ?? stake}`,
     s.game === 'doudizhu' ? '' : `剩 ${s.pool.length} 张`,
   ].filter(Boolean).map(v => `<span>${escape(v)}</span>`).join('')
   const waits = hints.waits.length ? `
-    <div class="cd-waits"><b>${hints.ready.size ? '打这张，胡' : '听牌，胡'}</b>${hints.waits.slice(0, 9).map(w => `<span>${cardFace('mahjong', w.card, ' cd-mini').replace(/ data-cid="[^"]*"/, '')}<i>${w.left} 张</i></span>`).join('')}</div>` : ''
+    <div class="cd-waits"><b>${hints.ready.size ? '打这张，胡' : '听牌，胡'}</b>${hints.waits.slice(0, 9).map(w => `<span>${faceHtml(s.game, w.card, ' cd-mini')}<i>${w.left} 张</i></span>`).join('')}</div>` : ''
 
   const delta = s.result?.deltas?.[me] ?? s.result?.delta ?? 0
   const result = s.result ? `
@@ -325,7 +392,7 @@ function renderTable(): string {
       <p>${escape(s.result.title)}，${escape(s.result.detail)}</p>
       <strong class="${delta >= 0 ? 'win' : 'lose'}">${delta >= 0 ? '+' : '-'}¥${Math.abs(delta)}</strong>
       <ul class="cd-bill">${s.seats.map((seat, i) => `<li><span>${escape(seat.name.replace('（庄）', ''))}</span><b>${(s.result!.deltas?.[i] ?? 0) > 0 ? '+' : ''}${s.result!.deltas?.[i] ?? 0}</b></li>`).join('')}</ul>
-      <div>${!isRoomActive() || isRoomHost() ? '<button class="cd-act cd-primary" data-act="start">再来一局</button>' : ''}<button class="cd-act cd-ghost" data-act="leave-room">${isRoomActive() ? '离开房间' : '返回'}</button></div>
+      <div>${!isRoomActive() || isRoomHost() ? '<button class="cd-act cd-tone-primary" data-act="start">再来一局</button>' : ''}<button class="cd-act cd-ghost" data-act="leave-room">${isRoomActive() ? '离开房间' : '返回'}</button></div>
     </div>` : ''
   const netTag = isRoomActive() ? `<span class="cd-net-tag">${isRoomHost() ? '房主' : '联机'} · 第 ${currentRoom()?.seq ?? 0} 手</span>` : ''
 
@@ -340,7 +407,7 @@ function renderTable(): string {
       <div class="cd-dock">
         ${waits}
         <div class="cd-bar">
-          <p class="cd-prompt">${claimed ? cardFace(s.game, claimed, ' cd-mini').replace(/ data-cid="[^"]*"/, '') : ''}<span>${escape(s.prompt)}</span></p>
+          <p class="cd-prompt">${claimed ? faceHtml(s.game, claimed, ' cd-mini') : ''}<span>${escape(prompt)}</span></p>
           <div class="cd-actions">${actions}</div>
         </div>
         <div class="cd-hand cd-h-${s.game}" style="--n:${Math.max(1, mine.hand.length)}">${hand}</div>
@@ -409,7 +476,7 @@ function render(): void {
 function paint(): void {
   if (!root || !body || root.hidden) return
   root.querySelector('.cd-rank')?.classList.toggle('on', boardOpen)
-  if (isRoomActive() || state) page = gameId
+  if (isRoomActive() || state) { page = gameId; tutorialOpen = false }
   root.dataset.game = page
   root.classList.toggle('playing', !!state)
   const inHall = page === 'hall'
@@ -418,6 +485,9 @@ function paint(): void {
   root.querySelector<HTMLElement>('.cd-backward')!.hidden = inHall && !boardOpen
   const room = currentRoom()
   if (boardOpen && !state && !room) renderBoard(body)
+  else if (tutorialOpen && page === 'zipai' && !state && !room) {
+    if (!body.querySelector('.cd-tut')) mountTutorial(body, play => { tutorialOpen = false; if (play) newRound('zipai', STAKES[0]); else render() })
+  }
   else if (state) {
     beforeRender(body)
     body.innerHTML = renderTable()
@@ -426,8 +496,8 @@ function paint(): void {
   } else body.innerHTML = room ? renderRoom(room) : page === 'hall' ? renderHall() : renderLobby()
   if (!state) { forgetTable(); dropTable3D() }
   // 只在切换页面时淡入；选底注、别人准备这类局部刷新不重播。
-  const view = state ? 'table' : room ? `room:${room.id}` : boardOpen ? 'board' : `lobby:${page}`
-  if (view !== shownView && !state && !boardOpen) enterView(body)
+  const view = state ? 'table' : room ? `room:${room.id}` : boardOpen ? 'board' : tutorialOpen ? 'tutorial' : `lobby:${page}`
+  if (view !== shownView && !state && !boardOpen && !tutorialOpen) enterView(body)
   shownView = view
 }
 
@@ -460,6 +530,7 @@ function checkSettlement(): void {
 function tick(dt: number): void {
   const s = state
   if (!s || s.phase === 'over') return
+  tickAutoPass(dt)
   if (isRoomActive()) { roomTick(dt); return }
   // 轮到自己出牌、或等自己决定吃碰杠胡时，电脑不动。
   if (s.turn === 0 || s.phase === 'claim' && s.seats[(s.data as {claimSeat: number}).claimSeat]?.human) return
@@ -473,7 +544,7 @@ function tick(dt: number): void {
 
 export function openCards(next?: CardGameId): void {
   ensureRoot()
-  if (next && GAMES[next]) { gameId = page = next; state = null; boardOpen = false }
+  if (next && GAMES[next]) { gameId = page = next; state = null; boardOpen = tutorialOpen = false }
   if (!root || !body) return
   document.body.dataset.cardsOpen = '1'
   root.hidden = false

@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {makeRng} from '../web/src/cards/deck.ts'
-import {bestOil, zipai, zipaiOil} from '../web/src/cards/rules/zipai.ts'
-import {mahjong, mahjongFan, mahjongFans, mahjongWaits} from '../web/src/cards/rules/mahjong.ts'
+import {bestOil, zipai, zipaiAdvice, zipaiIsGroup, zipaiOil, zipaiWaits} from '../web/src/cards/rules/zipai.ts'
+import {mahjong, mahjongAdvice, mahjongFan, mahjongFans, mahjongWaits} from '../web/src/cards/rules/mahjong.ts'
 import {emptyCards, mergeCards, readCards, recordRound} from '../web/src/cards/save-block.ts'
-import {beats, doudizhu, doudizhuSuggest, identify} from '../web/src/cards/rules/doudizhu.ts'
+import {beats, doudizhu, doudizhuOptions, doudizhuSuggest, identify} from '../web/src/cards/rules/doudizhu.ts'
 
 const mk = (id, label, rank, suit, color = 'black') => ({id, label, rank, suit, color})
 const repeated = (make, times) => Array.from({length: times}, (_, i) => make(i))
@@ -144,4 +144,67 @@ test('桂柳麻将：暗杠补牌，牌河按家分开', () => {
   mahjong.action(s, 'discard', 0)
   const rivers = s.data.rivers.flat().map(c => c.id).sort()
   assert.deepEqual(rivers, s.discard.map(c => c.id).sort())
+})
+
+test('斗地主：自动「要不起」只在真的没有牌能压时触发（与穷举一致）', () => {
+  const rng = makeRng(99)
+  let none = 0, some = 0
+  for (let round = 0; round < 60; round++) {
+    const s = doudizhu.newGame(10, makeRng(round + 1), `opt-${round}`)
+    const all = [...s.seats[0].hand, ...s.seats[1].hand].sort(() => rng() - .5)
+    const hand = all.slice(0, 9)
+    const rivals = {...s, phase: 'play', turn: 1, data: {...s.data, lastPlay: null}, seats: s.seats.map((v, i) => i === 1 ? {...v, hand: all.slice(9, 26)} : v)}
+    const leads = doudizhuOptions(rivals, 1)
+    const lead = identify(leads[Math.floor(rng() * leads.length)])
+    let exists = false
+    for (let mask = 1; mask < 512 && !exists; mask++) {
+      const combo = identify(hand.filter((_, i) => mask >> i & 1))
+      exists = !!combo && beats(combo, lead)
+    }
+    s.phase = 'play'; s.turn = 0; s.seats[0].hand = hand; s.data.lastPlay = {seat: 1, combo: lead}
+    assert.equal(doudizhuOptions(s, 0).length > 0, exists, JSON.stringify([hand.map(c => c.label), lead.cards.map(c => c.label)]))
+    for (const cards of doudizhuOptions(s, 0)) assert.ok(beats(identify(cards), lead))
+    exists ? some++ : none++
+  }
+  assert.ok(none > 5 && some > 5, `${none}/${some}`)
+})
+
+const zp = (suit, ...ranks) => ranks.map((n, i) => mk(`${suit}${n}-${i}-${ranks.length}`, String(n), n, suit, [2, 7, 10].includes(n) ? 'red' : 'black'))
+
+test('桂林字牌：重复顺子、二七十、听牌与建议', () => {
+  assert.equal(bestOil(zp('s', 3, 3, 4, 4, 5, 5)), 4)
+  assert.equal(bestOil(zp('s', 2, 7, 10)), 7)
+  assert.equal(bestOil(zp('s', 1, 3, 9)), -1)
+  assert.ok(zipaiIsGroup(zp('b', 10, 1, 5)))
+  assert.ok(!zipaiIsGroup([...zp('s', 1, 2), ...zp('b', 3)]))
+  const hand = [...zp('s', 2, 7, 10, 3, 4, 5, 8, 8, 8), ...zp('b', 2, 7, 10, 1, 5, 10, 3, 4, 5, 8, 9)]
+  assert.deepEqual(zipaiWaits(hand, []).map(c => c.label), ['壹', '陆', '柒', '拾'])
+  const extra = zp('s', 1)[0]
+  const all = [...hand, extra]
+  assert.ok(zipaiWaits(all, [], zipaiAdvice(all, [])).length >= 4)
+})
+
+test('桂林字牌：能吃中间的牌、多种吃法、牌摸完就荒庄', () => {
+  const s = zipai.newGame(10, makeRng(8), 'eat')
+  s.seats[0].human = s.seats[1].human = true
+  s.seats[0].hand = zp('s', 3, 9)
+  s.seats[1].hand = zp('s', 1, 2, 4, 5)
+  s.seats[2].hand = []
+  s.selection = [0]
+  zipai.action(s, 'discard', 0)
+  assert.deepEqual(s.actions.map(a => a.id), ['eat', 'eat:1', 'eat:2', 'pass'])
+  zipai.action(s, 'eat:1', 1)
+  assert.equal(s.seats[1].melds[0].cards.map(c => c.rank).join(), '2,3,4')
+  assert.ok(!s.discard.some(c => c.rank === 3))
+  s.pool = []
+  s.seats[2].human = true
+  s.selection = [0]
+  zipai.action(s, 'discard', 1)
+  assert.equal(s.phase, 'over')
+  assert.equal(s.result.title, '荒庄')
+})
+
+test('桂柳麻将：建议先打最少的一门', () => {
+  const hand = [...row('m', 1, 2, 3, 4, 5, 6), ...row('p', 1, 2, 3, 4, 5, 6), ...row('s', 9), ...row('z', 1)]
+  assert.equal(hand[mahjongAdvice(hand, [])].suit, 's')
 })

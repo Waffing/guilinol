@@ -99,7 +99,7 @@
 .cards-root.playing .cards-panel { width: min(1440px, calc(100vw - 16px)); height: calc(100dvh - 16px); }
 .cards-root.playing .cards-body { padding: 0; overflow: hidden; }
 .cards-root.playing .cd-head { padding: 8px 16px; }
-.cards-root.playing .cd-seal { width: 34px; height: 34px; font-size: 19px; }
+.cards-root.playing .cd-brand .cd-seal { width: 34px; height: 34px; font-size: 19px; }
 .cards-root.playing .cd-brand h2 { font-size: 18px; }
 .cards-root.playing .cd-brand p { display: none; }
 .cd-table { --felt: #123c31; position: relative; display: flex; flex-direction: column; height: 100%; background: var(--felt); }
@@ -123,6 +123,31 @@
 .cd-seat-name em { margin-left: 5px; padding: 0 4px; border-radius: 4px; background: #d9a441; color: #3a2508; font-style: normal; font-size: 11px; }
 .cd-seat-hand { color: #cfc4ae; font-size: 12px; }
 .cd-seat-hand b { display: inline-block; color: #fff6e4; }
+.cd-seat-hand.low, .cd-seat-hand.low b { color: #ff9d8a; font-weight: 700; }
+.cd-say { position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(-50%); padding: 3px 12px; border-radius: 12px; background: #fff6e4; color: #4a3518; font-size: 13px; font-weight: 700; white-space: nowrap; z-index: 2; }
+.cd-at-bottom .cd-say { top: auto; bottom: calc(100% + 6px); }
+.cd-learn { margin-top: 16px; padding: 11px 20px; border: 0; border-radius: 10px; background: #2f6b5d; color: #fff; font: inherit; font-size: 15px; cursor: pointer; box-shadow: 0 4px 0 #1a4439; }
+.cd-learn.fresh { background: #a8372b; box-shadow: 0 4px 0 #7b281f; }
+/* 字牌教学 */
+.cd-tut { max-width: 860px; min-height: 100%; margin: 0 auto; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.cd-tut-dots { display: flex; gap: 6px; }
+.cd-tut-dots i { width: 26px; height: 5px; border-radius: 3px; background: rgba(124, 96, 56, .25); }
+.cd-tut-dots i.on { background: #a8372b; }
+.cd-tut h3 { margin: 4px 0 0; font-size: 28px; letter-spacing: 3px; }
+.cd-tut p { margin: 0; max-width: 620px; color: #56432d; font-size: 16px; line-height: 1.7; }
+.cd-tut-groups { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px 26px; margin: 8px 0; }
+.cd-tut-groups figure { margin: 0; }
+.cd-tut-groups figure > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+.cd-tut-groups figcaption { margin-top: 8px; color: #a8372b; font-size: 14px; font-weight: 700; }
+.cd-tut .cd-face { --w: 42px; }
+.cd-tut-hand { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px 6px; padding: 18px 0 6px; }
+.cd-tut-hand .cd-face { cursor: pointer; transition: transform .12s; }
+.cd-tut-hand .cd-face.on { transform: translateY(-12px); }
+.cd-tut-choice, .cd-tut-nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.cd-tut-note { min-height: 27px; font-weight: 700; }
+.cd-tut p.cd-tut-note { color: #a8372b; }
+.cd-tut p.cd-tut-note.ok { color: #2f6b5d; }
+.cd-tut-nav { margin-top: auto; padding: 8px 0 6px; }
 .cd-seat-score { position: absolute; right: 12px; bottom: 7px; color: #ffd782; font-size: 12px; }
 .cd-seat-melds { grid-column: 1 / -1; display: flex; gap: 4px; }
 .cd-seat-melds:empty { display: none; }
@@ -135,12 +160,13 @@
 .cd-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; margin-bottom: 10px; }
 .cd-prompt { display: flex; align-items: center; gap: 10px; margin: 0; color: #ffe9c4; font-size: 15px; }
 .cd-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
-.cd-act { padding: 10px 22px; border: 0; background: #f4e6c8; color: #4a3518; font-size: 16px; box-shadow: 0 4px 0 #b99f6b; }
+.cd-act { flex: none; min-height: 44px; white-space: nowrap; padding: 10px 22px; border: 0; background: #f4e6c8; color: #4a3518; font-size: 16px; box-shadow: 0 4px 0 #b99f6b; }
 .cd-act:hover { transform: translateY(-1px); }
 .cd-act:active { transform: translateY(3px); box-shadow: 0 1px 0 #b99f6b; }
-.cd-act.cd-primary { background: #2f8b6f; color: #fff; box-shadow: 0 4px 0 #1a5644; }
-.cd-act.cd-seal { width: auto; height: auto; display: inline-block; background: #c23b2c; color: #fff6e4; font-size: 18px; font-weight: 700; box-shadow: 0 4px 0 #7b1f15; }
-.cd-act.cd-ghost { background: #f4e6c8; }
+.cd-act.cd-tone-primary { background: #2f8b6f; color: #fff; box-shadow: 0 4px 0 #1a5644; }
+.cd-act.cd-tone-seal { background: #c23b2c; color: #fff6e4; font-size: 18px; font-weight: 700; box-shadow: 0 4px 0 #7b1f15; }
+.cd-act.cd-tip { background: #d9a441; color: #3a2508; box-shadow: 0 4px 0 #8a6420; }
+.cd-act:disabled { opacity: .45; cursor: default; transform: none; }
 .cd-hand { display: flex; justify-content: center; align-items: flex-end; min-height: 70px; padding-top: 16px; }
 .cd-hand .cd-face { cursor: pointer; transition: transform .12s; }
 @media (hover: hover) { .cd-hand .cd-face:hover { transform: translateY(-5px); } }
@@ -154,7 +180,7 @@
 .cd-h-zipai .cd-face { --w: min(44px, (100cqw - 40px) / var(--n)); }
 .cd-h-doudizhu .cd-face { --w: 74px; margin-left: calc(-1 * max(34px, 74px - (100cqw - 110px) / var(--n))); }
 .cd-h-doudizhu .cd-face:first-child { margin-left: 0; }
-.cd-waits { position: absolute; right: 14px; bottom: calc(100% + 8px); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 70%; padding: 8px 12px 12px; border-radius: 12px; background: rgba(18, 14, 10, .82); color: #ffe9c4; font-size: 13px; }
+.cd-waits { position: absolute; right: 14px; bottom: calc(100% + 8px); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 70%; padding: 8px 12px 12px; border-radius: 12px; background: rgba(18, 14, 10, .95); color: #ffe9c4; font-size: 13px; }
 .cd-waits span { display: inline-flex; flex-direction: column; align-items: center; gap: 9px; }
 .cd-waits i { font-style: normal; font-size: 11px; color: #cfc4ae; }
 
@@ -207,12 +233,18 @@
   .cd-notes { top: auto; bottom: 8px; left: auto; right: 8px; justify-content: flex-end; max-width: 60%; }
   .cd-at-bottom { left: 6px; bottom: 8px; }
   .cd-dock { padding: 6px 8px 18px; }
-  .cd-act { padding: 9px 15px; font-size: 15px; }
+  .cd-act { padding: 9px 16px; font-size: 15px; }
+  .cd-tut .cd-face { --w: 30px; }
+  .cd-tut h3 { font-size: 23px; }
+  .cd-tut p { font-size: 15px; }
+  .cd-tut-groups { gap: 12px 18px; }
   .cd-prompt { font-size: 13px; }
   .cd-waits { max-width: calc(100% - 28px); }
   .cards-panel { width: 100vw; height: 100dvh; border-radius: 0; }
   .cd-head { gap: 8px; padding: 10px 12px; }
   .cd-brand { min-width: 0; }
+  .cd-brand p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cd-brand > div { min-width: 0; }
   .cd-brand h2 { font-size: 19px; letter-spacing: 1px; white-space: nowrap; }
   .cd-at-top { left: 50%; transform: translateX(-50%); }
   .cd-seat-melds { display: none; }
@@ -226,7 +258,10 @@
   .cards-root *, .cards-root *::before { transition: none !important; }
 }
 @container (max-width: 620px) {
+  .cd-bar { flex-direction: column; align-items: center; gap: 8px; min-height: 92px; }
+  .cd-actions { justify-content: center; gap: 8px; }
   .cd-hand { flex-wrap: wrap; row-gap: 14px; }
+  .cd-hand .cd-face.on { transform: translateY(-9px); box-shadow: 0 0 0 3px #ffc24a, 0 6px 10px rgba(0, 0, 0, .4); }
   .cd-h-mahjong { gap: 14px 4px; }
   .cd-h-mahjong .cd-face { --w: calc((100cqw - 44px) / 7.2); max-width: 48px; }
   .cd-h-mahjong .drawn { margin-left: 6px; }
@@ -236,11 +271,13 @@
 }
 @media (max-height: 480px) {
   .cards-root.playing .cd-head { padding: 2px 10px; }
-  .cards-root.playing .cd-seal { display: none; }
+  .cards-root.playing .cd-brand .cd-seal { display: none; }
   .cd-dock { padding: 3px 10px 12px; }
-  .cd-bar { position: absolute; right: 10px; left: 10px; bottom: 100%; margin: 0 0 4px; pointer-events: none; }
+  .cd-bar { position: absolute; right: 10px; left: 130px; bottom: 100%; min-height: 0; margin: 0 0 4px; pointer-events: none; }
+  .cd-act { min-height: 38px; }
+  .cd-waits { bottom: calc(100% + 54px); }
   .cd-bar .cd-act { pointer-events: auto; padding: 7px 14px; }
-  .cd-prompt { visibility: hidden; }
+  .cd-prompt { padding: 4px 12px; border-radius: 14px; background: rgba(18, 14, 10, .7); }
   .cd-hand { min-height: 0; padding-top: 10px; }
   .cd-h-mahjong .cd-face { --w: min(44px, (100cqw - 80px) / (var(--n) + .5)); }
   .cd-h-zipai .cd-face { --w: min(32px, (100cqw - 40px) / var(--n)); }
