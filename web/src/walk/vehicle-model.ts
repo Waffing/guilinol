@@ -1,3 +1,4 @@
+import {EBIKE_AXLES} from './two-wheel-ground'
 import {accessories,cowlLamp,steeringZ} from './ebike-mounts'
 import {bikeGeometry} from './ebike-geometry'
 import * as T from 'three'
@@ -1082,7 +1083,11 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
 
       const standTilt = !crashed && Math.abs(state.lean) < .01 ? kickstandBlend * KICKSTAND.leanRad : 0
       leanPivot.rotation.set(0, 0, state.lean + standTilt)
-      weightPivot.rotation.set(crashed ? 0 : T.MathUtils.clamp(state.longPitch ?? 0, -.12, .12), 0, 0)
+      const dive = crashed ? 0 : T.MathUtils.clamp(state.longPitch ?? 0, -.12, .12)
+      weightPivot.rotation.set(dive, 0, 0)
+      // Brake dive and squat work the suspension: the tyres stay on the ground while the body pitches over them.
+      frontWheel.position.y = EBIKE_AXLES.radius - EBIKE_AXLES.front * Math.sin(dive)
+      rearWheel.position.y = EBIKE_AXLES.radius + EBIKE_AXLES.rear * Math.sin(dive)
       wheeliePivot.position.y = .228 * (1 - Math.cos(state.wheelie))
       wheeliePivot.rotation.set(state.wheelie, 0, 0)
       frontAssembly.rotation.y = -state.steerInput * .42

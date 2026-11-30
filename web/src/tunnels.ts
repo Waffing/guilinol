@@ -3,6 +3,7 @@ import type {Tile} from './world'
 
 export type Point=[number,number,number]
 import * as station from './station-tunnels'
+import {registerPartTunnels} from './world-parts'
 export type Tunnel=station.Tunnel
 export {floorLevel,nearbyTunnels} from './station-tunnels'
 export type GroundCutout={
@@ -302,6 +303,7 @@ export function loadShizijieUnderground(url='/landmarks/shizijie.json'):Promise<
 }
 export function registerTunnels(list:Tunnel[]|undefined,cutouts?:GroundCutout[],underpass?:ShizijieUnderpass){
   registered=list??[]
+  registerPartTunnels(registered)
   if(cutouts!==undefined)registeredCutouts=cutouts
   if(underpass!==undefined)registeredUnderpass=underpass
   if(typeof window!=='undefined'&&typeof fetch==='function'&&/^https?:/.test(window.location?.protocol??'')){

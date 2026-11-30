@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import {atmo, env} from './time'
 import {look} from './config'
 import {GroundMirrorGate} from './mirror-gate'
+import {isRendererContextLost} from '../shader-warmup'
+import {isStrictMobileDevice} from '../render-config'
 
 // M3 水是镜子 (docs/style.md 原则 3): a planar mirror of the whole scene, sampled through gentle
 // ripples and mixed with a jade body colour by Fresnel. Water meshes live on layer 1 so the mirror
@@ -17,7 +19,7 @@ const textureMatrix = new THREE.Matrix4()
 const body = {value:new THREE.Color()}, sunLight = {value:new THREE.Color()}
 
 export const waterMaterial = new THREE.ShaderMaterial({
-  fog:true, polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-8,
+  fog:true, polygonOffset:true, polygonOffsetFactor:0, polygonOffsetUnits:-4,
   uniforms:THREE.UniformsUtils.merge([THREE.UniformsLib.fog,{tMirror:{value:null},textureMatrix:{value:null},uMirrorLevel:{value:148},uMirrorReady:{value:0}}]),
   vertexShader:`uniform mat4 textureMatrix; uniform float uMirrorLevel; varying vec4 vProj; varying float vMismatch;
     #include <fog_pars_vertex>
@@ -217,13 +219,18 @@ export async function farWater(manifest:{extent:[number,number,number,number],ch
   const indices = new THREE.BufferAttribute(new Uint32Array(positions.length/3),1)
   indices.setUsage(THREE.DynamicDrawUsage)
   mesh.geometry.setIndex(indices)
-  const frustum=new THREE.Frustum(), projection=new THREE.Matrix4(), previousView=new THREE.Matrix4()
+  const frustum=new THREE.Frustum(), projection=new THREE.Matrix4(), previousProj=new THREE.Matrix4()
+  const previousPos=new THREE.Vector3(Infinity,0,0), previousQuat=new THREE.Quaternion()
   let dirty=true
   return {mesh,update(camera:THREE.PerspectiveCamera){
     camera.updateMatrixWorld()
+    const moved=dirty ||
+      !previousProj.equals(camera.projectionMatrix) ||
+      camera.position.distanceToSquared(previousPos)>=.0625 ||
+      previousQuat.angleTo(camera.quaternion)>=.002
+    if(!moved)return
     projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
-    if(!dirty && projection.equals(previousView))return
-    previousView.copy(projection);dirty=false
+    previousProj.copy(camera.projectionMatrix); previousPos.copy(camera.position); previousQuat.copy(camera.quaternion); dirty=false
     frustum.setFromProjectionMatrix(projection)
     let cursor=0
     for(const [start,count,patch] of ranges.values()){
@@ -298,7 +305,21 @@ export function prepareMirror(camera:THREE.PerspectiveCamera,skip:boolean,blocke
   return groundGate.active?plane:-Infinity
 }
 
+/** Invalidate cached reflection reuse state after WebGL context restoration (Three recreates the RT internally). */
+export function resetWaterMirror() {
+  lastReflection = -Infinity
+  lastLevel = NaN
+  lastWaterFrame = 0
+  groundGate.reset(0)
+  waterMaterial.uniforms.uMirrorReady.value = 0
+}
+
 export function renderMirror(renderer:THREE.WebGLRenderer, scene:THREE.Scene, camera:THREE.PerspectiveCamera, level:number, allowReuse:boolean, ground:boolean) {
+  if(isRendererContextLost(renderer)){
+    lastReflection=-Infinity
+    waterMaterial.uniforms.uMirrorReady.value=0
+    return
+  }
   body.value.copy(env.water).convertLinearToSRGB()
   sunLight.value.copy(atmo.uSunColor.value).convertLinearToSRGB()
   if(env.night>.5) sunLight.value.setRGB(.5,.55,.65).multiplyScalar(env.night*.6)
@@ -313,13 +334,13 @@ export function renderMirror(renderer:THREE.WebGLRenderer, scene:THREE.Scene, ca
   // Keep the clear-sky reflection for roughly two frames at low FPS.
   // Camera, lighting or water-level changes refresh immediately; waves
   // continue to sample the reflection with live distortion on every frame.
-  const reuseMs=ground?55:Math.min(2500,Math.max(60,2*(now-lastWaterFrame)))
+  const reuseMs=ground?(isStrictMobileDevice()?120:55):Math.min(2500,Math.max(60,2*(now-lastWaterFrame)))
   lastWaterFrame=now
   if(allowReuse && !resized && now-lastReflection<reuseMs && level===lastLevel &&
      lastSun.distanceToSquared(env.sunDir)<.00001 &&
      camera.projectionMatrix.equals(lastProjection) && (ground
        ? lastPosition.distanceToSquared(camera.position)<.75**2 && lastRotation.angleTo(camera.quaternion)<Math.PI/60
-       : camera.matrixWorld.equals(lastView)))return
+       : lastPosition.distanceToSquared(camera.position)<.04 && lastRotation.angleTo(camera.quaternion)<.0015))return
   if(resized)mirrorTarget.setSize(w,h)
   lastSun.copy(env.sunDir)
   lastReflection=now;lastLevel=level
@@ -344,6 +365,16 @@ export function renderMirror(renderer:THREE.WebGLRenderer, scene:THREE.Scene, ca
   mirrorCamera.projectionMatrixInverse.copy(mirrorCamera.projectionMatrix).invert()
   mirrorCamera.layers.set(0)
   const previous = renderer.getRenderTarget()
-  renderer.setRenderTarget(mirrorTarget); renderer.clear(); renderer.render(scene,mirrorCamera)
-  renderer.setRenderTarget(previous)
+  let rendered = false
+  try{
+    if(isRendererContextLost(renderer))return
+    renderer.setRenderTarget(mirrorTarget); renderer.clear(); renderer.render(scene,mirrorCamera)
+    rendered = true
+  }finally{
+    if(!rendered){
+      lastReflection=-Infinity
+      waterMaterial.uniforms.uMirrorReady.value=0
+    }
+    try{renderer.setRenderTarget(previous)}catch{/**/}
+  }
 }

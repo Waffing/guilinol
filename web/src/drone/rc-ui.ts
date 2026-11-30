@@ -228,11 +228,26 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
 
   const kindGlyph:Record<string,string> = {person:'人',ebike:'电',car:'车',cargo:'箱'}
   let mountKey = ''
+  const mountMeta = new Map<string,HTMLElement>()
+  function mountText(item:RcMount) {
+    const bits:string[] = []
+    if (item.distance !== null && item.distance !== undefined && Number.isFinite(item.distance)) bits.push(`${item.distance.toFixed(0)} m`)
+    bits.push(item.detail)
+    if (item.disabled) bits.push('超载')
+    else if (item.self) bits.push('本人 · 免确认')
+    else if (item.player) bits.push('需本人确认')
+    return bits.join(' · ')
+  }
   function setMounts(list:RcMount[], mounted:{label:string;detail:string}|null, pending:string|null, context?:RcMountContext) {
     if (!mountBox || !mountList) return
     // 0.6 s 刷一次：内容没变就别重建按钮，否则按下和抬起之间换了节点，点击会丢。
-    const key = JSON.stringify([list,mounted,pending,context])
-    if (key === mountKey) return
+    // 距离一直在变，不算进 key：同一批候选只改小字，按钮节点和焦点都留着。
+    const key = JSON.stringify([list.map(item => ({...item,distance:null})),mounted,pending,context])
+    if (key === mountKey) {
+      for (const item of list) { const meta = mountMeta.get(item.id); if (meta) meta.textContent = mountText(item) }
+      return
+    }
+    mountMeta.clear()
     mountKey = key
     // IDOK-653: 运载机在遥控画面里常驻这块匾。以前列表为空就把整块 hidden 掉，
     // 玩家压根不知道有「挂载」这个功能；现在空列表改显示引导文案。
@@ -275,13 +290,8 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
       const name = document.createElement('b')
       name.textContent = item.label
       const meta = document.createElement('small')
-      const bits:string[] = []
-      if (item.distance !== null && item.distance !== undefined && Number.isFinite(item.distance)) bits.push(`${item.distance.toFixed(0)} m`)
-      bits.push(item.detail)
-      if (item.disabled) bits.push('超载')
-      else if (item.self) bits.push('本人 · 免确认')
-      else if (item.player) bits.push('需本人确认')
-      meta.textContent = bits.join(' · ')
+      meta.textContent = mountText(item)
+      mountMeta.set(item.id,meta)
       body.append(name,meta)
       button.append(glyph,body)
       button.onclick = () => handlers.mount(item.id)

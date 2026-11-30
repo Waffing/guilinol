@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type {Wall} from './wall-occlusion'
 import {buildingColor} from './look/buildings'
 import {getBuildingOverride, type BuildingOverride} from './city-upgrade/state'
+import {floorLine,levelFloor,NO_SHOP,storefrontBand} from './city-upgrade/storefront'
 
 type Pair=[number,number]
 type Vertex=[number,number,number]
@@ -123,6 +124,37 @@ export function buildingGeometry(
       tag(cursor++,1,floors,0,roofTint)
     }
 
+    // A facade whose street is above or below the base: every bay gets its shopfront on the storey that meets
+    // the street, and the packed quad keeps only the common storeys above them.
+    function slopingFront(at:number,[,...bays]:readonly number[],a:Pair,b:Pair,u:number,len:number,flipU:boolean){
+      const h=ov!.h, storey=floorLine(2,h)-floorLine(1,h)
+      const bands=bays.map(dm=>dm===NO_SHOP?null:storefrontBand(dm/10,h))
+      const split=Math.min(h,Math.max(floorLine(1,h),...bands.map(band=>band?.floorLine??-Infinity))+storey)
+      const bottom=Math.min((hangingY??baseY-PACKED_SKIRT)-baseY,...bands.map(band=>band?band.street-FOOTING:0))
+      xyz[at+1]=xyz[at+10]=baseY+split
+      floor[at/3]=floor[at/3+3]=levelFloor(split,h)
+      bands.forEach((band,bay)=>{
+        // [height, vFloor] from the footing up; vFloor in [0..1) draws the shopfront.
+        const rows:[number,number,number,number][]=band?[
+          [bottom,-1,band.street,-.1],
+          [band.street,0,band.shopTop,1],
+          [band.shopTop,1.002,band.floorLine,1.4],
+          [band.floorLine,1.002,split,1.002+(split-band.floorLine)/storey],
+        ]:[[bottom,8+levelFloor(bottom,h),split,8+levelFloor(split,h)]]
+        const t0=bay/bands.length, t1=(bay+1)/bands.length
+        for(const [y0,f0,y1,f1] of rows){
+          if(y1-y0<.02)continue
+          const start=xyz.length/3
+          for(const [t,y,f] of [[t0,y0,f0],[t0,y1,f1],[t1,y1,f1],[t1,y0,f0]]){
+            const run=u+len*t
+            tag(xyz.length/3,0,f,flipU?-run:run,wallTint)
+            xyz.push(a[0]+(b[0]-a[0])*t,baseY+y,a[1]+(b[1]-a[1])*t);normal.push(normals[at]/127,0,normals[at+2]/127)
+          }
+          faces.push(start,start+1,start+2,start,start+2,start+3)
+        }
+      })
+    }
+
     // 2) Wall quads
     for(const loop of loops){let u=0
       for(let i=0;i<loop.length;i++){
@@ -158,7 +190,9 @@ export function buildingGeometry(
           const cross=(corner[0]-prev[0])*(next[1]-corner[1])-(corner[1]-prev[1])*(next[0]-corner[0])
           occlusion[index]=(height<.1&&hangingY===undefined?.90:1)*(cross<0?.97:1)
         }
-        if(hangingY!==undefined){
+        const bays=hasShop && loop===loops[0] ? ov.g?.find(([edge])=>edge===i) : undefined
+        if(bays)slopingFront(at,bays,[x,z],[ex,ez],u,len,flipU)
+        else if(hangingY!==undefined){
           const start=xyz.length/3
           for(const [px,y,pz,run] of [[x,hangingY,z,u],[x,baseY,z,u],[ex,baseY,ez,u+len],[ex,hangingY,ez,u+len]]){
             // Counted from 2 so that shop kinds keep upper-storey windows here.

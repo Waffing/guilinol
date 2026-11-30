@@ -1,0 +1,171 @@
+/* =============================================================================
+ * 公交乘车 UI「山水印」（IDOK-639 M3）
+ *   ① .bus-platform 底部正中站台签：候车墨牌 / 全屏唯一朱印主键「上车」/ 余额不足墨牌
+ *   ② .bus-banner   顶部正中报站签：单行墨牌 + 线路印
+ *   ③ .bus-dock     右下乘车工具牌：换座 · 窗景/车外 · 按铃 / 下车
+ * 只用 theme.css 令牌；墨牌 = --ui-plaque 底 + 3px 内衬印框（同 .hud-me / .sky-ui）。
+ * 浮在 3D 画布上，一律不开 backdrop-filter（IDOK-297）。居中用 left/right:0 + margin:auto，
+ * transform 只留给 ui-rise 进场与按下缩放。
+ * ========================================================================== */
+
+[data-bus-ui]{box-sizing:border-box;font-family:var(--ui-serif);-webkit-tap-highlight-color:transparent}
+[data-bus-ui] *{box-sizing:border-box}
+[data-bus-ui][data-accent=jade]{--bus-accent:var(--ui-jade-500);--bus-accent-ink:var(--ui-paper)}
+[data-bus-ui][data-accent=ochre]{--bus-accent:var(--ui-ochre);--bus-accent-ink:var(--ui-ink-900)}
+
+/* 读屏专用（视觉隐藏） */
+.bus-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+
+/* 线路印：2路碧玉 / 11路赭石，白文 + 内衬纸线，微斜 2° */
+.bus-seal{flex:none;display:inline-grid;place-items:center;min-width:26px;height:26px;padding:0 5px;border-radius:var(--ui-r-xs);
+  font-weight:700;font-size:var(--ui-fs-sm);line-height:1;letter-spacing:0;
+  color:var(--bus-accent-ink,var(--ui-paper));background:var(--bus-accent,var(--ui-jade-500));
+  box-shadow:inset 0 0 0 2px var(--bus-accent,var(--ui-jade-500)),inset 0 0 0 3px color-mix(in srgb,var(--ui-paper) 62%,transparent);
+  transform:rotate(-2deg)}
+.bus-dot{flex:none;color:var(--ui-text-3)}
+.bus-ico{flex:none;width:var(--ui-ico);height:var(--ui-ico)}
+
+/* -----------------------------------------------------------------------------
+ * ① 站台签
+ * -------------------------------------------------------------------------- */
+.bus-platform{position:fixed;left:0;right:0;bottom:calc(128px + env(safe-area-inset-bottom));z-index:12;
+  width:max-content;max-width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));margin:0 auto;
+  display:flex;align-items:center;color:var(--ui-text);pointer-events:none;
+  font-weight:500;font-size:var(--ui-fs-sm);line-height:var(--ui-lh-tight);letter-spacing:var(--ui-track-body);white-space:nowrap;
+  animation:ui-rise var(--ui-slow) var(--ui-ease) both}
+.bus-platform[data-state=wait] .bus-platform__board,.bus-platform:not([data-state=wait]) .bus-platform__wait{display:none}
+
+/* 候车：墨牌 + 内衬印框，左线路印，右一行「站名 · 约 N 秒进站 ｜ 11路 62秒」 */
+.bus-platform[data-state=wait]{min-height:var(--ui-h);padding:6px 16px 6px 8px;background:var(--ui-plaque);border-radius:var(--ui-plaque-r);box-shadow:var(--ui-shadow-1)}
+.bus-platform[data-state=wait]::after{content:"";position:absolute;inset:var(--ui-plaque-inset);border:1px solid var(--ui-plaque-frame);border-radius:var(--ui-r-xs);pointer-events:none}
+.bus-platform__wait{display:flex;align-items:center;gap:10px;min-width:0}
+.bus-platform__line{display:flex;align-items:baseline;gap:.5em;min-width:0}
+.bus-platform__stop{min-width:0;overflow:hidden;text-overflow:ellipsis;letter-spacing:var(--ui-track)}
+.bus-platform__eta{flex:none;color:var(--ui-text-2)}
+.bus-platform__alt{flex:none;padding-left:10px;border-left:1px solid var(--ui-line-strong);color:var(--ui-text-2);font-size:var(--ui-fs-xs)}
+
+/* 可上车：全屏唯一朱印主键 + 宣纸键帽 F */
+.bus-platform .bus-platform__board{pointer-events:auto;position:relative;min-height:44px;padding:0 22px 0 26px;gap:.6em;
+  font-size:var(--ui-fs-md);letter-spacing:var(--ui-track)}
+
+/* 余额不足：收敛墨牌 + 错误色，禁用 */
+.bus-platform[data-state=short] .bus-platform__board{-webkit-mask:none;mask:none;cursor:default;padding:0 20px;
+  font-size:var(--ui-fs-sm);color:var(--ui-error);background:var(--ui-plaque);border-radius:var(--ui-plaque-r);box-shadow:var(--ui-shadow-1)}
+.bus-platform[data-state=short] .bus-platform__board::after{content:"";position:absolute;inset:var(--ui-plaque-inset);border:1px solid var(--ui-plaque-frame);border-radius:var(--ui-r-xs);pointer-events:none}
+.bus-platform[data-state=short] .bus-platform__board:is(:hover,:active){background:var(--ui-plaque);transform:none}
+.bus-platform[data-state=short] .ui-key{display:none}
+
+/* -----------------------------------------------------------------------------
+ * ② 报站签（顶部正中；宽度夹在左上 .hud-me / .sky-ui 与右上小地图、模式键之间）
+ * -------------------------------------------------------------------------- */
+.bus-banner{--bus-frame:var(--ui-plaque-frame);position:fixed;left:0;right:0;top:calc(14px + env(safe-area-inset-top));z-index:12;
+  width:max-content;max-width:clamp(240px,calc(100vw - 720px),560px);margin:0 auto;
+  display:flex;align-items:center;gap:10px;min-height:var(--ui-h);padding:6px 16px 6px 8px;
+  color:var(--ui-text);background:var(--ui-plaque);border-radius:var(--ui-plaque-r);box-shadow:var(--ui-shadow-1);
+  font-weight:500;font-size:var(--ui-fs-sm);line-height:var(--ui-lh-tight);letter-spacing:var(--ui-track-body);white-space:nowrap;pointer-events:none;
+  animation:ui-rise var(--ui-slow) var(--ui-ease) both}
+.bus-banner::after{content:"";position:absolute;inset:var(--ui-plaque-inset);border:1px solid var(--bus-frame);border-radius:var(--ui-r-xs);pointer-events:none;
+  transition:border-color var(--ui-slow) var(--ui-ease)}
+.bus-banner__main{display:flex;align-items:baseline;gap:.5em;min-width:0}
+.bus-banner__state{flex:none;color:var(--ui-text-2);font-size:var(--ui-fs-xs);letter-spacing:var(--ui-track);transition:color var(--ui-slow) var(--ui-ease)}
+.bus-banner__stop{min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600;font-size:var(--ui-fs-md);letter-spacing:var(--ui-track)}
+.bus-banner__aside{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;padding-left:10px;border-left:1px solid var(--ui-line);
+  color:var(--ui-text-3);font-size:var(--ui-fs-xs)}
+/* 回执只吃站名排完后的余宽（basis 0 + grow，宽屏照常长到整句；窄签 / 横屏手机 244px 截成「刷卡 ¥2…」），永不挤站名 */
+.bus-banner__fare{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;padding-left:10px;border-left:1px solid var(--ui-line);color:var(--ui-text-2);font-size:var(--ui-fs-xs)}
+/* 即将到站：柔和碧玉 */
+.bus-banner[data-tone=near]{--bus-frame:color-mix(in srgb,var(--ui-jade-300) 58%,transparent)}
+.bus-banner[data-tone=near] .bus-banner__state{color:var(--ui-jade-300)}
+/* 已到站：框内一层赭石暖晕 */
+.bus-banner[data-tone=open]{--bus-frame:color-mix(in srgb,var(--ui-ochre) 72%,transparent);
+  background:linear-gradient(var(--ui-ochre-wash),var(--ui-ochre-wash)) center/calc(100% - 8px) calc(100% - 8px) no-repeat,var(--ui-plaque)}
+.bus-banner[data-tone=open] .bus-banner__state{color:var(--ui-warn)}
+.bus-banner:is([data-tone=open],[data-fare="1"]) .bus-banner__aside{display:none}
+@media (max-width:1099px){.bus-banner__aside{display:none}}
+
+/* -----------------------------------------------------------------------------
+ * ③ 乘车工具牌（同 .hud-me / .sky-ui 墨牌 + 3px 内衬印框）
+ * -------------------------------------------------------------------------- */
+.bus-dock{position:fixed;right:calc(16px + env(safe-area-inset-right));bottom:calc(20px + env(safe-area-inset-bottom));z-index:12;
+  display:flex;align-items:center;gap:2px;padding:5px;
+  color:var(--ui-text);background:var(--ui-plaque);border-radius:var(--ui-plaque-r);box-shadow:var(--ui-shadow-1);
+  font-weight:500;font-size:var(--ui-fs-sm);line-height:1;letter-spacing:var(--ui-track-body);white-space:nowrap;
+  animation:ui-rise var(--ui-slow) var(--ui-ease) both}
+.bus-dock::after{content:"";position:absolute;inset:var(--ui-plaque-inset);border:1px solid var(--ui-plaque-frame);border-radius:var(--ui-r-xs);pointer-events:none}
+.bus-dock__seat{display:flex;align-items:center}
+.bus-dock__sep{flex:none;width:1px;height:20px;margin:0 4px;background:var(--ui-line)}
+.bus-dock button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--ui-h);min-width:var(--ui-h);padding:0 10px;
+  border:0;border-radius:var(--ui-r-xs);font:inherit;letter-spacing:var(--ui-track);color:var(--ui-text-2);background:transparent;cursor:pointer;touch-action:manipulation;
+  transition:background var(--ui-fast),color var(--ui-fast),transform var(--ui-fast) var(--ui-ease)}
+.bus-dock button:hover{color:var(--ui-text);background:var(--ui-wash-hover)}
+.bus-dock button:active{color:var(--ui-paper);background:var(--ui-wash-press);transform:scale(var(--ui-press));
+  transition-duration:var(--ui-press-t);transition-timing-function:var(--ui-ease-press)}
+.bus-dock button:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:var(--ui-focus-in)}
+.bus-dock .bus-dock__step{gap:5px;padding:0 8px}
+.bus-dock__step .bus-ico{width:var(--ui-ico-sm);height:var(--ui-ico-sm)}
+.bus-dock__seat-name{min-width:3.6em;padding:0 2px;text-align:center;color:var(--ui-text);letter-spacing:var(--ui-track)}
+/* 视角键只亮「切换去」的那枚小像 */
+.bus-dock__view[data-target=outside] [data-ico=window],.bus-dock__view[data-target=window] [data-ico=outside]{display:none}
+/* 主键：按铃（墨）→ 已按铃（赭石暖晕）→ 下车（开门时唯一朱印） */
+.bus-dock .bus-dock__main{min-width:7.2em;color:var(--ui-text)}
+.bus-dock__main[data-tone=alight] [data-ico=bell],.bus-dock__main:not([data-tone=alight]) [data-ico=alight]{display:none}
+.bus-dock .bus-dock__main[data-tone=rung]{color:var(--ui-warn);background:var(--ui-ochre-wash)}
+.bus-dock .bus-dock__main[data-tone=rung]:hover{background:color-mix(in srgb,var(--ui-ochre) 24%,transparent)}
+.bus-dock .bus-dock__main[data-tone=alight]{color:var(--ui-paper);background:var(--ui-seal)}
+.bus-dock .bus-dock__main[data-tone=alight]:hover{background:var(--ui-seal-hi)}
+.bus-dock .bus-dock__main[data-tone=alight]:active{background:var(--ui-seal);transform:scale(var(--ui-press-seal))}
+.bus-dock .bus-dock__main[data-tone=alight]:focus-visible{outline:1.5px solid var(--ui-paper);outline-offset:-5px}
+
+/* -----------------------------------------------------------------------------
+ * 场景开关
+ * -------------------------------------------------------------------------- */
+body[data-home] [data-bus-ui],body[data-photo="on"] [data-bus-ui]{display:none!important}
+/* 乘车全程（上车 / 就座 / 下车）收起步行摇杆、跳跃 / 视角键、载具提示、物品栏、步行按键卡，
+   以及任务接活牌 / 任务条、气血条 / 战斗键（同 mifen-ui.css / szj-ui.css 室内规范）：刷卡余额回执已在报站签里，不再叠一枚钱包接活牌 */
+body[data-bus] :is(.joystick,.btn-jump,.btn-view,.walk-ui,.vehicle-action,.hotbar,.keys-card,.gl-mission-entry,.gl-mission-hud,.cb-vitals,.cb-controls){display:none!important}
+/* 数据署名：宽屏仍靠右，抬到工具牌正上方（贴底 20 + 牌高 --ui-h+10 + 间隙 6，桌面 = 74px），让开左下读数条与 ?debug 输出；
+   触屏平板的顶边题签同样落下来，不再和报站签抢顶边 */
+@media (min-width:601px){
+  body[data-bus] footer{left:auto;right:calc(16px + env(safe-area-inset-right));top:auto;bottom:calc(var(--ui-h) + 36px + env(safe-area-inset-bottom));
+    transform:none;border-radius:var(--ui-r-pill)}
+}
+/* 窄屏 / 矮横屏：底边是工具牌、顶边是报站签，署名乘车期间收起（完整来源在「关于」） */
+@media (max-width:600px),(max-height:500px){body[data-bus] footer{display:none!important}}
+
+/* -----------------------------------------------------------------------------
+ * 视口
+ * -------------------------------------------------------------------------- */
+/* 触屏：不显示键帽，所有键 ≥ --ui-hit */
+@media (pointer:coarse) and (not (any-pointer:fine)){
+  [data-bus-ui] .ui-key{display:none}
+  .bus-dock button{height:var(--ui-hit);min-width:var(--ui-hit)}
+  .bus-dock .bus-dock__main{min-width:5.6em}
+  .bus-platform .bus-platform__board{min-height:var(--ui-hit)}
+  .bus-banner__aside{display:none}
+}
+/* 横屏手机（844×390）：顶部报站签收窄，夹在左上牌组与右上「工具条 + 小地图」之间；站台签避开左右拇指区 */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
+  .bus-banner{max-width:clamp(180px,calc(100vw - 600px),300px);min-height:34px;padding:4px 12px 4px 6px;gap:8px}
+  .bus-banner .bus-seal{min-width:22px;height:22px;padding:0 4px;font-size:var(--ui-fs-xs)}
+  .bus-banner__stop{font-size:var(--ui-fs-sm)}
+  .bus-platform{max-width:calc(100vw - 388px - env(safe-area-inset-left) - env(safe-area-inset-right))}
+  .bus-dock{right:calc(12px + env(safe-area-inset-right));bottom:calc(12px + env(safe-area-inset-bottom));padding:4px}
+}
+/* 竖屏（390×844）：报站签落到右上小地图 + 工具条之下整行铺开，工具牌底部居中 */
+@media (orientation:portrait) and (max-width:600px){
+  .bus-banner{top:calc(206px + env(safe-area-inset-top));max-width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))}
+  .bus-dock{left:0;right:0;width:max-content;max-width:calc(100vw - 16px);margin:0 auto;bottom:calc(16px + env(safe-area-inset-bottom))}
+}
+/* 窄屏乘车：读数条站到工具牌上方左侧（工具牌顶沿：桌面 64 / 触屏 68）。html:root 抬高权重，
+   压过 walk.css 的 :root body[data-thumb-hand|data-hotbar] .hud-stats 摇杆列定位，与样式表加载顺序无关 */
+@media (max-width:600px){
+  html:root body[data-bus] .hud-stats{left:calc(12px + env(safe-area-inset-left));right:auto;top:auto;bottom:calc(74px + env(safe-area-inset-bottom));transform:none}
+}
+/* 桌面窄窗 ?debug 输出原贴左下 10px，会被居中工具牌压住：抬到读数条之上（触屏的输出在顶部，不动） */
+@media (max-width:600px) and (any-pointer:fine){
+  body[data-bus]>output{top:auto;bottom:calc(104px + env(safe-area-inset-bottom))}
+}
+/* 竖屏手机步行候车：站台签站到摇杆列上方（同 .vehicle-action，见 walk.css IDOK-256） */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (min-height:501px){
+  .bus-platform{bottom:calc(var(--stick-top,154px) + 110px)}
+}

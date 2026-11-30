@@ -41,3 +41,28 @@ test('server spot sync: newest wins, account switch clears, exit uses beacon', a
     await pullSpots('b'); assert.equal(readMpSpot(safeStore,Date.now(),SOLO_SPOT_KEY),null)
   } finally { AbortSignal.timeout = realTimeout }
 })
+
+test('IDOK-634: clearMpSpot supports custom key and dirty soloSpot relocates + overwrites server cache', async () => {
+  const s = mem()
+  saveMpSpot({x:100, z:200, yaw:0.5}, s, 1000, MP_SPOT_KEY)
+  saveMpSpot({x:-890, z:215, yaw:0.5}, s, 1000, 'glol.soloSpot')
+  clearMpSpot(s, 'glol.soloSpot')
+  assert.equal(readMpSpot(s, 2000, 'glol.soloSpot'), null)
+  assert.deepEqual(readMpSpot(s, 2000, MP_SPOT_KEY), {x:100, z:200, yaw:0.5})
+
+  const {sanitizeResumeSpot, isUnsafeStairwellSpot} = await import('../web/src/safe-spot.ts')
+  const {XXG_PORTAL_SPECS, XXG_STAIRWELL, indoorToWorld, rotateLocal} = await import('../web/src/xiaoxianggang/frame.ts')
+  const e1 = XXG_PORTAL_SPECS[0]
+  const origin = indoorToWorld({x:e1.along, z:e1.across})
+  const off = rotateLocal({x:0, z:XXG_STAIRWELL.enterZ}, e1.yaw)
+  const dirty = {x:origin.x + off.x, z:origin.z + off.z, yaw:0}
+  saveMpSpot(dirty, s, 5000, 'glol.soloSpot')
+  const readDirty = readMpSpot(s, 6000, 'glol.soloSpot')
+  assert.ok(readDirty)
+  const sanitized = sanitizeResumeSpot(readDirty)
+  assert.equal(sanitized.relocated, true)
+  assert.equal(isUnsafeStairwellSpot(sanitized.spot.x, sanitized.spot.z), false)
+  saveMpSpot(sanitized.spot, s, 7000, 'glol.soloSpot')
+  const readClean = readMpSpot(s, 8000, 'glol.soloSpot')
+  assert.ok(readClean && !isUnsafeStairwellSpot(readClean.x, readClean.z))
+})

@@ -45,7 +45,7 @@ function createMockEnv({ user, triageFn } = {}) {
       return { results: [currentUser], meta: { changes: 0 } }
     }
     if (/^INSERT INTO feedback\(/.test(q)) {
-      const [id, userId, kind, title, body, lat, lon, heading, landmarkId, viewJson, banRecordId, appealTriage] = args
+      const [id, userId, kind, title, body, lat, lon, heading, landmarkId, viewJson, banRecordId, appealTriage, appealUid, appealNickname] = args
       const row = {
         rowid: ++seq,
         id,
@@ -60,6 +60,8 @@ function createMockEnv({ user, triageFn } = {}) {
         view_json: viewJson,
         ban_record_id: banRecordId ?? null,
         appeal_triage: appealTriage ?? null,
+        appeal_uid: appealUid ?? null,
+        appeal_nickname: appealNickname ?? null,
         status: 'draft',
         shot_state: 0,
         multica_issue: null,
@@ -70,12 +72,13 @@ function createMockEnv({ user, triageFn } = {}) {
         updated_at: Math.floor(Date.now() / 1000),
         email: currentUser.email,
         nickname: currentUser.nickname,
+        submitter_uid: currentUser.uid,
         submitter_role: currentUser.role,
       }
       feedbackRows.set(id, row)
       return { results: [], meta: { changes: 1 } }
     }
-    if (/^SELECT f\.\*,u\.email/.test(q) || /^SELECT \* FROM feedback WHERE id=\?/.test(q)) {
+    if (/^SELECT f\.\*,u\./.test(q) || /^SELECT \* FROM feedback WHERE id=\?/.test(q)) {
       const [id, uidArg, bypass] = args
       const row = feedbackRows.get(id)
       if (!row || (row.user_id !== uidArg && !bypass)) return { results: [], meta: { changes: 0 } }
@@ -169,6 +172,8 @@ function createMockEnv({ user, triageFn } = {}) {
 }
 
 function req(method, path, body, headers = {}) {
+  // 申诉默认带上登录账号 UID；显式传 '' 或非法值用于校验用例
+  if (body && body.kind === '封禁申诉' && body.appeal_uid === undefined) body = { ...body, appeal_uid: 100002 }
   const init = {
     method,
     headers: {
@@ -204,6 +209,56 @@ test('申诉正文为空或仅保留模板时返回 400 empty_appeal', async () 
     () => feedback(req('POST', 'feedback', { ...basePayload, body: '封禁记录 ID：legacy-12\n申诉说明：' }), env, 'feedback'),
     (err) => err instanceof Problem && err.status === 400 && err.code === 'empty_appeal',
   )
+})
+
+test('封禁申诉缺少账号 UID 返回 400 appeal_uid_required，格式不对返回 appeal_uid_invalid', async () => {
+  const mock = createMockEnv()
+  const base = {
+    kind: APPEAL,
+    title: APPEAL,
+    view: null,
+    body: '误封申诉：我在正常走路被踢下线，请核对账号。',
+    lat: 25.27,
+    lon: 110.29,
+  }
+  await assert.rejects(
+    () => feedback(req('POST', 'feedback', { ...base, appeal_uid: '' }), mock.env, 'feedback'),
+    (error) => error.status === 400 && error.code === 'appeal_uid_required',
+  )
+  await assert.rejects(
+    () => feedback(req('POST', 'feedback', { ...base, appeal_uid: 'abc' }), mock.env, 'feedback'),
+    (error) => error.status === 400 && error.code === 'appeal_uid_invalid',
+  )
+})
+
+test('申诉账号 UID 与昵称落库，管理员详情带出提交账号标识', async () => {
+  const mock = createMockEnv()
+  const created = await feedback(
+    req('POST', 'feedback', {
+      kind: APPEAL,
+      title: APPEAL,
+      view: null,
+      body: '误封申诉：同设备另一个号被误封，请核对。',
+      lat: 25.27,
+      lon: 110.29,
+      appeal_uid: 103874,
+      appeal_nickname: '备用号',
+    }),
+    mock.env,
+    'feedback',
+  )
+  assert.equal(created.status, 200)
+  const row = [...mock.feedbackRows.values()].at(-1)
+  assert.equal(Number(row.appeal_uid), 103874)
+  assert.equal(row.appeal_nickname, '备用号')
+  // 管理员详情必须带出申诉账号与提交账号标识（记录被清理后仍可核对）
+  const adminMock = mock
+  adminMock.setUser({ id: 'admin-2', role: 'admin', email: 'admin2@example.com' })
+  const detail = await (await feedback(req('GET', `admin/feedback/${row.id}`), adminMock.env, `admin/feedback/${row.id}`)).json()
+  assert.equal(Number(detail.appeal_uid), 103874)
+  assert.equal(detail.appeal_nickname, '备用号')
+  assert.equal(Number(detail.submitter_uid), 1001)
+  assert.equal(detail.nickname, '游览者')
 })
 
 test('他人 ban_record_id 触发 403 record_owner_mismatch', async () => {

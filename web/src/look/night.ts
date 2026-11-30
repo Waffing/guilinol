@@ -113,12 +113,24 @@ vEdge = aEdge;`)
 uniform float uNight; uniform vec3 uLamp; varying float vEdge;`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
 #ifdef USE_FOG
 { float along = fract((vFogWorld.x + vFogWorld.z) / 4.);
-  if(vEdge < -.5 && distance(vFogWorld.xz,vec2(-1598.667,-184.880)) < 80.) {
-    vec2 delta=vFogWorld.xz-vec2(-1598.667,-184.880);
-    vec2 axis=vec2(.96815,.25038);
-    float across=dot(delta,vec2(-axis.y,axis.x));
-    float stripe=abs(mod(across+1.8,3.6)-1.8);
-    if(abs(across)<6. && stripe<.09 && mod(dot(delta,axis),8.)<4.) diffuseColor.rgb=vec3(.8);
+  vec2 lizeDelta = vFogWorld.xz - vec2(-1598.667, -184.880);
+  vec2 lizeAxis = vec2(.96815, .25038);
+  float lizeAcross = dot(lizeDelta, vec2(-lizeAxis.y, lizeAxis.x));
+  float lizeAlong = dot(lizeDelta, lizeAxis);
+  float lizeFwX = max(fwidth(lizeAcross), 1e-4);
+  float lizeFwL = max(fwidth(lizeAlong), 1e-4);
+  if(vEdge < -.5 && length(lizeDelta) < 80.) {
+    float stripe = abs(mod(lizeAcross + 1.8, 3.6) - 1.8);
+    float halfW = .09;
+    float aaX = max(lizeFwX * .75, .005);
+    float effHalfW = max(halfW, aaX);
+    float covX = clamp(halfW / effHalfW, 0., 1.);
+    float lineMask = (1. - smoothstep(effHalfW - aaX, effHalfW + aaX, stripe)) * covX;
+    float dashDist = abs(mod(lizeAlong + 2., 8.) - 4.);
+    float aaL = max(lizeFwL * .75, .01);
+    float dashMask = mix(.5, 1. - smoothstep(2. - aaL, 2. + aaL, dashDist), 1. - smoothstep(1.5, 4.0, lizeFwL));
+    float inLanes = 1. - smoothstep(5.95, 6.05, abs(lizeAcross));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.82), lineMask * dashMask * inLanes);
   }
   float lamp = smoothstep(.82, .95, vEdge) * (1. - smoothstep(.08, .2, abs(along - .5)));
   totalEmissiveRadiance += uLamp * uNight * (lamp * 3. + max(vEdge,0.) * max(vEdge,0.) * .3); }

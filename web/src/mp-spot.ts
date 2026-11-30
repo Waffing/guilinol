@@ -29,6 +29,6 @@ export function saveMpSpot(spot: MpSpot, store: Store = localStorage, now = Date
   try { store.setItem(key, JSON.stringify({x: Math.round(spot.x * 10) / 10, z: Math.round(spot.z * 10) / 10, yaw: Math.round(spot.yaw * 1000) / 1000, t: now})) } catch { /* private mode */ }
 }
 
-export function clearMpSpot(store: Store = localStorage): void {
-  try { store.removeItem(MP_SPOT_KEY) } catch { /* private mode */ }
+export function clearMpSpot(store: Store = localStorage, key = MP_SPOT_KEY): void {
+  try { store.removeItem(key) } catch { /* private mode */ }
 }

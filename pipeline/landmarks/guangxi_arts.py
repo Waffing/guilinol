@@ -210,8 +210,15 @@ def hall(model):
     model.pose = (0, 0, 0, 0)
 
     # Wide stone-paved Jiefang West Rd sidewalk & light tactile paving strip along north facade (kept west of east medallion mcx=12.6!)
-    model.box(-10.5, gy - 0.35, -22.2, 27.0, 0.62, 9.8, 'pave', True)
-    model.box(-9.5, gy + 0.28, -20.9, 22.0, 0.02, 0.44, 'stone')
+    # Match pave & tactile (x, z) grids so fit_to_grade drapes both identically with zero terrain-curvature dip.
+    _x_edges = [-24.0] + [round(-20.5 + i * 2.2, 4) for i in range(11)] + [3.0]
+    _z_bands = [(-27.1, -21.12), (-21.12, -20.68), (-20.68, -17.3)]
+    for x0, x1 in zip(_x_edges, _x_edges[1:]):
+        cx, sx = 0.5 * (x0 + x1), x1 - x0
+        for z0, z1 in _z_bands:
+            model.box(cx, gy - 0.35, 0.5 * (z0 + z1), sx, 0.62, z1 - z0, 'pave', True)
+        if x0 >= -20.5 - 1e-4 and x1 <= 1.5 + 1e-4:
+            model.box(cx, gy + 0.26, -20.9, sx, 0.035, 0.44, 'stone')
     # Sidewalk camphor tree northwest of corner providing upper-left canopy foliage in IMG_1369 without blocking IMG_1370!
     camphor_tree(model, -14.8, gy + 0.2, -25.2, h=8.6, spread=4.0)
 
@@ -304,7 +311,9 @@ def hall(model):
     model.box(-21.5, gy + 4.3, 0.65, 14.5, 2.0, 0.22, 'white')
     model.box(-21.5, gy + 4.5, 0.55, 13.8, 1.55, 0.12, 'glass')
 
-    model.box(-20.0, gy - 0.35, -18.5, 24.0, 0.60, 12.0, 'pave', True)
+    # West courtyard paving trimmed around north sidewalk (-24..+3, -27.1..-17.3) so it never tilts through tactile strip
+    model.box(-28.0, gy - 0.35, -18.5, 8.0, 0.60, 12.0, 'pave', True)
+    model.box(-16.0, gy - 0.35, -14.9, 16.0, 0.60, 4.8, 'pave', True)
     # Structurally solid perforated brick walls (kept x <= -15.8 so IMG_1369 right-side ornate windows stay 100% unobstructed while IMG_1368 foreground stays intact!)
     for wall_p0, wall_p1 in (((-20.4, -12.6), (-15.8, -13.6)), ((-19.8, -21.5), (-15.8, -19.8))):
         solid_perforated_brick_wall(model, wall_p0, wall_p1, gy + 0.15)

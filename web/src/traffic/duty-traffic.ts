@@ -46,6 +46,7 @@ import {
   type TwoWheelSubtype,
   type Variant,
 } from './models'
+import {PoseTrack, type RenderPose} from './render-pose'
 import {riderPool} from './rider-pool'
 import {SIGNAL_DRIVER_RANK, citySignalClock, citySignals} from './signals'
 import {
@@ -99,6 +100,7 @@ import {
 
 export const JIEFANG_DUTY_CENTER = Object.freeze({x: -168, z: 40})
 export const JIEFANG_DUTY_RADIUS_M = 240
+const DUTY_TICK_SEC = 0.05
 export const JIEFANG_DUTY_ROAD_CELL = '-1_0'
 export const JIEFANG_NONMOTOR_VIOLATION_RATE = CITY_NONMOTOR_VIOLATION_RATE
 export const JIEFANG_NO_HELMET_CONDITIONAL_RATE = VIOLATOR_NO_HELMET_CONDITIONAL_RATE
@@ -624,6 +626,8 @@ export interface DutyTrafficHandle {
   step(dt: number, playerPos?: Position | null, opts?: DutyTrafficStepOptions): void
   getTraffic(): Traffic | undefined
   getActors(): readonly Actor[]
+  /** Where an actor is drawn this frame: between its last two simulation ticks. */
+  getRenderPose(actor: Actor): Readonly<RenderPose>
   /** Dynamically overrides regional violation density, `sidewalk_riding`, and caps for duty story mode. */
   setStoryOverride(override: DutyStoryOverrideConfig | null): void
   clearStoryOverride(): void
@@ -1298,6 +1302,7 @@ export function createDutyTraffic(opts: DutyTrafficOptions = {}): DutyTrafficHan
   let activeCenter = {...defaultCenter}
   let activeRadiusM = defaultRadiusM
   let accumulator = 0
+  let poses = new PoseTrack(DUTY_TICK_SEC)
   const signalDriver = citySignalClock.driver(SIGNAL_DRIVER_RANK.duty)
   let ownsTrafficSolids = false
   let warningHorns = 0
@@ -1563,6 +1568,7 @@ export function createDutyTraffic(opts: DutyTrafficOptions = {}): DutyTrafficHan
     activeCenter = {...(override?.center ?? defaultCenter)}
     activeRadiusM = override?.radiusM ?? defaultRadiusM
     accumulator = 0
+    poses = new PoseTrack(DUTY_TICK_SEC)
     lifecycleSpawns = 0
     lifecycleDespawns = 0
     minSpawnBridgeEndDistM = null
@@ -1779,7 +1785,14 @@ export function createDutyTraffic(opts: DutyTrafficOptions = {}): DutyTrafficHan
   function syncVisualFrame(dt: number, lag: number, stepped: boolean): void {
     if (!visuals || !sim || !opts.camera) return
     if (!stepped) {
-      visuals.riders.animate(dt, lag, visuals.syncRiddenVehicle, lastOfficerPos)
+      sim.actors.forEach((actor, index) => {
+        if (index >= visuals!.slots || visuals!.riddenSlots.has(actor)) return
+        const entry = visuals!.variants.get(actor)
+        if (!entry) return
+        const at = poses.sample(actor, lag)
+        visuals!.show(index, entry.full, at.x, at.y, at.z, at.yaw, actor.scale, false)
+      })
+      visuals.riders.animate(dt, lag, visuals.syncRiddenVehicle, lastOfficerPos, poses)
       return
     }
     visuals.ridden = visuals.riders.select(sim.actors)
@@ -1824,9 +1837,11 @@ export function createDutyTraffic(opts: DutyTrafficOptions = {}): DutyTrafficHan
       const isRidden = visuals!.ridden.has(actor) && Boolean(entry.bare)
       const activeVariant = isRidden ? entry.bare! : entry.full
       if (isRidden) visuals!.riddenSlots.set(actor, {slot: index, variant: activeVariant})
-      visuals!.show(index, activeVariant, actor.x, actor.y, actor.z, actor.yaw, actor.scale, false)
+      if (isRidden) return // placed by `animate` below
+      const at = poses.sample(actor, lag)
+      visuals!.show(index, activeVariant, at.x, at.y, at.z, at.yaw, actor.scale, false)
     })
-    visuals.riders.animate(dt, lag, visuals.syncRiddenVehicle, lastOfficerPos)
+    visuals.riders.animate(dt, lag, visuals.syncRiddenVehicle, lastOfficerPos, poses)
     visuals.hide(sim.actors.length, visuals.slots)
   }
 
@@ -1855,10 +1870,11 @@ export function createDutyTraffic(opts: DutyTrafficOptions = {}): DutyTrafficHan
         : playerPos ?? {x: activeCenter.x, y: 151.7, z: activeCenter.z})
 
     accumulator += safeDt
+    poses.advance(safeDt)
     // Same lights as the street sim: follow the one city clock (pre-roll above ran on the sim's own time).
     signalDriver.advance(safeDt)
     sim.signalShift = citySignalClock.now - accumulator - sim.time
-    if (accumulator < 0.05) {
+    if (accumulator < DUTY_TICK_SEC) {
       syncVisualFrame(safeDt, accumulator, false)
       return
     }
@@ -1871,38 +1887,10 @@ export function createDutyTraffic(opts: DutyTrafficOptions = {}): DutyTrafficHan
     }
 
     syncJiefangStoryMode()
-    while (accumulator >= 0.05) {
-      // 记录本子步前逆行逃逸两轮车的 dodge，修正 sim.ts 在车头坐标系下反向朝执勤者横移的符号（平滑单步 0.11m，零瞬移锯齿）
-      let wrongWayFleeBefore: Map<Actor, number> | null = null
-      if (lastOfficerPos) {
-        for (const a of sim.actors) {
-          if (a.kind === 'scooter' && a.wrongWay && a.track && (a.dutyState === 'fleeing' || a.dutyState === 'evading')) {
-            if (!wrongWayFleeBefore) wrongWayFleeBefore = new Map()
-            wrongWayFleeBefore.set(a, a.dodge)
-          }
-        }
-      }
-      sim.step(0.05, focus, stepOpts?.vehiclePos, visibleCheck)
-      if (wrongWayFleeBefore && lastOfficerPos) {
-        for (const [a, prev] of wrongWayFleeBefore) {
-          if (!a.wrongWay || !a.track || (a.dutyState !== 'fleeing' && a.dutyState !== 'evading')) continue
-          const delta = a.dodge - prev
-          if (Math.abs(delta) <= 1e-5) continue
-          const nx = -a.track.dz
-          const nz = a.track.dx
-          const officerSide = (lastOfficerPos.x - a.x) * nx + (lastOfficerPos.z - a.z) * nz
-          if (delta * officerSide > 0) {
-            const limit = a.track.gradeSeparated === 'jiefang' ? 0.6 : 0.85
-            const corrected = Math.max(-limit, Math.min(limit, prev - delta))
-            const shift = corrected - a.dodge
-            a.dodge = corrected
-            a.x += nx * shift
-            a.z += nz * shift
-            if (storyDeckOnly) constrainJiefangActorPosition(a)
-          }
-        }
-      }
-      accumulator -= 0.05
+    while (accumulator >= DUTY_TICK_SEC) {
+      sim.step(DUTY_TICK_SEC, focus, stepOpts?.vehiclePos, visibleCheck)
+      poses.capture(sim.actors)
+      accumulator -= DUTY_TICK_SEC
     }
     pruneHandAnchors()
     trackFinePool()
@@ -2193,6 +2181,7 @@ export function createDutyTraffic(opts: DutyTrafficOptions = {}): DutyTrafficHan
     step,
     getTraffic: () => sim,
     getActors: () => sim?.actors ?? [],
+    getRenderPose: actor => ({...poses.sample(actor, accumulator)}),
     setStoryOverride: setStoryOverrideInternal,
     clearStoryOverride() {
       setStoryOverrideInternal(null)

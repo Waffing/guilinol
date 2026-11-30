@@ -1,8 +1,34 @@
 /* IDOK-423 拳击 HUD「气血签」——青玉玻璃同一块材质（theme.css token），克制、小号、不抢画面。
    位置：桌面左下、聊天气泡正上方；手机摇杆一侧竖列（摇杆 → 物品栏 → 读数 → 气血）。
-   满血且没打架时降到 .5 透明度；颜色只在 青玉 → 赭黄 → 朱砂 三档之间过渡，濒危才轻微呼吸。 */
+   满血且没打架时降到 .5 透明度；颜色只在 青玉 → 赭黄 → 朱砂 三档之间过渡，濒危才轻微呼吸。
+   IDOK-691：气血匣与体力匣同装进 .cb-vitals——全组唯一 position: fixed 的定位盒，所有避让（桌面 6 种、手机横竖屏、上车、
+   公交 / 米粉 / 蜜雪 / 编辑器隐藏）都只写它；两枚匣是同一块墨青漆面 + 内衬细框，只是里面一个放血槽、一个放三枚档格。
+   桌面：体力匣叠在气血匣正上方、左缘对齐；手机：同行——竖屏接在气血匣右侧，横屏气血匣仍居中、体力匣朝摇杆一侧外挂。 */
 .cb-ui { pointer-events: none; color: var(--ui-paper, #f4efe2); }
 .cb-ui [hidden], .cb-ui[hidden] { display: none !important; }
+
+/* --- 定位盒：底边 = 气血匣底边（与 IDOK-636 逐像素一致），体力匣只往上（桌面）或往侧边（手机）长 --- */
+.cb-vitals {
+  position: fixed; z-index: 5;
+  left: calc(12px + env(safe-area-inset-left));
+  bottom: calc(90px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column-reverse; align-items: flex-start; gap: 4px;
+}
+
+/* --- 匣（气血 / 体力共用）：墨青漆面 + 内衬细框，方角，零 backdrop-filter --- */
+.cb-hp, .cb-st {
+  position: relative; box-sizing: border-box;
+  border-radius: var(--ui-plaque-r, 4px);
+  background: var(--ui-plaque, rgba(20, 32, 29, .88));
+  border: 1px solid color-mix(in srgb, var(--ui-jade-300, #8fc1b5) 28%, var(--ui-line-strong, rgba(244, 239, 226, .3)));
+  box-shadow: var(--ui-shadow-1, 0 1px 3px rgba(8, 14, 13, .28));
+  user-select: none; -webkit-user-select: none;
+  transition: opacity .3s var(--ui-ease, ease), background .25s, border-color .25s;
+}
+.cb-hp::after, .cb-st::after {
+  content: ""; position: absolute; inset: 2px; border-radius: var(--ui-r-xs, 2px);
+  border: 1px solid var(--ui-line, rgba(244, 239, 226, .14)); pointer-events: none;
+}
 
 /* --- 自身气血（IDOK-423 → IDOK-636：山水印「青玉气血匣」——墨青漆匣+内衬细框+方印签+四段玉尺血槽，零 backdrop-filter） --- */
 .cb-hp {
@@ -13,23 +39,10 @@
   --hp-badge-bg: color-mix(in srgb, var(--ui-jade-500, #4f7f7a) 30%, var(--ui-ink-900, #14211e));
   --hp-badge-line: color-mix(in srgb, var(--ui-jade-300, #8fc1b5) 56%, transparent);
   --hp-dot: var(--ui-jade-300, #8fc1b5);
-  position: fixed; z-index: 5;
-  left: calc(12px + env(safe-area-inset-left));
-  bottom: calc(90px + env(safe-area-inset-bottom));
   display: flex; align-items: center; gap: 7px;
-  height: 26px; box-sizing: border-box; padding: 0 9px 0 7px;
-  border-radius: var(--ui-plaque-r, 4px);
-  background: var(--ui-plaque, rgba(20, 32, 29, .88));
-  border: 1px solid color-mix(in srgb, var(--ui-jade-300, #8fc1b5) 28%, var(--ui-line-strong, rgba(244, 239, 226, .3)));
-  box-shadow: var(--ui-shadow-1, 0 1px 3px rgba(8, 14, 13, .28));
+  height: 26px; padding: 0 9px 0 7px;
   font: 11px/1 var(--ui-serif, serif);
   letter-spacing: .06em;
-  user-select: none; -webkit-user-select: none;
-  transition: opacity .3s var(--ui-ease, ease), background .25s, border-color .25s;
-}
-.cb-hp::after {
-  content: ""; position: absolute; inset: 2px; border-radius: var(--ui-r-xs, 2px);
-  border: 1px solid var(--ui-line, rgba(244, 239, 226, .14)); pointer-events: none;
 }
 .cb-hp.is-calm { opacity: .90; }
 .cb-hp.is-mid {
@@ -63,12 +76,14 @@
   content: ""; flex: none; width: 5px; height: 5px; transform: rotate(45deg);
   border-radius: 1px; background: var(--hp-dot);
 }
-.cb-hp-track {
-  position: relative; z-index: 1; width: 108px; height: 8px; overflow: hidden;
+/* 槽（气血血槽 / 体力档格共用）：墨底 + 内凹细线 */
+.cb-hp-track, .cb-st-cell {
+  position: relative; z-index: 1; overflow: hidden;
   border-radius: var(--ui-r-xs, 2px);
   background: var(--ui-ink-950, #0e1614);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, .58), inset 0 0 0 1px rgba(244, 239, 226, .16);
 }
+.cb-hp-track { width: 108px; height: 8px; }
 /* 四段玉尺刻度线（25% / 50% / 75%），一眼判断气血区间 */
 .cb-hp-track::after {
   content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
@@ -104,6 +119,48 @@
   font: 10.5px/1 var(--ui-serif, serif); letter-spacing: .06em;
   color: rgba(244, 239, 226, .78); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
+
+/* --- 体力匣（IDOK-691）：三枚等长档格 = 21 s 三档，左 → 右是 低 / 中 / 满档各 7 s，从右往左耗。
+   亮着几格就是第几档，当前格还剩多长就是离掉档还剩多久，不写字。填充是实色（不渐变、不发光），按档 青玉 → 赭黄 → 朱砂；
+   满体力退到安静态（停稳 .8 s 后才淡下去，刚回满不会一闪就暗）；回充时填充泛一点宣纸白；
+   力竭锁止时匣面与内框转朱砂、填充退成纸色回充线，回到 1 s 解锁后褪回墨青。
+   状态全部来自 stamina-hud.ts 写的 --st（0..1）与 data-stamina-*，没有类名开关。 --- */
+.cb-st {
+  --st: 1;
+  --st-tone: var(--ui-jade-300, #8fc1b5);
+  --st-c: var(--st-tone);
+  --st-cell-w: 20px; --st-cell-h: 6px;
+  display: flex; align-items: center; gap: 3px;
+  height: 20px; padding: 0 7px;
+  transition: opacity .15s var(--ui-ease, ease), background .25s, border-color .25s;
+}
+.cb-st::after { transition: border-color .25s; }
+.cb-st-cell { flex: none; width: var(--st-cell-w); height: var(--st-cell-h); }
+.cb-st-cell::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  transform-origin: left center;
+  background: var(--st-c);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ui-paper-hi, #fbf8f0) 40%, transparent);
+  transition: transform .12s linear, background-color .14s;
+}
+.cb-st-cell:nth-child(1)::after { transform: scaleX(clamp(0, var(--st) * 3, 1)); }
+.cb-st-cell:nth-child(2)::after { transform: scaleX(clamp(0, var(--st) * 3 - 1, 1)); }
+.cb-st-cell:nth-child(3)::after { transform: scaleX(clamp(0, var(--st) * 3 - 2, 1)); }
+.cb-st[data-stamina-tier="2"] { --st-tone: var(--ui-warn, #e2b878); }
+.cb-st[data-stamina-tier="1"] { --st-tone: var(--ui-seal-light, #d0694c); }
+.cb-st[data-stamina-recovering="1"] { --st-c: color-mix(in srgb, var(--st-tone) 78%, var(--ui-paper, #f4efe2)); }
+.cb-st[data-stamina-phase="full"] {
+  opacity: .66;
+  transition: opacity .6s var(--ui-ease, ease) .8s, background .25s, border-color .25s;
+}
+.cb-st[data-stamina-exhausted="1"] {
+  --st-c: var(--ui-paper-dim, rgba(244, 239, 226, .7));
+  background: color-mix(in srgb, var(--ui-seal, #a9503c) 26%, var(--ui-plaque, rgba(20, 32, 29, .88)));
+  border-color: color-mix(in srgb, var(--ui-seal-light, #d0694c) 68%, transparent);
+}
+.cb-st[data-stamina-exhausted="1"]::after { border-color: color-mix(in srgb, var(--ui-seal-light, #d0694c) 46%, transparent); }
+/* 上车 / 倒地 / 无人机遥控 / 直升机乘客时跑不了：体力匣收起，定位盒只剩气血匣，几何与 IDOK-636 逐像素一致 */
+body[data-aboard] .cb-st, body[data-drone="rc"] .cb-st, body[data-helicopter] .cb-st, .cb-hp.is-down + .cb-st { display: none; }
 
 /* --- 救援提示（倒地者头顶，纯文字无底板） ------------------------------------------------- */
 .cb-tip {
@@ -178,45 +235,58 @@
   .cb-hp-label::before { width: 4px; height: 4px; }
   .cb-hp-track { width: 96px; height: 7px; }
   .cb-hp-text { font-size: 10px; min-width: 2.5ch; }
+  /* IDOK-691 手机：两枚匣同行一体，体力匣高度跟着气血匣（竖屏 22 / 横屏 21），档格高 = 血槽高。
+     竖屏体力匣在气血匣内侧（右手模式在右，左手模式镜像到左）；横屏方向见下方横屏块 */
+  .cb-vitals { flex-direction: row; align-items: stretch; gap: 3px; }
+  body[data-thumb-hand=left] .cb-vitals { flex-direction: row-reverse; }
+  .cb-st { --st-cell-w: 10px; --st-cell-h: 7px; height: auto; padding: 0 5px; gap: 2px; }
 }
-/* 竖屏：气血匣紧贴摇杆上方道具栏的正上方（无缝成组） */
+/* 竖屏：气血匣紧贴摇杆上方道具栏的正上方（无缝成组），体力匣接在它右侧。
+   360 屏预算：左 10 → 气血匣 ≈170（血槽 88）+ 3 + 体力匣 46 → 右缘 ≈229，让开远近键左缘 236 / 表情键 296；高仍 22，顶 +83 离「上车」+96 留 13px */
 @media (pointer: coarse) and (not (any-pointer: fine)) and (min-height: 501px) {
-  .cb-hp {
+  .cb-vitals {
     left: calc(env(safe-area-inset-left) + var(--edge, 0px) + var(--j-x, 16px) * var(--k, 1) - 6px);
     right: auto; transform: none;
     bottom: calc(var(--stick-top, 130px) + 12px);
   }
-  body[data-hotbar=on] .cb-hp { bottom: calc(var(--stick-top, 130px) + 61px); }
-  body[data-thumb-hand=left] .cb-hp {
+  body[data-hotbar=on] .cb-vitals { bottom: calc(var(--stick-top, 130px) + 61px); }
+  body[data-thumb-hand=left] .cb-vitals {
     left: auto;
     right: calc(env(safe-area-inset-right) + var(--edge, 0px) + var(--j-x, 16px) * var(--k, 1) - 6px);
   }
+  .cb-hp-track { width: 88px; }
 }
-/* 横屏：气血匣居中死死贴在缩小道具栏正上方（底 53px + 高 21px = 顶 74px，严守 drinks-hold-hud 76px 下方零重叠） */
+/* 横屏：气血匣居中死死贴在缩小道具栏正上方（底 53px + 高 21px = 顶 74px，严守 drinks-hold-hud 76px 下方零重叠）。
+   体力匣朝摇杆一侧外挂：定位盒的外侧边钉在「屏幕中线 ± 气血匣半宽 92px」，气血匣仍居中、宽度变化只往摇杆侧长，
+   640 / 667 窄横屏也让得开右下叫车键（中线 + 92 之外），体力匣左缘离摇杆右缘还有 40px+ */
 @media (pointer: coarse) and (not (any-pointer: fine)) and (max-height: 500px) {
-  .cb-hp {
-    left: 50%; right: auto; transform: translateX(-50%);
+  .cb-vitals {
+    flex-direction: row-reverse;
+    left: auto; right: calc(50% - 92px); transform: none;
     bottom: calc(8px + env(safe-area-inset-bottom));
-    height: 21px; padding: 0 7px 0 6px; gap: 6px;
   }
-  body[data-hotbar=on] .cb-hp { bottom: calc(53px + env(safe-area-inset-bottom)); }
+  body[data-thumb-hand=left] .cb-vitals { flex-direction: row; right: auto; left: calc(50% - 92px); }
+  body[data-hotbar=on] .cb-vitals { bottom: calc(53px + env(safe-area-inset-bottom)); }
+  .cb-hp { height: 21px; padding: 0 7px 0 6px; gap: 6px; }
   .cb-hp-track { width: 102px; height: 6.5px; }
+  .cb-st { --st-cell-w: 12px; --st-cell-h: 6.5px; }
 }
 
-/* 新手「按键」卡片展开时（268px 宽），气血挪到卡片右侧聊天气泡正上方；聊屉/名册展开时再避让到面板右侧 */
+/* 新手「按键」卡片展开时（268px 宽），气血挪到卡片右侧聊天气泡正上方；聊屉/名册展开时再避让到面板右侧。
+   桌面体力匣叠在气血匣上方（+24px），横向不比气血匣宽，所以这几处避让只挪定位盒、不用再算宽度 */
 @media (pointer: fine) {
-  body:has(.keys-card:not(.folded)) .cb-hp { left: calc(12px + 268px + 10px + env(safe-area-inset-left)); bottom: calc(44px + env(safe-area-inset-bottom)); }
-  body:has(.keys-card:not(.folded)):has(.chat-dock:not([hidden])) .cb-hp { bottom: calc(86px + env(safe-area-inset-bottom)); }
-  body:has(.keys-card.folded):has(.chat-dock:not([hidden])) .cb-hp { bottom: calc(126px + env(safe-area-inset-bottom)); }
-  body:has(.chat-dock[data-open="1"]) .cb-hp { left: calc(12px + 340px + 10px + env(safe-area-inset-left)); bottom: calc(48px + env(safe-area-inset-bottom)); }
-  body:has(.mp-roster:not([hidden])) .cb-hp { left: calc(12px + 300px + 10px + env(safe-area-inset-left)); bottom: calc(46px + env(safe-area-inset-bottom)); }
+  body:has(.keys-card:not(.folded)) .cb-vitals { left: calc(12px + 268px + 10px + env(safe-area-inset-left)); bottom: calc(44px + env(safe-area-inset-bottom)); }
+  body:has(.keys-card:not(.folded)):has(.chat-dock:not([hidden])) .cb-vitals { bottom: calc(86px + env(safe-area-inset-bottom)); }
+  body:has(.keys-card.folded):has(.chat-dock:not([hidden])) .cb-vitals { bottom: calc(126px + env(safe-area-inset-bottom)); }
+  body:has(.chat-dock[data-open="1"]) .cb-vitals { left: calc(12px + 340px + 10px + env(safe-area-inset-left)); bottom: calc(48px + env(safe-area-inset-bottom)); }
+  body:has(.mp-roster:not([hidden])) .cb-vitals { left: calc(12px + 300px + 10px + env(safe-area-inset-left)); bottom: calc(46px + env(safe-area-inset-bottom)); }
 }
 /* 窄桌面窗口：聊天气泡被抬到 84px，气血跟着抬 */
 @media (pointer: fine) and (max-width: 1100px) {
-  .cb-hp { bottom: calc(126px + env(safe-area-inset-bottom)); }
+  .cb-vitals { bottom: calc(126px + env(safe-area-inset-bottom)); }
 }
 /* 街头 HUD：左下是 192px 大号小地图，气血站到小地图上方 */
-@media (pointer: fine) { body[data-hud=street] .cb-hp { bottom: calc(226px + env(safe-area-inset-bottom)); } }
+@media (pointer: fine) { body[data-hud=street] .cb-vitals { bottom: calc(226px + env(safe-area-inset-bottom)); } }
 
 /* 和其他全屏界面让位 */
 body[data-home] .cb-ui, body[data-photo="on"] .cb-ui, body[data-shop-open="1"] .cb-ui { display: none !important; }
@@ -226,6 +296,8 @@ body[data-home] .cb-ui, body[data-photo="on"] .cb-ui, body[data-shop-open="1"] .
 body[data-home] .cb-fx, body[data-photo="on"] .cb-fx, body[data-shop-open="1"] .cb-fx { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .cb-hp, .cb-hp-fill, .cb-hp-lag { transition: none; }
+  /* 体力匣：档格随每帧 --st 直接落位、切档 / 力竭 / 安静态都瞬时换，不做任何补间 */
+  .cb-st[data-stamina-phase], .cb-st::after, .cb-st-cell::after { transition: none; }
   .cb-hp.is-low .cb-hp-fill { animation: none; }
   .cb-fx > i { will-change: opacity; }
 }

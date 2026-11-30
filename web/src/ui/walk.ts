@@ -9,6 +9,7 @@ import {hits, type Action} from '../input/keymap'
 import {shouldSuppressRideGearKey} from '../traffic-duty/duty-keys'
 import {rideSoundMuted, setRideSoundMuted} from '../walk/ride-sound-pref'
 import {isFirstPerson, onViewMode, toggleViewMode} from '../walk/view-mode'
+import {STICK_RUN_MAG, thumbStick} from '../lib/indoor-touch'
 import {touchUi} from './input-mode'
 import {mountThumbLayout} from './thumb-layout'
 import {createVehicleControls, type BoatHudState, type CarGearboxHudSync, type VehicleRideControlInput} from './vehicle-controls'
@@ -42,7 +43,7 @@ function safeCapture(el:Element, pointerId:number) {
 }
 
 export function walkInput(canvas:HTMLCanvasElement,active:()=>boolean,rotate:(dx:number,dy:number)=>void,zoom:(delta:number)=>void,view:()=>void,zoomLevel:()=>number=()=>.5){
-  const keys=new Set<string>(), stick={x:0,y:0,mag:0}, panel=document.createElement('div')
+  const keys=new Set<string>(), stick=thumbStick, panel=document.createElement('div')
 // 键位可改：keys 里存物理 code，判定时问 keymap 这个 code 现在是不是在做该动作。
 const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,action))on=true});return on}
   mountThumbLayout()
@@ -127,13 +128,22 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
 
   // 手机端没有跑键（IDOK-256）：摇杆推到底就是跑，桌面仍是 Shift。
   function syncRun(){
-    const running=stick.mag>.9
+    const running=stick.mag>STICK_RUN_MAG
     if(running&&crouch){crouch=false;syncCrouch()}
     joystick.classList.toggle('running',running&&stick.mag>.1&&!document.body.hasAttribute('data-aboard'))
   }
-  function resetStick(){stick.x=stick.y=stick.mag=0;stickPointer=-1;knob.style.transform='';syncRun()}
+  let stickRect: {left: number; top: number; half: number} | null = null
+  window.addEventListener('resize', () => { stickRect = null })
+  function cacheStickRect() {
+    const r = joystick.getBoundingClientRect()
+    stickRect = r.width > 0 ? {left: r.left, top: r.top, half: Math.max(1, r.width / 2)} : null
+    return stickRect
+  }
+  function resetStick(){stick.x=stick.y=stick.mag=0;stickPointer=-1;stickRect=null;knob.style.transform='';syncRun()}
   function drag(event:PointerEvent){
-    const rect=joystick.getBoundingClientRect(), half=Math.max(1,rect.width/2)
+    const rect=stickRect??cacheStickRect()
+    if(!rect)return
+    const half=rect.half
     const rx=(event.clientX-rect.left-half)/half, ry=(event.clientY-rect.top-half)/half
     const raw=Math.hypot(rx,ry), clamped=Math.min(1,raw), dead=.1
     const eff=clamped<=dead?0:(clamped-dead)/(1-dead)
@@ -143,8 +153,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     knob.style.transform=`translate(${(rx*travel*half*.54).toFixed(1)}px,${(ry*travel*half*.54).toFixed(1)}px)`
     syncRun()
   }
-  joystick.onpointerdown=event=>{event.preventDefault();event.stopPropagation();stickPointer=event.pointerId;safeCapture(joystick,event.pointerId);drag(event)}
-  joystick.onpointermove=event=>{if(event.pointerId===stickPointer)drag(event)}
+  joystick.onpointerdown=event=>{event.preventDefault();event.stopPropagation();stickPointer=event.pointerId;safeCapture(joystick,event.pointerId);cacheStickRect();drag(event)}
   const endStick=(event:PointerEvent)=>{if(event.pointerId===stickPointer)resetStick()}
   joystick.onpointerup=endStick
   joystick.onpointercancel=endStick
@@ -518,7 +527,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
       const rawForward=Math.max(-1,Math.min(1,+kbFwd-+kbBack-stick.y+vcAxes.forward))
       const forward=aboard?vc.gateForward(rawForward):rawForward
       if(aboard)vc.reflectKeys(kbFwd,kbBack,kbLeft,kbRight)
-      const run=held('run')||stick.mag>.9
+      const run=held('run')||stick.mag>STICK_RUN_MAG
       if(run&&crouch){crouch=false;syncCrouch()}
       const jumped=jump;jump=false
       return {right,forward,run,crouch,jump:jumped}

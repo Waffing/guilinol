@@ -52,8 +52,8 @@
 | session | 切后台和 pagehide 时的累计快照。total、visible 和 walkSeconds/driveSeconds/flySeconds/mapSeconds/menuSeconds 单位为秒。对应的 *Meters 为每秒采样位置的水平移动距离。teleports、mapOpens、grids 分别为传送、打开地图和不同网格数。计算时长取每个会话在区间内最后一份快照。 |
 | vitals | lcp、fcp、inp 单位 ms，cls 无单位。隐藏时输出浏览器支持且已观测的指标。INP 取已观测交互最大耗时的第 98 百分位，CLS 取最大布局偏移窗口。 |
 | failure / retry | 每次失败或重试一条，category 为 chunk/landmark/manifest。主动取消加载不计失败。 |
-| error | count、errorKind（error/rejection/webgl/chunk）及 8 位十六进制 signature。签名只使用文件名和行号。没有来源位置时，同种错误合并为一组。 |
-| funnel | step 为 loginOpen/loginSuccess/feedbackOpen/feedbackSuccess。首次可操作复用 playable 事件。 |
+| error | count、errorKind（error/rejection/webgl/chunk）及 8 位十六进制 signature。签名只使用文件名和行号。可选 message（≤160 字符，去掉查询串和邮箱）与 stack（前 5 帧 `文件:行:列`，以 `|` 分隔），IDOK-627。没有来源位置时，同种错误合并为一组。 |
+| funnel | step 为 manifestReady/landmarkReady/firstChunk/loginOpen/loginSuccess/feedbackOpen/feedbackSuccess。前三步是进城加载阶段（IDOK-495），独立成批上报（防灰度期旧后端拒收整批连累其它指标），每会话各报一次并带 ms（页面打开起的 performance.now()，取整）：manifestReady 为 manifest.json 下载并解析完成；landmarkReady 为总览山水就绪且目标视角近处必需的碰撞地标已挂载（无待等地标时于首轮近景筛选确认 0 待等后触发）；firstChunk 为首个 .glc 瓦片挂进场景，与该会话第一条 chunk 事件同一时刻。登录、反馈步骤不带 ms。首次可操作复用 playable 事件：当前角色或相机位置的内圈瓦片与近处碰撞地标就绪、进城遮罩放行且画面在跑时记录（若个别内圈边缘瓦片持续失败退避，于 #boot 收起满 8 s 且已有瓦片挂载时兜底记录，避免永久阻塞预热与弱网恢复），不再等完整视野半径的外圈瓦片。 |
 
 ## 新版管理接口
 
@@ -64,7 +64,7 @@
 | overview | from,to | 每个 KPI 为一个键，对应 {current,previous}；previous 为前一等长区间。计数缺省 0，无样本的分位数或比率为 null。 |
 | timeseries | from,to,metric,bucket,group | [{t,value,samples}]，t 为 UTC 桶起点，无样本桶省略。bucket 取 5m/1h/1d，默认 1h。group 为 device/region，设置后每行多一个 group，按区间样本量保留前六组。注册、反馈和服务端指标缺少设备和地区信息，分组查询时归入 unknown。 |
 | breakdown | from,to,dim,metric | [{label,samples,sessions,p50,p95}]。dim 为 region/city/isp/device/os/browser/gpu/build/language/referrer/mode，缺省 device。metric 使用性能指标及分位后缀，缺省 fps.p50。两个分位数均返回。 |
-| funnel | from,to | [{step,sessions}]，固定五步，按触发过该步的会话独立去重，包含零计数。 |
+| funnel | from,to | [{step,sessions}]，固定八步，依次为 manifestReady、landmarkReady、firstChunk、playable、loginOpen、loginSuccess、feedbackOpen、feedbackSuccess，按触发过该步的会话独立去重，包含零计数。 |
 | errors | from,to | [{kind,signature,build,count,sessions,first,last}]，按次数降序取前 50 个签名与版本组合。旧的无签名事件只计入错误率。 |
 | live | 无 | {online,modes,regions,server}。最近五分钟按每个会话最后的状态归类；modes/regions 含 mode、region、level 和人数 n。server 为 {minute,sample,errors5xx} 或 null，sample 字段同 perf/server。 |
 | users | role,q,cursor | role 可传 admin 或 user。返回 {items,next_cursor}。 |

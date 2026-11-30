@@ -8,8 +8,6 @@ function compile(sql, changes) {
     .replaceAll('changes()', String(changes))
     .replaceAll('instr(lower(', 'strpos(lower(')
     .replace('max(admin_read_id,', 'greatest(admin_read_id,')
-    .replace('substr($1||char(10)||summary,-200)', 'right($1||chr(10)||summary,200)')
-    .replace('u.id user FROM', 'u.id AS "user" FROM')
 }
 
 export function measuredConnections(pool,metrics) {

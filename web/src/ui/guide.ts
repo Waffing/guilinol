@@ -2,6 +2,7 @@
 //  · 按键卡 .keys-card —— 电脑端左下角，随「步行 / 飞行 / 电驴 / 单车 / 汽车 / 船」切换，只放当下最常用的几个键；可折叠，记住状态。
 //    手机（触屏界面，见 input-mode.ts）和窄屏不显示：那边按钮本身就写着字，键盘提示没有意义。
 //  · 玩法指南 .guide-sheet —— 全部玩法怎么用 + 全部按键 / 触屏手势。入口：按键卡底部、左上「?」按钮、F1 或 ?、首页「怎么玩」。
+//    IDOK-637：玩法是一张张小卡（刻线小像徽 + 一两行短句），按键表分组带小像、多列均衡，触屏每一行都有对应的小像。
 //  · 新手引导 .coach —— 第一次进城时按真实 HUD 位置点亮 4–6 步（找不到的按钮自动跳过），只出现一次，可在指南里重看。
 // 键名一律走 keymap 的 bindingLabel，玩家改键后这里跟着变。
 import './guide.css'
@@ -92,6 +93,8 @@ function current(): Ctx {
 }
 
 const caps = (keys: string[]) => keys.map(key => `<kbd>${key}</kbd>`).join('')
+// 指南里白键帽太多会花：四个单字的方向键并成一枚（WASD / ↑←↓→），数字选挡（1 2 3 4）仍保持独立键帽。按键卡不用它。
+const sheetCaps = (keys: string[]) => keys.length === 4 && keys.every(key => [...key].length === 1 && !/^\d$/.test(key)) ? `<kbd>${keys.join('')}</kbd>` : caps(keys)
 
 // ─── 按键卡 ──────────────────────────────────────────────────────────────────────────────────────
 const FOLD_KEY = 'glol.keys.fold'
@@ -142,57 +145,77 @@ function renderCard() {
 
 // ─── 玩法指南 ────────────────────────────────────────────────────────────────────────────────────
 type Feature = {seal: string; title: string; pc: string; phone: string; only?: 'solo' | 'free'}
+// 旧数据里每条玩法带一个印字（含 keymap 的「执」）；指南按印字换成刻线小像（guide.css 的 [data-feat]）
+const FEAT_ICON: Record<string, string> = {
+  行: 'walk', 情: 'emote', 骑: 'ride', 活: 'job', 衣: 'wardrobe', 飞: 'fly', 图: 'map',
+  印: 'stamp', 摄: 'photo', 物: 'item', 时: 'sky', 执: 'duty', 设: 'settings',
+}
+const featId = (feature: Feature) => FEAT_ICON[feature.seal] ?? 'walk'
+
+// 执勤词条：标题沿用 keymap，正文收成一句（键名仍跟着改键走）
+function dutyFeature(): Feature {
+  const duty = getDutyGuideFeature()
+  return {
+    seal: duty.seal,
+    title: duty.title,
+    pc: `找桥头交警领装上岗：<kbd>${k('dutyWhistle')}</kbd> 吹哨减速，<kbd>${k('dutyFlag')}</kbd> 短按拦停、长按放行，<kbd>${k('dutyTicket')}</kbd> 开罚单并递交。`,
+    phone: '找桥头交警领装上岗，用底部吹哨、挥旗、罚单三键拦停、开票、近身递交。',
+  }
+}
+
 const FEATURES = (): Feature[] => [
   {seal: '行', title: '走路与视角',
-    pc: `${caps(move())} 走，<kbd>${k('run')}</kbd> 跑，<kbd>${k('jump')}</kbd> 跳，<kbd>${k('crouch')}</kbd> 蹲。按住鼠标拖动转视角，滚轮拉远拉近，<kbd>${k('view')}</kbd> 切第一 / 第三人称。`,
-    phone: '左下摇杆走路，推到底就是跑；右半边屏幕滑动转视角，双指捏合拉远拉近。右下跃鲤是跳、压低的斗笠是蹲；按住两座山的键上下拖动调视距，轻点切近 / 远。按键位置在「设置 → 手机按键」里改。'},
+    pc: `${sheetCaps(move())} 走，<kbd>${k('run')}</kbd> 跑；按住鼠标拖动转视角，滚轮拉远拉近。`,
+    phone: '左下摇杆走，推到底是跑；右半屏滑动转视角，双指捏合拉远拉近。'},
   {seal: '情', title: '表情动作',
-    pc: `<b>长按</b> <kbd>${k('emote')}</kbd> 打开动作盘，鼠标移到想做的动作上松手；<b>短按</b> <kbd>${k('emote')}</kbd> 重播上一个。联机时别人也能看到。`,
-    phone: '点右边折扇键打开动作盘，再点一个动作。联机时别人也能看到。'},
+    pc: `长按 <kbd>${k('emote')}</kbd> 打开动作盘，移到动作上松手；短按重播上一个。`,
+    phone: '点折扇键打开动作盘，再点一个动作；联机时别人也看得到。'},
   {seal: '骑', title: '骑车、开车、划船',
-    pc: `走到路边的电驴、单车、汽车或码头的船旁边，按 <kbd>${k('interact')}</kbd> 上去，再按一次下来。附近没车可以按 <kbd>L</kbd> 叫一辆共享电驴。上车后左下按键卡会换成这辆车的键。`,
-    phone: '走到车旁边，点屏幕下方出现的上车按钮。附近没车就点右下电驴键叫车，共享电驴会停到你身边。骑上去后右下会换成挡位、翘头、压弯这些按钮。'},
+    pc: `走到车或船旁按 <kbd>${k('interact')}</kbd> 上下；附近没车按 <kbd>L</kbd> 叫共享电驴。`,
+    phone: '走到车旁点「上车」；附近没车，点电驴键叫一辆到身边。'},
   {seal: '活', title: '接活赚钱', only: 'solo',
-    pc: '点屏幕上方的「¥ 接活」，挑一单：送米粉、跑腿、拉客、跑环城夜赛。跟着地图上的路线走，完成就进账。',
-    phone: '点屏幕上方的「¥ 接活」，挑一单：送米粉、跑腿、拉客、跑环城夜赛。跟着地图上的路线走，完成就进账。'},
+    pc: '点上方「¥ 接活」挑一单：送米粉、跑腿、拉客、夜赛，跟着路线走完就进账。',
+    phone: '点上方「¥ 接活」挑一单：送米粉、跑腿、拉客、夜赛，跟着路线走完就进账。'},
   {seal: '衣', title: '换装与买车', only: 'solo',
-    pc: '按 <kbd>O</kbd> 打开随身衣橱换衣服。走进街边的服装店、车行可以花钱买新衣服、新电驴和改装件。',
-    phone: '走进街边的服装店、车行，可以花钱买新衣服、新电驴和改装件。'},
+    pc: '按 <kbd>O</kbd> 开随身衣橱；街边服装店、车行可买衣服、电驴与配件。',
+    phone: '街边服装店、车行可买衣服、电驴与配件。'},
   {seal: '飞', title: '飞上天', only: 'free',
-    pc: `按 <kbd>V</kbd> 起飞，${caps(move())} 飞，<kbd>Q</kbd> / <kbd>E</kbd> 降 / 升，<kbd>Shift</kbd> 加速；再按 <kbd>V</kbd> 落地步行。`,
-    phone: '点右上「起飞」。单指拖动看四周，双指拖动水平飞行，三指上滑升高、下滑降低；点「落地步行」回到地面。'},
+    pc: '按 <kbd>V</kbd> 起飞，再按一次落地；<kbd>Q</kbd> <kbd>E</kbd> 降 / 升，Shift 加速。',
+    phone: '点右上「起飞」：单指看四周，双指平移，三指上下滑升降。'},
   {seal: '图', title: '地图与传送',
-    pc: `按 <kbd>M</kbd> 或点右上角小圆图。可以搜地名，点地图上任意一处就直接过去；右上角小圆图随时告诉你在哪条路。卡进墙里或掉进水里，点左上「复位」或按 <kbd>${k('unstuck')}</kbd>，回到最近的平地。`,
-    phone: '点右上角小圆图打开大地图，搜地名或点地图上任意一处，直接传送过去。卡进墙里或掉进水里，点左上的复位按钮回到最近的平地。'},
+    pc: `按 <kbd>M</kbd> 开大地图，搜地名或点一处直接过去；卡住了按 <kbd>${k('unstuck')}</kbd> 复位。`,
+    phone: '点右上小圆图，搜地名或点一处直接过去；卡住了点左上复位。'},
   {seal: '印', title: '景册集印章',
-    pc: '名胜附近地上有朱红色圆圈，走进去就盖一枚印章。按 <kbd>J</kbd> 翻景册，看还差哪几处，也能从景册直接去。',
-    phone: '名胜附近地上有朱红色圆圈，走进去就盖一枚印章。点「景册」看还差哪几处，也能从景册直接去。'},
+    pc: '名胜旁地上的朱红圆圈，走进去就盖一枚印；<kbd>J</kbd> 翻景册看还差哪几处。',
+    phone: '名胜旁地上的朱红圆圈，走进去就盖一枚印；「景册」里看还差哪几处。'},
   {seal: '摄', title: '拍照与相机',
     pc: isAdminUserFromDom()
-      ? '按 <kbd>Shift</kbd>+<kbd>P</kbd> 或点「拍照」进入拍照模式（拍照中按 <kbd>P</kbd> 退出）；管理员常态按 <kbd>P</kbd> 直达报错/反馈弹窗。点「相机」挑一台相机戴上，拍出来就是那台相机的画质，还能录像。'
-      : '按 <kbd>P</kbd> 或点「拍照」进入拍照模式，可以换时辰、天气和滤镜，拍完直接存图。点「相机」挑一台相机戴上，拍出来就是那台相机的画质，还能录像。',
-    phone: '点「拍照」进入拍照模式，可以换时辰、天气和滤镜。点「相机」挑一台相机戴上，还能录像。'},
+      ? 'Shift+<kbd>P</kbd> 进拍照（管理员单按 P 是报错反馈）；「相机」里挑一台，还能录像。'
+      : '按 <kbd>P</kbd> 拍照，能换时辰、天气和滤镜；「相机」里挑一台，还能录像。',
+    phone: '点「拍照」能换时辰、天气和滤镜；「相机」里挑一台，还能录像。'},
   {seal: '物', title: '背包里的东西',
-    pc: `按 <kbd>3</kbd> 或从背包选中香烟，用 <kbd>${k('interact')}</kbd> 跟随提示操作，再按 <kbd>3</kbd> 丢弃。`,
-    phone: '点物品栏第 3 格选择香烟，跟随按钮操作。叼烟时再次点格子可以丢弃。'},
+    pc: `按 <kbd>3</kbd> 拿出香烟，<kbd>${k('interact')}</kbd> 跟着提示用，再按一次 3 丢掉。`,
+    phone: '点物品栏第 3 格拿香烟，跟着按钮用；再点一次丢掉。'},
   {seal: '时', title: '时辰与天气', only: 'free',
-    pc: '左上角的时辰条可以切晨、午、昏、夜和晴、雾、雨，点 ▶ 让时间自己走。',
-    phone: '左上角的时辰条可以切晨、午、昏、夜和晴、雾、雨。'},
-  getDutyGuideFeature(),
+    pc: '左上时辰条切晨午昏夜、晴雾雨，点 ▶ 让时间自己走。',
+    phone: '左上时辰条切晨午昏夜、晴雾雨。'},
+  dutyFeature(),
   {seal: '设', title: '设置与改键',
-    pc: `按 <kbd>${k('settings')}</kbd> 或点「设置」：改键、表情显示，「画面 · 视野与画质」调远处画多少，电脑卡就调低一点。`,
-    phone: '点「设置」：表情显示，「画面 · 视野与画质」调远处画多少，手机发烫就调低一点。'},
+    pc: `按 <kbd>${k('settings')}</kbd> 改键、开关表情；电脑卡了到「视野与画质」调低。`,
+    phone: '「设置」里开关表情；手机发烫到「视野与画质」调低。'},
 ]
 
-const KEY_GROUPS = (): {title: string; rows: Row[]}[] => [
-  {title: '步行', rows: rows('walk').concat([{keys: ['C'], label: '视距'}, {keys: ['J'], label: '景册'}, {keys: [k('useItem')], label: '使用手中物品'}, {keys: [k('unstuck')], label: '复位（卡住 / 落水）'}])},
-  {title: '飞行', rows: rows('fly'), },
-  {title: '电驴', rows: rows('bike').concat([{keys: ['1', '2', '3', '4'], label: '直接选挡'}, {keys: ['0'], label: '驻车 P 挡'}, {keys: ['B'], label: '双闪'}, {keys: ['G'], label: '改装'}])},
-  {title: '单车', rows: rows('bicycle')},
-  {title: '汽车', rows: rows('car').concat([{keys: ['1', '2', '3'], label: '直接选模式'}])},
-  {title: '船', rows: rows('boat')},
-  getDutyGuideKeyGroup(),
-  {title: '界面', rows: [
+// 指南里的步行组去掉和「界面」组重复的地图 / 拍照，补上视距、物品、复位
+const NOT_IN_WALK = new Set(['地图', '拍照', '报错 / 反馈（管理员）'])
+const KEY_GROUPS = (): {id: string; title: string; rows: Row[]}[] => [
+  {id: 'walk', title: '步行', rows: rows('walk').filter(row => !NOT_IN_WALK.has(row.label)).concat([{keys: ['C'], label: '视距'}, {keys: [k('useItem')], label: '使用手中物品'}, {keys: [k('unstuck')], label: '复位（卡住 / 落水）'}])},
+  {id: 'fly', title: '飞行', rows: rows('fly')},
+  {id: 'bike', title: '电驴', rows: rows('bike').concat([{keys: ['1', '2', '3', '4'], label: '直接选挡'}, {keys: ['0'], label: '驻车 P 挡'}, {keys: ['B'], label: '双闪'}, {keys: ['G'], label: '改装'}])},
+  {id: 'bicycle', title: '单车', rows: rows('bicycle')},
+  {id: 'car', title: '汽车', rows: rows('car').concat([{keys: ['1', '2', '3'], label: '直接选模式'}])},
+  {id: 'boat', title: '船', rows: rows('boat')},
+  {id: 'duty', ...getDutyGuideKeyGroup()},
+  {id: 'ui', title: '界面', rows: [
     {keys: ['M'], label: '地图'}, {keys: ['J'], label: '景册'},
     ...(isAdminUserFromDom()
       ? [{keys: ['P'], label: '报错 / 反馈（管理员）'}, {keys: ['Shift', 'P'], label: '拍照（拍照中按 P 退出）'}]
@@ -202,26 +225,35 @@ const KEY_GROUPS = (): {title: string; rows: Row[]}[] => [
   ]},
 ]
 
-// 拇指键是刻线小像（thumb-glyphs.css），表里画同一枚像再配一个字，玩家对着屏幕就能认
-const glyph = (name: string) => `<i class="thumb-ico thumb-ico--${name}" aria-hidden="true"></i>`
-const TOUCH_ROWS: [string, string][] = [
-  ['左下摇杆', '走路；推到底是跑'], ['右半屏滑动', '转视角'], ['双指捏合', '拉远拉近'],
-  [`${glyph('jump')}跳 ${glyph('crouch')}蹲`, '蹲是开关，再点一下站起'], [`${glyph('view')}视距`, '按住上下拖调远近；轻点切近 / 远'], [`${glyph('hail')}叫车`, '叫一辆共享电驴到身边'], ['上车 / 下车', '车旁边出现，点一下'],
-  [`${glyph('emote')}表情`, '打开动作盘'], ['右上小地图', '点开大地图，搜地名、传送'], ['右上一排', '起飞、景册、拍照、相机、设置（含手机按键布局）'], ['左上「视野」', '画面远近与流畅度'],
+// 触屏表：每一行一枚和屏幕上同款的刻线小像（guide.css 的 [data-touch]）
+const TOUCH_ROWS: {ico: string; what: string; how: string}[] = [
+  {ico: 'stick', what: '左下摇杆', how: '走路；推到底是跑'},
+  {ico: 'swipe', what: '右半屏滑动', how: '转视角'},
+  {ico: 'pinch', what: '双指捏合', how: '拉远拉近'},
+  {ico: 'jump', what: '跳', how: '点一下跳起'},
+  {ico: 'crouch', what: '蹲', how: '开关：再点一下站起'},
+  {ico: 'view', what: '视距', how: '按住上下拖调远近；轻点切近 / 远'},
+  {ico: 'hail', what: '叫车', how: '叫一辆共享电驴到身边'},
+  {ico: 'board', what: '上车 / 下车', how: '车旁边出现，点一下'},
+  {ico: 'emote', what: '表情', how: '打开动作盘'},
+  {ico: 'map', what: '右上小地图', how: '点开大地图，搜地名、传送'},
+  {ico: 'tools', what: '右上一排', how: '起飞、景册、拍照、相机、设置'},
+  {ico: 'vista', what: '设置 → 视野与画质', how: '画面远近与流畅度'},
 ]
 
 let sheet: HTMLDivElement | undefined
 type Tab = 'play' | 'keys'
+const TAB_ICO = '<i class="ui-ico" aria-hidden="true"></i>'
 
 export function openGuide(tab: Tab = 'play') {
   if (!sheet) {
     sheet = document.createElement('div')
     sheet.className = 'about-mask guide-mask'
     sheet.hidden = true
-    sheet.innerHTML = `<div class="about-panel guide-sheet" role="dialog" aria-modal="true" aria-labelledby="guide-sheet-title">
+    sheet.innerHTML = `<div class="about-panel guide-sheet" role="dialog" aria-modal="true" aria-labelledby="guide-sheet-title" tabindex="-1">
       <header><h2 id="guide-sheet-title">玩法指南</h2>
-        <nav class="guide-tabs" role="tablist"><button type="button" role="tab" data-tab="play">玩法</button><button type="button" role="tab" data-tab="keys"></button></nav>
-        <button type="button" class="about-close">关闭</button></header>
+        <nav class="guide-tabs" role="tablist"><button type="button" role="tab" data-tab="play">${TAB_ICO}<span>玩法</span></button><button type="button" role="tab" data-tab="keys"></button></nav>
+        <button type="button" class="about-close" aria-label="关闭">关闭</button></header>
       <div class="guide-body"></div>
       <div class="guide-foot"><button type="button" class="ui-btn guide-replay">重看新手引导</button></div>
     </div>`
@@ -237,25 +269,28 @@ export function openGuide(tab: Tab = 'play') {
   sheet.querySelector<HTMLElement>('.guide-foot')!.hidden = document.body.hasAttribute('data-home') || !document.body.dataset.mode
   renderSheet(tab)
   sheet.hidden = false
-  sheet.querySelector<HTMLButtonElement>('.about-close')!.focus()
+  // 焦点落在对话框本身（不点亮 × 的焦点环）；Tab 从标签页开始
+  sheet.querySelector<HTMLElement>('.guide-sheet')?.focus?.({preventScroll: true})
 }
 
 function renderSheet(tab: Tab) {
   const phone = touch()
-  sheet!.querySelector('[data-tab=keys]')!.textContent = phone ? '触屏操作' : '全部按键'
+  const keysTab = sheet!.querySelector<HTMLElement>('[data-tab=keys]')!
+  keysTab.dataset.kind = phone ? 'touch' : 'keys'
+  keysTab.innerHTML = `${TAB_ICO}<span>${phone ? '触屏操作' : '全部按键'}</span>`
   sheet!.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.tab === tab)))
   const body = sheet!.querySelector<HTMLElement>('.guide-body')!
   const mode = document.body.dataset.mode ? solo() ? 'solo' : 'free' : undefined
   if (tab === 'play') {
     body.innerHTML = `<ul class="guide-features">${FEATURES().filter(f => !f.only || !mode || f.only === mode).map(f =>
-      `<li><span class="ui-seal">${f.seal}</span><div><b>${f.title}</b><p>${phone ? f.phone : f.pc}</p></div></li>`).join('')}</ul>`
+      `<li${f.seal === '执' ? ' data-duty-feature="1"' : ''}><span class="guide-feat-ico" data-feat="${featId(f)}" aria-hidden="true"><i class="ui-ico"></i></span><div><b>${f.title}</b><p>${phone ? f.phone : f.pc}</p></div></li>`).join('')}</ul>`
   } else if (phone) {
-    body.innerHTML = `<dl class="guide-touch">${TOUCH_ROWS.map(([what, how]) => `<dt>${what}</dt><dd>${how}</dd>`).join('')}</dl>
+    body.innerHTML = `<dl class="guide-touch">${TOUCH_ROWS.map(row => `<div class="guide-touch-row" data-touch="${row.ico}"><dt><i class="ui-ico" aria-hidden="true"></i><span>${row.what}</span></dt><dd>${row.how}</dd></div>`).join('')}</dl>
       <p class="guide-note">接了蓝牙键盘也能用键盘玩，按键和电脑一样。</p>`
   } else {
     const adminHint = getKeyPHotkeyHint(isAdminUserFromDom())
-    body.innerHTML = `<div class="guide-keygrid">${KEY_GROUPS().map(group => `<section><h3>${group.title}</h3><ul>${group.rows.filter(row => !mode || visible(row))
-      .map(row => `<li><span class="keys-caps">${caps(row.keys)}</span><span>${row.label}</span></li>`).join('')}</ul></section>`).join('')}</div>
+    body.innerHTML = `<div class="guide-keygrid">${KEY_GROUPS().map(group => `<section class="guide-kgroup" data-group="${group.id}"${group.id === 'duty' ? ' data-duty-keys-group="1"' : ''}><h3>${group.title}</h3><ul>${group.rows.filter(row => !mode || visible(row))
+      .map(row => `<li><span class="keys-caps">${sheetCaps(row.keys)}</span><span>${row.label}</span></li>`).join('')}</ul></section>`).join('')}</div>
       <p class="guide-note">改过的键这里会跟着变；在「设置」里可以改键。</p>${adminHint.conflictNote ? `<p class="guide-note">${adminHint.conflictNote}</p>` : ''}`
   }
   body.scrollTop = 0

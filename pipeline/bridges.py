@@ -11,7 +11,7 @@ from common import load_osm
 import bridgeheads
 import station_footbridge
 from features import area, points, polygons
-from landmarks.jiefang_layout import SPAN_WAYS
+from landmarks.jiefang_layout import SPAN_WAYS, STAIRS
 
 
 def _append_span_quad(spans, thin_spans, owners, profiles, first, second, is_thin, owner_id, portal_deck=False, west_portal=None):
@@ -145,7 +145,7 @@ def bridge_tiles(bounds, sample, routes=(), raised=(), plans=None, west_portal=N
             continue
         if tags.get('bridge', 'no') == 'no' and way['id'] not in station_footbridge.STAIRS:
             continue
-        if f"way/{way['id']}" in replaced:
+        if f"way/{way['id']}" in replaced or way['id'] in STAIRS:
             continue
         portal_deck = west_portal is not None and way['id'] in SPAN_WAYS
         coords = points(way)

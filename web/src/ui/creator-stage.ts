@@ -4,6 +4,7 @@ import {disposeCharacterParts, previewCharacter} from '../walk/character'
 import {resetCharacterLight, setCharacterLight, type CharacterLightSettings} from '../walk/character-light'
 import type {Avatar} from '../../../lib/avatar'
 import {creatorEnv} from './creator-env'
+import {isRendererContextLost} from '../shader-warmup'
 
 export type CreatorShot = 'body' | 'face' | 'hair' | 'outfit' | 'confirm'
 type Model = Awaited<ReturnType<typeof previewCharacter>>
@@ -219,15 +220,16 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     thumbCam = new T.PerspectiveCamera(24, 1, 0.05, 50)
   let jobRunning = false,
     staged: {m: Model; mixer: T.AnimationMixer; job: Job; ps: number; crown: number} | undefined
+  let contextLost = isRendererContextLost(renderer)
   async function pump() {
-    if (jobRunning || !drawn || disposed || !jobs.length) return
+    if (jobRunning || !drawn || disposed || contextLost || !jobs.length) return
     jobRunning = true
     const job = jobs.shift()!
     try {
       const m = await previewCharacter(job.a)
-      if (disposed) {
+      if (disposed || contextLost) {
         disposeCharacterParts(m.scene)
-        throw Error('舞台已关闭')
+        throw Error(disposed ? '舞台已关闭' : 'WebGL context lost')
       }
       const mx = new T.AnimationMixer(m.scene)
       mx.clipAction(m.animations.find((c) => c.name === 'idle')!).play()
@@ -238,12 +240,21 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     } catch (e) {
       job.reject(e)
       jobRunning = false
-      void pump()
+      if (!contextLost && !disposed) void pump()
     }
   }
   function shootStaged() {
     const s = staged!
     staged = undefined
+    // Check lost context BEFORE hiding env/model or mutating scene so restore never leaves a blank stage.
+    if (contextLost || isRendererContextLost(renderer)) {
+      s.mixer.stopAllAction()
+      s.mixer.uncacheRoot(s.m.scene)
+      disposeCharacterParts(s.m.scene)
+      s.job.reject(Error('WebGL context lost'))
+      jobRunning = false
+      return
+    }
     const pr = renderer.getPixelRatio(),
       full = renderer.getSize(new T.Vector2())
     const tw = Math.min(168, full.x),
@@ -253,28 +264,46 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     thumbCam.updateProjectionMatrix()
     thumbCam.position.set(0, y + 0.05, -2.05 * s.ps)
     thumbCam.lookAt(0, y, 0)
-    if (env) env.group.visible = false
-    if (model) model.scene.visible = false
-    scene.add(s.m.scene)
-    renderer.setScissorTest(true)
-    renderer.setScissor(0, 0, tw, th)
-    renderer.setViewport(0, 0, tw, th)
-    renderer.render(scene, thumbCam)
-    const out = document.createElement('canvas')
-    out.width = Math.round(tw * pr)
-    out.height = Math.round(th * pr)
-    out.getContext('2d')!.drawImage(canvas, 0, canvas.height - out.height, out.width, out.height, 0, 0, out.width, out.height)
-    renderer.setScissorTest(false)
-    renderer.setViewport(0, 0, full.x, full.y)
-    scene.remove(s.m.scene)
-    if (env) env.group.visible = true
-    if (model) model.scene.visible = true
-    s.mixer.stopAllAction()
-    s.mixer.uncacheRoot(s.m.scene)
-    disposeCharacterParts(s.m.scene)
-    s.job.resolve(out.toDataURL('image/webp', 0.9))
-    jobRunning = false
-    setTimeout(() => void pump(), 60)
+    const prevEnvVisible = env ? env.group.visible : true
+    const prevModelVisible = model ? model.scene.visible : true
+    let dataUrl: string | null = null
+    let renderError: unknown = null
+    try {
+      if (env) env.group.visible = false
+      if (model) model.scene.visible = false
+      scene.add(s.m.scene)
+      renderer.setScissorTest(true)
+      renderer.setScissor(0, 0, tw, th)
+      renderer.setViewport(0, 0, tw, th)
+      renderer.render(scene, thumbCam)
+      const out = document.createElement('canvas')
+      out.width = Math.round(tw * pr)
+      out.height = Math.round(th * pr)
+      out.getContext('2d')!.drawImage(canvas, 0, canvas.height - out.height, out.width, out.height, 0, 0, out.width, out.height)
+      dataUrl = out.toDataURL('image/webp', 0.9)
+    } catch (err) {
+      renderError = err
+    } finally {
+      try {
+        renderer.setScissorTest(false)
+        renderer.setViewport(0, 0, full.x, full.y)
+      } catch {
+        // Ignore GL errors if context dropped mid-shot.
+      }
+      scene.remove(s.m.scene)
+      if (env) env.group.visible = prevEnvVisible
+      if (model) model.scene.visible = prevModelVisible
+      s.mixer.stopAllAction()
+      s.mixer.uncacheRoot(s.m.scene)
+      disposeCharacterParts(s.m.scene)
+      jobRunning = false
+    }
+    if (dataUrl !== null) {
+      s.job.resolve(dataUrl)
+    } else {
+      s.job.reject(renderError ?? Error('WebGL context lost'))
+    }
+    if (!disposed && !contextLost) setTimeout(() => void pump(), 60)
   }
 
   function resize() {
@@ -335,6 +364,10 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
   }
 
   function draw(now: number) {
+    if (disposed || contextLost || isRendererContextLost(renderer)) {
+      frame = 0
+      return
+    }
     frame = requestAnimationFrame(draw)
     const dt = Math.min(0.08, (now - last) / 1000)
     last = now
@@ -362,18 +395,42 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     if (staged) shootStaged()
     camera.updateProjectionMatrix()
     env?.update(dt, camera)
-    renderer.render(scene, camera)
+    try {
+      if (!contextLost && !isRendererContextLost(renderer)) {
+        renderer.render(scene, camera)
+      }
+    } catch (err) {
+      if (!isRendererContextLost(renderer)) throw err
+      return
+    }
     if (model && !drawn) {
       drawn = true
       void pump()
     }
   }
-  frame = requestAnimationFrame(draw)
+  const onContextLost = (event: Event) => {
+    event.preventDefault()
+    contextLost = true
+    cancelAnimationFrame(frame)
+    frame = 0
+    if (staged) shootStaged()
+  }
+  const onContextRestored = () => {
+    contextLost = false
+    if (!disposed && !document.hidden && !frame) {
+      last = performance.now()
+      frame = requestAnimationFrame(draw)
+    }
+    if (!disposed && drawn) void pump()
+  }
+  canvas.addEventListener('webglcontextlost', onContextLost)
+  canvas.addEventListener('webglcontextrestored', onContextRestored)
+  if (!contextLost) frame = requestAnimationFrame(draw)
   const onVisibility = () => {
     if (document.hidden) {
       cancelAnimationFrame(frame)
       frame = 0
-    } else if (!frame && !disposed) {
+    } else if (!frame && !disposed && !contextLost) {
       last = performance.now()
       frame = requestAnimationFrame(draw)
     }
@@ -542,6 +599,8 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
       cancelAnimationFrame(frame)
       observer.disconnect()
       document.removeEventListener('visibilitychange', onVisibility)
+      canvas.removeEventListener('webglcontextlost', onContextLost)
+      canvas.removeEventListener('webglcontextrestored', onContextRestored)
       release()
       model = undefined
       if (staged) {

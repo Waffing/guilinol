@@ -1,10 +1,11 @@
 import { getPlayMode } from '../game/play-mode'
 import { record } from '../telemetry'
 import { safeShowModal } from '../lib/dom-guards'
+import { currentUser } from './account'
 import type { Host } from '../play/host'
 import type { mapView } from '../play/map'
 import { spots, waterDocks } from '../play/spots'
-import { APPEAL, TERMINAL_STATUSES, appealReasons, kinds, labels, photosOptional, type FeedbackView } from '../../../lib/feedback-contract'
+import { APPEAL, TERMINAL_STATUSES, appealReasons, hasPlace, kinds, labels, photosOptional, placeOptional, type FeedbackView } from '../../../lib/feedback-contract'
 import { ll2xz, xz2ll } from '../../../lib/projection'
 import { readJson, jsonError } from '../lib/json'
 import { photoPicker } from './feedback-photo'
@@ -48,6 +49,8 @@ interface Item {
   lon: number
   body: string
   ban_record_id?: string | null
+  appeal_uid?: number | null
+  appeal_nickname?: string | null
   submitted_at?: number | null
   updated_at?: number
   photos: { n: number }[]
@@ -753,9 +756,10 @@ export async function openFeedback(
         if (value) pairs.push([key, value])
       }
       fact('类型', item.kind ?? '')
-      fact('记录编号', item.ban_record_id ?? '')
-      if (item.kind !== APPEAL || Math.abs(item.lat) > 1e-4 || Math.abs(item.lon) > 1e-4) {
-        fact('位置', `${item.lat.toFixed(5)}, ${item.lon.toFixed(5)}`)
+      fact('记录编号', item.ban_record_id ?? ''),
+      fact('申诉账号', item.appeal_uid ? `UID ${item.appeal_uid}${item.appeal_nickname ? ' · ' + item.appeal_nickname : ''}` : '')
+      if (item.kind !== APPEAL) {
+        fact('位置', hasPlace(item) ? `${item.lat.toFixed(5)}, ${item.lon.toFixed(5)}` : '未附带')
       }
       fact('行走路径', route)
       fact('描述', text)
@@ -933,7 +937,7 @@ export async function openFeedback(
     const paintDock = (item: Item) => {
       const open = item.status !== 'draft' && !TERMINAL.has(item.status)
       const extra = item.status === 'need_info' ? '补充信息' : item.status === 'draft' ? '继续上传' : ''
-      const fly = getPlayMode() === 'tour' && (!!item.view || item.status === 'live')
+      const fly = getPlayMode() === 'tour' && (!!item.view || (item.status === 'live' && hasPlace(item)))
       const sig = `${open}|${extra}|${fly}|${item.status === 'draft'}`
       if (sig === dockSig) return
       dockSig = sig
@@ -1213,10 +1217,14 @@ export async function openFeedback(
     const kind = el('div', '', 'fb-chips'),
       name = el('input'),
       banRecordInput = el('input'),
+      appealUidInput = el('input'),
+      appealNicknameInput = el('input'),
       appealReasonWrap = el('div', '', 'fb-appeal-reasons'),
       description = el('textarea')
     let describeField: HTMLElement | undefined
     let banRecordField: HTMLElement | undefined
+    let appealUidField: HTMLElement | undefined
+    let appealNicknameField: HTMLElement | undefined
 
     const chosenKind = () =>
       item?.kind ?? (kind.querySelector('input:checked') as HTMLInputElement | null)?.value ?? kinds[0]
@@ -1256,8 +1264,18 @@ export async function openFeedback(
       locTag = el('span', '当前位置', 'fb-loc-tag'),
       locName = el('strong', '', 'fb-loc-name'),
       locCoords = el('span', '', 'fb-loc-coords ui-num')
+    // 「附带位置」开关：只有 bug 类可关；实景类必须带位置，开关不出现
+    const placeSwitch = el('label', '', 'fb-place'),
+      placeInput = el('input')
+    placeInput.type = 'checkbox'
+    placeInput.checked = true
+    placeInput.setAttribute('role', 'switch')
+    placeInput.onchange = () => syncSummary()
+    placeSwitch.append(placeInput, el('span', '附带位置'))
+    placeSwitch.hidden = true
+    const withoutPlace = () => !item && placeOptional(chosenKind()) && !placeInput.checked
     locLeft.append(locTag, locName)
-    locBar.append(locLeft, locCoords)
+    locBar.append(locLeft, locCoords, placeSwitch)
     locBar.hidden = !!banId
     if (!item) formEl.append(locBar)
 
@@ -1265,8 +1283,15 @@ export async function openFeedback(
       if (item) return
       const view = selection?.view
       locSummary = describeLocation(host, activePos.x, activePos.z, view, mapApi)
-      locName.textContent = locSummary
-      locName.title = locSummary
+      const off = withoutPlace()
+      locBar.classList.toggle('fb-loc--off', off)
+      locTag.textContent = off ? '不带位置' : '当前位置'
+      locName.textContent = off ? '只提交文字和图片' : locSummary
+      locName.title = off ? '' : locSummary
+      if (off) {
+        locCoords.textContent = ''
+        return
+      }
       const headingText = view ? ` · 朝向 ${Math.round(view.heading)}°` : ''
       locCoords.textContent = `${location.lat.toFixed(5)}, ${location.lon.toFixed(5)}${headingText}`
     }
@@ -1317,6 +1342,27 @@ export async function openFeedback(
       if (recentBanId) banRecordInput.value = recentBanId
       banRecordField = field('记录编号（可选）', banRecordInput)
       banRecordField.hidden = !banId
+
+      // IDOK-664：封禁记录可能已被清理，申诉必须带账号标识才能反查
+      const viewer = currentUser()
+      appealUidInput.type = 'text'
+      appealUidInput.inputMode = 'numeric'
+      appealUidInput.autocomplete = 'off'
+      appealUidInput.maxLength = 10
+      appealUidInput.placeholder = '默认带入当前账号 UID，可改为被误封账号'
+      appealUidInput.setAttribute('data-field', 'appeal-uid')
+      if (viewer?.uid) appealUidInput.value = String(viewer.uid)
+      appealUidField = field('申诉账号 UID（必填）', appealUidInput)
+
+      appealNicknameInput.type = 'text'
+      appealNicknameInput.maxLength = 24
+      appealNicknameInput.autocomplete = 'off'
+      appealNicknameInput.placeholder = '可选，同设备多账号时填写被误封账号昵称'
+      appealNicknameInput.setAttribute('data-field', 'appeal-nickname')
+      if (viewer?.nickname) appealNicknameInput.value = viewer.nickname
+      appealNicknameField = field('申诉账号昵称（可选）', appealNicknameInput)
+      appealUidField.hidden = !banId
+      appealNicknameField.hidden = !banId
 
       appealReasonWrap.setAttribute('role', 'group')
       appealReasonWrap.setAttribute('aria-label', '常见情况快捷填写')
@@ -1438,6 +1484,7 @@ export async function openFeedback(
         photoCount,
         canCapture,
         captureFailed,
+        withoutPlace: withoutPlace(),
       })
       mediaCard.hidden = false
       mediaCard.classList.toggle('fb-media--empty', presentation.mode === 'empty' || presentation.mode === 'appeal-empty')
@@ -1484,8 +1531,16 @@ export async function openFeedback(
       if (!item) {
         const isAppeal = current === APPEAL
         if (banRecordField) banRecordField.hidden = !isAppeal
+        if (appealUidField) appealUidField.hidden = !isAppeal
+        if (appealNicknameField) appealNicknameField.hidden = !isAppeal
         appealReasonWrap.hidden = !isAppeal
+        if (isAppeal && !appealUidInput.value.trim()) {
+          const uid = currentUser()?.uid
+          if (uid) appealUidInput.value = String(uid)
+        }
         locBar.hidden = isAppeal
+        placeSwitch.hidden = !placeOptional(current)
+        updateLocationDisplay()
         if (isAppeal) {
           if (!name.value.trim()) name.value = APPEAL
           if (!banRecordInput.value.trim() && recentBanId) banRecordInput.value = recentBanId
@@ -1516,6 +1571,7 @@ export async function openFeedback(
         photoCount,
         canCapture,
         captureFailed,
+        withoutPlace: withoutPlace(),
       })
       count.textContent = presentation.countText
       count.classList.toggle('fb-count--empty', presentation.countEmpty)
@@ -1630,6 +1686,8 @@ export async function openFeedback(
         const optional = photosOptional(current)
         const text = (item && !supplement ? item.body ?? '' : description.value).trim()
         const recordIdVal = appeal ? banRecordInput.value.trim() : ''
+        const appealUidVal = appeal ? appealUidInput.value.trim() : ''
+        const appealNicknameVal = appeal ? appealNicknameInput.value.trim() : ''
         const check = validateFeedbackSubmit({
           kind: current,
           hasItem: !!item,
@@ -1642,10 +1700,11 @@ export async function openFeedback(
           captureFailed,
           bodyText: text,
           banRecordId: recordIdVal,
+          appealUid: appealUidVal,
         })
         if (!check.ok) throw Error(check.error)
 
-        const fallbackName = truncateChars(`${current} · ${locSummary || '当前位置'}`, 40)
+        const fallbackName = truncateChars(withoutPlace() ? current : `${current} · ${locSummary || '当前位置'}`, 40)
         const resolvedTitle =
           name.value.trim() || (text ? truncateChars(text.replace(/\s+/g, ' '), 40) : fallbackName)
 
@@ -1668,7 +1727,8 @@ export async function openFeedback(
               throw Error('请先截取游戏画面')
             }
           }
-          const safeLoc = appeal ? xz2ll(0, 0) : safeFeedbackLocation(location)
+          const placeless = withoutPlace()
+          const safeLoc = appeal || placeless ? xz2ll(0, 0) : safeFeedbackLocation(location)
           const nextSignature = !item
             ? JSON.stringify({
                 current,
@@ -1679,7 +1739,7 @@ export async function openFeedback(
                 mediaResetSeq,
                 lat: safeLoc.lat,
                 lon: safeLoc.lon,
-                view: appeal ? null : selection?.view ?? null,
+                view: appeal || placeless ? null : selection?.view ?? null,
               })
             : ''
           if (!item && id && draftSignature && draftSignature !== nextSignature) {
@@ -1703,6 +1763,9 @@ export async function openFeedback(
                   location: safeLoc,
                   view: selection?.view ?? null,
                   banRecordId: recordIdVal,
+                  appealUid: appealUidVal,
+                  appealNickname: appealNicknameVal,
+                  withoutPlace: placeless,
                 }),
               )
             ).id
@@ -1716,6 +1779,7 @@ export async function openFeedback(
             useDefaultShot,
             photoCount: picker.count(),
             viewShotUploaded,
+            withoutPlace: placeless,
           })
           if (shouldUploadViewShot && selection) {
             try {

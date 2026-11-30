@@ -542,18 +542,15 @@ function pointHitsVolume(
   return false
 }
 
-function resolveSingleVolumeStep(
-  prev: {x: number; y: number; z: number},
-  next: {x: number; y: number; z: number},
-  actor: ObstacleStepActor,
-  volume: ObstacleVolumeSpec,
-): ObstacleStepResult {
-  const [prevLx, prevLz] = worldToVolumeLocal(prev.x, prev.z, volume.origin, volume.rotationY)
-  const [targetLx, targetLz] = worldToVolumeLocal(next.x, next.z, volume.origin, volume.rotationY)
-  const clearance = Math.max(actor.radius, actor.halfWidth ?? 0)
-  const reach = Math.max(clearance, actor.halfLength ?? 0) + 1.5
+const NO_BLOCK: ObstacleStepResult = Object.freeze({blocked: false, normalX: 0, normalZ: 0, label: ''})
+const volumeBoundsCache = new WeakMap<
+  ObstacleVolumeSpec,
+  {minBx: number; maxBx: number; minBz: number; maxBz: number; maxR: number}
+>()
 
-  // Broadphase reject
+function getVolumeBounds(volume: ObstacleVolumeSpec) {
+  let cached = volumeBoundsCache.get(volume)
+  if (cached) return cached
   let minBx = Infinity
   let maxBx = -Infinity
   let minBz = Infinity
@@ -570,12 +567,47 @@ function resolveSingleVolumeStep(
     minBz = Math.min(minBz, volume.shell.minZ)
     maxBz = Math.max(maxBz, volume.shell.maxZ)
   }
+  const maxAbsX = Math.max(Math.abs(minBx), Math.abs(maxBx))
+  const maxAbsZ = Math.max(Math.abs(minBz), Math.abs(maxBz))
+  const maxR = Number.isFinite(maxAbsX) && Number.isFinite(maxAbsZ) ? Math.hypot(maxAbsX, maxAbsZ) : 0
+  cached = {minBx, maxBx, minBz, maxBz, maxR}
+  volumeBoundsCache.set(volume, cached)
+  return cached
+}
+
+function resolveSingleVolumeStep(
+  prev: {x: number; y: number; z: number},
+  next: {x: number; y: number; z: number},
+  actor: ObstacleStepActor,
+  volume: ObstacleVolumeSpec,
+): ObstacleStepResult {
+  const clearance = Math.max(actor.radius, actor.halfWidth ?? 0)
+  const reach = Math.max(clearance, actor.halfLength ?? 0) + 1.5
+  const bounds = getVolumeBounds(volume)
+  const worldLimit = bounds.maxR + reach
+  const ox = volume.origin[0], oz = volume.origin[2]
+  if (
+    Math.abs(prev.x - ox) > worldLimit && Math.abs(next.x - ox) > worldLimit &&
+    Math.sign(prev.x - ox) === Math.sign(next.x - ox)
+  ) {
+    return NO_BLOCK
+  }
+  if (
+    Math.abs(prev.z - oz) > worldLimit && Math.abs(next.z - oz) > worldLimit &&
+    Math.sign(prev.z - oz) === Math.sign(next.z - oz)
+  ) {
+    return NO_BLOCK
+  }
+
+  const [prevLx, prevLz] = worldToVolumeLocal(prev.x, prev.z, volume.origin, volume.rotationY)
+  const [targetLx, targetLz] = worldToVolumeLocal(next.x, next.z, volume.origin, volume.rotationY)
+  const {minBx, maxBx, minBz, maxBz} = bounds
   const segMinX = Math.min(prevLx, targetLx) - reach
   const segMaxX = Math.max(prevLx, targetLx) + reach
   const segMinZ = Math.min(prevLz, targetLz) - reach
   const segMaxZ = Math.max(prevLz, targetLz) + reach
   if (segMaxX < minBx || segMinX > maxBx || segMaxZ < minBz || segMinZ > maxBz) {
-    return {blocked: false, normalX: 0, normalZ: 0, label: ''}
+    return NO_BLOCK
   }
 
   const localFootY = next.y - actor.height * 0.5 - volume.origin[1]
@@ -828,6 +860,7 @@ export function resolveObstacleVolumesStep(
       if (!label) label = res.label
     }
   }
+  if (!blocked) return NO_BLOCK
   const len = Math.hypot(nx, nz)
   return {
     blocked,

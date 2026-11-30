@@ -386,13 +386,16 @@ try {
   // 现在读 traffic 的 sim 快照 + 静态挂载点；traffic 是懒加载的，冷启动没起来时也要有静态兜底。
   const scanProbe = await page.evaluate(() => {
     const f = window.droneDebug().flight
-    const actors = window.viewer?.trafficProbe?.mountActors?.() ?? []
+    const actors = (window.viewer?.trafficProbe?.mountActors?.() ?? []).filter(a => a.scale > .5)
     const target = actors.find(a => a.kind === 'scooter') ?? actors.find(a => a.kind === 'car') ?? actors[0] ?? null
+    const around = window.droneScanAt(f.x, f.y, f.z)
+    const atActor = target ? window.droneScanAt(target.x, target.y + 6, target.z) : null
     return {
       actorCount: actors.length,
       sources: window.droneDebug().mountScan.sources,
-      around: window.droneScanAt ? window.droneScanAt(f.x, f.y, f.z) : null,
-      atActor: target && window.droneScanAt ? window.droneScanAt(target.x, target.y + 6, target.z) : null,
+      around,
+      atActor,
+      far: window.droneScanAt(f.x, f.y + 120, f.z).length,
       actorId: target ? `actor:${target.id}` : null,
     }
   })
@@ -404,6 +407,7 @@ try {
     assert.ok(scanProbe.atActor && scanProbe.atActor.some(m => m.id === scanProbe.actorId), 'traffic actors are listed when the sim is loaded')
     assert.ok(scanProbe.sources.traffic > 0, 'the traffic actor snapshot feeds the scanner')
   }
+  assert.equal(scanProbe.far, 0, 'targets more than 90 m below are out of reach')
   // 超重项照旧列出来，但标「超载」并禁用 —— 以前在扫描里被直接丢掉，玩家看不到有车。
   const overload = await page.evaluate(() => {
     window.droneAddMount('car')
@@ -436,7 +440,8 @@ try {
   try { await page.screenshot({path: 'captures/drone-rc-mounts.png', timeout: 120000}) } catch (error) {
     console.log('mount screenshot skipped:', String(error).slice(0, 90))
   }
-  await page.evaluate(() => document.querySelector('.rc-mount-item')?.click())
+  // 截图可能拖过 60 s，真实扫描会把测试项冲掉，点之前再塞一次。
+  await page.evaluate(() => { window.droneAddMount('person'); document.querySelector('.rc-mount-item')?.click() })
   await page.waitForFunction(() => window.droneDebug().attached === true, null, {timeout: 30000, polling: 200})
   const mountedState = await page.evaluate(() => window.droneDebug())
   console.log('mounted', JSON.stringify({load: mountedState.load, grams: mountedState.flight?.load, payload: mountedState.payload}))

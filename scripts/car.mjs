@@ -330,10 +330,10 @@ try {
   await new Promise(r => setTimeout(r, 80))
   await saveShot(page, 'car-driving-jiefang-bridge')
 
-  // Attempt to steer hard onto Jiefang Bridge north sidewalk (-162.8, 24.3) — must stay confined off the sidewalk!
+  // IDOK-630: kerbs no longer confine cars; the bridge parapet still must.
   const bridgeSidewalkBlock = await steerCarTo([-160.5, 19.5], 360, 1.5)
-  console.log('Jiefang bridge sidewalk block:', bridgeSidewalkBlock)
-  assert(!motorAt(-162.8, 24.3) && bridgeSidewalkBlock.targetDist > 4.0, `car leaked onto Jiefang Bridge sidewalk: ${JSON.stringify(bridgeSidewalkBlock)}`)
+  console.log('Jiefang bridge parapet stop:', bridgeSidewalkBlock)
+  assert(bridgeSidewalkBlock.end[1] > 147, `car fell off Jiefang Bridge: ${JSON.stringify(bridgeSidewalkBlock)}`)
   await interactExact('下车')
   assert.equal(await page.evaluate(() => window.viewer.walk.vehicle), 'foot')
 

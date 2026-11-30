@@ -139,10 +139,11 @@ def arcade(model):
         model.site_datum = gy
         model.pose = (wall_x, gy, seg_z, yaw)
 
-        # Sidewalk paving & yellow tactile strip under arcade
+        # Sidewalk paving & yellow tactile strip under arcade (split pave across strip so fit_to_grade matches)
         pave_top = 0.38 if seg_z <= -9.0 else 0.07
-        model.box(-3.1, -0.45, 0, 6.8, 0.45 + pave_top, seg_len, 'pave', True)
-        model.box(-2.05, pave_top + 0.008, 0, 0.40, 0.018, seg_len, 'yellow')
+        for px, pw in ((-4.375, 4.25), (-2.05, 0.40), (-0.775, 2.15)):
+            model.box(px, -0.45, 0, pw, 0.45 + pave_top, seg_len, 'pave', True)
+        model.box(-2.05, pave_top - 0.010, 0, 0.40, 0.035, seg_len, 'yellow')
 
         # Stepped reddish-granite shop threshold steps along shopfront (IMG_1359, IMG_1360 right bottom)
         model.box(-0.55, -0.2, 0, 1.1, 0.56 if seg_z <= -9.0 else 0.42, seg_len - 0.05, 'earth' if seg_z <= -9.0 else 'granite', True)

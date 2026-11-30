@@ -56,6 +56,73 @@ def atlas(colors=None,smooth=(),canopy=False):
     return sheet
 
 
+def clip_x_stations(triangles, stations):
+    """Split triangles (N, 3, C) along sorted x cut planes in O(N) without T-junction drift.
+
+    Edge intersections always interpolate from the endpoint with smaller x and pin x=station,
+    guaranteeing bit-identical shared vertices across adjacent triangles.
+    """
+    cuts_arr = np.asarray(stations, dtype=float)
+    if not len(triangles) or not len(cuts_arr):
+        return triangles
+    cuts_arr = np.sort(np.unique(cuts_arr))
+    xs = triangles[:, :, 0]
+    tri_lo = xs.min(axis=1)
+    tri_hi = xs.max(axis=1)
+    idx_lo = np.searchsorted(cuts_arr, tri_lo + 1e-7, side='left')
+    idx_hi = np.searchsorted(cuts_arr, tri_hi - 1e-7, side='right')
+    crossing = idx_lo < idx_hi
+    if not crossing.any():
+        return triangles
+
+    def intersect_x(p, q, x_cut):
+        if p[0] > q[0]:
+            p, q = q, p
+        t = (x_cut - p[0]) / (q[0] - p[0])
+        out = p + (q - p) * t
+        out[0] = x_cut
+        return out
+
+    def emit_fan(poly, out):
+        if len(poly) < 3:
+            return
+        anchor = poly[0]
+        for k in range(1, len(poly) - 1):
+            a, b = poly[k], poly[k + 1]
+            # Drop degenerate slivers created on exact plane tangents.
+            if np.linalg.norm(np.cross(a[:3] - anchor[:3], b[:3] - anchor[:3])) > 1e-12:
+                out.append((anchor, a, b))
+
+    split = []
+    for tri_idx in np.flatnonzero(crossing):
+        rem = [triangles[tri_idx, 0], triangles[tri_idx, 1], triangles[tri_idx, 2]]
+        for x_cut in cuts_arr[idx_lo[tri_idx]:idx_hi[tri_idx]]:
+            left, right = [], []
+            n = len(rem)
+            sides = [-1 if v[0] < x_cut - 1e-9 else (1 if v[0] > x_cut + 1e-9 else 0) for v in rem]
+            for i in range(n):
+                a, b = rem[i], rem[(i + 1) % n]
+                sa, sb = sides[i], sides[(i + 1) % n]
+                if sa <= 0:
+                    left.append(a)
+                if sa >= 0:
+                    right.append(a)
+                if sa * sb < 0:
+                    pt = intersect_x(a, b, x_cut)
+                    left.append(pt)
+                    right.append(pt)
+            emit_fan(left, split)
+            rem = right
+            if len(rem) < 3:
+                break
+        emit_fan(rem, split)
+    untouched = triangles[~crossing]
+    if not split:
+        return untouched
+    clipped = np.asarray(split, dtype=triangles.dtype)
+    return clipped if not len(untouched) else np.concatenate([untouched, clipped], axis=0)
+
+
 class Model:
     def __init__(self, detail):
         self.detail=detail

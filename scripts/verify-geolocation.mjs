@@ -41,5 +41,25 @@ try{
   }
   await action('follow');await status('已停止');const stopped=await pos();await send(point.x+8,point.z);assert.deepEqual(await pos(),stopped)
   assert.equal(await page.evaluate(()=>window.mockGPS.cleared),6)
-  console.log('PASS unsupported, denied, timeout, bounds, accuracy, teleport, jump, follow motion, clearWatch, stale callback')
+
+  // 重新开启跟随：首个定位直接传送过去，不靠一步步走过去。
+  await action('follow');await status('正在定位')
+  const arrival={x:point.x+12,z:point.z}
+  await send(arrival.x,arrival.z);await status('已传送到当前位置')
+  const teleported=await pos()
+  assert.ok(Math.hypot(teleported.x-arrival.x,teleported.z-arrival.z)<65,'follow start teleports to the current fix at once')
+
+  // 联机模式：入口禁用、已有会话立刻停止，真实坐标不再改写角色位置。
+  await page.evaluate(()=>{
+    localStorage.setItem('glol.mp','1')
+    window.dispatchEvent(new CustomEvent('glol:mp-pref',{detail:true}))
+    window.dispatchEvent(new CustomEvent('glol:mp-status',{detail:{state:'online'}}))
+  })
+  await status('联机')
+  assert.equal(await page.evaluate(()=>document.querySelector('[data-geo-follow]').disabled),true,'follow disabled while online')
+  assert.equal(await page.evaluate(()=>document.querySelector('[data-geo-once]').disabled),true,'once disabled while online')
+  assert.equal(await page.evaluate(()=>window.mockGPS.cleared),7,'follow watch stopped when going online')
+  const beforeMp=await pos();await send(point.x+40,point.z);assert.deepEqual(await pos(),beforeMp)
+  await action('follow');assert.equal(await page.evaluate(()=>window.mockGPS.cleared),7,'disabled entry cannot start a session')
+  console.log('PASS unsupported, denied, timeout, bounds, accuracy, teleport, jump, follow motion, clearWatch, stale callback, instant follow teleport, multiplayer gate')
 }finally{await browser?.close();await server.close()}

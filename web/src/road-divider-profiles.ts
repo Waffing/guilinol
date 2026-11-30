@@ -325,11 +325,6 @@ const CORRIDOR_BOUNDS = GUILIN_DIVIDER_CORRIDORS.map(c => {
   }
 })
 
-// Hand-authored `zhongshan_road.glb` central median centerline (z in [-74, 296]) to prevent double-modeling.
-const ZHONGSHAN_LM_CENTER: readonly (readonly [number, number])[] = [
-  [-901, -76], [-955, 76], [-1008, 250], [-1032, 300],
-]
-
 function distToPolyline(
   x: number,
   z: number,
@@ -355,18 +350,6 @@ function distToPolyline(
     }
   }
   return {dist: Math.sqrt(bestSq), tx: bestTx, tz: bestTz}
-}
-
-/**
- * Suppresses redundant procedural central median decor directly overlapping the hand-modeled
- * `zhongshan_road.glb` central green hedge (z in [-74, 296]), while preserving outside approaches
- * and cross-street dividers.
- */
-export function isZhongshanLandmarkMedianSuppressed(worldX: number, worldZ: number, rawKind: number): boolean {
-  if (rawKind !== 1 && rawKind !== 2 && rawKind !== 7 && rawKind !== DECOR_KIND_MEDIAN_GREEN_TREES) return false
-  if (worldX < -1060 || worldX > -885 || worldZ < -74 || worldZ > 296) return false
-  const {dist} = distToPolyline(worldX, worldZ, ZHONGSHAN_LM_CENTER)
-  return dist <= 6.5
 }
 
 /**
@@ -1759,7 +1742,6 @@ export function emitRoadDividers(
 
     if (kind === 1 || kind === 2 || kind === 7 || kind === DECOR_KIND_MEDIAN_GREEN_TREES) {
       existingArterialPoints.push([lx, lz])
-      if (origin && isZhongshanLandmarkMedianSuppressed(wx, wz, kind)) continue
       const exact = item[8] !== undefined
       const dx = Math.cos(headingRad) * (span / 20)
       const dz = Math.sin(headingRad) * (span / 20)

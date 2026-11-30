@@ -1,7 +1,7 @@
 """West-bank carriageways and pedestrian surfaces built from the OSM survey."""
 import numpy as np
 from shapely.geometry import LineString, Point
-from jiefang_layout import BANK_LIMIT, OSM, RAMPS, UPPER_ROADS, LOWER_ROADS, SIDE_ROAD, FOOTWAYS, LOWER, UPPER, section, widths, libin_levels, lane_dividers
+from jiefang_layout import BANK_LIMIT, OSM, RAMPS, UPPER_ROADS, LOWER_ROADS, SIDE_ROAD, FOOTWAYS, WEST_STAIRS, EAST_STAIRS, STAIR_FOOT_TRIM, LOWER, UPPER, section, widths, libin_levels, lane_dividers, deck_level
 
 
 def vertex(p,h):
@@ -118,6 +118,17 @@ def stair_section(way):
     return xy,n,along
 
 
+def stair_slope(model,slope):
+    """Collision for one piece of a flight: a slope for feet and wheels, and the rails.
+
+    `slope` holds the left and right edge, each as a pair of points.
+    """
+    model.solid.append(np.asarray([slope[0][0],slope[1][0],slope[1][1],slope[0][1]])[[[0,2,1],[0,3,2],[0,1,2],[0,2,3]]])
+    for p,q in slope:
+        wall=[p,q,q+[0,1.05,0],p+[0,1.05,0]]
+        model.solid.append(np.asarray(wall)[[[0,1,2],[0,2,3],[2,1,0],[3,2,0]]])
+
+
 def stairs(model,way):
     xy,n,along=stair_section(way)
     # The top step sits in the parapet opening; descend from there to the bank.
@@ -130,14 +141,89 @@ def stairs(model,way):
             h=y[i]+(y[i+1]-y[i])*u
             left=[vertex(start-na*1.4,h),vertex(end-nb*1.4,h)]
             right=[vertex(start+na*1.4,h),vertex(end+nb*1.4,h)]
-            surface(model,left,right,'pave')
+            surface(model,left,right,'pave',False)
             surface(model,[left[1],right[1]],[left[1]-[0,.19,0],right[1]-[0,.19,0]],'granite',False)
+        # Half a riser up, the slope runs through the middle of the treads; the
+        # two ends stay flush with the deck and the bank.
+        lift=[0 if k in (0,len(xy)-1) else .08 for k in (i,i+1)]
+        slope=[]
         for sign in (-1,1):
             p=vertex(a+n[i]*sign*1.4,y[i]);q=vertex(b+n[i+1]*sign*1.4,y[i+1])
+            slope.append([p+[0,lift[0],0],q+[0,lift[1],0]])
             model.beam(p+[0,1,0],q+[0,1,0],.075,'handrail_white',6)
-            model.box(p[0],p[1],p[2],.1,1,.1,'white')
+            if model.detail:
+                model.beam(p+[0,.5,0],q+[0,.5,0],.045,'handrail_white',6)
+            posts=max(1,round(np.linalg.norm(q-p)/1.8)) if model.detail else 1
+            for k in range(posts+(i==len(xy)-2)):
+                post=p+(q-p)*k/posts
+                model.box(post[0],post[1],post[2],.1,1,.1,'white')
+        stair_slope(model,slope)
+
+
+def east_stairs(model,way,frame):
+    """Curved flight from the east deck parapet down to the bank of Linjiang Road.
+
+    The bank paving and the lower road have different grades here, so the foot
+    comes from the surveyed ground and the flight carries its own soffit.
+    """
+    xy,n,along=stair_section(way)
+    half,depth=1.4,.42
+    top=float(deck_level(xy[0,0]))+.18
+    ground=lambda p:frame.ground(float(p[0]),float(p[1]))
+    length=along[-1]-STAIR_FOOT_TRIM.get(way,0)
+    at=lambda s:np.array([np.interp(s,along,xy[:,0]),np.interp(s,along,xy[:,1])])
+    def normal(s):
+        v=np.array([np.interp(s,along,n[:,0]),np.interp(s,along,n[:,1])])
+        return v/np.linalg.norm(v)
+    foot=ground(at(length))+.06
+    # An even descent, except where the sloping bank stands above it: follow the bank
+    # there, then drop to the pavement at no more than a walkable grade.
+    chain=np.linspace(0,length,400)
+    bank=np.array([max(ground(at(s)+normal(s)*side) for side in (-half,-half/2,0,half/2,half)) for s in chain])+.24
+    profile=np.maximum(top-(top-foot)*chain/length,np.minimum(bank,foot+(length-chain)*.55))
+    profile=np.maximum.accumulate(profile[::-1])[::-1]
+    count=int(np.ceil((top-foot)/.165))
+    levels=top-(top-foot)*np.arange(count+1)/count
+    stations=np.interp(-levels,-profile,chain)
+    stations[0],stations[-1]=0,length
+    def place(p,h):
+        return np.array([p[0],h-float(deck_level(p[0])),p[1]])
+    edges=[[place(at(s)+normal(s)*side*half,0) for side in (-1,1)] for s in stations]
+    for i in range(count):
+        h=levels[i+1]
+        left,right=([edges[k][side]+[0,h,0] for k in (i,i+1)] for side in (0,1))
+        surface(model,left,right,'pave',False)
+        riser=levels[i]-h
+        model.mesh([left[0],right[0],right[0]+[0,riser,0],left[0]+[0,riser,0]],[[0,1,2],[0,2,3]],'granite')
+        low=[[edges[k][side]+[0,levels[k]-depth,0] for k in (i,i+1)] for side in (0,1)]
+        for side,high in ((0,left),(1,right)):
+            model.mesh([high[0],high[1],low[side][1],low[side][0]],[[0,1,2],[0,2,3]],'stone')
+        model.mesh([low[0][0],low[0][1],low[1][1],low[1][0]],[[0,1,2],[0,2,3]],'concrete')
+        # Feet and wheels follow one slope through the nosings, between the rails.
+        slope=[[edges[k][side]+[0,max(levels[k]-riser/2,foot),0] for k in (i,i+1)] for side in (0,1)]
+        if i==0: slope[0][0][1]+=riser/2; slope[1][0][1]+=riser/2
+        stair_slope(model,slope)
+    # Continuous rails follow the nosings; the posts stand on every sixth tread.
+    marks=list(range(0,count,6 if model.detail else 12))+[count]
+    for side in (0,1):
+        rail=[edges[k][side]+[0,levels[k],0] for k in range(count+1)]
+        run=list(range(0,count,2 if model.detail else 4))+[count]
+        for p,q in zip(run,run[1:]):
+            model.beam(rail[p]+[0,1,0],rail[q]+[0,1,0],.075,'handrail_white',6)
+            if model.detail:
+                model.beam(rail[p]+[0,.5,0],rail[q]+[0,.5,0],.045,'handrail_white',6)
+        for k in marks:
+            base=levels[min(k+1,count)]-levels[k]
+            model.box(rail[k][0],rail[k][1]+base,rail[k][2],.1,1-base,.1,'white')
+    # Two columns carry the spans which stand clear of the bank paving.
+    for fraction in (.16,.42):
+        s=length*fraction
+        p=at(s)
+        base,height=ground(p)-.3,float(np.interp(s,chain,profile))-depth
+        if height-base>1.2:
+            model.beam(place(p,base),place(p,height),.55,'stone',10,True)
 
 
 def interchange(model):
     for way in RAMPS+UPPER_ROADS+LOWER_ROADS+SIDE_ROAD+FOOTWAYS:street(model,way)
-    for way in (1382486206,1382486208):stairs(model,way)
+    for way in WEST_STAIRS:stairs(model,way)
