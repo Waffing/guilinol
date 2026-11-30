@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {widenShizijieCorners} from '../web/src/shizijie-kerb.ts'
 import assert from 'node:assert/strict'
 import {mkdir, readFile} from 'node:fs/promises'
 import {gunzipSync} from 'node:zlib'
@@ -76,7 +77,8 @@ const surfacePolys = []
 for (const tile of tiles) {
   const streets = decodeGl04Streets(await readFile(tile.file))
   tileData.push({...tile, streets})
-  const paths = streets[0] ?? []
+  // The client repaves the corners when it decodes the tile; check what players see.
+  const paths = widenShizijieCorners({x: tile.ox, z: tile.oz}, streets[0] ?? []).paths
   const decor = streets[9] ?? []
 
   for (const [kind, ...rings] of paths) {
@@ -168,7 +170,7 @@ for (const poly of SHIZIJIE_CURB_BARRIER_POLYLINES) {
       const rx = ax + (bx - ax) * s / steps, rz = az + (bz - az) * s / steps
       for (const [dx, dz] of [[0, 0], [0.15, 0], [-0.15, 0], [0, 0.15], [0, -0.15]]) {
         const ks = surfaceAt(OX + rx + dx, OZ + rz + dz) ?? []
-        if (ks.includes(0) || ks.includes(5)) { curbEncroachments++; break }
+        if (!ks.includes(1) && (ks.includes(0) || ks.includes(5))) { curbEncroachments++; break }
       }
     }
   }

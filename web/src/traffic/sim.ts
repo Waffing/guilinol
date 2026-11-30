@@ -2555,7 +2555,7 @@ export class Traffic {
         actor.x=track.start.x+track.dx*dist-track.dz*track.offset
         actor.z=track.start.z+track.dz*dist+track.dx*track.offset
         if(isInShizijieNoPedZone(actor.x,actor.z)){
-          const [cx,cz]=clampOutsideShizijieNoPedZone(actor.x,actor.z,.3)
+          const [cx,cz]=clampOutsideShizijieNoPedZone(actor.x,actor.z)
           actor.x=cx;actor.z=cz
         }
       }

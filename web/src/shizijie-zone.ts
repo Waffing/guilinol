@@ -1,3 +1,5 @@
+import {SHIZIJIE_CORE, SHIZIJIE_KERB_RAILS} from './shizijie-kerb.ts'
+
 export type XZPoint = readonly [number, number]
 
 // World XZ origin of the `shizijie` landmark anchor in pipeline/landmarks.json.
@@ -35,33 +37,12 @@ export const SHIZIJIE_DECOR_EXCLUSION_POLY: readonly XZPoint[] = [
   [45, 92], [-65, 92], [-65, 55], [-92, 45],
 ]
 
-// Pedestrians/NPCs inside Shizijie must stay strictly outside all carriageways, right-turn slip lanes,
-// medians, and isolated inner refuge islands; edges track the inner-curb side of the 4 outer sidewalks.
-export const SHIZIJIE_NO_PED_CORE_POLY: readonly XZPoint[] = [
-  [4.6, -86.5], [-6.3, -46.2], [-7.2, -46.1], [-12.6, -27.0], [-15.3, -24.9], [-19.2, -22.3],
-  [-46.5, -28.2], [-70.0, -32.0], [-76.1, -34.6], [-102.0, -39.5],
-  [-102.0, -0.5],
-  [-76.3, 3.3], [-65.4, 14.0], [-40.6, 19.4], [-37.6, 24.0], [-34.1, 31.4],
-  [-40.3, 48.2], [-39.0, 52.3], [-48.9, 81.0],
-  [-10.0, 82.0],
-  [-3.2, 64.5], [0.2, 62.4], [6.0, 46.7], [8.6, 39.5], [13.4, 36.2], [23.2, 31.1],
-  [28.8, 28.7], [41.0, 31.4], [43.0, 29.7], [85.0, 40.2],
-  [85.0, 9.8],
-  [55.5, 2.5], [43.4, -0.1], [40.6, -2.9], [38.8, -5.8], [34.0, -13.2],
-  [28.8, -19.0], [27.9, -21.4], [26.8, -24.3], [30.4, -36.6], [43.3, -86.5],
-]
+// Pedestrians/NPCs stay outside all carriageways, slip lanes, medians and refuge islands; corner edges are the kerb line.
+export const SHIZIJIE_NO_PED_CORE_POLY: readonly XZPoint[] = SHIZIJIE_CORE
 
-// Outer sidewalk curb lines (nudged ~0.3 m sidewalk-side) used to emit gap-free physical `roadBarriers`
-// closing crosswalk/corner openings without intersecting any motor, nonmotor, or T-alley lane (e.g. Culture Palace Rd).
-export const SHIZIJIE_CURB_BARRIER_POLYLINES: readonly (readonly XZPoint[])[] = [
-  [[-98.0, -40.0], [-76.4, -35.6], [-70.2, -33.2], [-46.6, -29.3], [-19.5, -23.1], [-15.7, -25.7], [-13.2, -27.4], [-7.6, -46.4], [3.9, -86.4]],
-  // Split around 「漓行电驴行 · 十字街总店」 open storefront apron (rel x 88.5..108.0, matching shizijie.py ebike_open_box)
-  [[44.2, -86.4], [31.2, -36.6], [28.6, -21.3], [29.5, -18.9], [34.6, -13.0], [39.3, -6.2], [41.4, -3.2], [44.0, -0.8], [55.9, 1.8], [88.5, 9.91]],
-  [[108.0, 14.76], [111.8, 15.7], [124.0, 18.7]],
-  [[-4.97, 72.0], [-2.5, 64.8], [0.4, 62.7], [6.2, 47.0], [8.7, 40.1], [13.5, 36.8], [23.3, 31.8], [28.8, 29.4], [40.9, 32.3], [43.2, 30.8], [85.5, 40.9]],
-  [[103.5, 45.2], [124.0, 50.3]],
-  [[-102.0, -1.0], [-76.7, 3.9], [-65.8, 14.7], [-41.2, 20.1], [-40.0, 21.4], [-38.4, 24.4], [-37.0, 26.9], [-35.5, 29.5], [-34.8, 31.6], [-40.9, 48.3], [-40.2, 52.3], [-49.5, 79.5]],
-]
+// Sidewalk-side kerb rail lines: the modeled rails and these gap-free colliders share one geometry.
+// Split around 「漓行电驴行 · 十字街总店」 apron (rel x 88.5..108.0) and 文化宫路.
+export const SHIZIJIE_CURB_BARRIER_POLYLINES: readonly (readonly XZPoint[])[] = SHIZIJIE_KERB_RAILS
 
 export function toShizijieRel(worldX: number, worldZ: number): [number, number] {
   return [worldX - SHIZIJIE_ORIGIN[0], worldZ - SHIZIJIE_ORIGIN[1]]
@@ -147,7 +128,7 @@ export function isNearShizijiePrecinct(worldX: number, worldZ: number, pad = 20)
 
 /** Projects a point strictly outside `SHIZIJIE_NO_PED_CORE_POLY` along its nearest outer curb edge. */
 export function clampOutsideShizijieNoPedZone(
-  worldX: number, worldZ: number, margin = 0.3,
+  worldX: number, worldZ: number, margin = 0.75,
 ): [number, number] {
   const rx = worldX - SHIZIJIE_ORIGIN[0]
   const rz = worldZ - SHIZIJIE_ORIGIN[1]

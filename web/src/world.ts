@@ -10,6 +10,7 @@ import type {StationPavingStyle,Streets} from './street-worker'
 import {bridgeGeometry} from './look/bridge'
 import {alignCrossings} from './aligned-crossings'
 import {closeVergeNotches} from './verge-notches'
+import {widenShizijieCorners} from './shizijie-kerb'
 import {approachDecor,openYangqiaoChannel,yangqiaoDeck} from './yangqiao-deck'
 import {dropRoadFootways,dropStairSlabs,isJiefangStairTile} from './jiefang-stairs'
 import {xinyiAsphalt} from './xinyi-bridge'
@@ -523,10 +524,11 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   const heights = geometry.getAttribute('position')
   const closed=closeVergeNotches(tile,paths[0],paths[9])
   const aligned=alignCrossings(tile,closed.paths,closed.decor)
-  paths[0]=aligned.paths
+  const widened=widenShizijieCorners(tile,aligned.paths)
+  paths[0]=widened.paths
   if(aligned.decor)paths[9]=aligned.decor
   if(paths[9])paths[9]=approachDecor(tile,paths[9])
-  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,tile.roadbeds,[tile.x,tile.z],deckLine,deck)
+  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,widened.stubs.size?tile.roadbeds?.filter(index=>!widened.stubs.has(index)):tile.roadbeds,[tile.x,tile.z],deckLine,deck)
   if(tunnels)joinPortalRoads(tile,tunnels,[streets.road,streets.sidewalk,...(streets.surface?[streets.surface.getAttribute('position').array as Float32Array]:[])])
   await groundStairwellsReady
   cutStairwellStreets(tile,streets)

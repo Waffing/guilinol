@@ -9,6 +9,7 @@ import numpy as np
 import shapely
 
 from road_grading import eval_bspline_grid
+from shizijie_kerb import patch_paths
 
 OFFSETS = [.045, .195, .072, 0, .195, .06, .195]
 
@@ -26,7 +27,8 @@ class Streets:
         offset = 24 + 4*(world.size//world.grid+1)**2 + 9*vertices + 4*indices
         streets = json.loads(data[offset:offset+length])[1]
         shapes, kinds = [], []
-        for kind, *loops in streets[0]:
+        # tile patches applied by the client at decode time
+        for kind, *loops in patch_paths(streets[0], origin):
             rings = [np.asarray(loop)/100+origin for loop in loops]
             shapes.append(shapely.Polygon(rings[0], rings[1:]))
             kinds.append(kind)

@@ -360,7 +360,6 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
         const [tx,tz]=clampOutsideShizijieNoPedZone(
           walker.x+Math.sin(walker.yaw)*walker.speed*lag,
           walker.z+Math.cos(walker.yaw)*walker.speed*lag,
-          .25,
         )
         const pos=view.root.position
         if(!view.placed){pos.set(tx,walker.y,tz);view.root.rotation.y=walker.yaw+Math.PI;view.placed=true}
