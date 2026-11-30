@@ -3,7 +3,8 @@ import './cards.css'
 import {cardsTransaction} from '../game/commerce'
 import {getActiveSaveSnapshot} from '../game/save'
 import {makeRng} from './deck'
-import {CARD_GAME_IDS, type CardGameId} from './save-block'
+import {beijingDay, CARD_GAME_IDS, DAILY_WIN_BONUS, recordRound, type CardGameId} from './save-block'
+import {renderBoard, resetBoard} from './board'
 import type {CardGame, CardView, GameState} from './types'
 import {doudizhu, doudizhuSuggest} from './rules/doudizhu'
 import {mahjong} from './rules/mahjong'
@@ -29,6 +30,7 @@ let aiTimer = 0
 const settled = new Set<string>()
 let holdWalker: (on: boolean) => void = () => {}
 let toast: (text: string) => void = () => {}
+let boardOpen = false
 let pendingInvite: RoomInvite | null = null
 let net: {send: (packet: object) => void; self: () => {uid: number; id: string; name: string}; peers: () => {uid: number; name: string}[]} | null = null
 
@@ -51,6 +53,7 @@ function ensureRoot(): void {
     <section class="cards-panel" role="dialog" aria-label="桂林牌局">
       <header class="cd-head">
         <div class="cd-brand"><span class="cd-seal">牌</span><div><h2>桂林牌局</h2><p>字牌 · 麻将 · 斗地主</p></div></div>
+        <button class="cd-rank" data-act="board">排行榜</button>
         <nav class="cd-tabs">${CARD_GAME_IDS.map(id => `<button class="cd-tab" data-act="tab" data-id="${id}">${GAMES[id].name}</button>`).join('')}</nav>
         <button class="cd-close" data-act="close" aria-label="关闭牌局">×</button>
       </header>
@@ -78,6 +81,15 @@ function onClick(event: Event): void {
     if (isRoomActive()) { toast('牌桌中不能切换游戏，先离开房间'); return }
     gameId = next
     state = null
+    boardOpen = false
+    render()
+    return
+  }
+  if (act === 'board') {
+    if (state && state.phase !== 'over') { toast('先打完这一局再看排行榜'); return }
+    if (isRoomActive()) { toast('先离开房间再看排行榜'); return }
+    state = null
+    boardOpen = !boardOpen
     render()
     return
   }
@@ -120,6 +132,7 @@ function onClick(event: Event): void {
 function renderLobby(): string {
   const rec = getActiveSaveSnapshot().cards.games[gameId]
   const g = GAMES[gameId]
+  const bonusDone = getActiveSaveSnapshot().cards.bonusDay >= beijingDay(Date.now())
   const peers = net?.peers().filter(p => p.uid && p.name).slice(0, 8) ?? []
   return `
     <div class="cd-lobby">
@@ -133,6 +146,7 @@ function renderLobby(): string {
         <div class="cd-stakes">${STAKES.map(v => `<button class="cd-stake${v === stake ? ' on' : ''}" data-act="stake" data-value="${v}">¥${v}</button>`).join('')}</div>
         <p class="cd-balance">钱包 ¥${getActiveSaveSnapshot().money.toLocaleString('zh-CN')} · 本局底注 ¥${stake} · 赢了按倍数入账，输了按倍数扣</p>
         <button class="cd-start" data-act="start">单机开一桌</button>
+        <p class="cd-bonus${bonusDone ? ' done' : ''}">${bonusDone ? '今日首胜奖励已领取' : `今日首胜额外奖励 ¥${DAILY_WIN_BONUS}`}</p>
         <div class="cd-record"><span>${rec.plays} 局</span><span>${rec.wins} 胜</span><span>最好 ¥${rec.best}</span></div>
       </section>
       <section class="cd-net">
@@ -243,9 +257,11 @@ function renderInvite(): void {
 
 function render(): void {
   if (!root || !body || root.hidden) return
-  root.querySelectorAll<HTMLElement>('.cd-tab').forEach(tab => tab.classList.toggle('on', tab.dataset.id === gameId))
+  root.querySelectorAll<HTMLElement>('.cd-tab').forEach(tab => tab.classList.toggle('on', !boardOpen && tab.dataset.id === gameId))
+  root.querySelector('.cd-rank')?.classList.toggle('on', boardOpen)
   const room = currentRoom()
-  if (room && !state) body.innerHTML = renderRoom(room)
+  if (boardOpen && !state && !room) renderBoard(body)
+  else if (room && !state) body.innerHTML = renderRoom(room)
   else body.innerHTML = state ? renderTable() : renderLobby()
 }
 
@@ -254,16 +270,16 @@ function settleWith(delta: number, win: boolean, roundId: string, game: CardGame
   settled.add(roundId)
   const balance = getActiveSaveSnapshot().money
   if (delta < 0 && balance + delta < 0) delta = -balance
+  let bonus = 0
   const outcome = cardsTransaction(`cards:${roundId}`, game, block => {
-    const rec = block.games[game as CardGameId]
-    rec.plays += 1
-    if (win) rec.wins += 1
-    rec.best = Math.max(rec.best, Math.abs(delta))
-    rec.lastAt = Date.now()
-    return delta
+    const round = recordRound(block, game, delta, win, Date.now())
+    bonus = round.bonus
+    return round.delta
   })
   if (!outcome.ok) toast(`牌局结算失败：${outcome.code}`)
-  window.dispatchEvent(new CustomEvent('glol:cards-round', {detail: {game, win, delta, code: outcome.code}}))
+  else if (bonus) toast(`今日首胜，额外奖励 ¥${bonus}`)
+  resetBoard()
+  window.dispatchEvent(new CustomEvent('glol:cards-round', {detail: {game, win, delta, bonus: outcome.ok ? bonus : 0, room: isRoomActive(), code: outcome.code}}))
   if (win) window.dispatchEvent(new CustomEvent('glol:cards-win', {detail: {game, delta}}))
 }
 
@@ -290,7 +306,7 @@ function tick(dt: number): void {
 
 export function openCards(next?: CardGameId): void {
   ensureRoot()
-  if (next && GAMES[next]) { gameId = next; state = null }
+  if (next && GAMES[next]) { gameId = next; state = null; boardOpen = false }
   if (!root || !body) return
   document.body.dataset.cardsOpen = '1'
   root.hidden = false

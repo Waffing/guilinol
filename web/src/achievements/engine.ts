@@ -62,6 +62,7 @@ let lostTravel = 0
 let fishAwaiting = false
 let fishEmptyStreak = 0
 let smokeTimes: number[] = []
+let cardStreak = 0
 /** 最近一帧的小时：事件回调里判断夜间用（钓鱼/拍照不在 tick 线程里算时间）。 */
 let currentHour = 12
 
@@ -131,9 +132,21 @@ export function loadAchievements(): AchievementSave {
   return save
 }
 
+/** 局数/胜场以牌局存档为准（只增不减），成就上线前打的牌也算数。 */
+function syncCardStats() {
+  const s = save.stats
+  const {zipai, mahjong, doudizhu} = getActiveSaveSnapshot().cards.games
+  s.cardZipaiWins = Math.max(s.cardZipaiWins, zipai.wins)
+  s.cardMahjongWins = Math.max(s.cardMahjongWins, mahjong.wins)
+  s.cardDoudizhuWins = Math.max(s.cardDoudizhuWins, doudizhu.wins)
+  s.cardPlays = Math.max(s.cardPlays, zipai.plays + mahjong.plays + doudizhu.plays)
+  s.cardWins = Math.max(s.cardWins, zipai.wins + mahjong.wins + doudizhu.wins)
+}
+
 /** 主存档读档后，把云/本地合并结果与内存统计再并一次，避免联机同步把成就冲掉。 */
 function mergeLoadedSave() {
   applySave(mergeAchievements(save, readAchievements(getActiveSaveSnapshot().achievements)))
+  syncCardStats()
   notify()
   persist(false)
 }
@@ -500,6 +513,7 @@ function boot() {
   loadAchievements()
   const s = save.stats
   s.logins += 1
+  syncCardStats()
 
   // 主存档事件总线：读档合并 + 钱 + 任务/罚单/撞车/商店/装扮/车库/试驾。
   // 一个监听器按 type 分派，新增玩法只加 case，不用再挂一个 onEvent。
@@ -560,6 +574,19 @@ function boot() {
     if (fishAwaiting) fishEmptyStreak += 1
     fishAwaiting = true
     s.fishEmptyMax = Math.max(s.fishEmptyMax, fishEmptyStreak)
+    persist(false)
+  })
+
+  // 牌局：只认真正入账的一局（重复结算的 code 不是 OK）。
+  window.addEventListener('glol:cards-round', event => {
+    const detail = (event as CustomEvent<{win?: boolean; delta?: number; room?: boolean; code?: string}>).detail ?? {}
+    if (detail.code !== 'OK') return
+    syncCardStats()
+    cardStreak = detail.win ? cardStreak + 1 : 0
+    s.cardStreakMax = Math.max(s.cardStreakMax, cardStreak)
+    if (detail.win && detail.room) s.cardRoomWins += 1
+    if ((detail.delta ?? 0) < 0 && getState().money === 0) s.cardBroke = 1
+    evaluate(true)
     persist(false)
   })
 

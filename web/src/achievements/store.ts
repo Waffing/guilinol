@@ -95,6 +95,15 @@ export interface AchievementStats {
   crowdBumps: number
   bagFull: number
   knockdownMas: number
+  // 桂林牌局
+  cardPlays: number
+  cardWins: number
+  cardZipaiWins: number
+  cardMahjongWins: number
+  cardDoudizhuWins: number
+  cardStreakMax: number
+  cardRoomWins: number
+  cardBroke: number
 }
 
 export interface AchievementSave {
@@ -138,6 +147,8 @@ export const EMPTY_STATS: AchievementStats = {
   garageSummons: 0, garageMods: 0, garageServices: 0, testRides: 0,
   fines: 0, finesAmount: 0, crashes: 0, punches: 0, ebikeTipovers: 0,
   boatLights: 0, hails: 0, crowdBumps: 0, bagFull: 0, knockdownMas: 0,
+  cardPlays: 0, cardWins: 0, cardZipaiWins: 0, cardMahjongWins: 0, cardDoudizhuWins: 0,
+  cardStreakMax: 0, cardRoomWins: 0, cardBroke: 0,
 }
 
 export function emptyAchievements(): AchievementSave {

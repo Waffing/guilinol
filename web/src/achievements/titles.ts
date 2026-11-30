@@ -50,7 +50,7 @@ export interface TitleDef {
 
 const CATEGORY_SEAL: Record<AchievementCategory, string> = {
   start: '初', travel: '行', flight: '飞', life: '渔', wealth: '富', explore: '览',
-  photo: '影', social: '友', quest: '务', style: '装', city: '市', hidden: '秘',
+  photo: '影', social: '友', quest: '务', style: '装', city: '市', cards: '牌', hidden: '秘',
 }
 
 const rarityOfPoints = (points: number): TitleRarity =>
@@ -58,7 +58,7 @@ const rarityOfPoints = (points: number): TitleRarity =>
 const rarityOfPrice = (price: number): TitleRarity =>
   price >= 10000 ? 'legend' : price >= 2000 ? 'rare' : price >= 500 ? 'fine' : 'common'
 
-/** 128 个成就自带的称号，全部登记进衣橱；隐藏成就的称号在解锁前仍显示「？？？」与线索。 */
+/** 成就自带的称号，全部登记进衣橱；隐藏成就的称号在解锁前仍显示「？？？」与线索。 */
 const ACHIEVEMENT_TITLES: TitleDef[] = ACHIEVEMENTS.filter(def => !!def.title).map(def => ({
   id: `ach:${def.id}`,
   name: def.title!,

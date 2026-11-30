@@ -1,12 +1,12 @@
 /**
- * 成就目录（IDOK-643）：一套 128 个（原 84 + 增量 44）。奖励格式 = +成就点 / 称号或装饰。
+ * 成就目录（IDOK-643）：一套 140 个（原 84 + 增量 44 + 牌局 12）。奖励格式 = +成就点 / 称号或装饰。
  * 标 hidden 的是隐藏成就：未解锁时玩家只看到「？？？」与线索。
  * pending 的成就所属系统/区域还没开放：面板如实标「待开放」，达成逻辑保留。
  * 增量修订：修正「百公里 / 两小时」类 goal 的单位错误，并把任务、商店、装扮、座驾、市井等玩法事件接入统计。
  */
 import type {AchievementSave, AchievementStats} from './store'
 
-export type AchievementCategory = 'start' | 'travel' | 'flight' | 'life' | 'wealth' | 'explore' | 'photo' | 'social' | 'quest' | 'style' | 'city' | 'hidden'
+export type AchievementCategory = 'start' | 'travel' | 'flight' | 'life' | 'wealth' | 'explore' | 'photo' | 'social' | 'quest' | 'style' | 'city' | 'cards' | 'hidden'
 
 export const CATEGORY_LABEL: Record<AchievementCategory, string> = {
   start: '新手与首次',
@@ -20,9 +20,10 @@ export const CATEGORY_LABEL: Record<AchievementCategory, string> = {
   quest: '任务与打工',
   style: '装扮与座驾',
   city: '市井百态',
+  cards: '桂林牌局',
   hidden: '隐藏趣味',
 }
-export const CATEGORY_ORDER: AchievementCategory[] = ['start', 'travel', 'flight', 'life', 'wealth', 'explore', 'photo', 'social', 'quest', 'style', 'city', 'hidden']
+export const CATEGORY_ORDER: AchievementCategory[] = ['start', 'travel', 'flight', 'life', 'wealth', 'explore', 'photo', 'social', 'quest', 'style', 'city', 'cards', 'hidden']
 
 export interface AchievementDef {
   id: string
@@ -204,6 +205,21 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   {id: 'hail_10', name: '打车达人', category: 'city', desc: '招手打车 10 次', points: 15, title: '打车达人', goal: 10, unit: '次', progress: c('hails')},
   {id: 'crowd_bump', name: '人潮擦肩', category: 'city', desc: '撞到行人 20 次', points: 10, title: '人潮中人', goal: 20, unit: '次', hidden: true, hint: '热闹的街，难免擦肩', progress: c('crowdBumps')},
   {id: 'bag_full', name: '鱼篓爆满', category: 'city', desc: '鱼篓装满 3 次', points: 15, title: '满载而归', goal: 3, unit: '次', progress: c('bagFull')},
+
+  // ── 十三、桂林牌局（12，IDOK-710）：胜场来自牌局存档，联机转发上线前联机那条先标待开放 ──
+  {id: 'card_first', name: '上桌', category: 'cards', desc: '打完第一局牌', points: 5, title: '牌桌新人', goal: 1, unit: '局', progress: c('cardPlays')},
+  {id: 'card_win', name: '开张', category: 'cards', desc: '赢下第一局牌', points: 5, title: '开张大吉', goal: 1, unit: '胜', progress: c('cardWins')},
+  {id: 'card_zipai', name: '字牌能手', category: 'cards', desc: '桂林字牌累计 10 胜', points: 15, title: '字牌能手', goal: 10, unit: '胜', progress: c('cardZipaiWins')},
+  {id: 'card_mahjong', name: '麻将能手', category: 'cards', desc: '桂柳麻将累计 10 胜', points: 15, title: '麻将能手', goal: 10, unit: '胜', progress: c('cardMahjongWins')},
+  {id: 'card_doudizhu', name: '地主克星', category: 'cards', desc: '斗地主累计 10 胜', points: 15, title: '地主克星', goal: 10, unit: '胜', progress: c('cardDoudizhuWins')},
+  {id: 'card_all', name: '三桌通吃', category: 'cards', desc: '三款牌各赢一局', points: 20, title: '三桌通吃', goal: 3, unit: '款',
+    progress: s => [s.cardZipaiWins, s.cardMahjongWins, s.cardDoudizhuWins].filter(v => v > 0).length},
+  {id: 'card_plays_100', name: '老牌友', category: 'cards', desc: '累计打满 100 局牌', points: 30, title: '老牌友', goal: 100, unit: '局', progress: c('cardPlays')},
+  {id: 'card_wins_50', name: '牌桌常胜', category: 'cards', desc: '累计 50 胜', points: 30, title: '牌桌常胜', goal: 50, unit: '胜', progress: c('cardWins')},
+  {id: 'card_wins_200', name: '桂林牌王', category: 'cards', desc: '累计 200 胜', points: 60, title: '桂林牌王', goal: 200, unit: '胜', progress: c('cardWins')},
+  {id: 'card_streak', name: '手气正旺', category: 'cards', desc: '一次登录内连赢 5 局', points: 30, title: '手气正旺', goal: 5, unit: '连胜', progress: c('cardStreakMax')},
+  {id: 'card_room', name: '以牌会友', category: 'cards', desc: '联机牌桌赢一局', points: 20, title: '以牌会友', goal: 1, unit: '胜', pending: true, progress: c('cardRoomWins')},
+  {id: 'card_broke', name: '输得精光', category: 'cards', desc: '打牌把钱包输到 0', points: 10, title: '两袖清风', goal: 1, hidden: true, hint: '见好就收，不然裤兜比脸干净', progress: flag('cardBroke')},
 ]
 
 export const ACHIEVEMENT_COUNT = ACHIEVEMENTS.length

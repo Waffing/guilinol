@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {chromium} from 'playwright'
 import {preview} from 'vite'
 
-// IDOK-643 成就库回归：128 个定义 / 12 分类 / 隐藏「？？？」/ 奖励格式 / 称号装饰装备 /
+// IDOK-643 成就库回归：140 个定义 / 13 分类 / 隐藏「？？？」/ 奖励格式 / 称号装饰装备 /
 // 累计收入口径 / 事件钩子（含 GameEvent 与 window 事件）/ 搜索筛选排序 / 存档持久化 / 工具栏入口 /
 // 称号衣橱（佩戴 / 条件解锁 / 购买）/ 成就奖励领取（单领 / 一键 / 幂等）。
 const start = performance.now()
@@ -46,10 +46,10 @@ try {
       ids: new Set(d.defs.map(x => x.id)).size}
   })
   console.log('catalog', JSON.stringify(catalog))
-  assert.equal(catalog.count, 128, 'achievement library has 128 entries')
-  assert.equal(catalog.ids, 128, 'achievement ids are unique')
-  assert.deepEqual(catalog.byCat, {start: 14, travel: 9, flight: 12, life: 13, wealth: 11, explore: 16, photo: 8, social: 8, quest: 10, style: 9, city: 10, hidden: 8})
-  assert.equal(catalog.points, 3520, 'achievement point total')
+  assert.equal(catalog.count, 140, 'achievement library has 140 entries')
+  assert.equal(catalog.ids, 140, 'achievement ids are unique')
+  assert.deepEqual(catalog.byCat, {start: 14, travel: 9, flight: 12, life: 13, wealth: 11, explore: 16, photo: 8, social: 8, quest: 10, style: 9, city: 10, cards: 12, hidden: 8})
+  assert.equal(catalog.points, 3775, 'achievement point total')
   assert.ok(catalog.hidden >= 17 && catalog.pending >= 9, 'hidden + pending definitions exist')
 
   // 首登成就在 boot 里就该补发，称号签自动装备。
@@ -68,7 +68,7 @@ try {
   assert.ok(boot.chip && !boot.chip.hidden && boot.chip.text.includes('初来乍到'), `title chip shows the title: ${JSON.stringify(boot.chip)}`)
   assert.equal(boot.panelHidden, true, 'panel starts closed')
 
-  // 工具栏「成就」入口打开面板；128 条、12 个分类 + 全部。
+  // 工具栏「成就」入口打开面板；140 条、13 个分类 + 全部。
   await page.waitForFunction(() => {
     const more = document.querySelector('.dock-more')
     if (!(more instanceof HTMLElement)) return false
@@ -106,21 +106,21 @@ try {
     sealGlyphs: [...new Set([...document.querySelectorAll('.ach-item .ach-seal')].map(n => n.textContent.trim()))].length,
   }))
   console.log('panel', JSON.stringify({items: panel.items, tabs: panel.tabs, total: panel.total, points: panel.points, reward: panel.reward}))
-  assert.equal(panel.items, 128, 'panel renders all 128 achievements')
-  assert.equal(panel.tabs, 13, '全部 + 十二类 tabs')
-  assert.match(panel.tabAll, /全部 \d+\/128/, 'category tabs show completion counts')
-  assert.match(panel.total, /已达成 \d+ \/ 128/, 'header shows progress out of 128')
+  assert.equal(panel.items, 140, 'panel renders all 140 achievements')
+  assert.equal(panel.tabs, 14, '全部 + 十三类 tabs')
+  assert.match(panel.tabAll, /全部 \d+\/140/, 'category tabs show completion counts')
+  assert.match(panel.total, /已达成 \d+ \/ 140/, 'header shows progress out of 140')
   assert.match(panel.reward, /\+5 成就点/, 'reward starts with achievement points')
   assert.ok(panel.hiddenCard && panel.hiddenCard.includes('？？？') && panel.hiddenCard.includes('线索'), `hidden shows ??? + hint: ${panel.hiddenCard}`)
   assert.ok(panel.pendingCard && panel.pendingCard.includes('待开放'), 'pending achievements are marked')
   assert.ok(panel.firstRow && panel.firstRow.includes('称号'), 'title rewards are listed')
   assert.ok(panel.tools, 'search/filter/sort toolbar is present')
   assert.match(panel.rank, /成就等级/, 'achievement rank shown')
-  assert.match(panel.count, /显示 \d+ \/ 128/, 'result count shown')
+  assert.match(panel.count, /显示 \d+ \/ 140/, 'result count shown')
   assert.ok(panel.ring && panel.ring.endsWith('%'), 'points ring has a conic-gradient percentage')
   assert.match(panel.overall, /^\d+\.\d%$/, 'overall completion percent is rendered')
   assert.ok(panel.scrim && panel.searchIco, 'modal scrim + search icon present')
-  assert.equal(panel.glyphTabs, 13, 'every category tab carries a seal glyph')
+  assert.equal(panel.glyphTabs, 14, 'every category tab carries a seal glyph')
   assert.deepEqual(panel.tiers, ['common', 'fine', 'rare'], 'rarity tiers are applied to cards')
   assert.ok(panel.sealGlyphs >= 8, 'per-category seal glyphs vary across the list')
   // 面板有 .32s 进场动画，等它落定再截图，避免拍到半透明状态。
@@ -160,7 +160,7 @@ try {
     return {searched, empty, hiddenOnly, hiddenCount: items.length, topReward}
   })
   console.log('ui', JSON.stringify(ui))
-  assert.ok(ui.searched > 0 && ui.searched < 128, 'search narrows the list')
+  assert.ok(ui.searched > 0 && ui.searched < 140, 'search narrows the list')
   assert.ok(ui.empty, 'no-result state renders')
   assert.ok(ui.hiddenOnly && ui.hiddenCount >= 17, 'hidden filter shows only hidden achievements')
   assert.match(ui.topReward, /\+200 成就点/, 'points sort puts the 200-point achievement first')
@@ -357,8 +357,8 @@ try {
     }
   })
   console.log('titles', JSON.stringify({count: titleCatalog.count, kinds: titleCatalog.kinds}))
-  assert.equal(titleCatalog.count, 151, 'title wardrobe has 151 entries (128 achievement + 11 unlock + 12 purchase)')
-  assert.equal(titleCatalog.ids, 151, 'title ids are unique')
+  assert.equal(titleCatalog.count, 163, 'title wardrobe has 163 entries (140 achievement + 11 unlock + 12 purchase)')
+  assert.equal(titleCatalog.ids, 163, 'title ids are unique')
   assert.equal(titleCatalog.count, titleCatalog.declared, 'declared title count matches catalog')
   assert.deepEqual(titleCatalog.kinds, titleCatalog.declaredKinds, 'kind counts match exported summary')
   assert.equal(titleCatalog.achFirst?.name, '初来乍到', 'achievement title derives from catalog')
@@ -401,7 +401,7 @@ try {
   assert.equal(wear.boot.title, 'first_money', 'legacy title field mirrors achievement id')
   assert.equal(wear.viewHidden, false, 'title wardrobe view is visible')
   assert.equal(wear.viewTabOn, 'titles', 'view tab switches to 称号衣橱')
-  assert.equal(wear.cards, 151, 'all titles render in the wardrobe')
+  assert.equal(wear.cards, 163, 'all titles render in the wardrobe')
   assert.ok(wear.owned >= 8 && wear.equipped === 1, 'owned/equipped cards are marked')
   assert.equal(wear.wornHidden, false, 'HUD worn badge is shown')
   assert.ok(wear.wornText.includes('漓江新秀'), `HUD badge wears the title: ${wear.wornText}`)

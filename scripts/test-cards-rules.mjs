@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {makeRng} from '../web/src/cards/deck.ts'
 import {bestOil, zipai, zipaiOil} from '../web/src/cards/rules/zipai.ts'
 import {mahjong, mahjongFan} from '../web/src/cards/rules/mahjong.ts'
+import {emptyCards, mergeCards, readCards, recordRound} from '../web/src/cards/save-block.ts'
 import {beats, doudizhu, doudizhuSuggest, identify} from '../web/src/cards/rules/doudizhu.ts'
 
 const mk = (id, label, rank, suit, color = 'black') => ({id, label, rank, suit, color})
@@ -85,3 +86,16 @@ for (const game of [zipai, mahjong, doudizhu]) {
     }
   })
 }
+
+test('每日首胜奖励：一天一次、输牌不给、跨天再给、调回时间不给', () => {
+  const block = emptyCards(), day1 = Date.UTC(2026, 10, 30, 15, 59), day2 = day1 + 60_000
+  assert.deepEqual(recordRound(block, 'zipai', -100, false, day1), {delta: -100, bonus: 0})
+  assert.equal(block.games.zipai.best, 0)
+  assert.deepEqual(recordRound(block, 'zipai', 100, true, day1), {delta: 150, bonus: 50})
+  assert.deepEqual(recordRound(block, 'mahjong', 100, true, day1), {delta: 100, bonus: 0})
+  assert.equal(recordRound(block, 'mahjong', 100, true, day2).bonus, 50)
+  assert.equal(recordRound(block, 'mahjong', 100, true, day1).bonus, 0)
+  assert.equal(readCards(JSON.parse(JSON.stringify(block))).bonusDay, '2026-12-01')
+  assert.equal(readCards({games: {}}).bonusDay, '')
+  assert.equal(mergeCards(emptyCards(), block).bonusDay, '2026-12-01')
+})

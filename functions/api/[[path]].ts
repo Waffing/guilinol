@@ -9,6 +9,7 @@ import {bindEmail,isSocialType,socialCallback,socialConfig,socialConfirm,socialP
 import {unsubscribe} from '../../lib/feedback-mail'
 import {cloudSave} from '../../lib/cloud-save'
 import {walkFog} from '../../lib/walk-fog'
+import {cardsBoard} from '../../lib/cards-board'
 import {walkSpot} from '../../lib/walk-spot'
 import {weakPassword} from '../../lib/weak-password'
 type User = SessionAccount & {salt:string;digest:string;locked_until:number}
@@ -50,6 +51,7 @@ async function handle(request:Request,env:Env) {
   if(/^(feedback|bridge|admin)(\/|$)/.test(path)) return feedback(request,env,path)
   if(path==='me/save')return cloudSave(request,env)
   if(path==='walk/fog')return walkFog(request,env)
+  if(path==='cards/boards')return cardsBoard(request,env)
   if(path==='walk/spot')return walkSpot(request,env)
   if(path==='helicopter'&&env.helicopter){
     if(method!=='POST')throw new Problem(405,'method','需要 POST')

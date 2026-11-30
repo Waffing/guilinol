@@ -34,7 +34,7 @@ let rewardMsg = ''
 /** 每类一枚印文：列表印章与分类页签共用，避免满屏都是「寻」。 */
 const CATEGORY_GLYPH: Record<AchievementCategory, string> = {
   start: '初', travel: '行', flight: '飞', life: '渔', wealth: '富', explore: '览',
-  photo: '影', social: '友', quest: '务', style: '装', city: '市', hidden: '秘',
+  photo: '影', social: '友', quest: '务', style: '装', city: '市', cards: '牌', hidden: '秘',
 }
 
 /** 成就点段位：给「攒点数」一个可见的成长目标。 */

@@ -12,10 +12,30 @@ export interface CardGameRecord {
 export interface CardsSave {
   version: 1
   games: Record<CardGameId, CardGameRecord>
+  /** 最近一次领到每日首胜奖励的北京日期（YYYY-MM-DD），空串 = 还没领过 */
+  bonusDay: string
   recentActions: string[]
 }
 
 const LIMIT = 64
+
+/** 每天（北京时间）第一次赢牌额外给的奖励，三款游戏合计一天一次。 */
+export const DAILY_WIN_BONUS = 50
+export const beijingDay = (at: number): string => new Date(at + 8 * 3600_000).toISOString().slice(0, 10)
+
+/** 把一局战绩记进存档块，返回应入账金额（赢牌时可能含每日首胜奖励）。 */
+export function recordRound(block: CardsSave, game: CardGameId, delta: number, win: boolean, at: number): {delta: number; bonus: number} {
+  const rec = block.games[game]
+  rec.plays += 1
+  if (win) rec.wins += 1
+  rec.best = Math.max(rec.best, delta)
+  rec.lastAt = at
+  const day = beijingDay(at)
+  // 日期只往后走：把系统时间往回调领不到第二次。
+  const bonus = win && day > block.bonusDay ? DAILY_WIN_BONUS : 0
+  if (bonus) block.bonusDay = day
+  return {delta: delta + bonus, bonus}
+}
 
 function record(): CardGameRecord {
   return {plays: 0, wins: 0, best: 0, lastAt: 0}
@@ -25,6 +45,7 @@ export function emptyCards(): CardsSave {
   return {
     version: 1,
     games: {zipai: record(), mahjong: record(), doudizhu: record()},
+    bonusDay: '',
     recentActions: [],
   }
 }
@@ -47,6 +68,7 @@ export function readCards(raw: unknown): CardsSave {
       lastAt: count(src.lastAt),
     }
   }
+  base.bonusDay = typeof data.bonusDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.bonusDay) ? data.bonusDay : ''
   base.recentActions = Array.isArray(data.recentActions)
     ? [...new Set(data.recentActions.filter((v): v is string => typeof v === 'string' && !!v))].slice(-LIMIT)
     : []
@@ -66,6 +88,7 @@ export function mergeCards(local: CardsSave, cloud: CardsSave): CardsSave {
       lastAt: Math.max(a.lastAt, b.lastAt),
     }
   }
+  out.bonusDay = local.bonusDay > cloud.bonusDay ? local.bonusDay : cloud.bonusDay
   out.recentActions = [...new Set([...local.recentActions, ...cloud.recentActions])].slice(-LIMIT)
   return out
 }

@@ -73,6 +73,7 @@ try {
     const deniedTicket=await api('rt/ticket',{},403,'banned');assert.equal(deniedTicket.ticket,undefined)
     await sql(`UPDATE users SET banned_at=0,ban_reason='' WHERE id='${me.id}'`)
     await (await import('./citizen-test.mjs')).citizenTest({origin,me,cookie,sql,api})
+    await (await import('./cards-board-test.mjs')).cardsBoardTest({me,sql,api})
     // IDOK-588 地图迷雾：GET 空 → POST 并集只增不减 → 非法格子/超量/跨站拒绝。
     assert.deepEqual((await api('walk/fog')).cells,[])
     assert.deepEqual(await api('walk/fog',{add:[5,7,5]}).then(r=>[r.count,r.added]),[2,2])
