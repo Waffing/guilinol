@@ -118,6 +118,15 @@ export function riderSkeletonCost(
   return 1
 }
 
+export interface RiderBudgetOptions<T extends TwoWheelActorLike = TwoWheelActorLike> {
+  readonly isVisible?: (actor: T) => boolean
+  readonly active?: { readonly has: (actor: T) => boolean }
+  readonly nearOmniRadius?: number
+  readonly hysteresisM?: number
+  /** Tighter max distance (m) for non-duty visible riders; duty violators always keep full 60 m range. */
+  readonly visibleRange?: number
+}
+
 /**
  * Pure skeleton-budget selector enforcing vehicle limit (8 desktop / 4 mobile)
  * and total rigged skeleton cap (<= 16 desktop / <= 8 mobile).
@@ -127,33 +136,64 @@ export function selectWithinSkeletonBudget<T extends TwoWheelActorLike>(
   cameraPos: {x: number; z: number},
   mobile: boolean,
   isFourOnOverload: (actor: T) => boolean = () => false,
-  isShown: (actor: T) => boolean = () => false,
+  optionsOrIsShown?: RiderBudgetOptions<T> | ((actor: T) => boolean),
 ): {selected: T[]; usedSkeletons: number; limit: number; maxSkeletons: number} {
   const limit = mobile ? MOBILE_RIDER_LIMIT : DESKTOP_RIDER_LIMIT
   const maxSkeletons = mobile ? MOBILE_MAX_SKELETONS : DESKTOP_MAX_SKELETONS
   const cx = cameraPos.x, cz = cameraPos.z
-  const priorityOf = (a: T): number =>
+  const options = typeof optionsOrIsShown === 'function' ? undefined : optionsOrIsShown
+  const isShown: (actor: T) => boolean =
+    typeof optionsOrIsShown === 'function'
+      ? optionsOrIsShown
+      : options?.active
+        ? a => options.active!.has(a)
+        : () => false
+  const isVisible = options?.isVisible
+  const omniR = options?.nearOmniRadius ?? 16
+  const hyst = options?.hysteresisM ?? 6
+  const visRange = options?.visibleRange ?? MAX_RIDER_DIST
+  const isPriority = (a: T): boolean =>
     a.dutyState === 'pulled_over' ||
     a.dutyState === 'pulling_over' ||
     a.dutyState === 'halted' ||
-    a.haltedByDuty ||
-    a.ticketReceived ||
-    a.holdingReceipt ||
-    a.knock
-      ? 0
-      : 1
-  const ranked: {actor: T; priority: number; distance: number}[] = []
-  for (const actor of actors) {
-    if (actor.kind !== 'scooter' || actor.down) continue
-    const distSq = (actor.x - cx) ** 2 + (actor.z - cz) ** 2
-    const shown = isShown(actor)
-    if (distSq >= (shown ? (MAX_RIDER_DIST + KEEP_BONUS_M) ** 2 : MAX_RIDER_DIST ** 2)) continue
-    ranked.push({actor, priority: priorityOf(actor), distance: Math.sqrt(distSq) - (shown ? KEEP_BONUS_M : 0)})
+    Boolean(a.haltedByDuty) ||
+    Boolean(a.ticketReceived) ||
+    Boolean(a.holdingReceipt) ||
+    Boolean(a.knock)
+
+  const candidates: {actor: T; tier: number; score: number}[] = []
+  for (const a of actors) {
+    if (a.kind !== 'scooter' || a.down) continue
+    const distSq = (a.x - cx) ** 2 + (a.z - cz) ** 2
+    const shown = isShown(a)
+    const maxRange = shown ? MAX_RIDER_DIST + KEEP_BONUS_M : MAX_RIDER_DIST
+    if (distSq >= maxRange * maxRange) continue
+    const priority = isPriority(a)
+    if (!isVisible) {
+      candidates.push({actor: a, tier: priority ? 0 : 1, score: Math.sqrt(distSq) - (shown ? KEEP_BONUS_M : 0)})
+      continue
+    }
+    if (priority) {
+      candidates.push({actor: a, tier: 0, score: Math.sqrt(distSq) - (shown ? KEEP_BONUS_M : 0)})
+      continue
+    }
+    const vis = isVisible(a)
+    if (vis) {
+      const maxVis = Math.min(maxRange, visRange + (shown ? hyst : 0))
+      if (distSq < maxVis * maxVis) {
+        candidates.push({actor: a, tier: 1, score: Math.sqrt(distSq) - (shown ? hyst : 0)})
+      }
+    } else {
+      const maxOmni = omniR + (shown ? hyst * 0.5 : 0)
+      if (distSq < maxOmni * maxOmni) {
+        candidates.push({actor: a, tier: 2, score: Math.sqrt(distSq) - (shown ? hyst * 0.5 : 0)})
+      }
+    }
   }
-  ranked.sort((a, b) => a.priority - b.priority || a.distance - b.distance)
+  candidates.sort((a, b) => a.tier - b.tier || a.score - b.score)
   const selected: T[] = []
   let usedSkeletons = 0
-  for (const {actor: a} of ranked) {
+  for (const {actor: a} of candidates) {
     if (selected.length >= limit) break
     const spec = resolveTwoWheelSpec(a)
     const cost = riderSkeletonCost(spec.violations.length ? spec.violations : spec.violation, isFourOnOverload(a))
@@ -455,6 +495,11 @@ export function riderPool(
   const ready: (RiderTemplate | undefined)[] = new Array(POOL)
   const assigned = new WeakMap<object, {driverIdx: number; fourOnOverload: boolean; crossbarSide: -1 | 1}>()
   const active = new Map<TwoWheelActorLike, RiderView>()
+  const frustum = new THREE.Frustum()
+  const proj = new THREE.Matrix4()
+  const bound = new THREE.Sphere()
+  const hasValidProjection = () => camera.projectionMatrix.elements[0] !== 0
+  const MAX_CLONES_PER_SELECT = 3
 
   const getActorMeta = (actor: TwoWheelActorLike) => {
     let meta = assigned.get(actor)
@@ -759,24 +804,54 @@ export function riderPool(
      * and total rigged skeleton budget (<= 16 desktop / <= 8 mobile); overflow cleanly stays on BatchedMesh stand-ins.
      */
     select(actors: readonly TwoWheelActorLike[]) {
+      let isVisible: ((actor: TwoWheelActorLike) => boolean) | undefined
+      if (hasValidProjection()) {
+        camera.updateMatrixWorld()
+        proj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+        frustum.setFromProjectionMatrix(proj)
+        isVisible = (actor: TwoWheelActorLike) => {
+          bound.center.set(actor.x, actor.y + 1.0, actor.z)
+          bound.radius = 2.8
+          return frustum.intersectsSphere(bound)
+        }
+      }
       const {selected: near} = selectWithinSkeletonBudget(
         actors,
         camera.position,
         mobile,
         a => getActorMeta(a).fourOnOverload,
-        a => active.has(a),
+        isVisible
+          ? {isVisible, active, nearOmniRadius: 16, hysteresisM: 6, visibleRange: mobile ? 34 : 44}
+          : a => active.has(a),
       )
       const keep = new Set<TwoWheelActorLike>(near)
       for (const [actor, view] of active) {
         if (!keep.has(actor)) release(actor, view)
       }
       const shown = new Set<object>()
+      let clonesThisStep = 0
       for (const actor of near) {
         const spec = resolveTwoWheelSpec(actor)
         const sig = `${spec.subtype}:${spec.violation}:${spec.violationMask}:${spec.noHelmet ? 'nh' : 'h'}`
         const existing = active.get(actor)
         if (existing && (existing.signature !== sig || (existing.thrown && !actor.knock))) release(actor, existing)
-        if (active.has(actor) || build(actor, spec.subtype, spec.violation)) shown.add(actor)
+        if (active.has(actor)) {
+          shown.add(actor)
+          continue
+        }
+        const isUrgent =
+          actor.dutyState === 'pulled_over' ||
+          actor.dutyState === 'pulling_over' ||
+          actor.dutyState === 'halted' ||
+          Boolean(actor.haltedByDuty) ||
+          Boolean(actor.ticketReceived) ||
+          Boolean(actor.holdingReceipt) ||
+          Boolean(actor.knock)
+        if (!isUrgent && clonesThisStep >= MAX_CLONES_PER_SELECT) continue
+        if (build(actor, spec.subtype, spec.violation)) {
+          clonesThisStep++
+          shown.add(actor)
+        }
       }
       return shown
     },
@@ -787,10 +862,17 @@ export function riderPool(
       officerPos?: {x: number; y: number; z: number} | null,
       poses?: PoseTrack,
     ) {
+      const useFrustum = hasValidProjection()
+      if (useFrustum && active.size) {
+        camera.updateMatrixWorld()
+        proj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+        frustum.setFromProjectionMatrix(proj)
+      }
       for (const [actor, view] of active) {
         if (actor.knock) {
           const body = actor.knock.rider
           view.thrown = true
+          view.root.visible = true
           view.root.position.set(body.x, body.y, body.z)
           view.root.rotation.set(body.pitch, body.yaw, body.roll, 'YXZ')
           view.root.scale.setScalar(Math.max(0.001, actor.scale))
@@ -823,6 +905,22 @@ export function riderPool(
         view.frame.position.y = 0
         view.root.scale.setScalar(scale)
         view.placed = true
+
+        const dutyVisible =
+          actor.dutyState === 'pulled_over' ||
+          actor.dutyState === 'pulling_over' ||
+          actor.dutyState === 'halted' ||
+          Boolean(actor.haltedByDuty) ||
+          Boolean(actor.ticketReceiveAnimActive) ||
+          Boolean(actor.holdingReceipt)
+        bound.center.set(px, py + 1.0, pz)
+        bound.radius = 2.8
+        const inFrustum = dutyVisible || !useFrustum || frustum.intersectsSphere(bound)
+        view.root.visible = inFrustum
+        if (!inFrustum) {
+          onSync?.(actor, px, py, pz, yaw, scale)
+          continue
+        }
 
         // High-duty pulsing amber turn signal (front-right + rear-right) while pulling over / pulled over
         const blinking = actor.blinker === 'right' || actor.blinker === 'hazard'

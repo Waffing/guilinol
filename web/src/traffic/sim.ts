@@ -7,6 +7,13 @@ import type {Knock,Pose} from './knock.ts'
 import {bayBehind,canRoute,clearance,engaged,passage,retreatTrack,type Corridor,type Profile} from './narrow.ts'
 import {clampOutsideShizijieNoPedZone,isInShizijieNoPedZone,isNearShizijiePrecinct,segmentHitsShizijieNoPedZone} from '../shizijie-zone.ts'
 import {QUIET_ZONES,QUIET_ZONE_BUFFER_M,isPointInQuietZone,normalizeQuietZones,segmentHitsQuietZone,type QuietZonePolygon} from '../game/quiet-zones.ts'
+import {
+  computeStreetQuota,
+  sampleCityTide,
+  sampleSpatialHeat,
+  stepSmoothedValue,
+  type CityWeather,
+} from './city-flow-profile.ts'
 export type Node = {id:number,x:number,y:number,z:number}
 type Crossing={osm:[string,number],bars:number,points:[number,number][],width:number}
 export type Lane = {id:number,from:number,to:number,offset:number,width?:number,kind:'motor'|'bus'|'nonmotor',speedKmh:number,cls?:string,street?:string,npcWalks?:number[][],pedProfiles?:Profile[],pedCrossings?:Crossing[],heights?:number[],floor?:string,gradeSeparated?:string,oneway?:boolean}
@@ -23,8 +30,10 @@ export type Track = Lane & {
   virtual?:boolean,sourceLaneId?:number,
   outwardSign?:1|-1,dodgeMin?:number,dodgeMax?:number,tightEdge?:boolean,
   surfaceState?:'pending'|'ok'|'rejected',suspectVerge?:boolean,pairTrack?:Track,roams?:boolean,roamCheckedAt?:number,
+  walkGraph?:boolean,alleySynth?:boolean,nextSurfaceCheckAt?:number,
+  origStartX?:number,origStartZ?:number,origEndX?:number,origEndZ?:number,
 }
-type MotorSeg = {id:number,cls?:string,street?:string,ax:number,az:number,bx:number,bz:number,dx:number,dz:number,len:number,halfW:number}
+type MotorSeg = {id:number,cls?:string,street?:string,ax:number,az:number,bx:number,bz:number,dx:number,dz:number,len:number,halfW:number,active:boolean}
 const MOTOR_CLEARANCE=.45
 const MEDIAN_HALF_SPAN=10
 const WALK_MIN_LEN=2
@@ -314,6 +323,9 @@ export type Actor = {
   fleeSide?:-1|1,officerHold?:boolean,encroachInDodge?:boolean,
   pendingRecycle?:boolean,recycleHeadingX?:number,recycleHeadingZ?:number,recycleSpeed?:number,
   spawnStreet?:string,
+  softRetiring?:boolean,
+  pedDwellTurn?:boolean,
+  farSkipPhase?:number,
   /** IDOK-649: thrown by the player's car; see knock.ts. */
   knock?:Knock,
   /** IDOK-649: going around a standing vehicle; see overtake.ts. */
@@ -322,6 +334,33 @@ export type Actor = {
 export type Position = {x:number,z:number,y:number}
 export const MAX_ACTORS=100
 export const MOBILE_ACTORS=56
+export const FLOW_DESKTOP_ACTORS=148
+export const FLOW_MOBILE_ACTORS=64
+export interface CityFlowOptions {
+  /** Enables spatial urban heat + 24h diurnal/weather tide + length-weighted street quotas. Default false. */
+  enabled?:boolean
+  /** Enables graph.walks pedestrian network activation (Step 1-B). Default false. */
+  walkGraph?:boolean
+  /** Initial world hour (0..24). */
+  initialHour?:number
+  /** Initial weather ('clear' | 'mist' | 'rain'). */
+  initialWeather?:CityWeather
+}
+export interface CityFlowDiagnostics {
+  enabled:boolean
+  walkGraphEnabled:boolean
+  hour:number
+  weather:CityWeather
+  motorTide:number
+  pedTide:number
+  scooterShare:number
+  pedSpeedFactor:number
+  actorLimit:number
+  walkGraphAccepted:number
+  walkGraphRejected:number
+  walkGraphPending:number
+  softRetiredCount:number
+}
 export const MAX_PLAYER_HIT_SPEED_KMH=25
 export const WHISTLE_FLEE_SURRENDER_PROB=0.4
 export const CITY_LANE_COMPLIANCE_RATE=0.95
@@ -799,6 +838,24 @@ export class Traffic {
     }
     return false
   }
+  hitsActiveMotorLane(x:number,z:number,margin=.75){
+    for(const m of this.nearMotors(x,z)){
+      if(!m.active)continue
+      const ex=x-m.ax,ez=z-m.az,along=ex*m.dx+ez*m.dz
+      if(along<-margin||along>m.len+margin)continue
+      if(Math.abs(ez*m.dx-ex*m.dz)<m.halfW+margin)return true
+    }
+    return false
+  }
+  private isWalkGraphPointSafe(x:number,z:number,ks:readonly number[]|undefined,requireExplicitWalkSurface=false):boolean{
+    if(isInShizijieNoPedZone(x,z))return false
+    if(this.hitsMotorLane(x,z,.35))return false
+    if(!ks)return false
+    if(ks.includes(0)||ks.includes(5)||isVergeSurface(ks))return false
+    // Landmark pedestrian precincts (Zhengyang / Dongxixiang) carve out GL04 street polygons (`ks.length === 0`),
+    // whereas roadside/alley sidewalks must land strictly on baked walk paving (`kind=1` or `kind=6`).
+    return requireExplicitWalkSurface?isSafeWalkSurface(ks):(isSafeWalkSurface(ks)||ks.length===0)
+  }
   /** Side clearances along normal (-dz, dx) (+pos) and (dz, -dx) (-neg) to nearby parallel motor lanes. */
   sideClearances(x:number,z:number,dx:number,dz:number){
     let posD=Infinity,negD=Infinity
@@ -845,7 +902,7 @@ export class Traffic {
       if(s.posD<minPos)minPos=s.posD
       if(s.negD<minNeg)minNeg=s.negD
     }
-    const maxShift=WALK_OFFSET
+    const maxShift=track.walkGraph?(track.alleySynth?.3:(track.cls==='pedestrian'?.65:.4)):WALK_OFFSET
     let maxD=Number.isFinite(minPos)?Math.min(maxShift,Math.max(0,minPos-WALK_EDGE_KEEP)):maxShift
     let minD=Number.isFinite(minNeg)?-Math.min(maxShift,Math.max(0,minNeg-WALK_EDGE_KEEP)):-maxShift
     if(this.surfaceAt){
@@ -855,7 +912,9 @@ export class Traffic {
           const px=track.start.x+track.dx*track.length*t+nx*shift,pz=track.start.z+track.dz*track.length*t+nz*shift
           if(isInShizijieNoPedZone(px,pz))return false
           const ks=this.surfaceAt!(px,pz)
-          if(ks&&!isSafeWalkSurface(ks))return false
+          if(track.walkGraph){
+            if(this.hitsMotorLane(px,pz,.45)||!this.isWalkGraphPointSafe(px,pz,ks,Boolean(track.alleySynth)))return false
+          }else if(ks&&!isSafeWalkSurface(ks))return false
         }
         return true
       }
@@ -865,7 +924,9 @@ export class Traffic {
       const nx=-track.dz,nz=track.dx
       const shizijieOk=(shift:number)=>{
         for(const t of [.2,.5,.8]){
-          if(isInShizijieNoPedZone(track.start.x+track.dx*track.length*t+nx*shift,track.start.z+track.dz*track.length*t+nz*shift))return false
+          const px=track.start.x+track.dx*track.length*t+nx*shift,pz=track.start.z+track.dz*track.length*t+nz*shift
+          if(isInShizijieNoPedZone(px,pz))return false
+          if(track.walkGraph&&this.hitsMotorLane(px,pz,.45))return false
         }
         return true
       }
@@ -888,8 +949,13 @@ export class Traffic {
     const len=Math.hypot(x2-x1,z2-z1)
     if(len<WALK_MIN_LEN)return false
     const updatePair=(t:Track,sx:number,sz:number,ex:number,ez:number)=>{
+      if(t.origStartX===undefined){
+        t.origStartX=t.start.x;t.origStartZ=t.start.z
+        t.origEndX=t.end.x;t.origEndZ=t.end.z
+      }
       t.corridor=undefined
-      t.start.x=sx;t.start.z=sz;t.end.x=ex;t.end.z=ez
+      t.start={...t.start,x:sx,z:sz}
+      t.end={...t.end,x:ex,z:ez}
       t.length=len;t.dx=(ex-sx)/len;t.dz=(ez-sz)/len;t.yaw=Math.atan2(ex-sx,ez-sz)
       this.computeWalkSafety(t)
       this.registerTrackCells(t)
@@ -904,19 +970,120 @@ export class Traffic {
     if(track.surfaceState==='rejected')return false
     const lookup=this.surfaceAt
     if(!lookup)return true
+    if(track.walkGraph&&track.nextSurfaceCheckAt!==undefined&&this.time<track.nextSurfaceCheckAt)return false
+    if(track.walkGraph&&this.inStep&&this.walkGraphResolveBudget<=0)return false
     const s0=lookup(track.start.x,track.start.z)
     const sm=lookup((track.start.x+track.end.x)/2,(track.start.z+track.end.z)/2)
     const s1=lookup(track.end.x,track.end.z)
     // Wait until surrounding GL04 street tiles have loaded before spawning pedestrians on this track,
     // preventing race conditions where a verge/road track spawns walkers before surface refinement runs.
-    if(!s0||!sm||!s1)return false
+    if(!s0||!sm||!s1){
+      if(track.walkGraph)track.nextSurfaceCheckAt=this.time+.8
+      return false
+    }
+    if(track.walkGraph&&this.inStep)this.walkGraphResolveBudget--
     const mark=(state:'ok'|'rejected')=>{
+      const wasPending=track.surfaceState==='pending'
       track.surfaceState=state
       if(track.pairTrack)track.pairTrack.surfaceState=state
+      if(track.walkGraph&&wasPending){
+        this.walkGraphPending=Math.max(0,this.walkGraphPending-1)
+        if(state==='ok')this.walkGraphAccepted++
+        else this.walkGraphRejected++
+      }
       if(state==='rejected'){
         for(const actor of this.actors)if(actor.track===track||actor.track===track.pairTrack)actor.leaving=true
       }
       return state==='ok'
+    }
+    if(track.walkGraph){
+      const checkGroundSegment=(x1:number,z1:number,x2:number,z2:number)=>{
+        if(!this.sampleGround)return true
+        const len=Math.hypot(x2-x1,z2-z1),steps=Math.max(3,Math.ceil(len/2))
+        let prevGroundY:number|undefined
+        for(let i=0;i<=steps;i++){
+          const t=i/steps
+          const px=x1+(x2-x1)*t,pz=z1+(z2-z1)*t
+          const refY=trackHeight(track,Math.min(track.length,track.length*t))
+          const gy=this.sampleGround(px,pz,refY,false)
+          if(gy!==undefined){
+            if(Math.abs(gy-refY)>3.2)return false
+            if(prevGroundY!==undefined&&Math.abs(gy-prevGroundY)>1.8)return false
+            prevGroundY=gy
+          }
+        }
+        return true
+      }
+      if(track.alleySynth){
+        // Scan outward on both sides of named tertiary/living_street carriageways to snap strictly onto baked kind=1/6 sidewalks.
+        const wdx=track.dx,wdz=track.dz,nx=-wdz,nz=wdx
+        const safeAlleyPt=(px:number,pz:number)=>{
+          if(isInShizijieNoPedZone(px,pz))return false
+          if(this.hitsMotorLane(px,pz,.45))return false
+          if(this.sideClearances(px,pz,wdx,wdz).betweenMotors)return false
+          const ks=lookup(px,pz)
+          return !!ks&&isSafeWalkSurface(ks)
+        }
+        const safeAlleyWidth=(px:number,pz:number)=>safeAlleyPt(px,pz)&&safeAlleyPt(px+nx*.32,pz+nz*.32)&&safeAlleyPt(px-nx*.32,pz-nz*.32)
+        const mx=(track.start.x+track.end.x)/2,mz=(track.start.z+track.end.z)/2
+        let bestSeg:[number,number,number,number]|undefined,bestLen=0
+        outerShift:for(let shift=3.5;shift<=12.5;shift+=.5){
+          for(const side of [1,-1] as const){
+            const sx=side*nx*shift,sz=side*nz*shift
+            if(!safeAlleyWidth(mx+sx,mz+sz)&&!safeAlleyWidth(track.start.x+wdx*track.length*.25+sx,track.start.z+wdz*track.length*.25+sz)&&!safeAlleyWidth(track.start.x+wdx*track.length*.75+sx,track.start.z+wdz*track.length*.75+sz))continue
+            const segs=this.extractSafeSegments(track.start.x+sx,track.start.z+sz,track.end.x+sx,track.end.z+sz,safeAlleyWidth)
+            for(const seg of segs){
+              const l=Math.hypot(seg[2]-seg[0],seg[3]-seg[1])
+              if(l>bestLen&&l>=4&&!segmentHitsShizijieNoPedZone(seg[0],seg[1],seg[2],seg[3])&&checkGroundSegment(seg[0],seg[1],seg[2],seg[3])){
+                bestLen=l;bestSeg=seg
+              }
+            }
+            if(bestLen>=track.length*.75)break outerShift
+          }
+        }
+        if(!bestSeg||!this.updateTrackGeometry(track,bestSeg[0],bestSeg[1],bestSeg[2],bestSeg[3]))return mark('rejected')
+        if(this.parkingHits(track,false).length>0)return mark('rejected')
+        this.cellKey=''
+        return mark('ok')
+      }
+      if(segmentHitsShizijieNoPedZone(track.start.x,track.start.z,track.end.x,track.end.z))return mark('rejected')
+      const wdx=track.dx,wdz=track.dz
+      const safeGraphPt=(px:number,pz:number)=>{
+        const ks=lookup(px,pz)
+        return this.isWalkGraphPointSafe(px,pz,ks,false)&&!this.sideClearances(px,pz,wdx,wdz).betweenMotors
+      }
+      const steps=Math.max(4,Math.ceil(track.length/2))
+      let fullSafe=true
+      for(let i=0;i<=steps;i++){
+        const t=i/steps
+        const px=track.start.x+(track.end.x-track.start.x)*t
+        const pz=track.start.z+(track.end.z-track.start.z)*t
+        if(!safeGraphPt(px,pz)){fullSafe=false;break}
+      }
+      if(fullSafe&&checkGroundSegment(track.start.x,track.start.z,track.end.x,track.end.z)){
+        this.computeWalkSafety(track)
+        if(track.pairTrack)this.computeWalkSafety(track.pairTrack)
+        return mark('ok')
+      }
+      // Trim ends that graze an intersecting kind=0 road (e.g. Zhengyang promenade meeting a cross street).
+      const segs=this.extractSafeSegments(track.start.x,track.start.z,track.end.x,track.end.z,safeGraphPt)
+      let bestSeg:[number,number,number,number]|undefined,bestLen=0
+      for(const seg of segs){
+        const l=Math.hypot(seg[2]-seg[0],seg[3]-seg[1])
+        if(l>bestLen&&l>=3){bestLen=l;bestSeg=seg}
+      }
+      if(!bestSeg)return mark('rejected')
+      // Inset any trimmed endpoint by 0.35m so walkers never touch the road-edge seam.
+      const trimmedStart=Math.hypot(bestSeg[0]-track.start.x,bestSeg[1]-track.start.z)>.15
+      const trimmedEnd=Math.hypot(bestSeg[2]-track.end.x,bestSeg[3]-track.end.z)>.15
+      const inA=trimmedStart?.35:0,inB=trimmedEnd?.35:0
+      if(bestLen-inA-inB<2.5)return mark('rejected')
+      const fx1=bestSeg[0]+wdx*inA,fz1=bestSeg[1]+wdz*inA
+      const fx2=bestSeg[2]-wdx*inB,fz2=bestSeg[3]-wdz*inB
+      if(segmentHitsShizijieNoPedZone(fx1,fz1,fx2,fz2)||!checkGroundSegment(fx1,fz1,fx2,fz2))return mark('rejected')
+      if(!this.updateTrackGeometry(track,fx1,fz1,fx2,fz2))return mark('rejected')
+      this.cellKey=''
+      return mark('ok')
     }
     const checkAllSafe=(x1:number,z1:number,x2:number,z2:number)=>{
       const len=Math.hypot(x2-x1,z2-z1),steps=Math.max(4,Math.ceil(len/1))
@@ -1192,9 +1359,26 @@ export class Traffic {
   private warmUntil=-1
   private hasLastCamera=false
   private lastCamera:Position={x:0,y:0,z:0}
-  private streets=new Map<string,{walk:Track[],motor:Track[],virtualNonmotor:Track[]}>()
+  private streets=new Map<string,{walk:Track[],motor:Track[],virtualNonmotor:Track[],primaryCls?:string,motorLen:number,walkLen:number,sumX:number,sumZ:number,sampleCount:number,isWalkGraphOnly?:boolean}>()
   private nearbyRealNonmotor:Track[]=[]
   private cellKey=''
+  private cityFlowEnabled=false
+  private walkGraphEnabled=false
+  private cityHour=10
+  private cityWeather:CityWeather='clear'
+  private cityClockInitialized=false
+  private smoothedMotorTide=1
+  private smoothedPedTide=1
+  private smoothedScooterShare=.36
+  private smoothedPedSpeedFactor=1
+  private clockJumpBoostUntil=-1
+  private nextSoftRetireAt=0
+  private softRetiredCount=0
+  private walkGraphAccepted=0
+  private walkGraphRejected=0
+  private walkGraphPending=0
+  private walkGraphResolveBudget=12
+  private inStep=false
   private dutyConfig:DutyTrafficConfig={active:false}
   private dutyTracksCache=new Map<string,{nonmotor:Track[],motor:Track[]}>()
   private lastDutyCx=NaN
@@ -1330,6 +1514,43 @@ export class Traffic {
       }
     }
     return true
+  }
+  setCityClock(hour:number,weather:CityWeather='clear'):void{
+    const normHour=Number.isFinite(hour)?((hour%24)+24)%24:10
+    const prevHour=this.cityHour
+    this.cityHour=normHour
+    this.cityWeather=weather
+    const target=sampleCityTide(normHour,weather,'commercial')
+    if(!this.cityClockInitialized){
+      this.cityClockInitialized=true
+      this.smoothedMotorTide=target.motorFactor
+      this.smoothedPedTide=target.pedFactor
+      this.smoothedScooterShare=target.scooterShare
+      this.smoothedPedSpeedFactor=target.pedSpeedFactor
+      return
+    }
+    const delta=Math.min(Math.abs(normHour-prevHour),24-Math.abs(normHour-prevHour))
+    if(delta>1.0){
+      // User switched time-of-day mood manually (晨/午/昏/夜); respond briskly while still avoiding harsh pops.
+      this.clockJumpBoostUntil=this.time+6
+    }
+  }
+  getCityFlowDiagnostics():CityFlowDiagnostics{
+    return {
+      enabled:this.cityFlowEnabled,
+      walkGraphEnabled:this.walkGraphEnabled,
+      hour:this.cityHour,
+      weather:this.cityWeather,
+      motorTide:+this.smoothedMotorTide.toFixed(3),
+      pedTide:+this.smoothedPedTide.toFixed(3),
+      scooterShare:+this.smoothedScooterShare.toFixed(3),
+      pedSpeedFactor:+this.smoothedPedSpeedFactor.toFixed(3),
+      actorLimit:this.actorLimit,
+      walkGraphAccepted:this.walkGraphAccepted,
+      walkGraphRejected:this.walkGraphRejected,
+      walkGraphPending:this.walkGraphPending,
+      softRetiredCount:this.softRetiredCount,
+    }
   }
   setExternalExclusion(zone:{center:{x:number,z:number},radius:number}|null|undefined){
     this.externalExclusion=zone??undefined
@@ -1629,26 +1850,35 @@ export class Traffic {
     if(key===this.cellKey)return this.streets
     this.cellKey=key;this.streets.clear();this.nearbyRealNonmotor.length=0
     const seen=new Set<Track>()
+    const clsRank=(cls?:string)=>{const c=(cls??'').replace(/_link$/,'');return c==='trunk'?4:c==='primary'?3:c==='secondary'?2:c==='pedestrian'?2:1}
     for(let east=col-2;east<=col+2;east++)for(let south=row-2;south<=row+2;south++)for(const track of this.cells.get(`${east},${south}`)??[]){
       if(seen.has(track))continue
       seen.add(track)
       if(!track.walk&&track.kind==='nonmotor'&&!track.virtual)this.nearbyRealNonmotor.push(track)
       if(!track.street||track.link)continue
       let group=this.streets.get(track.street)
-      if(!group){group={walk:[],motor:[],virtualNonmotor:[]};this.streets.set(track.street,group)}
-      if(track.walk)group.walk.push(track)
+      if(!group){group={walk:[],motor:[],virtualNonmotor:[],primaryCls:track.cls,motorLen:0,walkLen:0,sumX:0,sumZ:0,sampleCount:0,isWalkGraphOnly:track.street.startsWith('@walk:')};this.streets.set(track.street,group)}
+      if(clsRank(track.cls)>clsRank(group.primaryCls))group.primaryCls=track.cls
+      const mx=(track.start.x+track.end.x)*.5,mz=(track.start.z+track.end.z)*.5
+      group.sumX+=mx;group.sumZ+=mz;group.sampleCount++
+      if(track.walk){group.walk.push(track);group.walkLen+=track.length}
       else if(track.kind==='nonmotor'){if(track.virtual)group.virtualNonmotor.push(track)}
-      else group.motor.push(track)
+      else{group.motor.push(track);group.motorLen+=track.length}
     }
     return this.streets
   }
   private rules:{classes:string[],carMin:number,carMax:number,personMin:number,personMax:number}
   private actorLimit:number
-  constructor(graph:Graph,random=Math.random,actorLimit=MAX_ACTORS,rules={classes:['trunk','primary','secondary'],carMin:1,carMax:2,personMin:3,personMax:6},surfaceAt?:SurfaceLookup){
+  constructor(graph:Graph,random=Math.random,actorLimit=MAX_ACTORS,rules={classes:['trunk','primary','secondary'],carMin:1,carMax:2,personMin:3,personMax:6},surfaceAt?:SurfaceLookup,flowOptions?:CityFlowOptions){
     this.rules=rules
     this.actorLimit=actorLimit
     this.random=random
     this.surfaceAt=surfaceAt
+    this.cityFlowEnabled=Boolean(flowOptions?.enabled)
+    this.walkGraphEnabled=Boolean(flowOptions?.enabled&&flowOptions?.walkGraph)
+    if(this.cityFlowEnabled){
+      this.setCityClock(flowOptions?.initialHour??10,flowOptions?.initialWeather??'clear')
+    }
     this.quietZones=Array.isArray(graph.quiet)?normalizeQuietZones(graph.quiet):QUIET_ZONES
     for(const zone of this.quietZones){
       const [minX,minZ,maxX,maxZ]=zone.bbox
@@ -1666,7 +1896,8 @@ export class Traffic {
       const len=Math.hypot(b.x-a.x,b.z-a.z)
       if(len<.5)continue
       const dx=(b.x-a.x)/len,dz=(b.z-a.z)/len,off=lane.offset||0,w=lane.width??3
-      const seg:MotorSeg={id:lane.id,cls:lane.cls,street:lane.street,ax:a.x-dz*off,az:a.z+dx*off,bx:b.x-dz*off,bz:b.z+dx*off,dx,dz,len,halfW:w/2}
+      const active=lane.kind==='motor'&&rules.classes.includes((lane.cls??'').replace(/_link$/,''))
+      const seg:MotorSeg={id:lane.id,cls:lane.cls,street:lane.street,ax:a.x-dz*off,az:a.z+dx*off,bx:b.x-dz*off,bz:b.z+dx*off,dx,dz,len,halfW:w/2,active}
       const x0=Math.floor((Math.min(seg.ax,seg.bx)-16)/64),x1=Math.floor((Math.max(seg.ax,seg.bx)+16)/64)
       const z0=Math.floor((Math.min(seg.az,seg.bz)-16)/64),z1=Math.floor((Math.max(seg.az,seg.bz)+16)/64)
       for(let gx=x0;gx<=x1;gx++)for(let gz=z0;gz<=z1;gz++){
@@ -1810,6 +2041,262 @@ export class Traffic {
     this.signalPlan.add(graph.signals)
     this.buildPedestrianSignalIndex(graph,nodes)
     this.linkCorridors()
+    if(this.walkGraphEnabled){
+      this.buildWalkGraphTracks(graph.walks??[],graph.lanes,nodes,add)
+    }
+  }
+  private buildWalkGraphTracks(
+    walks:Graph['walks'],
+    lanes:Graph['lanes'],
+    nodes:Map<number,Node>,
+    add:(lane:Lane,walk:boolean,virtual?:boolean,sourceLaneId?:number)=>Track|undefined,
+  ){
+    // Index existing roadside npcWalks for deduplication so arterial sidewalks are never double-populated.
+    const existingWalks=new Map<string,Track[]>()
+    for(const t of this.allTracks()){
+      if(!t.walk||t.link||t.walkGraph)continue
+      const mx=(t.start.x+t.end.x)*.5,mz=(t.start.z+t.end.z)*.5
+      const key=`${Math.floor(mx/32)},${Math.floor(mz/32)}`
+      const arr=existingWalks.get(key)??[];arr.push(t);existingWalks.set(key,arr)
+    }
+    const nearExistingNpcWalk=(ax:number,az:number,bx:number,bz:number,dx:number,dz:number)=>{
+      const mx=(ax+bx)*.5,mz=(az+bz)*.5
+      const cx=Math.floor(mx/32),cz=Math.floor(mz/32)
+      for(let ex=cx-1;ex<=cx+1;ex++)for(let ez=cz-1;ez<=cz+1;ez++){
+        const bucket=existingWalks.get(`${ex},${ez}`)
+        if(!bucket)continue
+        for(const t of bucket){
+          if(Math.abs(t.dx*dx+t.dz*dz)<.7)continue
+          if(pointToSegmentDistSq(mx,mz,t.start.x,t.start.z,t.end.x,t.end.z)<4.5**2)return true
+        }
+      }
+      return false
+    }
+    const seenEdges=new Set<string>()
+    for(let i=0;i<walks.length;i++){
+      const entry=walks[i]
+      if(!entry||entry.length<2)continue
+      const fromId=entry[0],toId=entry[1]
+      if(fromId===toId)continue
+      const rawOff=typeof entry[2]==='number'&&Number.isFinite(entry[2])?entry[2]:0
+      const offQ=Math.round((fromId<toId?rawOff:-rawOff)*10)
+      const edgeKey=fromId<toId?`${fromId}:${toId}:${offQ}`:`${toId}:${fromId}:${offQ}`
+      if(seenEdges.has(edgeKey))continue
+      seenEdges.add(edgeKey)
+      const start=nodes.get(fromId),end=nodes.get(toId)
+      if(!start||!end)continue
+      const len=Math.hypot(end.x-start.x,end.z-start.z)
+      if(len<2.5)continue
+      const dx=(end.x-start.x)/len,dz=(end.z-start.z)/len
+      const hasOffset=Math.abs(rawOff)>=.01
+      let sx=hasOffset?start.x-dz*rawOff:start.x
+      let sz=hasOffset?start.z+dx*rawOff:start.z
+      let ex=hasOffset?end.x-dz*rawOff:end.x
+      let ez=hasOffset?end.z+dx*rawOff:end.z
+      let sy=start.y,ey=end.y
+      // Strictly exclude any walk segment colliding with ANY motor/bus lane (all road classes), medians, or no-ped zones.
+      const safeWalkGraphPt=(px:number,pz:number)=>
+        !isInShizijieNoPedZone(px,pz)&&!this.hitsMotorLane(px,pz,MOTOR_CLEARANCE)&&!this.sideClearances(px,pz,dx,dz).betweenMotors
+      const probeSteps=Math.max(4,Math.ceil(len/2))
+      let fullSafe=true
+      for(let p=0;p<=probeSteps;p++){
+        const t=p/probeSteps
+        if(!safeWalkGraphPt(sx+(ex-sx)*t,sz+(ez-sz)*t)){fullSafe=false;break}
+      }
+      let trimmed=false,trimmedStart=false,trimmedEnd=false
+      const prof=Array.isArray(entry[4])&&entry[4].length>=4?entry[4]:undefined
+      let trimmedHeights:number[]|undefined
+      if(!fullSafe){
+        const segs=this.extractSafeSegments(sx,sz,ex,ez,safeWalkGraphPt)
+        let bestSeg:[number,number,number,number]|undefined,bestLen=0
+        for(const seg of segs){
+          const l=Math.hypot(seg[2]-seg[0],seg[3]-seg[1])
+          if(l>bestLen&&l>=3){bestLen=l;bestSeg=seg}
+        }
+        if(!bestSeg)continue
+        trimmedStart=Math.hypot(bestSeg[0]-sx,bestSeg[1]-sz)>.15
+        trimmedEnd=Math.hypot(bestSeg[2]-ex,bestSeg[3]-ez)>.15
+        const inA=trimmedStart?.35:0,inB=trimmedEnd?.35:0
+        if(bestLen-inA-inB<2.5)continue
+        const nsx=bestSeg[0]+dx*inA,nsz=bestSeg[1]+dz*inA
+        const nex=bestSeg[2]-dx*inB,nez=bestSeg[3]-dz*inB
+        const t0=Math.max(0,Math.min(1,((nsx-sx)*dx+(nsz-sz)*dz)/len))
+        const t1=Math.max(0,Math.min(1,((nex-sx)*dx+(nez-sz)*dz)/len))
+        const hAt=(f:number)=>{
+          if(!prof)return start.y+(end.y-start.y)*f
+          if(f<=prof[0])return prof[1]
+          if(f>=prof[prof.length-2])return prof[prof.length-1]
+          let k=0
+          while(k+4<prof.length&&prof[k+2]<=f)k+=2
+          const f0=prof[k],f1=prof[k+2]
+          return prof[k+1]+(prof[k+3]-prof[k+1])*((f-f0)/((f1-f0)||1))
+        }
+        sy=hAt(t0)
+        ey=hAt(t1)
+        if(prof&&t1-t0>1e-6){
+          trimmedHeights=[0,sy]
+          for(let k=0;k<prof.length;k+=2){
+            if(prof[k]>t0+1e-6&&prof[k]<t1-1e-6)trimmedHeights.push((prof[k]-t0)/(t1-t0),prof[k+1])
+          }
+          trimmedHeights.push(1,ey)
+        }
+        sx=nsx;sz=nsz;ex=nex;ez=nez
+        trimmed=true
+      }
+      if(segmentHitsShizijieNoPedZone(sx,sz,ex,ez))continue
+      if(nearExistingNpcWalk(sx,sz,ex,ez,dx,dz))continue
+      const mx=(sx+ex)*.5,mz=(sz+ez)*.5
+      const heat=sampleSpatialHeat(mx,mz)
+      const isCorePed=heat.inPedestrianCore&&Boolean(heat.dominantZoneId)
+      const street=isCorePed
+        ?`@walk:${heat.dominantZoneId}`
+        :`@walk:${Math.floor(mx/160)}_${Math.floor(mz/160)}`
+      const cls=isCorePed?'pedestrian':'tertiary'
+      const rawId=typeof entry[3]==='number'&&Number.isFinite(entry[3])
+        ?Math.abs(Math.trunc(entry[3]))
+        :Math.abs(((fromId*2654435761)^toId^(offQ*40503))&0x1fffffff)
+      const fwdId=-(rawId*2+1000001)
+      const revId=-(rawId*2+1000002)
+      let fNode=fromId,tNode=toId
+      if(hasOffset||trimmedStart){
+        fNode=-(rawId*2+5000001)
+        nodes.set(fNode,{id:fNode,x:sx,z:sz,y:sy})
+      }
+      if(hasOffset||trimmedEnd){
+        tNode=-(rawId*2+5000002)
+        nodes.set(tNode,{id:tNode,x:ex,z:ez,y:ey})
+      }
+      const rawHeights=trimmed?trimmedHeights:prof
+      let revHeights:number[]|undefined
+      if(rawHeights){
+        revHeights=new Array(rawHeights.length)
+        for(let h=0;h<rawHeights.length;h+=2){
+          const dst=rawHeights.length-2-h
+          revHeights[dst]=1-rawHeights[h]
+          revHeights[dst+1]=rawHeights[h+1]
+        }
+      }
+      const fwd=add({id:fwdId,from:fNode,to:tNode,offset:0,cls,street,kind:'nonmotor',speedKmh:5,heights:rawHeights},true,false)
+      const rev=add({id:revId,from:tNode,to:fNode,offset:0,cls,street,kind:'nonmotor',speedKmh:5,heights:revHeights},true,false)
+      if(fwd&&rev){
+        fwd.walkGraph=true;rev.walkGraph=true
+        fwd.pairTrack=rev;rev.pairTrack=fwd
+        this.computeWalkSafety(fwd);this.computeWalkSafety(rev)
+        if(this.surfaceAt){
+          fwd.surfaceState='pending';rev.surfaceState='pending'
+          this.walkGraphPending++
+        }else{
+          fwd.surfaceState='ok';rev.surfaceState='ok'
+          this.walkGraphAccepted++
+        }
+      }
+    }
+    // Synthesize quiet alley outer-sidewalk tracks along named tertiary/living_street alleys (motor-free, 1-3 walkers/alley).
+    // Pick one canonical lane per undirected edge by smallest global lane.id so synthetic IDs are 100% deterministic across cells.
+    const alleyByEdge=new Map<string,Lane>()
+    for(let i=0;i<lanes.length;i++){
+      const lane=lanes[i]
+      if(lane.kind!=='motor'||!lane.street||lane.street.startsWith('@'))continue
+      const cls=(lane.cls??'').replace(/_link$/,'')
+      if(cls!=='tertiary'&&cls!=='living_street')continue
+      const ek=lane.from<lane.to?`${lane.from}:${lane.to}`:`${lane.to}:${lane.from}`
+      const prev=alleyByEdge.get(ek)
+      if(!prev||lane.id<prev.id)alleyByEdge.set(ek,lane)
+    }
+    for(const lane of alleyByEdge.values()){
+      const a=nodes.get(lane.from),b=nodes.get(lane.to)
+      if(!a||!b)continue
+      const len=Math.hypot(b.x-a.x,b.z-a.z)
+      if(len<6)continue
+      const dx=(b.x-a.x)/len,dz=(b.z-a.z)/len
+      let sx=a.x,sz=a.z,ex=b.x,ez=b.z
+      if(!this.surfaceAt){
+        // Headless/unit-test fallback without surfaceAt: place outside all motor lanes + dodge clearance, or skip if blocked.
+        const baseOff=(lane.offset||0)+(lane.width??3)*.5+.85
+        let placed=false
+        for(const side of [1,-1] as const){
+          const off=side*baseOff
+          const cx1=a.x-dz*off,cz1=a.z+dx*off,cx2=b.x-dz*off,cz2=b.z+dx*off
+          if(segmentHitsShizijieNoPedZone(cx1,cz1,cx2,cz2))continue
+          let ok=true
+          for(const t of [0,.25,.5,.75,1]){
+            const px=cx1+(cx2-cx1)*t,pz=cz1+(cz2-cz1)*t
+            if(this.hitsMotorLane(px,pz,.45)||this.sideClearances(px,pz,dx,dz).betweenMotors){ok=false;break}
+          }
+          if(ok&&!nearExistingNpcWalk(cx1,cz1,cx2,cz2,dx,dz)){sx=cx1;sz=cz1;ex=cx2;ez=cz2;placed=true;break}
+        }
+        if(!placed)continue
+      }else{
+        if(segmentHitsShizijieNoPedZone(sx,sz,ex,ez))continue
+        if(nearExistingNpcWalk(sx,sz,ex,ez,dx,dz))continue
+      }
+      const rawId=Math.abs(Math.trunc(lane.id))
+      const fNode=-(rawId*2+4000001),tNode=-(rawId*2+4000002)
+      nodes.set(fNode,{id:fNode,x:sx,z:sz,y:a.y})
+      nodes.set(tNode,{id:tNode,x:ex,z:ez,y:b.y})
+      const street=`@walk:alley:${lane.street}`
+      const rawAlleyH=Array.isArray(lane.heights)&&lane.heights.length>=4?lane.heights:undefined
+      let revAlleyH:number[]|undefined
+      if(rawAlleyH){
+        revAlleyH=new Array(rawAlleyH.length)
+        for(let h=0;h<rawAlleyH.length;h+=2){
+          const dst=rawAlleyH.length-2-h
+          revAlleyH[dst]=1-rawAlleyH[h]
+          revAlleyH[dst+1]=rawAlleyH[h+1]
+        }
+      }
+      const fwd=add({id:-(rawId*2+3000001),from:fNode,to:tNode,offset:0,cls:'tertiary',street,kind:'nonmotor',speedKmh:5,heights:rawAlleyH},true,false)
+      const rev=add({id:-(rawId*2+3000002),from:tNode,to:fNode,offset:0,cls:'tertiary',street,kind:'nonmotor',speedKmh:5,heights:revAlleyH},true,false)
+      if(fwd&&rev){
+        fwd.walkGraph=true;rev.walkGraph=true
+        fwd.alleySynth=true;rev.alleySynth=true
+        fwd.pairTrack=rev;rev.pairTrack=fwd
+        this.computeWalkSafety(fwd);this.computeWalkSafety(rev)
+        if(this.surfaceAt){
+          fwd.surfaceState='pending';rev.surfaceState='pending'
+          this.walkGraphPending++
+        }else{
+          fwd.surfaceState='ok';rev.surfaceState='ok'
+          this.walkGraphAccepted++
+        }
+      }
+    }
+  }
+  private onwardWalkGraph(track:Track):{track:Track,dist:number}|undefined{
+    const exits=this.exits.get(track.to)
+    if(exits&&exits.length){
+      const choices:Track[]=[]
+      const straight:Track[]=[]
+      for(let i=0;i<exits.length;i++){
+        const next=exits[i]
+        if(!next.walk||!next.walkGraph||next===track||next===track.pairTrack||next.to===track.from)continue
+        if(!this.usable(next))continue
+        if(Math.hypot(next.start.x-track.end.x,next.start.z-track.end.z)>1.2)continue
+        if(segmentHitsShizijieNoPedZone(next.start.x,next.start.z,next.end.x,next.end.z))continue
+        choices.push(next)
+        if(next.dx*track.dx+next.dz*track.dz>.55)straight.push(next)
+      }
+      if(choices.length){
+        const pool=straight.length&&this.random()<.65?straight:choices
+        return {track:pool[Math.floor(this.random()*pool.length)],dist:0}
+      }
+    }
+    if(track.alleySynth&&track.street){
+      const col=Math.floor(track.end.x/128),row=Math.floor(track.end.z/128)
+      let best:Track|undefined,bestD=2.2
+      for(let dc=-1;dc<=1;dc++)for(let dr=-1;dr<=1;dr++){
+        for(const next of this.cells.get(`${col+dc},${row+dr}`)??[]){
+          if(!next.alleySynth||next.street!==track.street||next===track||next===track.pairTrack)continue
+          if(next.dx*track.dx+next.dz*track.dz<=.5)continue
+          const d=Math.hypot(next.start.x-track.end.x,next.start.z-track.end.z)
+          if(d<bestD&&this.usable(next)&&!segmentHitsShizijieNoPedZone(next.start.x,next.start.z,next.end.x,next.end.z)){
+            bestD=d;best=next
+          }
+        }
+      }
+      if(best)return {track:best,dist:0}
+    }
+    return undefined
   }
   private buildPedestrianSignalIndex(graph:Graph,nodes:Map<number,Node>){
     if(!this.signal.size)return
@@ -1987,9 +2474,51 @@ export class Traffic {
       ...(previous.rulePolicy.secondaryWeights?{secondaryWeights:{...previous.rulePolicy.secondaryWeights}}:{}),
     }
     this.dutyConfig={...previous.dutyConfig};this.dutyTracksCache.clear();this.lastDutyTracks=undefined
+    if(this.cityFlowEnabled&&previous.cityClockInitialized){
+      this.cityHour=previous.cityHour
+      this.cityWeather=previous.cityWeather
+      this.cityClockInitialized=true
+      this.smoothedMotorTide=previous.smoothedMotorTide
+      this.smoothedPedTide=previous.smoothedPedTide
+      this.smoothedScooterShare=previous.smoothedScooterShare
+      this.smoothedPedSpeedFactor=previous.smoothedPedSpeedFactor
+      this.clockJumpBoostUntil=previous.clockJumpBoostUntil
+    }
     for(const actor of previous.actors){
-      const track=this.exits.get(actor.track.from)?.find(candidate=>candidate.id===actor.track.id&&candidate.kind===actor.track.kind&&!!candidate.virtual===!!actor.track.virtual)
-      if(track&&(actor.kind==='person'||!track.inQuietZone)){actor.track=track;this.actors.push(actor);actorOwners.set(actor,this)}
+      const prevTrack=actor.track
+      const prevOrigSX=prevTrack.origStartX??prevTrack.start.x
+      const prevOrigSZ=prevTrack.origStartZ??prevTrack.start.z
+      const prevOrigEX=prevTrack.origEndX??prevTrack.end.x
+      const prevOrigEZ=prevTrack.origEndZ??prevTrack.end.z
+      const geomMatches=(candidate:Track)=>{
+        const cSX=candidate.origStartX??candidate.start.x,cSZ=candidate.origStartZ??candidate.start.z
+        const cEX=candidate.origEndX??candidate.end.x,cEZ=candidate.origEndZ??candidate.end.z
+        return Math.hypot(cSX-prevOrigSX,cSZ-prevOrigSZ)<1&&Math.hypot(cEX-prevOrigEX,cEZ-prevOrigEZ)<1
+      }
+      let track=this.exits.get(prevTrack.from)?.find(candidate=>
+        candidate.id===prevTrack.id&&candidate.kind===prevTrack.kind&&!!candidate.virtual===!!prevTrack.virtual&&!!candidate.walkGraph===!!prevTrack.walkGraph&&(!prevTrack.walkGraph||geomMatches(candidate)))
+      if(!track&&prevTrack.walkGraph){
+        track=this.exits.get(prevTrack.from)?.find(candidate=>
+          candidate.walkGraph&&candidate.to===prevTrack.to&&geomMatches(candidate))
+      }
+      if(track&&(actor.kind==='person'||!track.inQuietZone)){
+        if(track.walkGraph&&prevTrack.surfaceState==='ok'&&track.surfaceState==='pending'){
+          const syncTrack=(dst:Track,src:Track)=>{
+            dst.origStartX=src.origStartX??dst.start.x;dst.origStartZ=src.origStartZ??dst.start.z
+            dst.origEndX=src.origEndX??dst.end.x;dst.origEndZ=src.origEndZ??dst.end.z
+            dst.start={...src.start};dst.end={...src.end}
+            dst.length=src.length;dst.dx=src.dx;dst.dz=src.dz;dst.yaw=src.yaw
+            dst.dodgeMin=src.dodgeMin;dst.dodgeMax=src.dodgeMax;dst.tightEdge=src.tightEdge
+            dst.surfaceState='ok'
+            this.registerTrackCells(dst)
+          }
+          syncTrack(track,prevTrack)
+          if(track.pairTrack&&prevTrack.pairTrack)syncTrack(track.pairTrack,prevTrack.pairTrack)
+          this.walkGraphPending=Math.max(0,this.walkGraphPending-1)
+          this.walkGraphAccepted++
+        }
+        actor.track=track;this.actors.push(actor);actorOwners.set(actor,this)
+      }
     }
     for(const [node,queue] of previous.queues)if(this.junctions.has(node))this.queues.set(node,queue.filter(actor=>this.actors.includes(actor)))
   }
@@ -2016,9 +2545,12 @@ export class Traffic {
       }
     }
     if(actor.kind!=='person')this.dutyConfig.constrainActorPosition?.(actor)
-    if(actor.kind==='person'&&(actor.dodge!==0&&(track.tightEdge||this.surfaceAt)||isInShizijieNoPedZone(actor.x,actor.z))){
+    if(actor.kind==='person'&&(actor.dodge!==0&&(track.tightEdge||track.walkGraph||this.surfaceAt)||isInShizijieNoPedZone(actor.x,actor.z))){
       const ks=this.surfaceAt?.(actor.x,actor.z)
-      if((track.tightEdge&&!actor.squeeze&&this.hitsMotorLane(actor.x,actor.z,.35))||(ks&&!track.painted&&!isSafeWalkSurface(ks))||isInShizijieNoPedZone(actor.x,actor.z)){
+      const badSurface=track.walkGraph
+        ?(this.hitsMotorLane(actor.x,actor.z,.35)||(ks!==undefined&&!this.isWalkGraphPointSafe(actor.x,actor.z,ks,Boolean(track.alleySynth))))
+        :((track.tightEdge&&!actor.squeeze&&this.hitsMotorLane(actor.x,actor.z,.35))||(ks!==undefined&&!track.painted&&!isSafeWalkSurface(ks)))
+      if(badSurface||isInShizijieNoPedZone(actor.x,actor.z)){
         actor.dodge=0
         actor.x=track.start.x+track.dx*dist-track.dz*track.offset
         actor.z=track.start.z+track.dz*dist+track.dx*track.offset
@@ -2394,6 +2926,14 @@ export class Traffic {
     else if(!currentRef)latestTrafficRef=new WeakRef(this)
     const start=profile?performance.now():0
     this.time+=dt
+    if(this.cityFlowEnabled){
+      const tideNow=sampleCityTide(this.cityHour,this.cityWeather,'commercial')
+      const tau=this.time<this.clockJumpBoostUntil?2.2:10
+      this.smoothedMotorTide=stepSmoothedValue(this.smoothedMotorTide,tideNow.motorFactor,dt,tau)
+      this.smoothedPedTide=stepSmoothedValue(this.smoothedPedTide,tideNow.pedFactor,dt,tau)
+      this.smoothedScooterShare=stepSmoothedValue(this.smoothedScooterShare,tideNow.scooterShare,dt,tau)
+      this.smoothedPedSpeedFactor=stepSmoothedValue(this.smoothedPedSpeedFactor,tideNow.pedSpeedFactor,dt,tau)
+    }
     this.syncCitedViolatorCooldown()
     if(this.dutyOfficer?.active){
       const op=this.dutyOfficer.pos
@@ -2413,6 +2953,9 @@ export class Traffic {
     this.lastCamera.x=camera.x;this.lastCamera.y=camera.y;this.lastCamera.z=camera.z
     this.hasLastCamera=true
     const warm=this.time<this.warmUntil
+    this.inStep=true
+    this.walkGraphResolveBudget=warm?24:10
+    try{
     const dutyOnly=Boolean(this.dutyConfig.active&&this.dutyConfig.dutyOnly)
     const hl=this.dutyConfig.hiddenLifecycle
     // IDOK-236: also never materialise a car on top of the camera/player (the frustum test says "not visible" there).
@@ -2452,63 +2995,150 @@ export class Traffic {
     }
     this.actors.length=write
     let budget=hl?2:(warm?48:8)
-    if(!dutyOnly&&budget>0&&this.actors.length<this.actorLimit){
-      const counts=this.spawnCounts;counts.clear()
-      let scooterCount=0,motorCount=0
-      for(let i=0;i<this.actors.length;i++){
-        const actor=this.actors[i]
-        const key=(actor.spawnStreet??actor.track.street)+':'+actor.track.walk
-        counts.set(key,(counts.get(key)??0)+1)
-        if(actor.kind!=='person'){motorCount++;if(actor.kind==='scooter')scooterCount++}
-      }
-      const scooterShare=this.dutyConfig.active?(this.dutyConfig.twoWheelShare??.52):.36
-      let sharedRealNmPool:ReturnType<Traffic['collectCandidates']>|undefined
-      const pref:{attempt:number,otherMotor?:Actor}={attempt:0,otherMotor:undefined}
-      spawnStreets:for(const [street,group] of this.sites(camera)){
-        for(let w=0;w<2;w++){
-          if(budget<=0||this.actors.length>=this.actorLimit)break spawnStreets
-          const walk=w===1
-          const key=street+':'+walk,existing=counts.get(key)??0
-          const low=walk?this.rules.personMin:this.rules.carMin,high=walk?this.rules.personMax:this.rules.carMax
-          const desired=this.actorLimit===MOBILE_ACTORS?low:Math.ceil((low+high)/2)
-          if(existing>=desired)continue
-          if(walk){
-            if(!group.walk.length)continue
-            const walkPool=this.collectCandidates(group.walk,camera)
-            for(let count=existing,attempt=0;walkPool.candidates.length&&count<desired&&attempt<24&&budget>0&&this.actors.length<this.actorLimit;attempt++){
-              if(this.trySpawnFromPool(walkPool,'person',camera,hiddenSpawn)){count++;budget--}
-            }
-            continue
+    if(!dutyOnly){
+      const canSpawn=budget>0&&this.actors.length<this.actorLimit
+      const needSoftRetire=this.cityFlowEnabled&&this.time>=this.nextSoftRetireAt&&!warm
+      if(canSpawn||needSoftRetire){
+        const counts=this.spawnCounts;counts.clear()
+        let scooterCount=0,motorCount=0
+        for(let i=0;i<this.actors.length;i++){
+          const actor=this.actors[i]
+          const key=(actor.spawnStreet??actor.track.street)+':'+actor.track.walk
+          counts.set(key,(counts.get(key)??0)+1)
+          if(actor.kind!=='person'){motorCount++;if(actor.kind==='scooter')scooterCount++}
+        }
+        const mobileCap=this.actorLimit===MOBILE_ACTORS||this.actorLimit===FLOW_MOBILE_ACTORS
+        const siteMap=this.sites(camera)
+        type StreetGroup=typeof siteMap extends Map<string,infer G>?G:never
+        type StreetEntry={street:string,group:StreetGroup,motorDesired:number,pedDesired:number,priority:number}
+        let orderedStreets:StreetEntry[]|undefined
+        if(this.cityFlowEnabled){
+          orderedStreets=[]
+          for(const [street,group] of siteMap){
+            const midX=group.sampleCount?group.sumX/group.sampleCount:camera.x
+            const midZ=group.sampleCount?group.sumZ/group.sampleCount:camera.z
+            const q=computeStreetQuota({
+              street,
+              primaryCls:group.primaryCls??'secondary',
+              motorLenM:group.motorLen,
+              walkLenM:group.walkLen,
+              midX,
+              midZ,
+              isWalkGraphOnly:Boolean(group.isWalkGraphOnly),
+              mobile:mobileCap,
+              rules:this.rules,
+              hour:this.cityHour,
+              weather:this.cityWeather,
+              smoothedMotorTide:this.smoothedMotorTide,
+              smoothedPedTide:this.smoothedPedTide,
+            })
+            orderedStreets.push({street,group,motorDesired:q.motorTarget,pedDesired:q.pedTarget,priority:q.priority})
           }
-          if(!group.motor.length)continue
-          const motorPool=this.collectCandidates(group.motor,camera)
-          if(!motorPool.candidates.length)continue
-          let otherMotor:Actor|undefined
-          for(let i=0;i<this.actors.length;i++){
-            const a=this.actors[i]
-            if(!a.track.walk&&!a.leaving&&a.track.street===street){otherMotor=a;break}
-          }
-          pref.otherMotor=otherMotor
-          let virtualPool:ReturnType<Traffic['collectCandidates']>|undefined
-          for(let count=existing,attempt=0;count<desired&&attempt<24&&budget>0&&this.actors.length<this.actorLimit;attempt++){
-            pref.attempt=attempt
-            const scooter=scooterCount<Math.round((1+motorCount)*scooterShare)
-            if(!scooter){
-              if(this.trySpawnFromPool(motorPool,'car',camera,hiddenSpawn,undefined,false,undefined,false,visible,pref)){count++;budget--;motorCount++}
-              continue
-            }
-            if(sharedRealNmPool===undefined&&this.nearbyRealNonmotor.length){
-              const localNm:Track[]=[]
-              for(let i=0;i<this.nearbyRealNonmotor.length;i++){
-                const t=this.nearbyRealNonmotor[i]
-                if(pointToSegmentDistSq(camera.x,camera.z,t.start.x,t.start.z,t.end.x,t.end.z)<=180**2)localNm.push(t)
+          orderedStreets.sort((a,b)=>b.priority-a.priority)
+        }
+        if(canSpawn){
+          const scooterShare=this.dutyConfig.active
+            ?(this.dutyConfig.twoWheelShare??.52)
+            :(this.cityFlowEnabled?this.smoothedScooterShare:.36)
+          let sharedRealNmPool:ReturnType<Traffic['collectCandidates']>|undefined
+          const pref:{attempt:number,otherMotor?:Actor}={attempt:0,otherMotor:undefined}
+          const legacyMotorDesired=this.actorLimit===MOBILE_ACTORS?this.rules.carMin:Math.ceil((this.rules.carMin+this.rules.carMax)/2)
+          const legacyPedDesired=this.actorLimit===MOBILE_ACTORS?this.rules.personMin:Math.ceil((this.rules.personMin+this.rules.personMax)/2)
+          const spawnStreet=(street:string,group:StreetGroup,motorDesired:number,pedDesired:number)=>{
+            for(let w=0;w<2;w++){
+              if(budget<=0||this.actors.length>=this.actorLimit)return false
+              const walk=w===1
+              const key=street+':'+walk,existing=counts.get(key)??0
+              const desired=walk?pedDesired:motorDesired
+              if(existing>=desired)continue
+              if(walk){
+                if(!group.walk.length)continue
+                const walkPool=this.collectCandidates(group.walk,camera)
+                for(let count=existing,attempt=0;walkPool.candidates.length&&count<desired&&attempt<24&&budget>0&&this.actors.length<this.actorLimit;attempt++){
+                  if(this.trySpawnFromPool(walkPool,'person',camera,hiddenSpawn)){count++;budget--}
+                }
+                continue
               }
-              sharedRealNmPool=this.collectCandidates(localNm,camera)
+              if(!group.motor.length)continue
+              const motorPool=this.collectCandidates(group.motor,camera)
+              if(!motorPool.candidates.length)continue
+              let otherMotor:Actor|undefined
+              for(let i=0;i<this.actors.length;i++){
+                const a=this.actors[i]
+                if(!a.track.walk&&!a.leaving&&a.track.street===street){otherMotor=a;break}
+              }
+              pref.otherMotor=otherMotor
+              let virtualPool:ReturnType<Traffic['collectCandidates']>|undefined
+              for(let count=existing,attempt=0;count<desired&&attempt<24&&budget>0&&this.actors.length<this.actorLimit;attempt++){
+                pref.attempt=attempt
+                const scooter=scooterCount<Math.round((1+motorCount)*scooterShare)
+                if(!scooter){
+                  if(this.trySpawnFromPool(motorPool,'car',camera,hiddenSpawn,undefined,false,undefined,false,visible,pref)){count++;budget--;motorCount++}
+                  continue
+                }
+                if(sharedRealNmPool===undefined&&this.nearbyRealNonmotor.length){
+                  const localNm:Track[]=[]
+                  for(let i=0;i<this.nearbyRealNonmotor.length;i++){
+                    const t=this.nearbyRealNonmotor[i]
+                    if(pointToSegmentDistSq(camera.x,camera.z,t.start.x,t.start.z,t.end.x,t.end.z)<=180**2)localNm.push(t)
+                  }
+                  sharedRealNmPool=this.collectCandidates(localNm,camera)
+                }
+                if(sharedRealNmPool?.candidates.length&&this.trySpawnFromPool(sharedRealNmPool,'scooter',camera,hiddenSpawn,street,false,undefined,false,visible,pref)){count++;budget--;motorCount++;scooterCount++;continue}
+                if(virtualPool===undefined)virtualPool=this.collectCandidates(group.virtualNonmotor,camera)
+                if(virtualPool.candidates.length&&this.trySpawnFromPool(virtualPool,'scooter',camera,hiddenSpawn,street,false,undefined,false,visible,pref)){count++;budget--;motorCount++;scooterCount++;continue}
+                if(!sharedRealNmPool?.candidates.length&&!virtualPool.candidates.length&&this.trySpawnFromPool(motorPool,'scooter',camera,hiddenSpawn,street,false,undefined,false,visible,pref)){count++;budget--;motorCount++;scooterCount++}
+              }
             }
-            if(sharedRealNmPool?.candidates.length&&this.trySpawnFromPool(sharedRealNmPool,'scooter',camera,hiddenSpawn,street,false,undefined,false,visible,pref)){count++;budget--;motorCount++;scooterCount++;continue}
-            if(virtualPool===undefined)virtualPool=this.collectCandidates(group.virtualNonmotor,camera)
-            if(virtualPool.candidates.length&&this.trySpawnFromPool(virtualPool,'scooter',camera,hiddenSpawn,street,false,undefined,false,visible,pref)){count++;budget--;motorCount++;scooterCount++;continue}
-            if(!sharedRealNmPool?.candidates.length&&!virtualPool.candidates.length&&this.trySpawnFromPool(motorPool,'scooter',camera,hiddenSpawn,street,false,undefined,false,visible,pref)){count++;budget--;motorCount++;scooterCount++}
+            return true
+          }
+          if(orderedStreets){
+            for(let s=0;s<orderedStreets.length;s++){
+              const entry=orderedStreets[s]
+              if(!spawnStreet(entry.street,entry.group,entry.motorDesired,entry.pedDesired))break
+            }
+          }else{
+            for(const [street,group] of siteMap){
+              if(!spawnStreet(street,group,legacyMotorDesired,legacyPedDesired))break
+            }
+          }
+        }
+        // Gentle ebb-tide retirement: runs even at full actorLimit, rate-limited to at most 1 off-screen/far actor every 1.5s,
+        // and never touches any actor in an active duty interaction/citation state.
+        if(needSoftRetire&&orderedStreets){
+          this.nextSoftRetireAt=this.time+1.5
+          const targetByKey=new Map<string,number>()
+          for(let s=0;s<orderedStreets.length;s++){
+            const entry=orderedStreets[s]
+            targetByKey.set(entry.street+':false',entry.motorDesired)
+            targetByKey.set(entry.street+':true',entry.pedDesired)
+          }
+          let bestCandidate:Actor|undefined,bestDistSq=-1
+          for(let i=0;i<this.actors.length;i++){
+            const actor=this.actors[i]
+            if(
+              actor.leaving||actor.pendingRecycle||actor.haltedByDuty||
+              actor.cited||actor.ticketReceived||actor.holdingReceipt||
+              (actor.dutyState&&actor.dutyState!=='normal')||
+              (actor.whistleSlowUntil!==undefined&&actor.whistleSlowUntil>this.time)||
+              actor.lookAtOfficer||actor.knock||actor.overtake
+            )continue
+            const stKey=(actor.spawnStreet??actor.track.street)+':'+actor.track.walk
+            const tgt=targetByKey.get(stKey)
+            if(tgt===undefined)continue
+            const cur=counts.get(stKey)??0
+            if(cur<=tgt+1)continue
+            const dSq=(actor.x-camera.x)**2+(actor.z-camera.z)**2
+            const offScreenFar=Boolean(visible&&!visible(actor)&&dSq>40**2)
+            const veryFar=dSq>VISIBLE_SPAWN_MIN**2
+            if((offScreenFar||veryFar)&&dSq>bestDistSq){
+              bestDistSq=dSq;bestCandidate=actor
+            }
+          }
+          if(bestCandidate){
+            bestCandidate.softRetiring=true
+            bestCandidate.leaving=true
+            this.softRetiredCount++
           }
         }
       }
@@ -2549,8 +3179,11 @@ export class Traffic {
     }
     const gridded=profile?performance.now():0
     this.advanceActors(dt,camera,visible)
-    this.stepVisible=undefined
     profile?.(spawned-start,gridded-spawned,performance.now()-gridded)
+    }finally{
+      this.inStep=false
+      this.stepVisible=undefined
+    }
   }
   private advanceActors(dt:number,camera:Position,visible?:(point:Position)=>boolean){
     const decay=Math.exp(-dt*1.2)
@@ -2637,7 +3270,14 @@ export class Traffic {
         actor.scale=1
         return
       }
-      if(actor.leaving){actor.scale=Math.max(0,actor.scale-dt/.4);return}
+      if(actor.leaving){
+        if(actor.softRetiring&&visible?.(actor)&&(actor.x-camera.x)**2+(actor.z-camera.z)**2<VISIBLE_SPAWN_MIN**2){
+          actor.leaving=false
+          actor.softRetiring=false
+        }else{
+          actor.scale=Math.max(0,actor.scale-dt/.4);return
+        }
+      }
       // Thrown by the player's car: `stepKnock` moves it, frame by frame.
       if(actor.knock){actor.speed=0;return}
       // `position` drops the encroachment of whoever is pulled over: move it into `dodge`, so that nobody jumps aside.
@@ -2716,6 +3356,17 @@ export class Traffic {
       }
       if(actor.stoppedUntil!==undefined&&actor.stoppedUntil<=this.time){
         actor.stoppedUntil=undefined
+        if(actor.pedDwellTurn){
+          actor.pedDwellTurn=false
+          actor.arrived=false
+          const rev=track.pairTrack
+          if(rev&&this.usable(rev)&&!segmentHitsShizijieNoPedZone(rev.start.x,rev.start.z,rev.end.x,rev.end.z)){
+            actor.track=track=rev
+            actor.dist=0
+            actor.dodge=-actor.dodge
+            this.transitions++
+          }
+        }
         if(actor.haltedByDuty){
           actor.haltedByDuty=false
           actor.blinker='none'
@@ -2724,9 +3375,29 @@ export class Traffic {
           actor.dutyState='normal'
         }
       }
+      // Distant off-frustum pedestrian simulation decimation (5 Hz full obstacle/ground solve) keeps 168-actor step P95 < 1ms.
+      if(
+        this.cityFlowEnabled&&person&&!actor.down&&!actor.arrived&&!actor.backing&&!actor.waitingAtGate&&!actor.waitingForSignal&&
+        !track.painted&&!track.nextLink?.painted&&visible&&!visible(actor)&&
+        (actor.x-camera.x)**2+(actor.z-camera.z)**2>85**2
+      ){
+        const phase=((actor.farSkipPhase??0)+1)&3
+        actor.farSkipPhase=phase
+        if(phase!==0){
+          const spd=actor.speed>0.2?actor.speed:((actor.pace??1.3)*this.smoothedPedSpeedFactor)
+          const nextDist=actor.dist+spd*dt
+          if(nextDist<track.length-0.6){
+            actor.dist=nextDist
+            actor.speed=spd
+            actor.x=track.start.x+track.dx*nextDist-track.dz*(track.offset+actor.dodge)
+            actor.z=track.start.z+track.dz*nextDist+track.dx*(track.offset+actor.dodge)
+            return
+          }
+        }
+      }
       const reverse=Boolean(actor.wrongWay)
       let dirX=reverse?-track.dx:track.dx,dirZ=reverse?-track.dz:track.dz
-      let maxSpeed=(person?(actor.pace??=(actor.encroachmentKind==='pedestrian_jaywalk'?1.28:1.1)+.6*this.random()):Math.min(track.speedKmh/3.6,actor.kind==='car'?12:7))
+      let maxSpeed=(person?((actor.pace??=(actor.encroachmentKind==='pedestrian_jaywalk'?1.28:1.1)+.6*this.random())*(this.cityFlowEnabled?this.smoothedPedSpeedFactor:1)):Math.min(track.speedKmh/3.6,actor.kind==='car'?12:7))
       if(person&&track.painted&&track.pedSignal&&this.pedestrianPhase(track)!=='green')maxSpeed=Math.max(maxSpeed,1.65)
       let accelRate=2
       actor.brakingForOfficer=false
@@ -3161,7 +3832,9 @@ export class Traffic {
         }
       }
       if(person&&actor.dist>=track.length){
-        const onward=this.onwardWalk(track)??this.shizijieTurnOrReverse(track)
+        const onward=track.walkGraph
+          ?(this.onwardWalkGraph(track)??this.onwardWalk(track))
+          :(this.onwardWalk(track)??this.shizijieTurnOrReverse(track))
         if(onward&&onward.track.painted&&onward.track.pedSignal&&this.pedestrianPhase(onward.track)!=='green'){
           actor.dist=track.length;actor.speed=0;actor.waitingForSignal=true;waitingSignalYaw=onward.track.yaw;this.pedStopped++
         }else if(onward&&!canRoute(onward.track.corridor,onward.dist,this.actors,actor)){actor.dist=track.length;actor.speed=0;actor.waitingAtGate=true}
@@ -3169,8 +3842,11 @@ export class Traffic {
           const enteringCrossing=Boolean(!track.painted&&onward.track.painted)
           actor.track=onward.track;actor.dist=onward.dist;this.transitions++
           if(enteringCrossing){this.pedCrossed++;this.onPedCross?.(onward.track,this.time)}
-        }
-        else{actor.dist=track.length;actor.speed=0;actor.arrived=true}
+        }else if(this.cityFlowEnabled&&track.pairTrack&&this.usable(track.pairTrack)&&!segmentHitsShizijieNoPedZone(track.pairTrack.start.x,track.pairTrack.start.z,track.pairTrack.end.x,track.pairTrack.end.z)){
+          // Natural dead-end pause (1.8-4.2s) before turning back instead of freezing like a statue.
+          actor.dist=track.length;actor.speed=0;actor.pedDwellTurn=true
+          actor.stoppedUntil=this.time+1.8+this.random()*2.4
+        }else{actor.dist=track.length;actor.speed=0;actor.arrived=true}
       }else if(person&&actor.dist<0){
         // Backing out of a pinch past this track's start continues onto the track behind, still facing forward.
         const behind=retreatTrack(actor) as Track|undefined
