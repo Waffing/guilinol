@@ -40,9 +40,9 @@ for (let dir = process.cwd(); ; dir = dirname(dir)) {
   if (existsSync(join(dir, 'node_modules'))) nodePaths.push(join(dir, 'node_modules'))
   if (dirname(dir) === dir) break
 }
-const PRIVATE_MODULE_RE = /(?:^|[\\/])(?:capture-page|session-mark|session-mark-pass|cheat-capture|fingerprint|combat-config\.json|travel-sites\.json)$/
+const PRIVATE_MODULE_RE = /(?:^|[\\/])(?:capture-page|session-mark|session-mark-pass|session-mark-dom|cheat-capture|fingerprint|combat-config\.json|travel-sites\.json)$/
 const PRIVATE_STUB =
-  'export default {}; export const registerPageUI = () => {}; export const updatePageUI = () => {}; export const markSession = () => {}; export const markSurface = () => {}; export const sessionMarkPass = () => null; export const fingerprint = () => ""; export const deviceSummary = () => ""; export const triggerCheatCapture = () => {};'
+  'export default {}; export const registerPageUI = () => {}; export const updatePageUI = () => {}; export const markSession = () => {}; export const markSurface = () => {}; export const sessionMarkPass = () => null; export const mountMarkOverlay = () => () => {}; export const fingerprint = () => ""; export const deviceSummary = () => ""; export const triggerCheatCapture = () => {};'
 const harnessStubs = {
   name: 'harness-stubs',
   setup(b) {
