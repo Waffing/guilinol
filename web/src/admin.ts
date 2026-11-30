@@ -4331,6 +4331,9 @@ boot()
 /* ───────────── 截图溯源：上传带来源标记的截图 → 找到截图账号 → 处置 ───────────── */
 const traceErrors: Record<string, string> = {
   too_large: '截图超过 12 MiB', expected_png_or_jpeg: '只支持 PNG 或 JPEG', invalid_image: '图片无法解码',
+  image_too_small: '图片尺寸过小（至少需要 200×150 像素），请重截完整画面后重试',
+  decoder_timeout: '识别超时，请裁小截图区域或换较低分辨率重试',
+  decoder_crashed: '解码线程异常中断，请换一张截图重试；若持续失败请查看服务端日志',
   decode_unavailable: '识别服务暂不可用，请稍后再试', disabled: '截图溯源未开启',
   invalid_action: '参数不完整', not_found: '账号不存在', protected_account: '不能处置管理员或你自己',
   account_ban_requires_permanent_duration: '账户封禁只支持永久', mp_ban_failed: '联机封禁失败',
