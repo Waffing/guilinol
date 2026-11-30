@@ -1,4 +1,5 @@
 import './mission-ui.css'
+import {safeShowModal} from '../lib/dom-guards'
 import {spots} from '../play/spots'
 import {listMissionsForUi, type MissionRunnerEngine} from './missions'
 import {getActiveSaveSnapshot as getSaveSnapshot} from './save'
@@ -189,7 +190,7 @@ export function mountMissionUi(
 
   function openBoard(): void {
     renderBoard()
-    if (!dialog.open) dialog.showModal()
+    safeShowModal(dialog)
   }
 
   function closeBoard(): void {

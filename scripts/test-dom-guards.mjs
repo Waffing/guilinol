@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { safeSetPointerCapture, safeShowModal } from '../web/src/lib/dom-guards.ts'
+import { onModalOpen, safeSetPointerCapture, safeShowModal } from '../web/src/lib/dom-guards.ts'
 
 test('safeSetPointerCapture skips detached elements and absorbs InvalidStateError', () => {
   let captured = null
@@ -64,4 +64,48 @@ test('safeShowModal avoids double-open InvalidStateError, skips detached dialogs
   }
   assert.equal(safeShowModal(fallbackDialog), true)
   assert.equal(fallbackDialog.open, true)
+})
+
+test('onModalOpen notifies subscribers on successful showModal and fallback, supports unsubscribe, and isolates errors', () => {
+  const seen = []
+  const offA = onModalOpen(d => seen.push(d))
+  const offBad = onModalOpen(() => { throw new Error('boom') })
+
+  const modal = {
+    isConnected: true,
+    open: false,
+    showModal() { this.open = true },
+    setAttribute() {},
+  }
+  assert.equal(safeShowModal(modal), true)
+  assert.deepEqual(seen, [modal])
+
+  const detached = {
+    isConnected: false,
+    open: false,
+    showModal() { this.open = true },
+    setAttribute() {},
+  }
+  assert.equal(safeShowModal(detached), false)
+  assert.equal(seen.length, 1)
+
+  const fallback = {
+    isConnected: true,
+    open: false,
+    showModal() { throw new Error('unsupported') },
+    setAttribute(k) { if (k === 'open') this.open = true },
+  }
+  assert.equal(safeShowModal(fallback), true)
+  assert.deepEqual(seen, [modal, fallback])
+
+  offA()
+  offBad()
+  const afterUnsub = {
+    isConnected: true,
+    open: false,
+    showModal() { this.open = true },
+    setAttribute() {},
+  }
+  assert.equal(safeShowModal(afterUnsub), true)
+  assert.equal(seen.length, 2)
 })

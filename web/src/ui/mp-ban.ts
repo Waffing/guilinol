@@ -1,4 +1,5 @@
 import './mp-ban.css'
+import {safeShowModal} from '../lib/dom-guards'
 
 /** 联机受限提示。档位与文案以服务端下发为准；客户端只按档位换一套视觉，缺省字段用中性短句兜底。 */
 export type MpBanTier='cooldown'|'ban'
@@ -162,7 +163,7 @@ export function showMpBan(ban:MpBan,onAppeal:(recordId?:string)=>void){
   dialog.addEventListener('close',dispose)
   current={dialog,dispose}
   document.body.append(dialog)
-  try{dialog.showModal()}catch{dialog.setAttribute('open','')}
+  safeShowModal(dialog)
   primary.focus()
   return dialog
 }
