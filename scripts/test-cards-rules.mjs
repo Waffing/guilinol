@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {makeRng} from '../web/src/cards/deck.ts'
 import {bestOil, zipai, zipaiOil} from '../web/src/cards/rules/zipai.ts'
-import {mahjong, mahjongFan} from '../web/src/cards/rules/mahjong.ts'
+import {mahjong, mahjongFan, mahjongFans, mahjongWaits} from '../web/src/cards/rules/mahjong.ts'
 import {emptyCards, mergeCards, readCards, recordRound} from '../web/src/cards/save-block.ts'
 import {beats, doudizhu, doudizhuSuggest, identify} from '../web/src/cards/rules/doudizhu.ts'
 
@@ -98,4 +98,50 @@ test('每日首胜奖励：一天一次、输牌不给、跨天再给、调回�
   assert.equal(readCards(JSON.parse(JSON.stringify(block))).bonusDay, '2026-12-01')
   assert.equal(readCards({games: {}}).bonusDay, '')
   assert.equal(mergeCards(emptyCards(), block).bonusDay, '2026-12-01')
+})
+
+const tile = (suit, n, i = 0) => mk(`${suit}${n}-${i}`, `${n}${suit}`, n, suit)
+const row = (suit, ...ranks) => ranks.map((n, i) => tile(suit, n, `${i}${ranks.length}`))
+
+test('桂柳麻将：杠后能胡、重复顺子能胡、吃牌不算碰碰胡', () => {
+  const kong = {label: '杠', cards: [0, 1, 2, 3].map(i => tile('p', 5, `k${i}`))}
+  const chi = {label: '吃', cards: row('m', 1, 2, 3)}
+  const names = (...args) => mahjongFans(...args)?.map(v => v.name)
+  assert.ok(names([...row('m', 1, 2, 3, 4, 5, 6, 7, 8, 9), ...row('z', 1, 1)], [kong]).includes('平胡'))
+  assert.ok(names([...row('m', 2, 3, 4), ...row('p', 2, 2, 3, 3, 4, 4, 6, 6, 6), ...row('z', 5, 5)], []))
+  assert.ok(!names([...row('p', 2, 2, 2, 3, 3, 3, 4, 4, 4), ...row('z', 5, 5)], [chi]).includes('碰碰胡'))
+  assert.ok(names([...row('p', 2, 2, 2, 3, 3, 3, 4, 4, 4), ...row('z', 5, 5)], [kong]).includes('碰碰胡'))
+  assert.deepEqual(mahjongWaits([...row('m', 1, 2, 3, 4, 5, 6, 7, 8), ...row('p', 2, 2, 2, 5, 5)], []).map(c => c.label), ['3万', '6万', '9万'])
+})
+
+test('桂柳麻将：点炮只有放铳的人付，自摸三家付', () => {
+  const s = mahjong.newGame(10, makeRng(3), 'pay')
+  s.seats[0].hand = [...row('m', 1, 2, 3, 4, 5, 6, 7, 8, 9), ...row('p', 2, 2, 2), tile('z', 1, 'a')]
+  s.seats[1].hand = [tile('z', 1, 'b'), ...row('s', 1, 4, 7, 9)]
+  s.seats[2].hand = s.seats[3].hand = []
+  s.turn = 1
+  s.seats[1].human = true
+  s.selection = [0]
+  mahjong.action(s, 'discard', 1)
+  assert.equal(s.phase, 'claim')
+  mahjong.action(s, 'huClaim', 0)
+  assert.equal(s.result.deltas[0], -s.result.deltas[1])
+  assert.deepEqual(s.result.deltas.slice(2), [0, 0])
+  const z = mahjong.newGame(10, makeRng(3), 'self')
+  z.seats[0].hand = [...row('m', 1, 2, 3, 4, 5, 6, 7, 8, 9), ...row('p', 2, 2, 2), tile('z', 1, 'a'), tile('z', 1, 'b')]
+  mahjong.action(z, 'hu', 0)
+  assert.equal(z.result.deltas.reduce((a, b) => a + b, 0), 0)
+  assert.ok(z.result.deltas.slice(1).every(v => v < 0))
+})
+
+test('桂柳麻将：暗杠补牌，牌河按家分开', () => {
+  const s = mahjong.newGame(10, makeRng(5), 'kong')
+  s.seats[0].hand = [...row('m', 1, 1, 1, 1), ...row('p', 1, 2, 3, 4, 5, 6, 7, 8), ...row('z', 1, 2)]
+  mahjong.action(s, 'selfgang:m1', 0)
+  assert.equal(s.seats[0].melds[0].cards.length, 4)
+  assert.equal(s.seats[0].hand.length, 11)
+  s.selection = [10]
+  mahjong.action(s, 'discard', 0)
+  const rivers = s.data.rivers.flat().map(c => c.id).sort()
+  assert.deepEqual(rivers, s.discard.map(c => c.id).sort())
 })

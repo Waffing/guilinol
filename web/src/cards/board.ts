@@ -1,4 +1,6 @@
 /** 牌局排行榜面板（IDOK-710）：总榜 / 字牌 / 麻将 / 斗地主。榜单来自云存档，登录后打的牌才会上榜。 */
+import {enterRows} from './anim'
+
 const BOARDS = [
   {id: 'all', name: '总榜'},
   {id: 'zipai', name: '字牌榜'},
@@ -23,6 +25,8 @@ const el = (tag: string, cls = '', text = ''): HTMLElement => {
   return node
 }
 
+export function setBoard(id: BoardId): void { active = id }
+
 /** 打完一局后下次打开重新取榜。 */
 export function resetBoard(): void { loadedAt = 0 }
 
@@ -42,7 +46,7 @@ function paint(host: HTMLElement): void {
   const tabs = el('nav', 'cd-board-tabs')
   for (const board of BOARDS) {
     const tab = el('button', `cd-tab${board.id === active ? ' on' : ''}`, board.name)
-    tab.onclick = () => { active = board.id; paint(host) }
+    tab.onclick = () => { active = board.id; paint(host); enterRows(host) }
     tabs.append(tab)
   }
   wrap.append(tabs)
@@ -68,8 +72,10 @@ function paint(host: HTMLElement): void {
 
 export function renderBoard(host: HTMLElement): void {
   paint(host)
+  enterRows(host)
   if (loading || (data && Date.now() - loadedAt < 60_000)) return
   loading = true
+  const empty = !data
   void fetch('/api/cards/boards', {credentials: 'same-origin'})
     .then(async res => {
       if (!res.ok) throw Error(`boards ${res.status}`)
@@ -81,6 +87,8 @@ export function renderBoard(host: HTMLElement): void {
     .finally(() => {
       loading = false
       // 这期间可能已切走，只在榜单还显示时重画。
-      if (host.querySelector('.cd-board')) paint(host)
+      if (!host.querySelector('.cd-board')) return
+      paint(host)
+      if (empty) enterRows(host)
     })
 }

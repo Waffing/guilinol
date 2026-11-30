@@ -56,6 +56,7 @@ const invites = new Map<string, {roomId: string; game: CardGameId; stake: number
 let watchdog: number | null = null
 let watchdogAsked = false
 let aiClock = 0
+let claimClock = 0
 
 function seatCount(game: CardGameId): number { return game === 'mahjong' ? 4 : 3 }
 
@@ -90,6 +91,8 @@ function maskState(full: GameState, viewer: number): GameState {
     copy.bottom = hidden(copy.bottom.length, 'back-bottom')
   }
   copy.turn = full.turn
+  // 刚摸到的牌只有摸牌的人能知道。
+  if (full.turn !== viewer && 'drawn' in copy.data) copy.data.drawn = ''
   // 吃碰胡阶段的操作权在 claimSeat，不在 turn（turn 是刚出牌的人）。
   const claimSeat = (full.data as {claimSeat?: number}).claimSeat ?? -1
   const actor = full.phase === 'claim' ? claimSeat : full.turn
@@ -98,12 +101,17 @@ function maskState(full: GameState, viewer: number): GameState {
   return copy
 }
 
+/** 正在等真人决定吃碰杠胡；这时不能替他过牌。 */
+function humanClaim(s: GameState): boolean {
+  return s.phase === 'claim' && !!room?.seats[(s.data as {claimSeat?: number}).claimSeat ?? -1]?.human
+}
+
 function driveAI(): void {
   if (!room || !hooks) return
   for (let i = 0; i < 32; i++) {
     const s = hooks.getState()
     if (!s || s.phase === 'over') break
-    if (room.seats[s.turn]?.human) break
+    if (humanClaim(s) || room.seats[s.turn]?.human) break
     hooks.stepAI(s.turn)
   }
 }
@@ -389,7 +397,18 @@ export function roomAction(action: string): void {
 export function roomTick(dt: number): void {
   if (!room || !hooks || room.stage !== 'playing' || !isHost()) return
   const s = hooks.getState()
-  if (!s || s.phase === 'over' || room.seats[s.turn]?.human) return
+  if (!s || s.phase === 'over') return
+  // 有人掉线或走神时别卡住全桌：15 秒没决定就按「过」。
+  if (humanClaim(s)) {
+    claimClock += dt
+    if (claimClock < 15) return
+    claimClock = 0
+    hooks.stepAI((s.data as {claimSeat: number}).claimSeat)
+    aiClock = 0
+  } else {
+    claimClock = 0
+    if (room.seats[s.turn]?.human) return
+  }
   aiClock -= dt
   if (aiClock > 0) return
   aiClock = 0.55

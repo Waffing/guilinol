@@ -241,8 +241,8 @@ function afterPlay(state: GameState, seatIdx: number, combo: Combo): void {
   const hand = state.seats[seatIdx].hand
   const ids = new Set(combo.cards.map(c => c.id))
   state.seats[seatIdx].hand = hand.filter(c => !ids.has(c.id))
-  if (!state.seats[seatIdx].hand.length) { settle(state, seatIdx); return }
   d.lastPlay = {seat: seatIdx, combo}
+  if (!state.seats[seatIdx].hand.length) { settle(state, seatIdx); return }
   d.passes = 0
   if (combo.type === 'bomb' || combo.type === 'rocket') d.bombs++
   log(state, `${state.seats[seatIdx].name}出 ${combo.cards.map(c => c.label).join(' ')}（${combo.type}）`)

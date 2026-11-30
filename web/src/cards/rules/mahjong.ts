@@ -1,10 +1,10 @@
 /**
  * 桂柳麻将（柳州玩法）简化规则：136 张无花牌，四人 13/14 张起手，吃碰杠胡、缺一门。
  * 番型：平胡 1、碰碰胡 +2、七对 +4、清一色 +4、混一色 +2、门清 +1、自摸 +1、海底 +1。
- * 收敛：一炮一响、不做抢杠与互包；杠后补牌走普通摸牌，计杠上开花 +1。actor 显式化后真人可坐任意座位。
+ * 收敛：一炮一响、不做抢杠与互包，有暗杠和补杠；杠后补牌走普通摸牌，计杠上开花 +1。actor 显式化后真人可坐任意座位。
  */
-import {card, draw, removeAt, shuffle, sortHand} from '../deck'
-import {clearSelection, log, seats, setActions, type CardGame, type CardView, type GameState, type MeldView} from '../types'
+import {card, draw, removeAt, shuffle} from '../deck'
+import {clearSelection, log, seats, setActions, type CardGame, type CardView, type GameState, type MeldView, type SeatView} from '../types'
 
 const SUITS = ['m', 'p', 's'] as const
 const HONORS = ['东', '南', '西', '北', '中', '发', '白']
@@ -20,11 +20,17 @@ interface MjData {
   winner: number
   selfDraw: boolean
   kongDraw: boolean
+  /** 刚摸到的牌，界面把它单独摆在手牌右边 */
+  drawn: string
+  /** 每家各自的牌河 */
+  rivers: CardView[][]
 }
 
 const data = (s: GameState): MjData => s.data as unknown as MjData
 const key = (c: CardView) => `${c.suit}${c.rank}`
 const label = (c: CardView) => c.label
+/** 按万、筒、条、字归类排好。 */
+const arrange = (hand: CardView[]): CardView[] => [...hand].sort((a, b) => kindOf(a) - kindOf(b) || a.id.localeCompare(b.id))
 
 function buildDeck(): CardView[] {
   const out: CardView[] = []
@@ -44,114 +50,84 @@ function buildDeck(): CardView[] {
   return out
 }
 
-function groups(cards: CardView[]): CardView[][] {
-  const out: CardView[][] = []
-  const byKey = new Map<string, CardView[]>()
-  for (const c of cards) {
-    const k = key(c)
-    byKey.set(k, [...(byKey.get(k) ?? []), c])
-  }
-  for (const list of byKey.values()) {
-    if (list.length >= 3) {
-      for (let i = 0; i < list.length - 2; i++) {
-        for (let j = i + 1; j < list.length - 1; j++) {
-          for (let k = j + 1; k < list.length; k++) out.push([list[i], list[j], list[k]])
-        }
-      }
-    }
-  }
-  for (const suit of SUITS) {
-    const ranks = [...new Set(cards.filter(c => c.suit === suit).map(c => c.rank))].sort((a, b) => a - b)
-    for (let i = 0; i + 2 < ranks.length; i++) {
-      if (ranks[i + 1] === ranks[i] + 1 && ranks[i + 2] === ranks[i] + 2) {
-        const g = ranks.slice(i, i + 3).map(r => cards.find(c => c.suit === suit && c.rank === r)!)
-        out.push(g)
-      }
-    }
-  }
-  return out
+/** 34 种牌的序号：万筒条各 9 种，字牌 7 种。 */
+const kindOf = (c: CardView): number => (c.suit === 'z' ? 27 : SUITS.indexOf(c.suit as 'm') * 9) + c.rank - 1
+function tally(cards: CardView[]): number[] {
+  const n = new Array<number>(34).fill(0)
+  for (const c of cards) n[kindOf(c)]++
+  return n
 }
 
-const isPung = (g: CardView[]) => g.length === 3 && g.every(c => key(c) === key(g[0]))
-const isRun = (g: CardView[]) => {
-  if (g.length !== 3 || !g.every(c => c.suit === g[0].suit) || g.some(c => c.suit === 'z')) return false
-  const r = g.map(c => c.rank).sort((a, b) => a - b)
-  return r[1] === r[0] + 1 && r[2] === r[1] + 1
+/** 剩下的牌能否全部拆成刻子和顺子。 */
+function splits(n: number[]): boolean {
+  const i = n.findIndex(v => v > 0)
+  if (i < 0) return true
+  if (n[i] >= 3) {
+    n[i] -= 3
+    const ok = splits(n)
+    n[i] += 3
+    if (ok) return true
+  }
+  if (i < 27 && i % 9 <= 6 && n[i + 1] && n[i + 2]) {
+    n[i]--; n[i + 1]--; n[i + 2]--
+    const ok = splits(n)
+    n[i]++; n[i + 1]++; n[i + 2]++
+    return ok
+  }
+  return false
 }
 
-function sevenPairs(hand: CardView[]): boolean {
-  if (hand.length !== 14) return false
-  const counts = new Map<string, number>()
-  for (const c of hand) counts.set(key(c), (counts.get(key(c)) ?? 0) + 1)
-  return counts.size === 7 && [...counts.values()].every(n => n === 2)
-}
+export interface FanItem {name: string; fan: number}
 
-/** 返回最大番数；-1 表示这手牌不能胡。 */
-export function mahjongFan(hand: CardView[], melds: MeldView[], extra?: CardView, selfDraw = false, lastTile = false, kongDraw = false): number {
-  const all = [...hand, ...melds.flatMap(m => m.cards)]
-  if (extra) all.push(extra)
-  if (all.length !== 14) return -1
+/** 番型明细；null 表示这手牌不能胡。 */
+export function mahjongFans(hand: CardView[], melds: MeldView[], extra?: CardView, selfDraw = false, lastTile = false, kongDraw = false): FanItem[] | null {
+  const concealed = extra ? [...hand, extra] : hand
+  // 杠也只算一句，所以看暗手张数，不看总张数。
+  if (concealed.length !== 14 - 3 * melds.length) return null
+  const all = [...concealed, ...melds.flatMap(m => m.cards)]
   const suits = new Set(all.filter(c => c.suit !== 'z').map(c => c.suit))
-  if (suits.size >= 3) return -1 // 缺一门：万条筒不能三门齐全
+  if (suits.size >= 3) return null // 缺一门：万条筒不能三门齐全
 
-  const concealed = [...hand]
-  if (extra) concealed.push(extra)
-  const suitSet = new Set(all.filter(c => c.suit !== 'z').map(c => c.suit))
+  const n = tally(concealed)
+  const seven = !melds.length && n.filter(v => v === 2).length === 7
+  let wins = seven
+  if (!wins) {
+    for (let i = 0; i < 34 && !wins; i++) {
+      if (n[i] < 2) continue
+      n[i] -= 2
+      wins = splits(n)
+      n[i] += 2
+    }
+  }
+  if (!wins) return null
+
+  const items: FanItem[] = [{name: '平胡', fan: 1}]
+  if (seven) items.push({name: '七对', fan: 4})
+  else if (melds.every(m => m.cards.every(c => key(c) === key(m.cards[0]))) && n.filter(v => v === 2).length === 1 && n.every(v => v === 0 || v === 2 || v === 3)) {
+    items.push({name: '碰碰胡', fan: 2})
+  }
   const honors = all.some(c => c.suit === 'z')
-  const sect = suitSet.size === 0 && honors ? 'z' : suitSet.size === 1 ? [...suitSet][0] : ''
-  let suitFan = 0
-  if (sect === 'z') suitFan = 4
-  else if (sect && honors) suitFan = 2
-  else if (sect) suitFan = 4
+  if (!suits.size) items.push({name: '字一色', fan: 4})
+  else if (suits.size === 1) items.push(honors ? {name: '混一色', fan: 2} : {name: '清一色', fan: 4})
+  if (melds.every(m => m.label.startsWith('暗杠'))) items.push({name: '门清', fan: 1})
+  if (selfDraw) items.push({name: '自摸', fan: 1})
+  if (lastTile) items.push({name: '海底', fan: 1})
+  if (kongDraw) items.push({name: '杠上开花', fan: 1})
+  return items
+}
 
-  const baseExtra = (selfDraw ? 1 : 0) + (lastTile ? 1 : 0) + (kongDraw ? 1 : 0) + (melds.length === 0 ? 1 : 0)
+/** 返回总番数；-1 表示这手牌不能胡。 */
+export function mahjongFan(...args: Parameters<typeof mahjongFans>): number {
+  return mahjongFans(...args)?.reduce((sum, item) => sum + item.fan, 0) ?? -1
+}
 
-  if (melds.length === 0 && sevenPairs(concealed)) return 1 + 4 + suitFan + baseExtra
-
-  const need = 4 - melds.length
-  const pool = groups(concealed)
-  let found = false
-  let allPungs = melds.every(m => m.cards.length === 3)
-  const visited = new Map<string, boolean>()
-  const walk = (remaining: CardView[], needGroups: number): boolean => {
-    if (!needGroups) return remaining.length === 0
-    const k = remaining.map(key).sort().join('|') + '#' + needGroups
-    if (visited.has(k)) return false
-    visited.set(k, true)
-    const first = remaining[0]
-    for (const g of pool) {
-      if (!g.some(c => key(c) === key(first))) continue
-      const left = [...remaining]
-      let ok = true
-      for (const c of g) {
-        const idx = left.findIndex(x => x.id === c.id)
-        if (idx < 0) { ok = false; break }
-        left.splice(idx, 1)
-      }
-      if (ok && walk(left, needGroups - 1)) {
-        if (!isPung(g)) allPungs = false
-        return true
-      }
-    }
-    return false
-  }
-
-  const counts = new Map<string, number>()
-  for (const c of concealed) counts.set(key(c), (counts.get(key(c)) ?? 0) + 1)
-  for (const [k, n] of counts) {
-    if (n < 2) continue
-    visited.clear()
-    const pair = concealed.filter(c => key(c) === k).slice(0, 2)
-    const rest = [...concealed]
-    for (const c of pair) {
-      const idx = rest.findIndex(x => x.id === c.id)
-      if (idx >= 0) rest.splice(idx, 1)
-    }
-    allPungs = melds.every(m => m.cards.length === 3)
-    if (walk(rest, need)) { found = true; break }
-  }
-  if (!found) return -1
-  return 1 + (allPungs ? 2 : 0) + suitFan + baseExtra
+const KINDS: CardView[] = []
+/** 打出 hand[index] 后能胡哪些牌；空数组 = 没听。 */
+export function mahjongWaits(hand: CardView[], melds: MeldView[], index = -1): CardView[] {
+  const rest = index < 0 ? hand : hand.filter((_, i) => i !== index)
+  if (rest.length !== 13 - 3 * melds.length) return []
+  if (!KINDS.length) KINDS.push(...buildDeck().filter(c => c.id.endsWith('-0')))
+  return KINDS.filter(c => mahjongFan(rest, melds, c) >= 0)
 }
 
 function canPeng(hand: CardView[], c: CardView): boolean {
@@ -160,25 +136,44 @@ function canPeng(hand: CardView[], c: CardView): boolean {
 function canGang(hand: CardView[], c: CardView): boolean {
   return hand.filter(x => key(x) === key(c)).length >= 3
 }
-function eatGroup(hand: CardView[], c: CardView): CardView[] | null {
-  if (c.suit === 'z') return null
-  for (const a of hand) {
-    for (const b of hand) {
-      if (a.id === b.id || a.suit !== c.suit || b.suit !== c.suit) continue
-      const ranks = [a.rank, b.rank, c.rank].sort((x, y) => x - y)
-      if (ranks[1] === ranks[0] + 1 && ranks[2] === ranks[1] + 1) return [a, b]
-    }
-  }
-  return null
+/** 所有吃法，每种牌面组合只列一次。 */
+function eatGroups(hand: CardView[], c: CardView): CardView[][] {
+  if (c.suit === 'z') return []
+  const at = (rank: number) => hand.find(x => x.suit === c.suit && x.rank === rank)
+  return [[-2, -1], [-1, 1], [1, 2]].map(([a, b]) => [at(c.rank + a), at(c.rank + b)])
+    .filter((g): g is CardView[] => !!g[0] && !!g[1])
 }
 
-function settle(state: GameState, winner: number, selfDraw: boolean, fan: number): void {
+/** 自己回合能开的杠：四张在手的暗杠，或给碰过的牌补第四张。 */
+function selfGangs(seat: SeatView): {tile: CardView; meld: number}[] {
+  const out: {tile: CardView; meld: number}[] = []
+  const n = tally(seat.hand)
+  for (const c of seat.hand) {
+    if (out.some(g => key(g.tile) === key(c))) continue
+    const meld = seat.melds.findIndex(m => m.label.startsWith('碰') && key(m.cards[0]) === key(c))
+    if (n[kindOf(c)] === 4 || meld >= 0) out.push({tile: c, meld})
+  }
+  return out
+}
+
+function discardActions(state: GameState, idx: number, fan = -1): void {
+  const gangs = state.pool.length ? selfGangs(state.seats[idx]) : []
+  setActions(state,
+    {id: 'discard', label: '打出选中牌', tone: 'primary'},
+    ...(fan >= 0 ? [{id: 'hu', label: `自摸（${fan} 番）`, tone: 'seal' as const}] : []),
+    ...gangs.map(g => ({id: `selfgang:${key(g.tile)}`, label: `杠 ${label(g.tile)}`, tone: 'primary' as const})),
+  )
+}
+
+/** 自摸三家各付一份；点炮由放铳的人一家付两份。 */
+function settle(state: GameState, winner: number, selfDraw: boolean, items: FanItem[], from = -1): void {
   const d = data(state)
-  const stake = d.stake
-  const total = Math.max(1, fan) * stake
-  const deltas = state.seats.map((_, i) => i === winner ? total * 2 : -total)
-  state.seats[winner].score += total * 2
-  for (let i = 0; i < state.seats.length; i++) if (i !== winner) state.seats[i].score -= total
+  const fan = items.reduce((sum, item) => sum + item.fan, 0)
+  const total = Math.max(1, fan) * d.stake
+  const deltas = state.seats.map((_, i) => selfDraw
+    ? i === winner ? total * 3 : -total
+    : i === winner ? total * 2 : i === from ? -total * 2 : 0)
+  deltas.forEach((v, i) => { state.seats[i].score += v })
   d.winner = winner
   d.selfDraw = selfDraw
   d.fan = fan
@@ -187,13 +182,13 @@ function settle(state: GameState, winner: number, selfDraw: boolean, fan: number
   state.actions = []
   state.selection = []
   state.result = {
-    title: winner === 0 ? '胡牌！' : `${state.seats[winner].name}胡牌`,
-    detail: `${fan} 番 · ${selfDraw ? '自摸' : '点炮'} · 底注 ¥${stake}`,
+    title: `${state.seats[winner].name}${selfDraw ? '自摸' : '胡牌'}`,
+    detail: `${items.map(item => `${item.name} ${item.fan}`).join(' · ')}，共 ${fan} 番${selfDraw ? '' : ` · ${state.seats[from].name}点炮`}`,
     delta: deltas[0],
     win: winner === 0,
     deltas,
   }
-  log(state, `${state.seats[winner].name}${selfDraw ? '自摸' : '点炮'}，${fan} 番`)
+  log(state, `${state.seats[winner].name}${selfDraw ? '自摸' : `胡${state.seats[from].name}的牌`}，${fan} 番`)
 }
 
 function turnStart(state: GameState, idx: number, kongDraw = false): void {
@@ -203,6 +198,7 @@ function turnStart(state: GameState, idx: number, kongDraw = false): void {
   d.claimSeat = -1
   d.passMask = []
   d.kongDraw = kongDraw
+  d.drawn = ''
   if (!state.pool.length) {
     state.phase = 'over'
     state.result = {title: '荒庄', detail: '牌墙摸完无人胡牌，本局不计盈亏', delta: 0, win: false, deltas: state.seats.map(() => 0)}
@@ -210,17 +206,15 @@ function turnStart(state: GameState, idx: number, kongDraw = false): void {
     return
   }
   const drawn = draw(state.pool, 1)[0]
-  if (drawn) state.seats[idx].hand.push(drawn)
-  sortHand(state.seats[idx].hand)
+  if (drawn) { state.seats[idx].hand.push(drawn); d.drawn = drawn.id }
+  state.deckCount = state.pool.length
+  state.seats[idx].hand = arrange(state.seats[idx].hand)
   const last = state.pool.length === 0
   const fan = mahjongFan(state.seats[idx].hand, state.seats[idx].melds, undefined, true, last, kongDraw)
   state.phase = 'discard'
   if (state.seats[idx].human) {
-    state.prompt = fan >= 0 ? `摸到胡牌！${fan} 番` : '摸牌后请点一张打出'
-    setActions(state,
-      {id: 'discard', label: '打出选中牌', tone: 'primary'},
-      ...(fan >= 0 ? [{id: 'hu', label: `自摸（${fan} 番）`, tone: 'seal' as const}] : []),
-    )
+    state.prompt = fan >= 0 ? `可以自摸，${fan} 番` : '轮到你，打出一张牌'
+    discardActions(state, idx, fan)
   } else {
     state.prompt = `${state.seats[idx].name}摸牌中`
     state.actions = []
@@ -233,9 +227,13 @@ function claimMeld(state: GameState, idx: number, kind: '碰' | '杠' | '吃', t
   seat.hand = seat.hand.filter(c => !tiles.some(t => t.id === c.id))
   const all = thrown ? [...tiles, thrown] : tiles
   seat.melds.push({label: `${kind} ${all.map(label).join(' ')}`, cards: all})
-  state.discard = state.discard.filter((c, i) => i !== state.discard.length - 1 || c.id !== thrown?.id)
-  state.turn = idx
   const d = data(state)
+  if (thrown) {
+    state.discard = state.discard.filter(c => c.id !== thrown.id)
+    d.rivers[d.pending!.from] = d.rivers[d.pending!.from].filter(c => c.id !== thrown.id)
+  }
+  state.turn = idx
+  d.drawn = ''
   d.pending = null
   d.claimSeat = -1
   d.passMask = []
@@ -245,7 +243,7 @@ function claimMeld(state: GameState, idx: number, kind: '碰' | '杠' | '吃', t
   if (kind === '杠') { turnStart(state, idx, true); return }
   if (seat.human) {
     state.prompt = `${kind}完请出牌`
-    setActions(state, {id: 'discard', label: '打出选中牌', tone: 'primary'})
+    discardActions(state, idx)
   } else {
     aiDiscard(state, idx)
   }
@@ -280,44 +278,50 @@ function aiDiscard(state: GameState, idx: number): void {
   afterDiscard(state, idx, thrown)
 }
 
-/** 下家优先；真人给选择按钮，电脑直接按规则吃碰杠胡。 */
+/** 胡 > 碰杠 > 吃，同级下家优先；真人给选择按钮，电脑直接按规则来。 */
 function resolveClaims(state: GameState): void {
   const d = data(state)
   const pending = d.pending
   if (!pending) { turnStart(state, (state.turn + 1) % 4); return }
   const {card: thrown, from} = pending
   const last = state.pool.length === 0
-  for (let step = 1; step <= 3; step++) {
-    const idx = (from + step) % 4
-    if (d.passMask.includes(idx)) continue
+  const options = [1, 2, 3].map(step => (from + step) % 4).filter(idx => !d.passMask.includes(idx)).map(idx => {
     const seat = state.seats[idx]
-    const fan = mahjongFan(seat.hand, seat.melds, thrown, false, last)
-    const gang = canGang(seat.hand, thrown)
-    const peng = canPeng(seat.hand, thrown)
-    const eat = step === 1 ? eatGroup(seat.hand, thrown) : null
-    if (fan < 0 && !gang && !peng && !eat) continue
-    if (seat.human) {
-      d.claimSeat = idx
-      state.phase = 'claim'
-      state.prompt = `${seat.name}看到 ${label(thrown)}，可${fan >= 0 ? '胡' : ''}${gang ? '杠' : ''}${peng ? '碰' : ''}${eat ? '吃' : ''}`
-      setActions(state,
-        ...(fan >= 0 ? [{id: 'huClaim', label: `胡（${fan} 番）`, tone: 'seal' as const}] : []),
-        ...(gang ? [{id: 'gang', label: '杠', tone: 'primary' as const}] : []),
-        ...(peng ? [{id: 'peng', label: '碰', tone: 'primary' as const}] : []),
-        ...(eat ? [{id: 'eat', label: '吃', tone: 'ghost' as const}] : []),
-        {id: 'pass', label: '过', tone: 'ghost'},
-      )
-      return
+    return {
+      idx, seat,
+      fans: mahjongFans(seat.hand, seat.melds, thrown, false, last),
+      gang: canGang(seat.hand, thrown) && !last,
+      peng: canPeng(seat.hand, thrown),
+      eats: idx === (from + 1) % 4 ? eatGroups(seat.hand, thrown) : [],
     }
-    if (fan >= 0) { settle(state, idx, false, fan); return }
-    if (gang) { claimMeld(state, idx, '杠', seat.hand.filter(c => key(c) === key(thrown)).slice(0, 3)); return }
-    if (peng) { claimMeld(state, idx, '碰', seat.hand.filter(c => key(c) === key(thrown)).slice(0, 2)); return }
-    if (eat) { claimMeld(state, idx, '吃', eat); return }
+  })
+  const pick = options.find(o => o.fans) ?? options.find(o => o.gang || o.peng) ?? options.find(o => o.eats.length)
+  if (!pick) {
+    d.pending = null
+    d.passMask = []
+    d.claimSeat = -1
+    turnStart(state, (from + 1) % 4)
+    return
   }
-  d.pending = null
-  d.passMask = []
-  d.claimSeat = -1
-  turnStart(state, (from + 1) % 4)
+  const {idx, seat, fans, gang, peng, eats} = pick
+  if (seat.human) {
+    d.claimSeat = idx
+    state.phase = 'claim'
+    state.prompt = `${state.seats[from].name}打出 ${label(thrown)}`
+    const fan = fans?.reduce((sum, item) => sum + item.fan, 0)
+    setActions(state,
+      ...(fans ? [{id: 'huClaim', label: `胡（${fan} 番）`, tone: 'seal' as const}] : []),
+      ...(gang ? [{id: 'gang', label: '杠', tone: 'primary' as const}] : []),
+      ...(peng ? [{id: 'peng', label: '碰', tone: 'primary' as const}] : []),
+      ...eats.map((g, i) => ({id: i ? `eat:${i}` : 'eat', label: `吃 ${[...g, thrown].sort((a, b) => a.rank - b.rank).map(label).join('')}`, tone: 'ghost' as const})),
+      {id: 'pass', label: '过', tone: 'ghost'},
+    )
+    return
+  }
+  if (fans) { settle(state, idx, false, fans, from); return }
+  if (gang) { claimMeld(state, idx, '杠', seat.hand.filter(c => key(c) === key(thrown)).slice(0, 3)); return }
+  if (peng) { claimMeld(state, idx, '碰', seat.hand.filter(c => key(c) === key(thrown)).slice(0, 2)); return }
+  claimMeld(state, idx, '吃', eats[0])
 }
 
 function afterDiscard(state: GameState, from: number, thrown: CardView): void {
@@ -325,7 +329,9 @@ function afterDiscard(state: GameState, from: number, thrown: CardView): void {
   d.pending = {card: thrown, from}
   d.passMask = []
   d.claimSeat = -1
+  d.drawn = ''
   state.discard.push(thrown)
+  d.rivers[from].push(thrown)
   resolveClaims(state)
 }
 
@@ -337,7 +343,7 @@ export const mahjong: CardGame = {
     '136 张：万筒条各 1～9、东南西北中发白，四人各 13 张，庄家 14 张。',
     '胡牌需缺一门（万条筒不能三门齐全），4 句 + 1 对将，或七小对。',
     '番数：平胡 1、碰碰胡 +2、七对 +4、清一色 +4、混一色 +2、门清 +1、自摸 +1、海底 +1。',
-    '点炮由放铳家付分，自摸三家付；一炮一响。',
+    '自摸三家各付一份，点炮由放铳的人付两份；一炮一响。',
   ],
   newGame(stake, rng, roundId, setup): GameState {
     const deck = shuffle(buildDeck(), rng)
@@ -347,15 +353,15 @@ export const mahjong: CardGame = {
       seats: seats(names, setup?.humans), turn: 0, deckCount: deck.length - 54,
       pool: deck, discard: [], bottom: [], selection: [], actions: [], log: [], result: null,
       rule: {门槛: '缺一门', 番数: 0, 底注: stake},
-      data: {stake, dealer: 0, pending: null, claimSeat: -1, passMask: [], fan: 0, winner: -1, selfDraw: false, kongDraw: false} satisfies MjData,
+      data: {stake, dealer: 0, pending: null, claimSeat: -1, passMask: [], fan: 0, winner: -1, selfDraw: false, kongDraw: false, drawn: '', rivers: [[], [], [], []]} satisfies MjData,
     }
-    for (let i = 0; i < state.seats.length; i++) state.seats[i].hand = sortHand(draw(state.pool, 13))
+    for (let i = 0; i < state.seats.length; i++) state.seats[i].hand = arrange(draw(state.pool, 13))
     draw(state.pool, 1).forEach(c => state.seats[0].hand.push(c))
-    sortHand(state.seats[0].hand)
+    state.seats[0].hand = arrange(state.seats[0].hand)
     state.deckCount = state.pool.length
     state.rule.番数 = mahjongFan(state.seats[0].hand, [])
     log(state, `开牌 13 张，庄家补 1 张；记得到手就打缺一门`)
-    if (state.seats[0].human) setActions(state, {id: 'discard', label: '打出选中牌', tone: 'primary'})
+    if (state.seats[0].human) discardActions(state, 0, Number(state.rule.番数))
     return state
   },
   action(state, action, actor = 0) {
@@ -374,14 +380,14 @@ export const mahjong: CardGame = {
       if (!thrown) return
       const me = state.seats[actor]
       if (action === 'huClaim') {
-        const fan = mahjongFan(me.hand, me.melds, thrown, false, state.pool.length === 0)
-        if (fan >= 0) settle(state, actor, false, fan)
+        const fans = mahjongFans(me.hand, me.melds, thrown, false, state.pool.length === 0)
+        if (fans) settle(state, actor, false, fans, d.pending!.from)
         return
       }
       if (action === 'peng' && canPeng(me.hand, thrown)) { claimMeld(state, actor, '碰', me.hand.filter(c => key(c) === key(thrown)).slice(0, 2)); return }
       if (action === 'gang' && canGang(me.hand, thrown)) { claimMeld(state, actor, '杠', me.hand.filter(c => key(c) === key(thrown)).slice(0, 3)); return }
-      if (action === 'eat') {
-        const eaten = eatGroup(me.hand, thrown)
+      if (action === 'eat' || action.startsWith('eat:')) {
+        const eaten = d.pending!.from === (actor + 3) % 4 ? eatGroups(me.hand, thrown)[Number(action.slice(4)) || 0] : undefined
         if (eaten) claimMeld(state, actor, '吃', eaten)
       }
       return
@@ -389,8 +395,23 @@ export const mahjong: CardGame = {
     if (state.phase !== 'discard' || state.turn !== actor) return
     if (action === 'select') return
     if (action === 'hu') {
-      const fan = mahjongFan(me(actor, state).hand, me(actor, state).melds, undefined, true, state.pool.length === 0, d.kongDraw)
-      if (fan >= 0) settle(state, actor, true, fan)
+      const fans = mahjongFans(me(actor, state).hand, me(actor, state).melds, undefined, true, state.pool.length === 0, d.kongDraw)
+      if (fans) settle(state, actor, true, fans)
+      return
+    }
+    if (action.startsWith('selfgang:')) {
+      const seat = me(actor, state)
+      const gang = state.pool.length ? selfGangs(seat).find(g => key(g.tile) === action.slice(9)) : undefined
+      if (!gang) return
+      const tiles = seat.hand.filter(c => key(c) === key(gang.tile))
+      seat.hand = seat.hand.filter(c => key(c) !== key(gang.tile))
+      if (gang.meld >= 0) {
+        const cards = [...seat.melds[gang.meld].cards, ...tiles]
+        seat.melds[gang.meld] = {label: `杠 ${cards.map(label).join(' ')}`, cards}
+      } else seat.melds.push({label: `暗杠 ${tiles.map(label).join(' ')}`, cards: tiles})
+      log(state, `${seat.name}杠 ${label(gang.tile)}`)
+      clearSelection(state)
+      turnStart(state, actor, true)
       return
     }
     if (action === 'discard' && state.selection.length === 1) {
@@ -417,8 +438,8 @@ export const mahjong: CardGame = {
     if (actor !== state.turn || state.seats[actor]?.human) return
     if (state.phase !== 'discard') return
     const seat = state.seats[actor]
-    const fan = mahjongFan(seat.hand, seat.melds, undefined, true, state.pool.length === 0, d.kongDraw)
-    if (fan >= 0) { settle(state, actor, true, fan); return }
+    const fans = mahjongFans(seat.hand, seat.melds, undefined, true, state.pool.length === 0, d.kongDraw)
+    if (fans) { settle(state, actor, true, fans); return }
     aiDiscard(state, actor)
   },
 }

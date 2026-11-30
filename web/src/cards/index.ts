@@ -4,10 +4,13 @@ import {cardsTransaction} from '../game/commerce'
 import {getActiveSaveSnapshot} from '../game/save'
 import {makeRng} from './deck'
 import {beijingDay, CARD_GAME_IDS, DAILY_WIN_BONUS, recordRound, type CardGameId} from './save-block'
-import {renderBoard, resetBoard} from './board'
+import {renderBoard, resetBoard, setBoard} from './board'
+import {createTable3D, type Table3D} from './table3d'
+import {faceUrl, fontsReady} from './faces'
+import {afterRender, beforeRender, DEAL_SECONDS, enterView, forgetTable} from './anim'
 import type {CardGame, CardView, GameState} from './types'
 import {doudizhu, doudizhuSuggest} from './rules/doudizhu'
-import {mahjong} from './rules/mahjong'
+import {mahjong, mahjongWaits} from './rules/mahjong'
 import {zipai} from './rules/zipai'
 import {
   answerInvite, configureRoom, createRoom, currentRoom, inviteUid, isRoomActive, isRoomHost,
@@ -31,6 +34,12 @@ const settled = new Set<string>()
 let holdWalker: (on: boolean) => void = () => {}
 let toast: (text: string) => void = () => {}
 let boardOpen = false
+let shownView = ''
+/** hall = 三款棋牌的大厅；其余是各自的独立页面 */
+let page: 'hall' | CardGameId = 'hall'
+let table3d: Table3D | null = null
+let table3dFailed = false
+let stageSize: ResizeObserver | null = null
 let pendingInvite: RoomInvite | null = null
 let net: {send: (packet: object) => void; self: () => {uid: number; id: string; name: string}; peers: () => {uid: number; name: string}[]} | null = null
 
@@ -38,9 +47,31 @@ const escape = (s: string) => s.replace(/[&<>"]/g, ch => ({'&': '&amp;', '<': '&
 
 function mySeat(): number { return isRoomActive() ? roomMySeat() : 0 }
 
-function cardFace(c: CardView, selected = false, index = -1): string {
-  return `<span class="cd-card cd-${c.color}${selected ? ' on' : ''}" data-act="select" data-index="${index}" title="${escape(c.label)}">` +
-    `<b>${escape(c.label)}</b>${c.sub ? `<i>${escape(c.sub)}</i>` : ''}</span>`
+function cardFace(game: CardGameId, c: CardView, extra = '', index = -1): string {
+  const pick = index >= 0 ? ` data-act="select" data-index="${index}"` : ''
+  const tag = index >= 0 ? 'button' : 'span'
+  return `<${tag} class="cd-card cd-face cd-k-${game}${extra}"${pick} data-cid="${escape(c.id)}" aria-label="${escape(c.label + (c.sub ?? ''))}" style="--face:url(${faceUrl(game, c)})"></${tag}>`
+}
+
+const SUMMARY: Record<CardGameId, {tagline: string; seats: string; sample: () => CardView[]}> = {
+  mahjong: {tagline: '四人桌 · 缺一门 · 吃碰杠胡', seats: '4 人', sample: () => [
+    {id: 's1', label: '1筒', rank: 1, suit: 'p', color: 'blue'}, {id: 's2', label: '中', rank: 5, suit: 'z', color: 'red'}, {id: 's3', label: '9万', rank: 9, suit: 'm', color: 'black'}]},
+  zipai: {tagline: '三人桌 · 二七十 · 十五油起胡', seats: '3 人', sample: () => [
+    {id: 's1', label: '二', rank: 2, suit: 's', color: 'red'}, {id: 's2', label: '柒', rank: 7, suit: 'b', color: 'red'}, {id: 's3', label: '十', rank: 10, suit: 's', color: 'red'}]},
+  doudizhu: {tagline: '三人桌 · 叫地主 · 炸弹翻倍', seats: '3 人', sample: () => [
+    {id: 's1', label: 'A', rank: 14, suit: 'S', color: 'black', sub: '♠'}, {id: 's2', label: 'K', rank: 13, suit: 'H', color: 'red', sub: '♥'}, {id: 's3', label: '2', rank: 15, suit: 'D', color: 'red', sub: '♦'}]},
+}
+const HALL_ORDER: CardGameId[] = ['mahjong', 'zipai', 'doudizhu']
+
+function renderHall(): string {
+  const games = getActiveSaveSnapshot().cards.games
+  return `<div class="cd-hall">${HALL_ORDER.map(id => `
+    <button class="cd-door cd-door-${id}" data-act="page" data-id="${id}">
+      <span class="cd-door-cards">${SUMMARY[id].sample().map(c => cardFace(id, c).replace(/ data-cid="[^"]*"/, '')).join('')}</span>
+      <b>${escape(GAMES[id].name)}</b>
+      <span>${escape(SUMMARY[id].tagline)}</span>
+      <small>${games[id].plays ? `${games[id].plays} 局 · ${games[id].wins} 胜` : '还没玩过'}</small>
+    </button>`).join('')}</div>`
 }
 
 function ensureRoot(): void {
@@ -52,9 +83,9 @@ function ensureRoot(): void {
     <div class="cards-scrim" data-act="close"></div>
     <section class="cards-panel" role="dialog" aria-label="桂林牌局">
       <header class="cd-head">
-        <div class="cd-brand"><span class="cd-seal">牌</span><div><h2>桂林牌局</h2><p>字牌 · 麻将 · 斗地主</p></div></div>
+        <button class="cd-backward" data-act="back" aria-label="返回" hidden>‹</button>
+        <div class="cd-brand"><span class="cd-seal">牌</span><div><h2></h2><p></p></div></div>
         <button class="cd-rank" data-act="board">排行榜</button>
-        <nav class="cd-tabs">${CARD_GAME_IDS.map(id => `<button class="cd-tab" data-act="tab" data-id="${id}">${GAMES[id].name}</button>`).join('')}</nav>
         <button class="cd-close" data-act="close" aria-label="关闭牌局">×</button>
       </header>
       <div class="cards-body"></div>
@@ -75,13 +106,17 @@ function onClick(event: Event): void {
   if (!el || !root || root.hidden) return
   const act = el.dataset.act
   if (act === 'close') { closeCards(); return }
-  if (act === 'tab') {
+  if (act === 'page') {
     const next = el.dataset.id as CardGameId
-    if (!GAMES[next]) return
-    if (isRoomActive()) { toast('牌桌中不能切换游戏，先离开房间'); return }
-    gameId = next
-    state = null
-    boardOpen = false
+    if (GAMES[next]) { gameId = page = next; render() }
+    return
+  }
+  if (act === 'back') {
+    if (boardOpen) { boardOpen = false; render(); return }
+    if (isRoomActive()) { toast('先离开房间再返回'); return }
+    if (state && state.phase !== 'over') { toast('这局还没打完，点 × 可以先收起牌桌'); return }
+    if (state) state = null
+    else page = 'hall'
     render()
     return
   }
@@ -90,6 +125,7 @@ function onClick(event: Event): void {
     if (isRoomActive()) { toast('先离开房间再看排行榜'); return }
     state = null
     boardOpen = !boardOpen
+    if (boardOpen) setBoard(page === 'hall' ? 'all' : page)
     render()
     return
   }
@@ -113,16 +149,25 @@ function onClick(event: Event): void {
   }
   if (act === 'ready') { toggleReady(); return }
   if (act === 'start-room') { startRoom(); return }
-  if (act === 'leave-room') { leaveRoom(); return }
+  if (act === 'leave-room') {
+    if (isRoomActive()) leaveRoom()
+    else { state = null; render() }
+    return
+  }
   if (act === 'invite-yes') { if (pendingInvite) answerInvite(pendingInvite.req, true); pendingInvite = null; renderInvite(); return }
   if (act === 'invite-no') { if (pendingInvite) answerInvite(pendingInvite.req, false); pendingInvite = null; renderInvite(); return }
   if (act === 'resync') { resyncRoom(); return }
   if (act === 'select') {
     const index = Number(el.dataset.index)
     if (!state || Number.isNaN(index)) return
-    state.selection = state.selection.includes(index)
-      ? state.selection.filter(i => i !== index)
-      : [...state.selection, index]
+    // 麻将、字牌一次打一张：点一下选中，再点同一张直接打出。
+    if (state.game !== 'doudizhu') {
+      const again = state.selection.length === 1 && state.selection[0] === index
+      if (again && state.phase === 'discard' && state.turn === mySeat()) { dispatch('discard'); return }
+      state.selection = again ? [] : [index]
+    } else {
+      state.selection = state.selection.includes(index) ? state.selection.filter(i => i !== index) : [...state.selection, index]
+    }
     render()
     return
   }
@@ -192,53 +237,152 @@ function renderRoom(room: RoomView): string {
 
 function uidIsHost(room: RoomView, uid: number): boolean { return !!uid && uid === room.hostUid }
 
+/** 麻将手牌提示：打哪张能听，选中后能胡什么、还剩几张。 */
+function waitHints(s: GameState, me: number): {ready: Set<number>; waits: {card: CardView; left: number}[]} {
+  const none = {ready: new Set<number>(), waits: []}
+  if (s.game !== 'mahjong' || s.phase === 'over') return none
+  const {hand, melds} = s.seats[me]
+  const ready = new Set<number>()
+  let waits: CardView[] = []
+  if (hand.length % 3 === 2) {
+    if (s.turn !== me || s.phase !== 'discard') return none
+    const memo = new Map<string, CardView[]>()
+    hand.forEach((c, i) => {
+      const key = `${c.suit}${c.rank}`
+      const list = memo.get(key) ?? mahjongWaits(hand, melds, i)
+      memo.set(key, list)
+      if (list.length) ready.add(i)
+      if (s.selection[0] === i) waits = list
+    })
+  } else waits = mahjongWaits(hand, melds)
+  const rivers = (s.data as {rivers?: CardView[][]}).rivers ?? []
+  const open = [...hand, ...rivers.flat(), ...s.seats.flatMap(seat => seat.melds.flatMap(m => m.cards))]
+  return {ready, waits: waits.map(card => ({card, left: Math.max(0, 4 - open.filter(c => c.suit === card.suit && c.rank === card.rank).length)}))}
+}
+
+/** 缺一门进度：手里万筒条各几张。 */
+function suitNote(s: GameState, me: number): string {
+  const all = [...s.seats[me].hand, ...s.seats[me].melds.flatMap(m => m.cards)]
+  const parts = ([['m', '万'], ['p', '筒'], ['s', '条']] as const).map(([suit, name]) => ({name, n: all.filter(c => c.suit === suit).length}))
+  const missing = parts.find(v => !v.n)
+  return missing ? `已缺${missing.name}` : `还没缺门：${parts.map(v => v.name + v.n).join(' ')}`
+}
+
+const meldName = (label: string): string => ['暗杠', '杠', '碰', '吃', '胡'].find(w => label.includes(w)) ?? ''
+
 function renderTable(): string {
   const s = state!
-  const g = GAMES[s.game]
   const me = mySeat()
+  const places = s.seats.length === 4 ? ['bottom', 'right', 'top', 'left'] : ['bottom', 'right', 'left']
+  const landlord = (s.data as {landlord?: number}).landlord
+  const claimSeat = (s.data as {claimSeat?: number}).claimSeat ?? -1
+  const acting = s.phase === 'claim' ? claimSeat : s.turn
+  const tagOf = (i: number): string => s.game === 'doudizhu' && landlord !== undefined && landlord >= 0
+    ? landlord === i ? '地主' : '农民'
+    : s.game === 'mahjong' ? '东南西北'[i] : s.seats[i].tag ?? ''
   const seatHtml = s.seats.map((seat, i) => `
-    <div class="cd-seat${i === s.turn && s.phase !== 'over' ? ' turn' : ''}${i === me ? ' me' : ''}">
-      <div class="cd-seat-top"><b>${escape(seat.name)}</b><span>${escape(seat.tag ?? '')}${seat.human ? '' : ' · 电脑'}</span></div>
-      <div class="cd-seat-melds">${seat.melds.map(m => `<em>${escape(m.label)}</em>`).join('')}</div>
-      <div class="cd-seat-hand"><span class="cd-back"></span><b>${seat.hand.length}</b><small>张</small></div>
-      <div class="cd-seat-score">桌分 ${seat.score > 0 ? '+' : ''}${seat.score}</div>
+    <div class="cd-seat cd-at-${places[(i - me + s.seats.length) % s.seats.length]}${i === acting && s.phase !== 'over' ? ' turn' : ''}" data-seat="${i}">
+      <span class="cd-seat-tag">${escape(tagOf(i))}</span>
+      <b class="cd-seat-name">${escape(seat.name.replace('（庄）', ''))}${s.game !== 'doudizhu' && i === 0 ? '<em>庄</em>' : ''}</b>
+      <span class="cd-seat-hand"><b>${seat.hand.length}</b> 张</span>
+      <span class="cd-seat-score">${seat.score > 0 ? '+' : ''}${seat.score}</span>
+      <span class="cd-seat-melds">${seat.melds.map(m => `<em>${meldName(m.label)}</em>`).join('')}</span>
     </div>`).join('')
 
-  const discard = s.discard.slice(-12).map(c => `<span class="cd-card cd-mini cd-${c.color}"><b>${escape(c.label)}</b></span>`).join('')
-  const landlord = (s.data as {landlord?: number}).landlord
-  const bottomVisible = !isRoomActive() || landlord === me || landlord === undefined
-  const bottom = s.bottom.length
-    ? `<div class="cd-bottom"><span>底牌</span>${bottomVisible ? s.bottom.map(c => cardFace(c)).join('') : '<em>待地主揭晓</em>'}</div>`
-    : ''
-  const hand = (s.seats[me]?.hand ?? []).map((c, i) => cardFace(c, s.selection.includes(i), i)).join('')
-  const claimSeat = (s.data as {claimSeat?: number}).claimSeat ?? -1
-  const canAct = s.phase === 'claim' ? claimSeat === me : s.turn === me
-  const actions = canAct ? s.actions.map(a => `<button class="cd-act${a.tone ? ` cd-${a.tone}` : ''}" data-act="action" data-id="${escape(a.id)}">${escape(a.label)}</button>`).join('') : ''
-  const readout = Object.entries(s.rule).filter(([, v]) => v !== undefined).map(([k, v]) => `<span>${escape(k)} <b>${escape(String(v))}</b></span>`).join('')
+  // 建不起 3D 时的平面牌河。
+  const lastPlay = (s.data as {lastPlay?: {combo: {cards: CardView[]}} | null}).lastPlay
+  const onTable = s.game === 'doudizhu' ? lastPlay?.combo.cards ?? [] : s.discard.slice(-24)
+  const flat = table3dFailed
+    ? `<div class="cd-discard">${onTable.map(c => cardFace(s.game, c, ' cd-mini')).join('')}</div>` : ''
+
+  const mine = s.seats[me]
+  const hints = waitHints(s, me)
+  const drawn = s.turn === me ? (s.data as {drawn?: string}).drawn : ''
+  const order = mine.hand.map((c, i) => ({c, i}))
+  if (s.game !== 'mahjong') order.sort((a, b) => (s.game === 'doudizhu' ? b.c.rank - a.c.rank : a.c.rank - b.c.rank) || (a.c.suit ?? '').localeCompare(b.c.suit ?? ''))
+  if (drawn) order.sort((a, b) => Number(a.c.id === drawn) - Number(b.c.id === drawn))
+  const hand = order.map(({c, i}) => cardFace(s.game, c,
+    `${s.selection.includes(i) ? ' on' : ''}${hints.ready.has(i) ? ' ready' : ''}${c.id === drawn ? ' drawn' : ''}`, i)).join('')
+  const canAct = acting === me && s.phase !== 'over'
+  // 麻将、字牌没选牌时「打出选中牌」点了没反应，先不显示。
+  const buttons = canAct ? s.actions.filter(a => a.id !== 'discard' || s.selection.length === 1) : []
+  const claimed = s.phase === 'claim' && canAct ? (s.data as {pending?: {card: CardView} | null}).pending?.card : undefined
+  const actions = buttons.map(a => `<button class="cd-act${a.tone ? ` cd-${a.tone}` : ''}" data-act="action" data-id="${escape(a.id)}">${escape(a.id === 'discard' ? '打出' : a.label)}</button>`).join('')
+  const notes = [
+    s.game === 'mahjong' ? suitNote(s, me) : '',
+    s.game === 'zipai' ? `${s.rule.门槛}起胡` : '',
+    s.game === 'doudizhu' ? `${Math.min(8, 2 ** ((s.data as {bombs?: number}).bombs ?? 0))} 倍` : '',
+    `底注 ¥${currentRoom()?.stake ?? stake}`,
+    s.game === 'doudizhu' ? '' : `剩 ${s.pool.length} 张`,
+  ].filter(Boolean).map(v => `<span>${escape(v)}</span>`).join('')
+  const waits = hints.waits.length ? `
+    <div class="cd-waits"><b>${hints.ready.size ? '打这张，胡' : '听牌，胡'}</b>${hints.waits.slice(0, 9).map(w => `<span>${cardFace('mahjong', w.card, ' cd-mini').replace(/ data-cid="[^"]*"/, '')}<i>${w.left} 张</i></span>`).join('')}</div>` : ''
+
+  const delta = s.result?.deltas?.[me] ?? s.result?.delta ?? 0
   const result = s.result ? `
     <div class="cd-result">
-      <h3>${escape(s.result.title)}</h3><p>${escape(s.result.detail)}</p>
-      <strong class="${(s.result.deltas?.[me] ?? s.result.delta) >= 0 ? 'win' : 'lose'}">${(s.result.deltas?.[me] ?? s.result.delta) >= 0 ? '+' : ''}¥${s.result.deltas?.[me] ?? s.result.delta}</strong>
-      <div>${!isRoomActive() || isRoomHost() ? '<button class="cd-act cd-primary" data-act="start">再来一局</button>' : ''}<button class="cd-act cd-ghost" data-act="leave-room">${isRoomActive() ? '离开房间' : '返回牌桌'}</button></div>
+      <h3>${escape(delta > 0 ? '你赢了' : delta < 0 ? '这局输了' : s.result.title)}</h3>
+      <p>${escape(s.result.title)}，${escape(s.result.detail)}</p>
+      <strong class="${delta >= 0 ? 'win' : 'lose'}">${delta >= 0 ? '+' : '-'}¥${Math.abs(delta)}</strong>
+      <ul class="cd-bill">${s.seats.map((seat, i) => `<li><span>${escape(seat.name.replace('（庄）', ''))}</span><b>${(s.result!.deltas?.[i] ?? 0) > 0 ? '+' : ''}${s.result!.deltas?.[i] ?? 0}</b></li>`).join('')}</ul>
+      <div>${!isRoomActive() || isRoomHost() ? '<button class="cd-act cd-primary" data-act="start">再来一局</button>' : ''}<button class="cd-act cd-ghost" data-act="leave-room">${isRoomActive() ? '离开房间' : '返回'}</button></div>
     </div>` : ''
   const netTag = isRoomActive() ? `<span class="cd-net-tag">${isRoomHost() ? '房主' : '联机'} · 第 ${currentRoom()?.seq ?? 0} 手</span>` : ''
 
   return `
-    <div class="cd-table">
-      <div class="cd-seats">${seatHtml}</div>
+    <div class="cd-table cd-t-${s.game}${table3dFailed ? ' flat' : ''}">
       <div class="cd-felt">
-        <p class="cd-prompt">${escape(s.prompt)} ${netTag}</p>
-        <div class="cd-readout">${readout}</div>
-        <div class="cd-discard">${discard || '<span class="cd-empty">牌河空空</span>'}</div>
-        ${bottom}
-        <div class="cd-log">${s.log.slice(-5).map(line => `<span>${escape(line)}</span>`).join('')}</div>
-        <small class="cd-rules-hint">${escape(g.subtitle)} · 底注 ¥${currentRoom()?.stake ?? stake}</small>
+        ${flat}
+        <div class="cd-notes">${notes}${netTag}</div>
+        ${seatHtml}
         ${isRoomActive() && !isRoomHost() ? '<button class="cd-resync" data-act="resync">重新同步牌面</button>' : ''}
       </div>
-    </div>
-    <div class="cd-hand-row"><span class="cd-hand-label">你的手牌 ${(s.seats[me]?.hand ?? []).length} 张</span><div class="cd-hand">${hand}</div></div>
-    <div class="cd-actions">${actions}</div>
-    ${result}`
+      <div class="cd-dock">
+        ${waits}
+        <div class="cd-bar">
+          <p class="cd-prompt">${claimed ? cardFace(s.game, claimed, ' cd-mini').replace(/ data-cid="[^"]*"/, '') : ''}<span>${escape(s.prompt)}</span></p>
+          <div class="cd-actions">${actions}</div>
+        </div>
+        <div class="cd-hand cd-h-${s.game}" style="--n:${Math.max(1, mine.hand.length)}">${hand}</div>
+      </div>
+      ${result}
+    </div>`
+}
+
+/** 把 3D 画布挂回重绘后的牌桌；画布本身一直复用。 */
+function mountTable(): void {
+  if (!body || !state) return
+  if (!table3d && !table3dFailed) {
+    table3d = createTable3D()
+    if (!table3d) { table3dFailed = true; body.innerHTML = renderTable() }
+    else {
+      const made = table3d
+      made.canvas.addEventListener('webglcontextlost', event => {
+        event.preventDefault()
+        if (table3d !== made) return
+        dropTable3D(); table3dFailed = true; render()
+      })
+      stageSize = new ResizeObserver(entries => {
+        const box = entries.at(-1)?.contentRect
+        if (box) table3d?.resize(Math.round(box.width), Math.round(box.height))
+      })
+    }
+  }
+  const felt = body.querySelector<HTMLElement>('.cd-felt')
+  if (!table3d || !felt) return
+  felt.prepend(table3d.canvas)
+  stageSize?.disconnect()
+  stageSize?.observe(felt)
+  const landlord = (state.data as {landlord?: number}).landlord
+  table3d.update(state, mySeat(), isRoomActive() && landlord !== undefined && landlord !== mySeat())
+}
+
+function dropTable3D(): void {
+  stageSize?.disconnect()
+  stageSize = null
+  const gone = table3d
+  table3d = null
+  gone?.dispose()
 }
 
 function renderInvite(): void {
@@ -255,14 +399,36 @@ function renderInvite(): void {
     </div>`
 }
 
+/** 牌桌一帧最多重绘一次：电脑连走几步、联机连收几包时只画最后的样子。 */
+let paintFrame = 0
 function render(): void {
+  if (!state) { cancelAnimationFrame(paintFrame); paintFrame = 0; paint(); return }
+  paintFrame ||= requestAnimationFrame(() => { paintFrame = 0; paint() })
+}
+
+function paint(): void {
   if (!root || !body || root.hidden) return
-  root.querySelectorAll<HTMLElement>('.cd-tab').forEach(tab => tab.classList.toggle('on', !boardOpen && tab.dataset.id === gameId))
   root.querySelector('.cd-rank')?.classList.toggle('on', boardOpen)
+  if (isRoomActive() || state) page = gameId
+  root.dataset.game = page
+  root.classList.toggle('playing', !!state)
+  const inHall = page === 'hall'
+  root.querySelector('h2')!.textContent = boardOpen && inHall ? '牌局排行榜' : inHall ? '桂林牌局' : GAMES[page as CardGameId].name
+  root.querySelector('.cd-brand p')!.textContent = inHall ? '选一款开打' : SUMMARY[page as CardGameId].tagline
+  root.querySelector<HTMLElement>('.cd-backward')!.hidden = inHall && !boardOpen
   const room = currentRoom()
   if (boardOpen && !state && !room) renderBoard(body)
-  else if (room && !state) body.innerHTML = renderRoom(room)
-  else body.innerHTML = state ? renderTable() : renderLobby()
+  else if (state) {
+    beforeRender(body)
+    body.innerHTML = renderTable()
+    mountTable()
+    afterRender(body, state)
+  } else body.innerHTML = room ? renderRoom(room) : page === 'hall' ? renderHall() : renderLobby()
+  if (!state) { forgetTable(); dropTable3D() }
+  // 只在切换页面时淡入；选底注、别人准备这类局部刷新不重播。
+  const view = state ? 'table' : room ? `room:${room.id}` : boardOpen ? 'board' : `lobby:${page}`
+  if (view !== shownView && !state && !boardOpen) enterView(body)
+  shownView = view
 }
 
 function settleWith(delta: number, win: boolean, roundId: string, game: CardGameId): void {
@@ -295,7 +461,8 @@ function tick(dt: number): void {
   const s = state
   if (!s || s.phase === 'over') return
   if (isRoomActive()) { roomTick(dt); return }
-  if (s.turn === 0) return
+  // 轮到自己出牌、或等自己决定吃碰杠胡时，电脑不动。
+  if (s.turn === 0 || s.phase === 'claim' && s.seats[(s.data as {claimSeat: number}).claimSeat]?.human) return
   aiTimer -= dt
   if (aiTimer > 0) return
   GAMES[s.game].aiStep(s, s.turn)
@@ -306,7 +473,7 @@ function tick(dt: number): void {
 
 export function openCards(next?: CardGameId): void {
   ensureRoot()
-  if (next && GAMES[next]) { gameId = next; state = null; boardOpen = false }
+  if (next && GAMES[next]) { gameId = page = next; state = null; boardOpen = false }
   if (!root || !body) return
   document.body.dataset.cardsOpen = '1'
   root.hidden = false
@@ -314,12 +481,16 @@ export function openCards(next?: CardGameId): void {
   requestAnimationFrame(() => root?.classList.add('show'))
   if (timer === null) timer = window.setInterval(() => tick(0.12), 120)
   render()
+  void fontsReady().then(changed => { if (changed) { table3d?.redrawFaces(); render() } })
 }
 
 export function closeCards(): void {
   if (!root || root.hidden) return
   root.classList.remove('show')
   root.hidden = true
+  dropTable3D()
+  forgetTable()
+  shownView = ''
   delete document.body.dataset.cardsOpen
   holdWalker(false)
   if (timer !== null) { clearInterval(timer); timer = null }
@@ -346,7 +517,7 @@ function newRound(next?: CardGameId, nextStake?: number): void {
   if (getActiveSaveSnapshot().money < stake) { toast(`钱包不足 ¥${stake}，换个底注吧`); return }
   const id = `cards-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   state = GAMES[gameId].newGame(stake, rng, id)
-  aiTimer = 0.55
+  aiTimer = DEAL_SECONDS
   render()
 }
 

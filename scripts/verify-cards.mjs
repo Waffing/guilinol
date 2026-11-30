@@ -65,15 +65,22 @@ try {
   const boot = await page.evaluate(() => ({
     open: window.cardsDebug.isOpen(),
     flag: document.body.dataset.cardsOpen,
-    tabs: [...document.querySelectorAll('.cd-tab')].map(node => node.textContent.trim()),
-    stakes: document.querySelectorAll('.cd-stake').length,
-    balance: document.querySelector('.cd-balance')?.textContent.trim(),
+    doors: [...document.querySelectorAll('.cd-door > b')].map(node => node.textContent.trim()),
   }))
   console.log('boot', JSON.stringify(boot))
   assert.equal(boot.open, true)
   assert.equal(boot.flag, '1')
-  assert.deepEqual(boot.tabs, ['桂林字牌', '桂柳麻将', '欢乐斗地主'])
-  assert.equal(boot.stakes, 4)
+  assert.deepEqual(boot.doors, ['桂柳麻将', '桂林字牌', '欢乐斗地主'])
+  // 每款棋牌一个独立页面，返回键回到大厅。
+  for (const game of ['mahjong', 'zipai', 'doudizhu']) {
+    const own = await page.evaluate(id => {
+      document.querySelector(`.cd-door[data-id=${id}]`).click()
+      const out = {title: document.querySelector('.cd-head h2').textContent, stakes: document.querySelectorAll('.cd-stake').length, doors: document.querySelectorAll('.cd-door').length}
+      document.querySelector('.cd-backward').click()
+      return {...out, back: document.querySelectorAll('.cd-door').length}
+    }, game)
+    assert.deepEqual([own.stakes, own.doors, own.back], [4, 0, 3], `${game} has its own page: ${JSON.stringify(own)}`)
+  }
 
   await page.evaluate(() => {
     window.__cardsEvents = []
@@ -91,7 +98,7 @@ try {
     while (steps++ < 1600) {
       const s = d.state()
       if (!s || s.phase === 'over') break
-      if (s.turn === 0) {
+      if (s.phase === 'claim' ? s.data.claimSeat === 0 : s.turn === 0) {
         if (game === 'doudizhu') {
           if (s.phase === 'bid') { d.action('nobid'); continue }
           if (s.phase === 'play') {
