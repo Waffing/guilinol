@@ -152,3 +152,45 @@ export function sendTelemetryPayload(
   }
   return false
 }
+
+/** 宿主/壳浏览器注入脚本：报错与本站代码无关，且事件里没有任何本站 origin 的栈帧。 */
+export const INJECTED_JSBRIDGE_RE = /^jsBridge is not defined$/i
+
+type SentryEventLike = {
+  message?: string
+  exception?: {values?: {type?: string; value?: string; stacktrace?: {frames?: {filename?: string; abs_path?: string; in_app?: boolean}[]}}[]}
+}
+
+/** 事件里是否存在本站 origin 的栈帧（有就说明可能是我们的代码，不能按注入噪音过滤）。 */
+export function hasOwnOriginFrame(event: SentryEventLike, origin: string): boolean {
+  const prefix = origin.replace(/\/+$/, '')
+  for (const value of event.exception?.values ?? []) {
+    for (const frame of value.stacktrace?.frames ?? []) {
+      const file = frame.abs_path || frame.filename || ''
+      if (!file) continue
+      if (file.startsWith(prefix) || /^(?:\/assets\/|\.?\/(?:web|assets)\/)/.test(file)) return true
+    }
+  }
+  return false
+}
+
+/** 未捕获拒绝里只有外部注入脚本才会出现的普通对象：键恰为 code + message。 */
+export function isInjectedRejectionObject(reason: unknown): boolean {
+  if (!reason || typeof reason !== 'object' || reason instanceof Error) return false
+  const keys = Object.keys(reason as Record<string, unknown>).sort()
+  if (keys.length !== 2 || keys[0] !== 'code' || keys[1] !== 'message') return false
+  const value = (reason as {code?: unknown}).code
+  return typeof value === 'string' || typeof value === 'number'
+}
+
+/** 无任何文件信息的语法错误：外部脚本注入或旧构建残留，本站代码会带文件名。 */
+export function isFramelessSyntaxError(event: SentryEventLike): boolean {
+  const values = event.exception?.values ?? []
+  if (!values.length) return false
+  const syntax = values.find((value) => value.type === 'SyntaxError')
+  if (!syntax) return false
+  return !(syntax.stacktrace?.frames ?? []).some((frame) => {
+    const file = frame.filename ?? ''
+    return !!file && !/^<.*>$/.test(file) && file !== 'native'
+  })
+}

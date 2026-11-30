@@ -1,7 +1,7 @@
 // Sentry 前端错误上报。DSN 由构建期注入（VITE_SENTRY_DSN），公开仓库里不存任何 key。
 // 只在有 DSN 时初始化：本地开发或没配 DSN 的构建保持原来的行为，不额外加载 SDK。
 import * as Sentry from '@sentry/browser'
-import {EXPECTED_ABORT_MESSAGE_RE, THIRD_PARTY_WEBVIEW_ERROR_RE, isExpectedAbort, isThirdPartyWebViewError} from './lib/error-normalize'
+import {EXPECTED_ABORT_MESSAGE_RE, INJECTED_JSBRIDGE_RE, THIRD_PARTY_WEBVIEW_ERROR_RE, hasOwnOriginFrame, isExpectedAbort, isFramelessSyntaxError, isInjectedRejectionObject, isThirdPartyWebViewError} from './lib/error-normalize'
 
 const PRODUCTION_HOSTNAMES = new Set(['glol.rcpd.cc'])
 const PRIVATE_OR_LOCAL_HOST_RE = /^(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|\[?(?:::1|fe80:.*|fc[0-9a-f]{2}:.*|fd[0-9a-f]{2}:.*)\]?)$/i
@@ -78,6 +78,15 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
       if (!isProductionBrowser()) return null
       if (isExpectedAbort(hint?.originalException)) return null
       if (isThirdPartyWebViewError(hint?.originalException, event.message)) return null
+      // 宿主/壳浏览器注入脚本的噪音：每条都要求「没有任何本站 origin 的栈帧」，
+      // 同样的错误只要带本站帧就必须照常上报（IDOK-715 Z/11/R）
+      const here = typeof location !== 'undefined' ? location.origin : ''
+      const ownFrame = here ? hasOwnOriginFrame(event, here) : false
+      if (!ownFrame) {
+        if (INJECTED_JSBRIDGE_RE.test(event.message ?? '')) return null
+        if (isFramelessSyntaxError(event)) return null
+      }
+      if (!ownFrame && isInjectedRejectionObject(hint?.originalException)) return null
       const snapshot = state?.()
       if (snapshot) {
         event.tags = { ...event.tags, play_mode: snapshot.mode, grid: `${Math.floor(snapshot.x / 250)},${Math.floor(snapshot.z / 250)}` }
