@@ -58,8 +58,8 @@ try {
     const res = c.resolveMove({
       pos: {x: 0, y: 1.7 / 2, z: 0}, next: {x: 0, z: -0.2}, move: {x: 0, z: -0.2},
       heading: c.heading, speed: c.speed, step: DT,
-      motorPavement: () => true, insideHouse: () => true, carBlockedAt: () => true,
-      collisionKind: () => 'building', stopCar: () => c.stop(), dampCar: s => c.dampSpeed(s),
+      insideHouse: () => true, carBlockedAt: () => true,
+      collisionKind: () => 'building', stopCar: () => c.stop(),
     })
     assert.equal(res.blocked, true)
     assert.equal(res.speed, 0)
@@ -150,6 +150,24 @@ try {
     assert(minDive < -.035, `brake nose-dive=${minDive.toFixed(4)}`)
   })
 
+  test('IDOK-630: kerbs, squares and grass neither steer nor slow the car; walls still stop it', () => {
+    const c = createCarControl()
+    c.mount(.6, 0, {mode: 'street', gtaPhysics: true})
+    stepMany(c, 120, 1, 0, false)
+    const speed = c.speed, d = speed * DT
+    const ctx = wall => ({
+      pos: {x: 0, y: .85, z: 0}, next: {x: -Math.sin(.6) * d, z: -Math.cos(.6) * d}, move: {x: -Math.sin(.6) * d, z: -Math.cos(.6) * d},
+      heading: c.heading, speed: c.speed, step: DT, insideHouse: () => false, carBlockedAt: () => wall, collisionKind: () => wall ? 'collision' : '', stopCar: () => c.stop(),
+    })
+    const open = ctx(false), want = {...open.next}
+    for (let i = 0; i < 120; i++) assert.equal(c.resolveMove(open).blocked, false)
+    assert.deepEqual(open.next, want)
+    assert.equal(c.speed, speed)
+    const hit = ctx(true)
+    assert.equal(c.resolveMove(hit).blocked, true)
+    assert.deepEqual(hit.next, {x: 0, z: 0})
+  })
+
   test('high-speed wall impact produces momentum rebound, impact pulse & damage', () => {
     const c = createCarControl()
     c.mount(0, 0, {mode: 'street', gtaPhysics: true})
@@ -158,8 +176,8 @@ try {
     const res = c.resolveMove({
       pos: {x: 0, y: 1.7 / 2, z: 0}, next: {x: 0, z: -0.3}, move: {x: 0, z: -0.3},
       heading: c.heading, speed: c.speed, step: DT,
-      motorPavement: () => true, insideHouse: () => true, carBlockedAt: () => true,
-      collisionKind: () => 'building', stopCar: () => c.stop(), dampCar: s => c.dampSpeed(s),
+      insideHouse: () => true, carBlockedAt: () => true,
+      collisionKind: () => 'building', stopCar: () => c.stop(),
     })
     assert.equal(res.blocked, true)
     assert(res.speed < -1.0, `rebound speed=${res.speed}`)

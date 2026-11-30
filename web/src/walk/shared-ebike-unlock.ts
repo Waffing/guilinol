@@ -7,6 +7,8 @@
  * `registerSharedEbikeUnlockHooks` without rewriting vehicle physics.
  */
 
+import {EBIKE_SHARED_MAX_KMH} from './tuning'
+
 export type SharedEbikeUnlockPhase =
   | 'idle'
   | 'unlocking'
@@ -165,7 +167,7 @@ export function requestSharedEbikeUnlock(
     charged: res.charged,
     balanceAfter: res.balanceAfter,
     feeYuan: res.feeYuan,
-    message: res.charged > 0 ? `已扣 ¥${res.charged} 解锁共享电动车（限速 25 km/h · 单档 · 禁翘头）` : '',
+    message: res.charged > 0 ? `已扣 ¥${res.charged} 解锁共享电动车（限速 ${EBIKE_SHARED_MAX_KMH} km/h · 单档 · 禁翘头）` : '',
     phase: 'active',
   }
 }

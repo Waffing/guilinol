@@ -4,6 +4,11 @@ html,body{overflow:hidden}
 html,body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 :is(input,textarea,[contenteditable]:not([contenteditable=false])){-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 img{-webkit-user-drag:none;user-drag:none}body{margin:0;background:var(--ui-ink-900)}canvas{display:block;touch-action:none}
+/* 手机深色模式（IDOK-635）：theme.css 已在根上声明 only light；常驻在画面上的控件、画布和弹层再各自声明一次——
+   color-scheme 本会继承，这里防的是只看元素自身的浏览器把刻线小像（::before 的 currentColor 底 + mask）当「浅色底块」压成炭黑、
+   把宣纸签和小地图压灰。forced-color-adjust:none 让高对比度模式也不把小像涂成系统色。只声明配色方案，不改任何色值和盒子。 */
+:is(canvas,.hud-me,.dock,.dock-buttons,.sky-ui,.minimap,.hotbar,.walk-ui,.hud-stats,.toast,.gl-mission-entry,.vehicle-action,.about-mask,.about-panel,.rotate-gate){
+  color-scheme:only light;forced-color-adjust:none}
 
 /* 一套玻璃按钮：所有浮在画面上的控件共用同一材质、同一按下态 */
 .walk-ui button,.btn-mode,.btn-menu,.account-entry,.vehicle-action,.dock-bar>button,.photo-exit{font-family:var(--ui-serif);color:var(--ui-paper);background:var(--ui-glass);
@@ -21,16 +26,16 @@ img{-webkit-user-drag:none;user-drag:none}body{margin:0;background:var(--ui-ink-
   color:var(--ui-paper);background:var(--ui-jade-500);box-shadow:inset 0 0 0 1px rgba(244,239,226,.35);border-radius:3px}
 .account-entry[data-guest]::before{content:"" / "";background:rgba(244,239,226,.16) center/16px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23f4efe2'%3E%3Ccircle cx='8' cy='5.2' r='3'/%3E%3Cpath d='M2.2 14.5c.5-3.2 2.9-5 5.8-5s5.3 1.8 5.8 5z'/%3E%3C/svg%3E")}
 
-/* 左上一块匾（IDOK-468）：菜单 / 账号 / 指南 / 复位不再是四个各带边框的玻璃块，合成一块墨青纸面、内衬一道印框（同对话框的印框）；
+/* 左上一块匾（IDOK-468）：菜单 / 账号 / 指南 / 复位 / 反馈不再是几个各带边框的玻璃块，合成一块墨青纸面、内衬一道印框（同对话框的印框）；
    键与键之间只靠留白分开。每个键仍是整高（--ui-h）可点，悬停 / 按下的底色只铺在印框以内。小像都是同一支笔画的 hud-*.svg 遮罩 + currentColor。
    街头皮肤 body[data-hud=street] 按 docs/style.md 第二期，不套这一块。 */
 body:not([data-hud=street]) .hud-me{gap:0;padding:0 4px;border-radius:var(--ui-r-sm);background:var(--ui-surface-float)}
 body:not([data-hud=street]) .hud-me::after{content:"";position:absolute;inset:3px;border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-xs);pointer-events:none}
-body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck){--hud-wash:transparent;border:0;border-radius:0;box-shadow:none;
+body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback){--hud-wash:transparent;border:0;border-radius:0;box-shadow:none;
   background:linear-gradient(var(--hud-wash),var(--hud-wash)) center/100% calc(100% - 8px) no-repeat}
-body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck):hover{--hud-wash:var(--ui-fill-2)}
-body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck):active{--hud-wash:color-mix(in srgb,var(--ui-seal) 72%,transparent);transform:scale(var(--ui-press))}
-body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck):focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:var(--ui-focus-in)}
+body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback):hover{--hud-wash:var(--ui-fill-2)}
+body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback):active{--hud-wash:color-mix(in srgb,var(--ui-seal) 72%,transparent);transform:scale(var(--ui-press))}
+body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback):focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:var(--ui-focus-in)}
 body:not([data-hud=street]) .btn-menu::before{width:18px;height:18px;background:currentColor;-webkit-mask:url("./hud-menu.svg") center/contain no-repeat;mask:url("./hud-menu.svg") center/contain no-repeat}
 /* 账号：游客是一枚斗笠翁小像；登录后头像字刻成一方残边朱文名章 */
 body:not([data-hud=street]) .account-entry::before{background:var(--ui-seal);box-shadow:none;border-radius:0;transform:rotate(-3deg);width:24px;height:24px;font-size:13px;
@@ -46,6 +51,8 @@ body:not([data-hud=street]) .hud-me>.btn-guide::before{content:"";position:absol
 body:not([data-hud=street]) .hud-me>.btn-unstuck svg{display:none}
 body:not([data-hud=street]) .hud-me>.btn-unstuck::before{content:"";flex:none;width:18px;height:18px;background:currentColor;
   -webkit-mask:url("./hud-unstuck.svg") center/contain no-repeat;mask:url("./hud-unstuck.svg") center/contain no-repeat}
+/* 反馈（IDOK-656）：竹简毛笔，接在复位右边 */
+body:not([data-hud=street]) .hud-me>.btn-feedback::before{width:18px;height:18px}
 body:not([data-hud=street]) .hud-me>.btn-unstuck.armed{--hud-wash:var(--ui-seal);animation:none;color:var(--ui-paper)}
 
 /* 右上 dock 里的模式切换 */
@@ -101,6 +108,10 @@ body:not([data-hud=street]) .hud-me>.btn-unstuck.armed{--hud-wash:var(--ui-seal)
 body>output,footer,.hint{position:fixed;left:10px;background:var(--ui-glass);color:var(--ui-paper);font:11px/1.4 var(--ui-serif);padding:3px 10px;border-radius:var(--ui-r-pill);pointer-events:none}
 body>output{top:auto;bottom:10px;font-family:ui-monospace,monospace;display:none}body[data-debug]>output{display:block}
 footer{left:auto;right:10px;bottom:10px;font-size:10px;opacity:.75}
+/* 数据署名（IDOK-635）：不再是一条灰黑胶囊——透明底、极小的纸色字 + 一圈很淡的墨晕，贴右下角，压在亮天空上也读得出，但不抢画面。
+   完整来源在「工具 · 关于」。只改纸面（底、字色、晕），定位仍走上一条 footer 规则；只认 body 直属的署名，各面板里自己的 <footer> 不受影响。 */
+body>footer{padding:0;background:none;border-radius:0;opacity:1;color:var(--ui-text-2);letter-spacing:.04em;
+  text-shadow:0 0 3px color-mix(in srgb,var(--ui-ink-950) 60%,transparent),0 1px 1px color-mix(in srgb,var(--ui-ink-950) 35%,transparent)}
 /* IDOK-239/374 测试画面声明 + 访问地址：接在右下署名之后（.beta-note 在 footer 内）。IDOK-468：只在 ?debug / ?verify 下出现 */
 body:not([data-debug]) .beta-note{display:none}
 .beta-note::before{content:" · "}.beta-note b{font-weight:600;letter-spacing:.04em}
@@ -145,7 +156,9 @@ body[data-aboard] .btn-jump{display:none}
 .about-body p,.about-body li{margin:0;font-size:13px;line-height:1.7;letter-spacing:.04em;opacity:.92}
 .about-body a{color:var(--ui-paper);text-decoration-color:var(--ui-seal-light);text-underline-offset:3px}
 .about-body ul{margin:0;padding-left:1.1em}.about-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.about-photos{max-height:11em;overflow:auto;padding-right:4px}
+.about-photos{max-height:11em;overflow:auto;padding-right:4px;
+  /* IDOK-635：底边一行软淡出，提示还能往下滚；padding-bottom = 淡出带高，滚到底时最后一行落在不透明区，不再硬截半行字 */
+  padding-bottom:1.6em;-webkit-mask-image:linear-gradient(#000 calc(100% - 1.6em),transparent);mask-image:linear-gradient(#000 calc(100% - 1.6em),transparent)}
 
 /* 载入 */
 #boot{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 40%,#e3ebea,#b9cbd3);transition:opacity .4s;color:var(--ui-ink-800)}
@@ -157,23 +170,69 @@ body[data-aboard] .btn-jump{display:none}
 .boot-bar{height:3px;background:rgba(42,61,60,.16);border-radius:2px;overflow:hidden}.boot-bar i{display:block;height:100%;width:8%;background:var(--ui-seal);border-radius:2px;transition:width .25s}
 
 @media (pointer:coarse) and (not (any-pointer:fine)){
-  body>output{left:calc(12px + env(safe-area-inset-left));top:calc(123px + env(safe-area-inset-top));bottom:auto;max-width:244px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .sky-ui{top:calc(58px + env(safe-area-inset-top));font-size:12px}.sky-ui button{width:30px;height:26px}
+  .hud-me{top:calc(10px + env(safe-area-inset-top))}
+  /* IDOK-636 竖屏左上避让序列：hud-me(10..50) → [sky-ui(56..95)] → hud-stats(56/98) → [chat(90/132)] → render-entry → output(≤222, 严守 .td-entry 226 上方) */
+  :root body:not([data-hud="street"]) .render-entry{left:calc(12px + env(safe-area-inset-left));top:calc(92px + env(safe-area-inset-top));padding:5px 12px}
+  :root body:not([data-hud="street"]):has(.chat-dock:not([hidden])) .render-entry{top:calc(128px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])) .render-entry{top:calc(133px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])):has(.chat-dock:not([hidden])) .render-entry{top:calc(168px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]) .render-pop{left:calc(12px + env(safe-area-inset-left));top:calc(126px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.chat-dock:not([hidden])) .render-pop{top:calc(162px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])) .render-pop{top:calc(166px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])):has(.chat-dock:not([hidden])) .render-pop{top:calc(202px + env(safe-area-inset-top))}
+  :root body>output{left:calc(12px + env(safe-area-inset-left));top:calc(126px + env(safe-area-inset-top));bottom:auto;max-width:min(244px,calc(100vw - 150px - env(safe-area-inset-left) - env(safe-area-inset-right)));box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  :root body:has(.chat-dock:not([hidden]))>output{top:calc(162px + env(safe-area-inset-top))}
+  :root body:has(.sky-ui:not([hidden]))>output{top:calc(166px + env(safe-area-inset-top))}
+  :root body:has(.sky-ui:not([hidden])):has(.chat-dock:not([hidden]))>output{top:calc(201px + env(safe-area-inset-top))}
+  .sky-ui{top:calc(56px + env(safe-area-inset-top));font-size:12px}.sky-ui button{width:30px;height:26px}
   .sky-ui .sky-fold{width:30px}.sky-ui .sky-fold::before{width:7px;height:7px;border-width:2px}
   .hint{display:none}
-  /* 手机底边是摇杆、快捷栏和拇指键：数据署名挂到顶边正中，做成一枚小题签；完整来源在「关于」 */
+  /* 手机常规游玩不挂署名（IDOK-635：顶边正中那条灰黑题签压着「¥ 接活」、正对视线）——顶边留给画面，完整来源在「工具 · 关于」。
+     只有 ?debug / ?verify 才在顶边正中露出署名 + 测试声明：位置和盒子同改前（量测脚本照旧），纸面换成透明底 + 淡墨晕，不铺黑 */
+  body:not([data-debug])>footer{display:none}
   footer{left:50%;right:auto;top:0;bottom:auto;transform:translateX(-50%);max-width:max(240px,calc(100vw - 440px));min-width:0;overflow:hidden;text-overflow:ellipsis;
     font-size:8px;line-height:11px;padding:0 8px;border-radius:0 0 4px 4px;opacity:.6;white-space:nowrap;text-align:center}
+  body>footer{padding:0 8px;opacity:.85}
   footer .beta-note{display:block}footer .beta-note::before{content:none}
   .btn-menu{padding:0 12px}.btn-menu span{display:none}
   .about-cols{grid-template-columns:1fr}}
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
-  body>output{top:calc(140px + env(safe-area-inset-top));max-width:126px;box-sizing:border-box}
+  /* IDOK-636 横屏左上紧凑节奏：hud-me(10..46) → [sky-ui(50..82)] → 同城(50/86) → [聊天(80/116)] → render-entry+output 并排(≤175, 严守左手按键 188 上方) */
+  .hud-me{top:calc(10px + env(safe-area-inset-top))}
+  .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback){height:36px}
+  :root body:not([data-hud="street"]) .render-entry{left:calc(12px + env(safe-area-inset-left));top:calc(80px + env(safe-area-inset-top));padding:4px 10px}
+  :root body:not([data-hud="street"]):has(.chat-dock:not([hidden])) .render-entry{top:calc(112px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])) .render-entry{top:calc(116px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])):has(.chat-dock:not([hidden])) .render-entry{top:calc(148px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]) .render-pop{left:calc(136px + env(safe-area-inset-left));top:calc(86px + env(safe-area-inset-top))}
+  :root body>output{left:calc(126px + env(safe-area-inset-left));top:calc(83px + env(safe-area-inset-top));bottom:auto;max-width:124px;box-sizing:border-box}
+  :root body:has(.chat-dock:not([hidden]))>output{top:calc(115px + env(safe-area-inset-top))}
+  :root body:has(.sky-ui:not([hidden]))>output{top:calc(119px + env(safe-area-inset-top))}
+  :root body:has(.sky-ui:not([hidden])):has(.chat-dock:not([hidden]))>output{top:calc(151px + env(safe-area-inset-top))}
+  :root body:has(.drinks-pickup-hud:not([hidden]))>output{left:calc(12px + env(safe-area-inset-left));top:calc(178px + env(safe-area-inset-top));max-width:126px}
   /* Landscape phones: the top band also holds the dock on the right (~423px in), so keep the sky panel
      clear of it even when it is unfolded (IDOK-158). */
-  .sky-ui{gap:4px;padding:5px 6px 5px 10px}.sky-ui button{width:26px;height:24px}.sky-ui .sky-fold{width:26px}
-  .sky-ui .sky-time{min-width:6.4em}.sky-ui.folded{padding:5px 5px 5px 10px}
+  .sky-ui{top:calc(50px + env(safe-area-inset-top));gap:4px;padding:3px 6px 3px 10px}.sky-ui button{width:26px;height:24px}.sky-ui .sky-fold{width:26px}
+  .sky-ui .sky-time{min-width:6.4em}.sky-ui.folded{padding:3px 5px 3px 10px}
 }
 @media (max-width:520px){.about-cols{grid-template-columns:1fr}.account-entry{max-width:7.5em}}
+/* IDOK-656 左上匾多了「反馈」：竖屏手机上账号只留小像（昵称仍给读屏），免得匾压到右上小地图；游客的「登录」二字在 406 px 以下收起
+   （IDOK-635：条上多了全屏方匾，390 / 393 / 402 宽时「登录」右缘会压进 dock 外框；412 起仍留字，446 宽竖屏不受影响）。 */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:430px){
+  body:not([data-hud=street]) .hud-me>.account-entry:not([data-guest]){width:var(--ui-h);max-width:none;padding:0;gap:0;justify-content:center;font-size:0}
+}
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:405px){
+  body:not([data-hud=street]) .hud-me>.account-entry{width:var(--ui-h);max-width:none;padding:0;gap:0;justify-content:center;font-size:0}
+}
+/* 横屏手机顶边正中是钱袋（.gl-mission-entry）：昵称收短；再窄的屏复位、反馈只留小像 */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px) and (max-width:932px){
+  body:not([data-hud=street]) .hud-me>.account-entry{max-width:6.5em}
+}
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px) and (max-width:780px){
+  body:not([data-hud=street]) .hud-me>:is(.btn-unstuck:not(.armed),.btn-feedback){width:var(--ui-h);padding:0;justify-content:center}
+  body:not([data-hud=street]) .hud-me>:is(.btn-unstuck:not(.armed),.btn-feedback) span{display:none}
+}
+/* 复位的二次确认要占一长条，手机上先把反馈让开（3 秒） */
+@media (pointer:coarse) and (not (any-pointer:fine)){.hud-me>.btn-unstuck.armed~.btn-feedback{display:none}}
 /* Keyboard hint is meaningless on narrow screens and its nowrap line widened the mobile layout viewport (IDOK-109). */
 @media (max-width:560px){.hint{display:none}}

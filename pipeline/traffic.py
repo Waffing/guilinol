@@ -174,6 +174,9 @@ def bake(output, manifest, rendered_roads=None):
     nodes, lanes, walks, incoming = {}, [], [], defaultdict(list)
     elements = load_osm()
     parking_segments = []
+    # Streets meeting at each node, including those traffic does not enter (quiet zones, car-free
+    # areas): they are still drawn, so where they meet is still a junction to keep parking out of.
+    street_arms = defaultdict(set)
     sections = {road['way']:road['width'] for road in json.loads((output/'street-report.json').read_text())}
     from dingjiang_structures import motorway_sections
     from rail_sections import motorway_sections as graded_motorways
@@ -244,6 +247,8 @@ def bake(output, manifest, rendered_roads=None):
                         add_walk(start_id,end_id,side*(count*size/2+1),way['id'],linear)
             if tags.get('motor_vehicle') in ('private','no') and kind != 'cycleway':
                 continue
+            street_arms[start_id].add(end_id)
+            street_arms[end_id].add(start_id)
             if forbidden.intersects(LineString([start,end]).buffer(count*size/2+2)):
                 continue
             for sign in ([-1] if direction=='-1' else [1] if single else [1,-1]):
@@ -324,7 +329,7 @@ def bake(output, manifest, rendered_roads=None):
         (dest.parent/f'{col}_{row}.json.gz').write_bytes(gzip.compress(json.dumps(cell,separators=(',',':')).encode(),mtime=0))
     (dest.parent/'cells.json').write_text(json.dumps([f'{col}_{row}' for col,row in sorted(cells)]))
     print('Traffic:', {key:len(value) for key,value in result.items()}, dest.stat().st_size, 'bytes')
-    bake_parking(output, parking_segments, elements, nodes, forbidden, height)
+    bake_parking(output, parking_segments, street_arms, elements, nodes, forbidden, height)
 
 
 if __name__ == '__main__':

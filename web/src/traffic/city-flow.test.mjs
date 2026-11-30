@@ -129,11 +129,11 @@ test('quota computation keeps alleys motor-free and scales smoothly with length 
   assert.ok(stepSmoothedValue(1.0, 2.0, 1, 10) > 1.05 && stepSmoothedValue(1.0, 2.0, 1, 10) < 1.2)
 })
 
-test('legacy actor cap constants are preserved and FLOW caps are distinct', () => {
+test('legacy actor cap constants are preserved and FLOW caps respect IDOK-672 mobile load ceiling', () => {
   assert.equal(MAX_ACTORS, 100)
-  assert.equal(MOBILE_ACTORS, 80)
+  assert.equal(MOBILE_ACTORS, 56)
   assert.ok(FLOW_DESKTOP_ACTORS > MAX_ACTORS)
-  assert.ok(FLOW_MOBILE_ACTORS > MOBILE_ACTORS)
+  assert.ok(FLOW_MOBILE_ACTORS > MOBILE_ACTORS && FLOW_MOBILE_ACTORS <= 68)
   assert.equal(DESKTOP_RIDER_LIMIT, 8)
   assert.equal(MOBILE_RIDER_LIMIT, 4)
   assert.equal(DESKTOP_MAX_SKELETONS, 16)
@@ -162,6 +162,7 @@ test('Step 1-C frustum LOD prioritizes visible walkers/riders and retains 12m/16
 
   const riders = [
     {id: 'duty_behind', x: 0, y: 0, z: -40, yaw: 0, speed: 0, scale: 1, down: 0, kind: 'scooter', dutyState: 'pulled_over'},
+    {id: 'knocked_behind', x: 0, y: 0, z: -45, yaw: 0, speed: 0, scale: 1, down: 0, kind: 'scooter', knock: {phase: 'air'}},
     {id: 'behind_far', x: 0, y: 0, z: -30, yaw: 0, speed: 4, scale: 1, down: 0, kind: 'scooter'},
     {id: 'front_mid', x: 0, y: 0, z: 35, yaw: 0, speed: 4, scale: 1, down: 0, kind: 'scooter'},
     {id: 'behind_near', x: 0, y: 0, z: -10, yaw: 0, speed: 4, scale: 1, down: 0, kind: 'scooter'},
@@ -173,8 +174,8 @@ test('Step 1-C frustum LOD prioritizes visible walkers/riders and retains 12m/16
   })
   assert.deepEqual(
     sel.selected.map(r => r.id),
-    ['duty_behind', 'front_mid', 'behind_near'],
-    'duty violator always first, then visible front rider, then <16m behind rider; >16m behind skipped',
+    ['duty_behind', 'knocked_behind', 'front_mid', 'behind_near'],
+    'duty & knocked riders always tier 0, then visible front rider, then <16m behind rider; >16m behind skipped',
   )
 })
 

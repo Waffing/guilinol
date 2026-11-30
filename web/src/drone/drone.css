@@ -248,7 +248,8 @@
      crosses 退出 above or the right stick below. */
   .rc .rc-gimbal{bottom:calc(174px + env(safe-area-inset-bottom));padding:6px 4px;gap:4px}
   .rc .rc-gimbal span{display:none}
-  .rc .rc-gimbal input{height:86px}
+  /* 滑杆跟屏高收短：360 高的手机上也站在「退出」下面（IDOK-616） */
+  .rc .rc-gimbal input{height:clamp(44px,calc(100dvh - 292px),86px)}
   .rc .rc-hint{display:none!important}
   /* IDOK-527: 矮屏把导航盘挪到画面中上偏左（左右摇杆列都占着），并收窄一档。 */
   .rc .rc-nav{left:calc(50% - 210px);top:calc(86px + env(safe-area-inset-top));width:104px;padding:5px;gap:4px}
@@ -272,6 +273,8 @@
 @media (max-width:520px) and (orientation:portrait){
   /* Two-line top bar needs more room than the 44px the landscape layout assumes. */
   .rc .rc-rail{top:calc(74px + env(safe-area-inset-top))}
+  .rc .rc-topbar{padding-inline:calc(10px + env(safe-area-inset-left)) calc(10px + env(safe-area-inset-right));gap:8px}
+  .rc .rc-topbar>*{gap:7px;min-width:0}
   .rc .rc-rail{gap:6px}
   .rc .rc-side{width:44px;height:44px}
   .rc .rc-status{display:none}
@@ -321,7 +324,7 @@ body[data-drone="rc"] :is(output,.hint,footer,.sky-ui,.walk-ui,.dock,.toast,.spo
 .drone-card dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 8px;margin:6px 0 2px;font-size:11px}
 .drone-card dl>div{display:flex;gap:5px;min-width:0}
 .drone-card dt{opacity:.55;flex:none}
-.drone-card dd{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drone-card dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .drone-card .drone-load{font-size:10.5px;opacity:.8}
 .drone-card .drone-loads{display:flex;gap:5px;flex-wrap:wrap;margin:2px 0 4px}
 .drone-card .drone-loads i{font-style:normal;font-size:10px;padding:2px 7px;border-radius:var(--ui-r-xs);
@@ -426,38 +429,62 @@ body[data-drone="rc"] :is(output,.hint,footer,.sky-ui,.walk-ui,.dock,.toast,.spo
 .rc .rc-obstacle[data-danger="1"]{border-color:var(--ui-seal-light);background:color-mix(in srgb,var(--ui-seal) 70%,var(--ui-ink-950));
   animation:rc-obstacle-pulse .75s ease-in-out infinite}
 @keyframes rc-obstacle-pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,90,60,0)}50%{box-shadow:0 0 0 7px rgba(255,90,60,.16)}}
-/* IDOK-629: 「附近可挂载」——与导航盘同一块墨青匾，排在它右侧，不压摇杆。 */
-.rc .rc-mounts{position:absolute;left:calc(178px + env(safe-area-inset-left));top:calc(144px + env(safe-area-inset-top));z-index:5;
-  box-sizing:border-box;width:210px;max-height:min(264px,40vh);overflow:auto;padding:10px 9px 9px;border-radius:var(--ui-plaque-r);
+/* IDOK-653: 「附近可挂载」——运载机遥控画面里常驻的墨青匾，排在导航盘右侧，不压摇杆。
+   以前列表一空就把整块 hidden 掉，玩家根本看不到「挂载」这个功能，现在空列表改显示引导。 */
+.rc .rc-mounts{position:absolute;left:calc(178px + env(safe-area-inset-left));top:calc(132px + env(safe-area-inset-top));z-index:5;
+  box-sizing:border-box;width:226px;max-height:min(306px,44vh);overflow:auto;padding:0 9px 10px;border-radius:var(--ui-plaque-r);
   background:var(--ui-plaque);outline:1px solid var(--ui-plaque-frame);outline-offset:calc(-1px - var(--ui-plaque-inset));
-  color:var(--ui-text);text-shadow:none;pointer-events:auto}
+  box-shadow:inset 3px 0 0 color-mix(in srgb,var(--ui-seal) 72%,transparent),var(--ui-shadow-1);
+  color:var(--ui-text);text-shadow:none;pointer-events:auto;
+  scrollbar-width:thin;scrollbar-color:var(--ui-line-strong) transparent}
 .rc .rc-mounts[hidden]{display:none}
-.rc .rc-mounts>b{display:block;margin:0 2px 2px;font:500 10.5px/1.4 var(--ui-serif);letter-spacing:.1em;color:var(--ui-text-2)}
-.rc .rc-mount-item,.rc .rc-mount-current{box-sizing:border-box;display:flex;width:100%;min-height:32px;align-items:center;justify-content:space-between;gap:8px;
-  padding:4px 8px;margin-top:5px;border-radius:var(--ui-r-xs);border:1px solid var(--ui-line-strong);background:var(--ui-fill);
-  color:var(--ui-text);font:500 12px/1.2 var(--ui-serif);text-align:left;cursor:pointer}
-.rc .rc-mount-item:hover:not(:disabled){background:var(--ui-wash-hover)}
-.rc .rc-mount-item:disabled{opacity:.42;cursor:not-allowed}
-.rc .rc-mount-item b{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rc .rc-mount-item span{flex:none;font-size:10.5px;color:var(--ui-text-2);white-space:nowrap}
+.rc .rc-mounts-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:6px;
+  padding:10px 2px 8px;background:var(--ui-plaque);border-bottom:1px solid var(--ui-line-strong)}
+.rc .rc-mounts-head b{flex:1;min-width:0;font:600 11.5px/1.3 var(--ui-serif);letter-spacing:.1em;color:var(--ui-text)}
+.rc .rc-mounts-scan{flex:none;width:7px;height:7px;border-radius:50%;background:var(--ui-seal);
+  animation:rc-mount-pulse 1.9s ease-out infinite}
+@keyframes rc-mount-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ui-seal) 55%,transparent)}70%,100%{box-shadow:0 0 0 6px transparent}}
+.rc .rc-mounts-radius,.rc .rc-mounts-count{flex:none;padding:2px 6px;border-radius:var(--ui-r-xs);
+  border:1px solid var(--ui-line-strong);background:var(--ui-fill);font:500 10px/1.2 var(--ui-serif);color:var(--ui-text-2);white-space:nowrap}
+.rc .rc-mounts-count{color:var(--ui-ochre)}
+.rc .rc-mount-item,.rc .rc-mount-current{box-sizing:border-box;display:flex;width:100%;min-height:40px;align-items:center;gap:8px;
+  padding:6px 8px;margin-top:6px;border-radius:var(--ui-r-xs);border:1px solid var(--ui-line-strong);background:var(--ui-fill);
+  color:var(--ui-text);font:500 12px/1.2 var(--ui-serif);text-align:left;cursor:pointer;
+  transition:border-color var(--ui-fast),background var(--ui-fast),transform var(--ui-fast)}
+.rc .rc-mount-item:hover:not(:disabled){border-color:var(--ui-seal-light);background:var(--ui-wash-hover);transform:translateX(2px)}
+.rc .rc-mount-item:disabled{opacity:.5;cursor:not-allowed}
+.rc .rc-mount-glyph{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;
+  border:1px solid currentColor;font:600 11px/1 var(--ui-serif);font-style:normal;
+  background:color-mix(in srgb,currentColor 12%,transparent)}
+.rc .rc-mount-item[data-kind="person"] .rc-mount-glyph{color:var(--ui-ochre)}
+.rc .rc-mount-item[data-kind="ebike"] .rc-mount-glyph{color:#7fbfa8}
+.rc .rc-mount-item[data-kind="car"] .rc-mount-glyph{color:var(--ui-seal-light)}
+.rc .rc-mount-item[data-kind="cargo"] .rc-mount-glyph{color:#9db6d8}
+.rc .rc-mount-body{display:flex;flex:1;min-width:0;flex-direction:column;gap:2px}
+.rc .rc-mount-body b{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rc .rc-mount-body small{font-size:10.5px;line-height:1.3;color:var(--ui-text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rc .rc-mount-item:disabled .rc-mount-body small{color:var(--ui-seal-light)}
 .rc .rc-mount-current span{min-width:0;overflow-wrap:anywhere}
-.rc .rc-mount-current{border-color:var(--ui-ochre);cursor:default}
+.rc .rc-mount-current{border-color:var(--ui-ochre);cursor:default;justify-content:space-between}
 .rc .rc-mount-current button{flex:none;min-height:24px;padding:0 10px;border:0;border-radius:var(--ui-r-xs);
   background:var(--ui-paper);color:var(--ui-ink);font:600 11px/1 var(--ui-serif);cursor:pointer}
-.rc .rc-mount-pending{margin-top:5px;padding:6px 8px;border-radius:var(--ui-r-xs);border:1px dashed var(--ui-line-strong);
+.rc .rc-mount-pending{margin-top:6px;padding:6px 8px;border-radius:var(--ui-r-xs);border:1px dashed var(--ui-line-strong);
   font-size:11px;line-height:1.5;color:var(--ui-text-2)}
+.rc .rc-mount-empty{display:flex;flex-direction:column;gap:4px;margin-top:6px;padding:10px 9px;
+  border:1px dashed var(--ui-line-strong);border-radius:var(--ui-r-xs);background:color-mix(in srgb,var(--ui-fill) 55%,transparent)}
+.rc .rc-mount-empty span{font:500 11.5px/1.4 var(--ui-serif);color:var(--ui-text-2)}
+.rc .rc-mount-empty small{font-size:10.5px;line-height:1.5;color:var(--ui-text-2);opacity:.82}
 @media (max-height:520px){
-  .rc .rc-mounts{left:calc(50% + 70px);top:calc(86px + env(safe-area-inset-top));width:156px;max-height:128px}
-  .rc .rc-mount-item{flex-direction:column;align-items:flex-start;gap:1px}
-  .rc .rc-mount-item b{max-width:100%}
+  .rc .rc-mounts{left:calc(50% + 70px);top:calc(86px + env(safe-area-inset-top));width:168px;max-height:132px}
+  .rc .rc-mounts-head{padding:8px 2px 6px}
+  .rc .rc-mounts-radius{display:none}
 }
 @media (max-width:520px) and (orientation:portrait){
-  .rc .rc-mounts{left:calc(178px + env(safe-area-inset-left));top:calc(176px + env(safe-area-inset-top));
+  .rc .rc-mounts{left:calc(178px + env(safe-area-inset-left));top:calc(178px + env(safe-area-inset-top));
     width:calc(100vw - 192px);max-height:200px}
-  .rc .rc-mount-item{flex-direction:column;align-items:flex-start;gap:1px}
-  .rc .rc-mount-item b{max-width:100%}
   .rc .rc-mount-current{flex-direction:column;align-items:stretch;gap:5px}
 }
+@media (prefers-reduced-motion:reduce){.rc .rc-mounts-scan{animation:none}}
 /* 联机被请求挂载时的确认卡（不属于遥控界面，独立浮层）。 */
 .drone-consent{position:fixed;left:50%;top:calc(132px + env(safe-area-inset-top));transform:translateX(-50%);z-index:95;box-sizing:border-box;
   display:flex;flex-direction:column;gap:6px;width:min(92vw,320px);padding:14px 16px;border-radius:var(--ui-plaque-r);

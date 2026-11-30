@@ -8,11 +8,11 @@ import {photoMode} from './photo'
 import {mapView} from './map'
 import {isAdminUserFromDom, isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {getPlayMode,soloServices,onPlayMode} from '../game/play-mode'
-import {soloOffline} from '../ui/mp-pref'
+import {mpJoining,soloOffline} from '../ui/mp-pref'
 import {checkForUpdate} from '../ui/update-check'
 import {type ShopTriggerDef} from '../game/shops'
 import {getState, onState} from '../game/state'
-import {mountLandscapeEntry} from '../ui/orientation'
+import {mountFullscreenEntry,mountLandscapeEntry} from '../ui/orientation'
 import {mountSettingsEntry,mountViewEntry} from '../ui/settings'
 import {isAdminUser,isCurrentUserAdmin,onUser} from '../ui/account'
 import {bindKeyPShortcuts,getKeyPHotkeyHint} from '../ui/hotkeys'
@@ -71,7 +71,7 @@ export function play(host:Host) {
     return down.intersectObject(host.peaks,true)[0]?.point.y ?? NaN
   }
 
-  // --- HUD dock (top right): minimap, then one 工具 menu for 景册 / 拍照 / 反馈 / 视角 / 设置 / 相机 / 无人机
+  // --- HUD dock (top right): minimap, then one 工具 menu for 景册 / 拍照 / 视角 / 设置 / 相机 / 无人机
   // (IDOK-468: eight always-on pills became one entry). The mode button (起飞, tour only) stays on the bar.
   const dock = document.createElement('nav'); dock.className = 'dock'; dock.setAttribute('aria-label','地图与工具')
   const book = button('景册','打开景册（J）','dock-book','J'), shutter = button('拍照','拍照模式（P）','dock-photo','P')
@@ -94,6 +94,8 @@ export function play(host:Host) {
   document.addEventListener('pointerdown',event=>{if(!buttons.hidden&&!dock.contains(event.target as Node))setMenu(false)})
   addEventListener('keydown',event=>{if(event.code==='Escape'&&!buttons.hidden){setMenu(false);event.preventDefault()}},true)
   bar.append(more,buttons); buttons.append(book,shutter); dock.append(slot,bar); document.body.append(dock)
+  // IDOK-635: 全屏 / 退出全屏常驻在「工具」左边（手机横竖屏、桌面都有），工具仍是条上最右一块，册页照旧贴它右对齐弹出。
+  mountFullscreenEntry(bar)
   mountHotbar()
   const modeButton = document.querySelector<HTMLButtonElement>('.btn-mode')
   // 起飞 / 落地是 main.ts 的 V 键；册页条目的键帽由 play.css ::after 读 aria-keyshortcuts 画（IDOK-542），不加子节点
@@ -169,7 +171,7 @@ export function play(host:Host) {
   const ensureMap = (background=false)=>{if(mapLoading)return mapLoading;const done=inlineBusy(slot,'载入地图',{quiet:background});return mapLoading = import('../map/atlas').then(m=>m.loadAtlas(host.manifest)).then(loaded=>{
     atlas = loaded; return map = mapView(host,loaded,{slot,buttons,stamps,goPoint:(x,z,n)=>void goPoint(x,z,n),goSpot:s=>void goTo(s),goDock:d=>void goDock(d),goShop:sh=>void goShop(sh),
       onNav:target=>{nav.set(target,{source:'map'}); missionNav.mapNav(target)},navPath:()=>nav.path(),
-      navTarget:()=>nav.target,navFog:()=>nav.fogExit&&nav.straightTo?{exit:nav.fogExit,to:nav.straightTo}:null,navSource:()=>nav.source,droneWrecks:()=>drone.wrecks()})
+      navTarget:()=>nav.target,navSource:()=>nav.source,droneWrecks:()=>drone.wrecks()})
   }).catch(error=>{console.warn('atlas',error); mapLoading = undefined
     // IDOK-204: a failed load used to leave the minimap gone for the rest of the session. Retry with backoff, and
     // ask whether the site was redeployed under us (old chunks 404 after a release) so the player can refresh.
@@ -177,7 +179,9 @@ export function play(host:Host) {
   let mapFailures = 0, mapRetryAt = 2.5
   const loadMap = ()=>void ensureMap(true)
   let mapRequested = !(host.manifest as {atlas?:unknown}).atlas
-  const feedbackEntry=button('反馈','反馈','dock-feedback');buttons.append(feedbackEntry)
+  // IDOK-656: 反馈常驻左上匾，接在「复位」右边（main.ts 先挂好复位），不再收在工具册页里。
+  const feedbackEntry=button('','反馈','btn-feedback');feedbackEntry.type='button';feedbackEntry.innerHTML='<span>反馈</span>'
+  ;(document.querySelector('.hud-me')??document.body).append(feedbackEntry);registerPageUI(feedbackEntry,true)
   let feedbackOpening = false
   const openFeedbackPanel = () => {
     if (feedbackOpening || document.querySelector('.fb-panel[open],.fb-aim-bar')) return
@@ -221,6 +225,17 @@ export function play(host:Host) {
   mountSettingsEntry(buttons)
   // IDOK-182: 相机包（换机身），打开时冻住移动，跟拍照模式一样。
   mountRackEntry(buttons)
+  // IDOK-635: 手机上不再挂顶边署名条，完整数据署名收进「关于」；游戏里从工具册页一点就到（直接展开「数据与署名」）。
+  const aboutEntry = button('关于','关于网上桂林 · 数据与署名','dock-about'); aboutEntry.type = 'button'
+  aboutEntry.onclick = ()=>{
+    document.exitPointerLock?.()
+    void import('../ui/about').then(module=>module.openAbout({focusCredits:true})).catch(error=>{
+      console.error('about open failed', error)
+      void checkForUpdate(true)
+      window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'「关于」加载失败，可能刚发布了新版本，请刷新页面后再试',ms:4200}}))
+    })
+  }
+  buttons.append(aboutEntry)
   bindRackGuard(on=>{const walker = host.walker(); if(!walker?.active) return; walker.hold(on); if(!on) walker.hold(false)})
 
   // --- Card
@@ -350,16 +365,16 @@ export function play(host:Host) {
   })
   drone.mountEntry(buttons)
   // IDOK-350: 街景导航（路网寻路 + 场景路线 + 转向提示）；入口仍是地图面板的「标记导航」。
-  // IDOK-619: in 联机模式 the route only shows where the map fog is lifted (+10 m); 个人模式 (soloOffline) has no fog, so no clipping
+  // IDOK-652: the route is shown in full in every mode; map fog only hides places, never the way to the target
   const nav = navigation(host,{visible:()=>!photo.active&&!drone.active&&document.body.dataset.photo!=='on',
-    onEnd:source=>{map?.setNavTarget(null,false); missionNav.navEnded(source)},clip:()=>getPlayMode()==='solo'&&!soloOffline()})
+    onEnd:source=>{map?.setNavTarget(null,false); missionNav.navEnded(source)}})
   // IDOK-619: noodle / taxi missions drive the navigation target (step switches re-target quietly)
   const missionNav = createMissionNav(nav,{solo:()=>getPlayMode()==='solo'})
   onState((s,changed)=>{if(changed.has('mission')) missionNav.update(s.mission)})
   onPlayMode(()=>missionNav.update(getState().mission))
   window.addEventListener(MISSION_NAV_EVENT,()=>missionNav.sync())
   window.addEventListener('game:mission-nav-toggle',()=>missionNav.toggle())
-  window.addEventListener('storage',e=>{if(e.key==='glol.missionNav') missionNav.sync()})
+  window.addEventListener('storage',e=>{if(e.key==='glol.missionNav') window.dispatchEvent(new Event(MISSION_NAV_EVENT))})
   ;(window as unknown as {missionNav?:unknown}).missionNav = missionNav
   bindKeyPShortcuts({
     isAdmin: () => isCurrentUserAdmin() || isAdminUserFromDom(document),
@@ -430,8 +445,9 @@ export function play(host:Host) {
     if(!mapRequested&&pulse>mapRetryAt){mapRequested = true; loadMap()}
     const walker = host.walker(), walking = !!walker?.active, p = walking?walker!.position:host.camera.position
     // IDOK-588/629：个人模式全图直接开，不跑迷雾；其余走到哪儿开到哪儿，
-    // 遥控无人机飞过的航线也算探索，按机身坐标开 20 m（步行 10 m）。
-    if(!soloOffline()) {
+    // 遥控无人机飞过的航线也算探索，按机身坐标记 20 m（步行 10 m）；地图上再向外亮 FOG_LIT 米（IDOK-652）。
+    // 联机还没落到上次位置时不记，免得每次登录都把出生广场点亮。
+    if(!soloOffline()&&!mpJoining()) {
       const sky = drone.active ? drone.position() : null
       if(sky) fogWalk(sky.x,sky.z,20); else fogWalk(p.x,p.z)
     }

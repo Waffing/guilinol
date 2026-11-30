@@ -44,6 +44,11 @@ function showRefresh(label = '网上桂林有新版本') {
   requestAnimationFrame(() => bar.classList.add('show'))
 }
 
+/** Shared refresh pill banner (reused by Rapier lock/OOM fallback without duplicating DOM). */
+export function showRefreshPill(label = '网上桂林有新版本') {
+  showRefresh(label)
+}
+
 export async function recoverFromChunkError(error: unknown, options: ChunkRecoveryOptions = {}): Promise<boolean> {
   return runChunkRecovery(
     error,
@@ -65,8 +70,9 @@ registerChunkRecoveryHandler(recoverFromChunkError)
 export function watchForUpdates() {
   if (!BUILD) return
   // Vite fires a cancelable vite:preloadError when a lazy JS chunk or CSS asset cannot be fetched.
+  // Do NOT call event.preventDefault(): suppressing the default throw makes Vite resolve dynamic
+  // import() to undefined (causing "Cannot read properties of undefined (reading 'preloadWalk')" / FRONTEND-3).
   window.addEventListener('vite:preloadError', event => {
-    event.preventDefault()
     const payload = (event as Event & { payload?: unknown }).payload
     console.warn('[update-check] vite:preloadError', payload)
     void recoverFromChunkError(payload ?? new Error('Unable to preload CSS for stale chunk'), { force: true })

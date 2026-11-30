@@ -69,7 +69,7 @@ export const EBIKE_COMPLIANT_CAP_KMH = 25
 export const EBIKE_DEFAULT_GEAR = 2
 export const BICYCLE_DEFAULT_GEAR = 2
 export const EBIKE_STANDARD_MAX_KMH = 50
-export const EBIKE_SHARED_MAX_KMH = 25
+export const EBIKE_SHARED_MAX_KMH = 38
 /** Hard anti-tunneling top-speed ceiling for personal upgraded e-bikes (IDOK-91 gate <= 70 km/h). */
 export const EBIKE_UPGRADE_MAX_KMH = 70
 
@@ -107,7 +107,7 @@ export const ebikeTierConfigs: Record<EbikeVehicleType, {
     allowUpgrades: false,
     capacityScale: .48,
     gears: [
-      {id: 1, label: 'D', hint: '限速25', maxKmh: EBIKE_SHARED_MAX_KMH, accelScale: .66, launchTorque: .72, throttleExp: 1.15, leanScale: .90, wheelieGain: 0, uphillMul: 1.32, drainScale: 1.25},
+      {id: 1, label: 'D', hint: '限速38', maxKmh: EBIKE_SHARED_MAX_KMH, accelScale: .86, launchTorque: .84, throttleExp: 1.12, leanScale: .92, wheelieGain: 0, uphillMul: 1.32, drainScale: 1.25},
     ],
   },
 }
@@ -162,7 +162,7 @@ export function resolveEbikeProfile(vehicleType: EbikeVehicleType, mods?: EbikeU
       allowUpgrades: false,
       allowWheelie: false,
       capacityScale: base.capacityScale,
-      accelMul: .62,
+      accelMul: .78,
       drainMul: 1.15,
       wheelieTorqueMul: 0,
       gears: base.gears,

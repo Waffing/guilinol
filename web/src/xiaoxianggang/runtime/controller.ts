@@ -22,6 +22,7 @@ import { createIndoorGreyboxScene, type IndoorGreyboxSceneHandle } from './indoo
 import { XXG_CROWD_MAX, XXG_CROWD_MAX_TOUCH, createXxgCrowd, type XxgCrowd } from './crowd.ts'
 import { createXxgCrowdFigures, type XxgCrowdFigures } from './crowd-figures.ts'
 import { createXxgRuntimeStateMachine } from './state-machine.ts'
+import { STICK_RUN_MAG, createIndoorLook, thumbStick } from '../../lib/indoor-touch.ts'
 import { isRendererContextLost, warmShaders } from '../../shader-warmup.ts'
 import {
   XXG_WELL_DOOR,
@@ -86,7 +87,7 @@ function isValidPortalId(id: unknown): id is XxgPortalId {
 }
 
 /** Street walker inside one of the four wells (portal-local lx, lz), or null. */
-function locateSurfaceWell(pos: { x: number; z: number }): { portal: XxgPortal; lx: number; lz: number } | null {
+export function locateSurfaceWell(pos: { x: number; z: number }): { portal: XxgPortal; lx: number; lz: number } | null {
   const w = XXG_STAIRWELL
   for (const portal of XXG_PORTALS) {
     const l = worldToPortalLocal(portal, pos)
@@ -159,12 +160,10 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
   let lastSwapMs = 0
   let lastBlackFrames = 0
   let swapStartedAt: number | null = null
+  let enterGen = 0
 
   // Input & DOM
   const pressedKeys = new Set<string>()
-  let draggingLook = false
-  let lastPointerX = 0
-  let lastPointerY = 0
   let styleLinkEl: HTMLLinkElement | null = null
   let listening = false
 
@@ -281,34 +280,16 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
 
   function onWindowBlur(): void {
     pressedKeys.clear()
-    draggingLook = false
+    look.reset()
   }
 
-  function onPointerDown(e: PointerEvent): void {
-    if (machine.getState() !== 'inside') return
-    if (e.button !== 0) return
-    draggingLook = true
-    lastPointerX = e.clientX
-    lastPointerY = e.clientY
-    e.stopPropagation?.()
-  }
-
-  function onPointerMove(e: PointerEvent): void {
-    if (machine.getState() !== 'inside') return
-    const pointerLocked = typeof document !== 'undefined' && Boolean(document.pointerLockElement)
-    if (!draggingLook && !pointerLocked) return
-    const dx = pointerLocked ? e.movementX : e.clientX - lastPointerX
-    const dy = pointerLocked ? e.movementY : e.clientY - lastPointerY
-    lastPointerX = e.clientX
-    lastPointerY = e.clientY
-    playerYaw = normalizeAngleRad(playerYaw - dx * LOOK_SENSITIVITY_RAD_PER_PX)
-    playerPitch = clampIndoorPitch(collisionWorld, playerPitch - dy * LOOK_SENSITIVITY_RAD_PER_PX)
-    e.stopPropagation?.()
-  }
-
-  function onPointerUp(): void {
-    draggingLook = false
-  }
+  const look = createIndoorLook(
+    () => machine.getState() === 'inside' && !isOverlayBlockingHud(),
+    (dx, dy) => {
+      playerYaw = normalizeAngleRad(playerYaw - dx * LOOK_SENSITIVITY_RAD_PER_PX)
+      playerPitch = clampIndoorPitch(collisionWorld, playerPitch - dy * LOOK_SENSITIVITY_RAD_PER_PX)
+    },
+  )
 
   function mountDomAndListeners(): void {
     if (typeof document === 'undefined' || typeof window === 'undefined' || !document.body) return
@@ -328,10 +309,10 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onWindowBlur)
-    window.addEventListener('pointerdown', onPointerDown, true)
-    window.addEventListener('pointermove', onPointerMove, true)
-    window.addEventListener('pointerup', onPointerUp, true)
-    window.addEventListener('pointercancel', onPointerUp, true)
+    window.addEventListener('pointerdown', look.down, true)
+    window.addEventListener('pointermove', look.move, true)
+    window.addEventListener('pointerup', look.up, true)
+    window.addEventListener('pointercancel', look.up, true)
     listening = true
   }
 
@@ -340,16 +321,16 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onWindowBlur)
-      window.removeEventListener('pointerdown', onPointerDown, true)
-      window.removeEventListener('pointermove', onPointerMove, true)
-      window.removeEventListener('pointerup', onPointerUp, true)
-      window.removeEventListener('pointercancel', onPointerUp, true)
+      window.removeEventListener('pointerdown', look.down, true)
+      window.removeEventListener('pointermove', look.move, true)
+      window.removeEventListener('pointerup', look.up, true)
+      window.removeEventListener('pointercancel', look.up, true)
     }
     listening = false
     styleLinkEl?.remove()
     styleLinkEl = null
     pressedKeys.clear()
-    draggingLook = false
+    look.reset()
   }
 
   async function mount(ctx: XxgHostContext): Promise<void> {
@@ -415,6 +396,7 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
   ): boolean {
     if (!hostCtx || !greyboxHandle) return false
     if (!machine.transitionTo('entering')) return false
+    enterGen++
     swapStartedAt = nowFn()
 
     resetDoors()
@@ -428,7 +410,7 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
     settleEye(0)
     playerYaw = normalizeAngleRad((walker.yaw ?? 0) + FRAME_YAW)
     playerPitch = clampIndoorPitch(collisionWorld, WALKER_LEVEL_PITCH - (walker.pitch ?? WALKER_LEVEL_PITCH))
-    draggingLook = false
+    look.reset()
     const foot = layout.exits.find(e => e.portalId === portalId)
     crowd?.reset(foot ? { x: foot.foot.x, z: foot.foot.z, yaw: foot.yaw } : { x: playerX, z: playerZ, yaw: playerYaw })
 
@@ -455,7 +437,7 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
     const swapStart = nowFn()
     const portal = getPortal(well.portalId)
     const world = indoorToWorld({ x: playerX, z: playerZ })
-    draggingLook = false
+    look.reset()
     setBodyFlags(false)
     sendViewBlend(1)
     void host
@@ -479,6 +461,7 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
   async function enter(portalId: XxgPortalId): Promise<boolean> {
     if (!isValidPortalId(portalId) || !hostCtx || !greyboxHandle) return false
     if (!machine.transitionTo('entering')) return false
+    const gen = ++enterGen
 
     const exitSpec = layout.exits.find(e => e.portalId === portalId)
     if (!exitSpec) {
@@ -489,7 +472,7 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
     const veilHandle = hostCtx.openVeil('小香港商业城')
     try {
       await sleepMs(veilFadeInMs)
-      if (machine.getState() !== 'entering') {
+      if (gen !== enterGen || machine.getState() !== 'entering') {
         void veilHandle.done()
         return false
       }
@@ -511,13 +494,15 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
       playerYaw = exitSpec.yaw
       playerPitch = 0
       pressedKeys.clear()
-      draggingLook = false
+      look.reset()
       crowd?.reset({ x: exitSpec.foot.x, z: exitSpec.foot.z, yaw: exitSpec.yaw })
 
       syncIndoorCamera()
-      if (!machine.transitionTo('inside')) {
-        setBodyFlags(false)
-        swapStartedAt = null
+      if (gen !== enterGen || !machine.transitionTo('inside')) {
+        if (gen === enterGen) {
+          setBodyFlags(false)
+          swapStartedAt = null
+        }
         void veilHandle.done()
         return false
       }
@@ -528,12 +513,12 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
       await veilHandle.done()
       return true
     } catch {
-      if (machine.getState() === 'entering') {
+      if (gen === enterGen && machine.getState() === 'entering') {
         setBodyFlags(false)
         machine.setActivePortalId(null)
         machine.transitionTo('idle')
       }
-      swapStartedAt = null
+      if (gen === enterGen) swapStartedAt = null
       await veilHandle.done().catch(() => {})
       return false
     }
@@ -545,7 +530,7 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
 
     const targetPortalId: XxgPortalId = pendingExitPortalId ?? machine.getActivePortalId() ?? 'E1'
     const portalDef = getPortal(targetPortalId)
-    draggingLook = false
+    look.reset()
 
     const veilHandle = hostCtx.openVeil(portalDef.label)
     try {
@@ -585,6 +570,21 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
       await veilHandle.done().catch(() => {})
       return false
     }
+  }
+
+  /** The street walker was moved elsewhere (teleport, vehicle, flight): drop the indoor view, hand nothing back. */
+  function abandon(): void {
+    if (machine.getState() !== 'inside' || !machine.transitionTo('exiting')) return
+    enterGen++
+    pressedKeys.clear()
+    look.reset()
+    setBodyFlags(false)
+    sendViewBlend(null)
+    machine.setActivePortalId(null)
+    pendingExitPortalId = null
+    playerFootY = 0
+    activeShopId = null
+    machine.transitionTo('idle')
   }
 
   function stepSurface(): void {
@@ -631,16 +631,22 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
     if (pressedKeys.has('KeyS') || pressedKeys.has('ArrowDown')) forwardInput -= 1
     if (pressedKeys.has('KeyD') || pressedKeys.has('ArrowRight')) rightInput += 1
     if (pressedKeys.has('KeyA') || pressedKeys.has('ArrowLeft')) rightInput -= 1
+    const hudBlocked = isOverlayBlockingHud()
+    if (!hudBlocked) {
+      forwardInput -= thumbStick.y
+      rightInput += thumbStick.x
+    }
 
-    if ((forwardInput !== 0 || rightInput !== 0) && dt > 0) {
+    if ((Math.abs(forwardInput) > 1e-4 || Math.abs(rightInput) > 1e-4) && dt > 0) {
       let wishX = rightInput * Math.cos(playerYaw) - forwardInput * Math.sin(playerYaw)
       let wishZ = -forwardInput * Math.cos(playerYaw) - rightInput * Math.sin(playerYaw)
       const len = Math.hypot(wishX, wishZ)
       if (len > 1e-6) {
-        wishX /= len
-        wishZ /= len
+        // A stick pushed part way walks slower, as on the street.
+        wishX /= Math.max(1, len)
+        wishZ /= Math.max(1, len)
       }
-      const running = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight')
+      const running = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight') || (!hudBlocked && thumbStick.mag > STICK_RUN_MAG)
       // Running keeps the street pace on the landing so the swap does not brake the walker.
       const speed = running
         ? XXG_PLAYER.runSpeed + (XXG_PLAYER.streetRunSpeed - XXG_PLAYER.runSpeed) * landingMatch()
@@ -706,8 +712,32 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
     }
   }
 
+  function abortToSurface(): { x: number; z: number; yaw: number } | null {
+    const st = machine.getState()
+    if (st !== 'entering' && st !== 'inside' && st !== 'exiting') return null
+    enterGen++
+    const targetPortalId: XxgPortalId = pendingExitPortalId ?? machine.getActivePortalId() ?? 'E1'
+    const landing = portalLanding(getPortal(targetPortalId))
+    look.reset()
+    pressedKeys.clear()
+    setBodyFlags(false)
+    sendViewBlend(null)
+    if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('.xxg-veil').forEach(el => el.remove())
+    }
+    resetDoors()
+    machine.resetToIdle()
+    pendingExitPortalId = null
+    playerFootY = 0
+    eyeOffset = 0
+    activeShopId = null
+    swapStartedAt = null
+    return landing
+  }
+
   function dispose(): void {
     if (machine.getState() === 'disposed') return
+    enterGen++
     sendViewBlend(null)
     machine.dispose()
     playerFootY = 0
@@ -739,10 +769,12 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
     mount,
     enter,
     exit,
+    abandon,
     step,
     getMetrics,
     dispose,
     renderFrame,
+    abortToSurface,
     getPlayerSnapshot,
     getLayout: () => layout,
     getCrowdMetrics: () => (crowd && figures ? { ...crowd.getMetrics(), ...figures.getMetrics() } : null),

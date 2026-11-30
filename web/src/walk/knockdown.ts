@@ -72,6 +72,8 @@ export interface KnockdownTriggerOptions {
   impactSpeed?: number
   /** 是否从两轮车骑行姿态触发。 */
   fromRide?: boolean
+  /** 被车撞飞（IDOK-675）：水平位移由 vehicle-launch 驱动，这里只按腾空 / 滑行时长排姿态。 */
+  launch?: {flightSec: number; slideSec: number}
 }
 
 export const HIGH_FALL_THRESHOLDS = {
@@ -192,6 +194,8 @@ export interface KnockdownSnapshot {
   lastMashAgeSec?: number
   mashWindowSec?: number
   fromRide?: boolean
+  /** 被撞飞的翻滚进度 0..1（0 = 不翻滚）。 */
+  tumble?: number
 }
 
 export interface KnockdownHudHandle {
@@ -246,6 +250,8 @@ const DEFAULT_RISE_SEC = 1.35
 const BREATH_MIN_SEC = 0.95
 const BREATH_MAX_SEC = 1.75
 const BREATH_FADE_SEC = 0.38
+/** 力度到这档的撞飞会在空中和落地时翻滚。 */
+const TUMBLE_SEVERITY = 0.5
 
 /** 各倒法默认时长（含落地停顿），随力度略放大。 */
 const VARIANT_FALL_SEC: Record<KnockdownVariant, number> = {
@@ -865,6 +871,10 @@ export function evaluateKnockdownPose(snap: KnockdownSnapshot): KnockdownEvalPos
   if (snap.phase === 'falling') {
     const fromRide = snap.fromRide ?? (snap.kind === 'bike_crash' || snap.kind === 'ebike_slip')
     out = sampleKeys(fallKeys(variant, snap.severity, side, snap.rolls ?? 1, snap.directionLocal, fromRide), snap.fallU ?? 0)
+    // 撞飞：边倒边沿身体长轴滚一圈，转完正好回到原姿态（front_launch 自带后空翻）
+    if (snap.tumble && variant !== 'front_launch') {
+      out.q.multiply(_qTumble.setFromAxisAngle(_axisY, -side * TAU * smoothstep(snap.tumble)))
+    }
   } else if (snap.phase === 'stunned' || snap.phase === 'mashing' || snap.phase === 'rising') {
     const rising = snap.phase === 'rising'
     const r = rising ? clamp01(snap.riseProgress) : 0
@@ -920,6 +930,7 @@ export function evaluateKnockdownPose(snap: KnockdownSnapshot): KnockdownEvalPos
   return {...out, sway}
 }
 
+const _qTumble = new T.Quaternion()
 const _qYaw = new T.Quaternion()
 const _qSway = new T.Quaternion()
 const _qSlope = new T.Quaternion()
@@ -1089,6 +1100,7 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
   let elapsedSec = 0
   let phaseElapsedSec = 0
   let fallDurationSec = 1
+  let launch: {flightSec: number; slideSec: number} | null = null
   let breathPhase = 0
   let propUpBlend = 0
   let riseProgress = 0
@@ -1143,6 +1155,7 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
     cameraShake = 0
     camBias = 0
     knockbackVel = {x: 0, z: 0}
+    launch = null
     directionLocal = {forward: 0, right: 0}
     mashCount = 0
     progress = 0
@@ -1198,6 +1211,7 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
       fallbackCount,
       landed,
       lastMashAgeSec: Math.max(0, sinceMash),
+      tumble: phase === 'falling' && launch && severity >= TUMBLE_SEVERITY ? clamp01((phaseElapsedSec - launch.flightSec * 0.35) / (launch.flightSec * 0.65 + launch.slideSec * 0.6)) : 0,
       mashWindowSec,
       fromRide,
     }
@@ -1236,6 +1250,9 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
     elapsedSec = 0
     phaseElapsedSec = 0
     fallDurationSec = Math.max(fixedFallSec ?? 0, VARIANT_FALL_SEC[nextVariant] * (0.9 + 0.25 * sev))
+    launch = opts?.launch ?? null
+    // 撞飞：落地那一帧对齐真实落地时刻（不足时放慢，过长时压缩）
+    if (launch) fallDurationSec = Math.max(0.6, launch.flightSec / VARIANT_LAND_T[nextVariant])
     breathPhase = 0
     propUpBlend = 0
     riseProgress = 0
@@ -1243,7 +1260,7 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
     // 镜头震动随力度：轻擦 ≈0.3，正面撞飞 ≈1
     cameraShake = (nextVariant === 'stagger_kneel' ? 0.18 : 0.3) + sev * 0.7
     directionLocal = {forward: dirInfo.forward, right: dirInfo.right}
-    knockbackVel = {x: dirInfo.wx * impulse, z: dirInfo.wz * impulse}
+    knockbackVel = launch ? {x: 0, z: 0} : {x: dirInfo.wx * impulse, z: dirInfo.wz * impulse}
     mashCount = 0
     progress = 0
     progressVel = 0
@@ -1291,7 +1308,8 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
       if (variant === 'bike_slide' && landed && u < 0.82) {
         cameraShake = Math.max(cameraShake, 0.06 + severity * 0.12)
       }
-      if (phaseElapsedSec >= fallDurationSec) {
+      // 撞飞的人滑停之后才开始缓气
+      if (phaseElapsedSec >= Math.max(fallDurationSec, launch ? launch.flightSec + launch.slideSec : 0)) {
         phase = 'stunned'
         phaseElapsedSec = 0
         landed = true
@@ -1432,7 +1450,7 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
 
 const HUD_STYLE_ID = 'knockdown-hud-style'
 const HUD_CSS = `
-.knockdown-hud{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:25;display:flex;flex-direction:row;align-items:center;gap:12px;padding:6px 16px 6px 6px;border-radius:999px;background:rgba(14,20,24,.5);border:1px solid rgba(255,212,120,.22);box-shadow:0 6px 18px rgba(0,0,0,.28);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);max-width:calc(100vw - 24px);box-sizing:border-box;pointer-events:none;user-select:none;-webkit-user-select:none;font:600 14px/1.35 system-ui,-apple-system,"PingFang SC",sans-serif;color:#f6f1e4;text-shadow:0 1px 3px rgba(0,0,0,.55)}
+.knockdown-hud{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:25;display:flex;flex-direction:row;align-items:center;gap:12px;padding:6px 16px 6px 6px;border-radius:999px;background:var(--ui-surface-float,rgba(20,32,29,.90));border:1px solid var(--ui-line-strong,rgba(244,239,226,.3));box-shadow:0 6px 18px rgba(0,0,0,.28);max-width:calc(100vw - 24px);box-sizing:border-box;pointer-events:none;user-select:none;-webkit-user-select:none;font:600 14px/1.35 var(--ui-serif,system-ui,-apple-system,"PingFang SC",sans-serif);color:#f6f1e4;text-shadow:0 1px 3px rgba(0,0,0,.55)}
 .knockdown-hud[hidden]{display:none}
 body:not([data-hotbar=on]) .knockdown-hud{bottom:calc(28px + env(safe-area-inset-bottom))}
 body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .knockdown-hud{bottom:calc(184px + env(safe-area-inset-bottom))}
@@ -1469,42 +1487,33 @@ body[data-kd-down] .td-duty-keys-dock,body[data-kd-down] .beta-note,body[data-kd
   .knockdown-hud .kd-ring{width:104px;height:104px}
   .knockdown-hud .kd-key{min-width:62px;padding:10px 9px;font-size:16px}
 }
-@media (pointer:coarse) and (not (any-pointer:fine)) and (min-height:501px){
+@media (pointer:coarse) and (not (any-pointer:fine)){
+  /* IDOK-636 手机端摔倒：操作主按钮已移至右手大拇指黄金 C 位 .btn-getup，顶部仅保留简洁状态条，绝不重复显示第二枚按钮 */
   .knockdown-hud,
   body:not([data-hotbar=on]) .knockdown-hud,
   body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .knockdown-hud{
-    top:calc(232px + env(safe-area-inset-top));bottom:auto;padding:5px 14px 5px 5px;gap:10px
+    left:50%;top:calc(54px + env(safe-area-inset-top));bottom:auto;
+    padding:6px 14px;gap:8px;border-radius:var(--ui-plaque-r,4px);
+    background:var(--ui-plaque,rgba(20,32,29,.90));border-color:color-mix(in srgb,var(--ui-seal-light,#d0694c) 52%,var(--ui-line-strong,rgba(244,239,226,.3)));
+    pointer-events:none
   }
-  .knockdown-hud .kd-ring{width:90px;height:90px}
-  .knockdown-hud .kd-key{min-width:54px;padding:9px 7px;font-size:15px}
-}
-@media (pointer:coarse) and (not (any-pointer:fine)) and (min-height:501px) and (max-height:700px){
-  .knockdown-hud,
-  body:not([data-hotbar=on]) .knockdown-hud,
-  body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .knockdown-hud{
-    top:calc(182px + env(safe-area-inset-top));bottom:auto
-  }
+  .knockdown-hud .kd-ring{display:none!important}
+  .knockdown-hud .kd-info{align-items:center;gap:4px}
+  .knockdown-hud .kd-title{font-size:13px;line-height:1.15}
+  .knockdown-hud .kd-segs{gap:4px;justify-content:center}
+  .knockdown-hud .kd-seg{padding:1.5px 7px;font-size:10.5px;line-height:1.2}
+  .knockdown-hud .kd-sub{font-size:10.5px;line-height:1.15;min-height:0}
+  body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .ride-hud{display:none!important}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
   .knockdown-hud,
-  body:not([data-hotbar=on]) .knockdown-hud{
-    left:calc(50% - 24px);bottom:calc(76px + env(safe-area-inset-bottom));top:auto;
-    gap:8px;padding:3px 12px 3px 4px
-  }
+  body:not([data-hotbar=on]) .knockdown-hud,
   body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .knockdown-hud{
-    left:calc(50% - 24px);bottom:calc(18px + env(safe-area-inset-bottom));top:auto;
-    gap:8px;padding:3px 12px 3px 4px
+    top:calc(48px + env(safe-area-inset-top));padding:4px 12px
   }
-  body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .ride-hud{display:none!important}
-  .knockdown-hud .kd-ring{width:46px;height:46px}
-  .knockdown-hud .kd-track,.knockdown-hud .kd-fill{stroke-width:8}
-  .knockdown-hud .kd-key{min-width:34px;padding:4px 4px 5px;border-radius:8px;font-size:11px;box-shadow:0 2px 0 #a8885a,0 4px 8px rgba(0,0,0,.35)}
-  .knockdown-hud .kd-key small{display:none}
-  .knockdown-hud .kd-info{gap:2px}
-  .knockdown-hud .kd-title{font-size:12px;line-height:1.15}
-  .knockdown-hud .kd-segs{gap:3px}
-  .knockdown-hud .kd-seg{padding:1px 6px;font-size:10px;line-height:1.2}
-  .knockdown-hud .kd-sub{font-size:9.5px;line-height:1.15;min-height:0}
+  .knockdown-hud .kd-title{font-size:12px}
+  .knockdown-hud .kd-seg{padding:1px 6px;font-size:10px}
+  .knockdown-hud .kd-sub{font-size:9.5px}
 }
 @media (max-width:440px){.knockdown-hud{gap:8px;padding:6px 10px 6px 6px}.knockdown-hud .kd-seg{padding:2px 6px;font-size:11px;white-space:nowrap}.knockdown-hud .kd-title{font-size:13px}.knockdown-hud .kd-sub{font-size:11px}}
 @media (prefers-reduced-motion:reduce){.knockdown-hud .kd-ring.kd-pulse,.knockdown-hud.kd-shake{animation:none}}
@@ -1638,9 +1647,21 @@ function createKnockdownHud(container: HTMLElement | null | undefined, onMash: (
     const downActive = snap.isDown && snap.phase !== 'idle'
     const visible = downActive && !uiBlocked
     wrap.hidden = !visible
-    // 倒地期间执勤三键（Q/E/F）本就互斥禁用；把底部居中的三键条让位给起身环，免得手机上误触。
-    if (visible) document.body.dataset.kdDown = '1'
-    else delete document.body.dataset.kdDown
+    // 倒地期间执勤三键（Q/E/F）本就互斥禁用；手机端右侧常规动作键立即隐藏，黄金位替换为大号「爬起来」按钮（IDOK-636）。
+    if (visible) {
+      document.body.dataset.kdDown = '1'
+      document.body.dataset.kdPhase = snap.phase
+      document.body.dataset.kdMash = String(snap.mashCount)
+      document.body.dataset.kdReq = String(snap.mashRequired)
+    } else {
+      delete document.body.dataset.kdDown
+      delete document.body.dataset.kdPhase
+      delete document.body.dataset.kdMash
+      delete document.body.dataset.kdReq
+    }
+    if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('walk:knockdown-state', {detail: snap}))
+    }
     if (!downActive) {
       lastCount = -1
       lastFallback = -1
@@ -1681,7 +1702,7 @@ function createKnockdownHud(container: HTMLElement | null | undefined, onMash: (
       title.textContent = '先缓一缓…'
       sub.textContent = snap.breathState ? BREATH_CAPTION[snap.breathState] : ''
     } else if (snap.phase === 'mashing') {
-      title.textContent = `${coarse ? '连点按钮' : '连按空格'}起身 ${snap.mashCount}/${snap.mashRequired}`
+      title.textContent = `${coarse ? '连点「爬起来」' : '连按空格'}起身 ${snap.mashCount}/${snap.mashRequired}`
       sub.textContent = snap.mashCount === 0
         ? (snap.breathState ? BREATH_CAPTION[snap.breathState] : '')
         : `停太久会退回上一段 ${snap.mashWindowRemainingSec.toFixed(1)}s`
@@ -1711,6 +1732,9 @@ function createKnockdownHud(container: HTMLElement | null | undefined, onMash: (
       clearTimeout(pressTimer)
       clearTimeout(burstTimer)
       delete document.body.dataset.kdDown
+      delete document.body.dataset.kdPhase
+      delete document.body.dataset.kdMash
+      delete document.body.dataset.kdReq
       wrap.remove()
     },
   }
@@ -1771,43 +1795,6 @@ export function triggerBikeSlipKnockdown(opts: BikeSlipKnockdownOptions = {}): K
     impactSpeed: spd,
     fromRide: opts.fromRide ?? true,
   })
-}
-
-/**
- * IDOK-620（Rock 直播反馈：靠近车太容易摔倒）：只有车速明显、且车头冲着人撞上来才倒地。
- * 静止 / 低速车、侧面擦过、人自己走向车 —— 只推开或挡住，不摔。
- */
-export const VEHICLE_HIT_THRESHOLDS = {
-  /** 车辆对地速度下限（m/s）：15 km/h。原先 2.0 m/s（7 km/h）蹭一下就倒。 */
-  minSpeedMs: 4.2,
-  /** 车辆速度方向与人被推开方向夹角余弦下限：≥0.5 视为正面撞上，以下算擦过。 */
-  minFrontalCos: 0.5,
-} as const
-
-export interface VehicleHitInput {
-  /** 车辆速度（m/s）。 */
-  vx: number
-  vz: number
-  /** 本帧碰撞把人推开的位移。 */
-  pushX?: number
-  pushZ?: number
-}
-
-/** 判断车辆接触是否算“被车撞倒”；返回 null 表示只推开不倒地。 */
-export function evaluateVehicleHit(input: VehicleHitInput): {severity: number; impactSpeed: number} | null {
-  const vx = Number.isFinite(input.vx) ? input.vx : 0
-  const vz = Number.isFinite(input.vz) ? input.vz : 0
-  const speed = Math.hypot(vx, vz)
-  if (speed < VEHICLE_HIT_THRESHOLDS.minSpeedMs) return null
-  const px = Number.isFinite(input.pushX) ? (input.pushX as number) : 0
-  const pz = Number.isFinite(input.pushZ) ? (input.pushZ as number) : 0
-  const pushMag = Math.hypot(px, pz)
-  if (pushMag > 1e-3) {
-    const cos = (vx * px + vz * pz) / (speed * pushMag)
-    if (cos < VEHICLE_HIT_THRESHOLDS.minFrontalCos) return null
-  }
-  const severity = Math.min(1, Math.max(0.28, (speed - VEHICLE_HIT_THRESHOLDS.minSpeedMs) / 8.5 + 0.28))
-  return {severity, impactSpeed: speed}
 }
 
 export const OBSTACLE_TRIP_THRESHOLDS = {

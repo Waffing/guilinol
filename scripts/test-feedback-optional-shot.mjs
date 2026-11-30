@@ -15,7 +15,7 @@ registerHooks({
   },
 })
 
-const { APPEAL, BUG, kinds, photosOptional } = await import('../lib/feedback-contract.ts')
+const { APPEAL, BUG, hasPlace, kinds, photosOptional } = await import('../lib/feedback-contract.ts')
 const { ll2xz, xz2ll } = await import('../lib/projection.ts')
 const {
   FEEDBACK_MAX_X,
@@ -43,6 +43,8 @@ test('核心不变量：任意状态下只要底部提示为可提交（countEmp
               ...base,
               supplement: false,
               bodyText: kind === APPEAL ? '当时正常骑行被误判，麻烦核实' : '复现步骤说明',
+              // 封禁申诉自 IDOK-664 起必填账号 UID
+              ...(kind === APPEAL ? { appealUid: '100002' } : {}),
             })
             if (!presentation.countEmpty) {
               assert.deepEqual(
@@ -265,7 +267,7 @@ test('Opus 终审回归项：申诉隐藏默认游戏画面、补充信息校验
   )
   assert.deepEqual(
     validateFeedbackSubmit({
-      kind: APPEAL, hasItem: false, supplement: false, hasSelection: false, useDefaultShot: false, photoCount: 0, canCapture: true, bodyText: '网络波动误封请核实', banRecordId: 'legacy-42',
+      kind: APPEAL, hasItem: false, supplement: false, hasSelection: false, useDefaultShot: false, photoCount: 0, canCapture: true, bodyText: '网络波动误封请核实', banRecordId: 'legacy-42', appealUid: '100002',
     }),
     { ok: true, needsAutoCapture: false },
   )
@@ -282,4 +284,17 @@ test('Opus 终审回归项：申诉隐藏默认游戏画面、补充信息校验
     }),
     { ok: true, needsAutoCapture: true },
   )
+})
+
+test('IDOK-663 附带位置：只有 bug 可关，关掉后不带坐标、视角、朝向', () => {
+  const at = { lat: 25.29, lon: 110.29 }, view = { heading: 10, landmark_id: 'x' }
+  const bug = buildFeedbackDraftPayload({ kind: BUG, title: 't', body: 'b', location: at, view, withoutPlace: true })
+  assert.equal(bug.view, null)
+  assert.equal(bug.heading, null)
+  assert.equal(bug.landmark_id, null)
+  assert.equal(hasPlace(bug), false)
+  const other = buildFeedbackDraftPayload({ kind: '外观不像', title: 't', body: 'b', location: at, view, withoutPlace: true })
+  assert.equal(other.lat, at.lat)
+  assert.equal(other.view, view)
+  assert.equal(hasPlace({ ...at, view: null }), true)
 })

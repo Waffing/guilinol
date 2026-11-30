@@ -22,6 +22,7 @@ buildingMaterial.onBeforeCompile = shader => {
     uSigns: {value: b.signs.map(hex)}, uNeon: {value: b.neon.map(hex)}, uShopGlow: {value: hex(b.shopGlow)}, uWarm: {value: hex(b.windowWarm)},
     uCityUpgradeEnabled: cityUpgradeUniforms.uCityUpgradeEnabled,
     uFacadeReady: cityUpgradeUniforms.uFacadeReady,
+    uFacadeParallax: cityUpgradeUniforms.uFacadeParallax,
     uFacadeAlbedo: cityUpgradeUniforms.uFacadeAlbedo,
     uFacadeNormH: cityUpgradeUniforms.uFacadeNormH,
     uFacadeProps: cityUpgradeUniforms.uFacadeProps,
@@ -40,6 +41,7 @@ uniform vec3 uGlass; uniform vec3 uGlassLit; uniform vec3 uTimber; uniform vec3 
 uniform vec3 uSigns[6]; uniform vec3 uNeon[6]; uniform vec3 uShopGlow; uniform float uLine; uniform float uWindowLight;
 uniform float uCityUpgradeEnabled;
 uniform bool uFacadeReady;
+uniform float uFacadeParallax;
 uniform sampler2DArray uFacadeAlbedo;
 uniform sampler2DArray uFacadeNormH;
 uniform sampler2DArray uFacadeProps;
@@ -84,7 +86,7 @@ if (vRoof < .5) {
     #ifdef USE_FOG
     float camDist = distance(vFogWorld, cameraPosition);
     float nearFade = 1.0 - smoothstep(45.0, 115.0, camDist);
-    if (nearFade > 0.01) {
+    if (uFacadeParallax > 0.5 && nearFade > 0.01) {
       float h0 = textureGrad(uFacadeNormH, vec3(baseUv, layer), uvDx, uvDy).b;
       vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition);
       float det = uvDx.x * uvDy.y - uvDx.y * uvDy.x;

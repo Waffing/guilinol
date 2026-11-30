@@ -1032,20 +1032,3 @@ test('traffic motion tracker rejects slot-reorder ghost speeds & static roadside
   assert.equal(second.triggerId, first.triggerId, 're-entrant slip knockdown must not overwrite active session')
   assert.equal(second.fromRide, true, 're-entrant call must preserve fromRide=true')
 })
-
-test('IDOK-620 vehicle_hit only for >=15 km/h frontal hits; parked / slow / grazing cars just push', () => {
-  assert.equal(typeof kdMod.evaluateVehicleHit, 'function')
-  // 静止车
-  assert.equal(kdMod.evaluateVehicleHit({vx: 0, vz: 0, pushX: 0, pushZ: 0.05}), null)
-  // 5 km/h 正面
-  assert.equal(kdMod.evaluateVehicleHit({vx: 0, vz: 5 / 3.6, pushX: 0, pushZ: 0.05}), null)
-  // 原阈值 2.0 m/s（7 km/h）不再倒
-  assert.equal(kdMod.evaluateVehicleHit({vx: 2.2, vz: 0, pushX: 0.05, pushZ: 0}), null)
-  // 30 km/h 侧面擦过（推开方向与车速垂直）
-  assert.equal(kdMod.evaluateVehicleHit({vx: 30 / 3.6, vz: 0, pushX: 0, pushZ: 0.05}), null)
-  // 30 km/h 正撞
-  const hit = kdMod.evaluateVehicleHit({vx: 0, vz: 30 / 3.6, pushX: 0.01, pushZ: 0.06})
-  assert.ok(hit, '30 km/h head-on must knock down')
-  assert.ok(hit.severity >= 0.28 && hit.severity <= 1)
-  assert.ok(Math.abs(hit.impactSpeed - 30 / 3.6) < 1e-6)
-})

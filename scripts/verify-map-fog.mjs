@@ -33,7 +33,7 @@ try {
   }))
   assert.ok(born.stored > 0, 'walking should already have revealed the spawn cell')
   assert.equal(born.cells, born.stored, 'memory and localStorage agree')
-  assert.ok(born.area > 0 && born.area < .01, `one 10 m radius around spawn is a tiny patch, got ${born.area} km²`)
+  assert.ok(born.area > .02 && born.area < .12, `the spawn lights about 120 m around it (IDOK-652), got ${born.area} km²`)
   console.log('spawn reveal', JSON.stringify(born))
 
   // 点亮 800 m 外的一圈 → 计数和面积都要往上走（10 m 半径会覆盖若干 8 m 格）。

@@ -90,6 +90,21 @@
   --glass:var(--ui-glass);--glass-strong:var(--ui-glass-strong);--paper:var(--ui-paper);--paper-deep:var(--ui-paper-2);
   --ink:var(--ui-ink);--ink-soft:var(--ui-ink-soft);--seal:var(--ui-seal);--seal-light:var(--ui-seal-light);--line:var(--ui-glass-line);--serif:var(--ui-serif)}
 @media (pointer:coarse) and (not (any-pointer:fine)){:root{--ui-h:42px}}
+/* 不让浏览器替我们「变深色」（IDOK-635）。墨青 / 宣纸 / 朱砂本身就是一套定好的明暗：手机开了深色模式后，Chrome「自动深色」、
+   Android WebView 算法压暗会把宣纸色（#f4efe2）的底块——包括所有刻线小像的 currentColor 底——误判成浅色背景压成炭黑，字却保持纸色，
+   于是「字清楚、图标糊死」。only light 是 W3C color-scheme 的退出开关（index.html 的同名 meta 在样式表到达前就生效）；
+   forced-color-adjust:none 让 Windows 高对比度也不改这套色。 */
+:root,html,body{color-scheme:only light;forced-color-adjust:none}
+/* 系统深色模式下仍是这一套：把最核心的几枚明暗令牌原样再钉一遍（值与上面 :root 完全一致，改色时两处一起改）。
+   同时给「站点自带深色适配就不强制反色」的浏览器（如 Samsung Internet）一个明确信号。 */
+@media (prefers-color-scheme:dark){
+  :root{color-scheme:only light;
+    --ui-ink-950:#0e1614;--ui-ink-900:#14211e;--ui-surface:#16211e;--ui-surface-2:#1d2a27;--ui-surface-float:rgba(20,32,29,.86);
+    --ui-text:#f4efe2;--ui-text-2:rgba(244,239,226,.7);--ui-line-strong:rgba(244,239,226,.3);--ui-frame-line:#353e39;
+    --ui-paper:#f4efe2;--ui-paper-2:#e9e1cf;--ui-paper-3:#efe8d8;--ui-paper-hi:#fbf8f0;
+    --ui-ink:#2a302c;--ui-ink-soft:#5d655f;--ui-paper-line-strong:rgba(42,48,44,.3);
+    --ui-seal:#a9503c;--ui-seal-hi:#bd5e48}
+}
 [hidden]{display:none!important}
 body{font-family:var(--ui-serif)}
 

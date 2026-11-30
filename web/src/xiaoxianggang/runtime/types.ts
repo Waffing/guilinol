@@ -115,8 +115,12 @@ export interface XxgPlayerSnapshot {
 }
 
 export interface XxgExtendedIndoorScene extends XxgIndoorScene {
+  /** Leave at once without moving the street walker: it has already been taken somewhere else. */
+  abandon(): void
   /** Renders indoor.scene with indoor.camera via host renderer when state is inside or exiting. */
   renderFrame(): boolean
+  /** Immediately unwinds entering/inside/exiting state back to idle for unstuck or teleport recovery. */
+  abortToSurface(): { x: number; z: number; yaw: number } | null
   getPlayerSnapshot(): XxgPlayerSnapshot
   getLayout(): XxgLayout
   /** 人群上限、在场人数、生成/消失计数，以及路人画面的外观槽位、画出人数与开销；人群关闭或未挂载时为 null。 */

@@ -339,6 +339,72 @@ try {
   // The telemetry line is written by the flight tick; software rendering can starve rAF, so step it.
   await page.evaluate(() => window.droneStep(0.1, 4))
   await page.waitForFunction(() => ((document.querySelector('.rc .rc-tele')?.textContent ?? '').trim().length > 0), null, {timeout: 60000, polling: 250})
+  // IDOK-653: 「附近可挂载」在运载机遥控画面里常驻 —— 以前附近一没目标就把整块 hidden 掉，
+  // 玩家根本不知道有「挂载」这个功能；现在空列表改显示引导，并接上真实数据源。
+  const mountPanel = await page.evaluate(() => {
+    const box = document.querySelector('.rc-mounts')
+    return {
+      exists: !!box,
+      hidden: box?.hidden ?? null,
+      head: (document.querySelector('.rc-mounts-head')?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+      items: document.querySelectorAll('.rc-mount-item').length,
+      empty: (document.querySelector('.rc-mount-empty')?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+      scan: window.droneDebug().mountScan,
+    }
+  })
+  console.log('mount panel', JSON.stringify(mountPanel))
+  assert.equal(mountPanel.exists, true, 'the mount panel is part of the RC view')
+  assert.equal(mountPanel.hidden, false, 'IDOK-653: the mount panel stays visible even with no nearby targets')
+  assert.match(mountPanel.head, /附近可挂载/, 'the panel is titled 附近可挂载')
+  assert.match(mountPanel.head, /40 m/, 'the scan radius is shown in the head')
+  assert.ok(mountPanel.items > 0 || /暂无可挂载/.test(mountPanel.empty), 'the panel lists targets or gives an empty-state hint')
+  assert.equal(mountPanel.scan.radius, 40, 'the lifter scans a 40 m radius')
+  assert.equal(mountPanel.scan.maxDrop, 90, 'air-to-ground sling loads are allowed from up to 90 m above')
+  assert.ok(mountPanel.scan.sources.cargo > 0, 'static mount points (spots / shops / luggage) feed the scanner')
+
+  // 真实点位扫描：交通车/人都是 BatchedMesh 实例，旧代码靠 scene.traverse 找 'car'/'bike' 永远扫不到。
+  // 现在读 traffic 的 sim 快照 + 静态挂载点；traffic 是懒加载的，冷启动没起来时也要有静态兜底。
+  const scanProbe = await page.evaluate(() => {
+    const f = window.droneDebug().flight
+    const actors = (window.viewer?.trafficProbe?.mountActors?.() ?? []).filter(a => a.scale > .5)
+    const target = actors.find(a => a.kind === 'scooter') ?? actors.find(a => a.kind === 'car') ?? actors[0] ?? null
+    const around = window.droneScanAt(f.x, f.y, f.z)
+    const atActor = target ? window.droneScanAt(target.x, target.y + 6, target.z) : null
+    return {
+      actorCount: actors.length,
+      sources: window.droneDebug().mountScan.sources,
+      around,
+      atActor,
+      far: window.droneScanAt(f.x, f.y + 120, f.z).length,
+      actorId: target ? `actor:${target.id}` : null,
+    }
+  })
+  console.log('mount scan', JSON.stringify({actorCount: scanProbe.actorCount, sources: scanProbe.sources, around: scanProbe.around?.length, atActor: scanProbe.atActor?.length ?? null}))
+  assert.ok(scanProbe.around && scanProbe.around.length > 0, 'scanning around the aircraft returns real mount choices')
+  assert.ok(scanProbe.around.every(m => Number.isFinite(m.distance)), 'every choice carries a horizontal distance')
+  assert.ok(scanProbe.around.every(m => typeof m.overload === 'boolean'), 'overweight choices are flagged')
+  if (scanProbe.actorCount > 0) {
+    assert.ok(scanProbe.atActor && scanProbe.atActor.some(m => m.id === scanProbe.actorId), 'traffic actors are listed when the sim is loaded')
+    assert.ok(scanProbe.sources.traffic > 0, 'the traffic actor snapshot feeds the scanner')
+  }
+  assert.equal(scanProbe.far, 0, 'targets more than 90 m below are out of reach')
+  // 超重项照旧列出来，但标「超载」并禁用 —— 以前在扫描里被直接丢掉，玩家看不到有车。
+  const overload = await page.evaluate(() => {
+    window.droneAddMount('car')
+    const items = Array.from(document.querySelectorAll('.rc-mount-item'))
+    return {
+      total: items.length,
+      disabled: items.filter(node => node.disabled).length,
+      text: (items.find(node => node.disabled)?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+      glyph: !!document.querySelector('.rc-mount-glyph'),
+      kinds: Array.from(new Set(items.map(node => node.dataset.kind))).sort(),
+    }
+  })
+  console.log('mount overload', JSON.stringify(overload))
+  assert.ok(overload.disabled >= 1, 'an overweight car is listed but disabled, not silently dropped')
+  assert.match(overload.text, /超载/, 'the overweight choice is labelled 超载')
+  assert.equal(overload.glyph, true, 'choices carry a category glyph')
+
   // IDOK-613: 遥控画面里「附近可挂载」——点一下真的挂上，卸下也走这里。
   await page.evaluate(() => window.droneAddMount('person'))
   await page.waitForFunction(() => !!document.querySelector('.rc-mount-item'), null, {timeout: 20000, polling: 200})
@@ -350,7 +416,12 @@ try {
   console.log('mount ui', JSON.stringify(mountUi))
   assert.ok(mountUi.buttons >= 1, 'nearby mountables show a mount button in the RC view')
   assert.match(mountUi.label, /测试乘客/, `the mount button names the target: ${mountUi.label}`)
-  await page.evaluate(() => document.querySelector('.rc-mount-item')?.click())
+  // IDOK-653: 面板定稿截图（带类别圆印 / 距离 / 超载签）。SwiftShader 下截图偶发超时，不影响断言。
+  try { await page.screenshot({path: 'captures/drone-rc-mounts.png', timeout: 120000}) } catch (error) {
+    console.log('mount screenshot skipped:', String(error).slice(0, 90))
+  }
+  // 截图可能拖过 60 s，真实扫描会把测试项冲掉，点之前再塞一次。
+  await page.evaluate(() => { window.droneAddMount('person'); document.querySelector('.rc-mount-item')?.click() })
   await page.waitForFunction(() => window.droneDebug().attached === true, null, {timeout: 30000, polling: 200})
   const mountedState = await page.evaluate(() => window.droneDebug())
   console.log('mounted', JSON.stringify({load: mountedState.load, grams: mountedState.flight?.load, payload: mountedState.payload}))

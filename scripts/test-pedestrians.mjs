@@ -497,3 +497,19 @@ test('real Guilin road graph enforces zero vehicles in campus quiet zones while 
   assert.ok(pedFrames > 1000, `expected active pedestrian traffic around campuses, got ${pedFrames}`)
   assert.ok(insideQuietPedFrames > 0, `expected campus-sidewalk pedestrians retained inside quiet zones, got ${insideQuietPedFrames}`)
 })
+
+test('IDOK-654: nobody spawns on a pavement scrap too short to walk anywhere', () => {
+  const graph = walks => ({
+    nodes: [{id: 1, x: 5000, y: 0, z: 5000}, {id: 2, x: 5060, y: 0, z: 5000}], walks: [], signals: [],
+    lanes: [{id: 1, from: 1, to: 2, kind: 'motor', cls: 'secondary', street: 'fixture', offset: 0, speedKmh: 20, npcWalks: walks}],
+  })
+  const camera = {x: 5030, y: 2, z: 5040}
+  const people = walks => {
+    const sim = new Traffic(graph(walks), makeSeededRng(), 120)
+    for (let i = 0; i < 600; i++) sim.step(.05, camera, () => false)
+    return sim.actors.filter(actor => actor.kind === 'person')
+  }
+  assert.equal(people([[5000, 5010, 5002.2, 5010]]).length, 0, 'a lone 2.2 m piece must stay empty')
+  assert.ok(people([[5000, 5010, 5030, 5010]]).length >= 3, 'a real pavement keeps its walkers')
+  assert.ok(people([[5000, 5010, 5005, 5010], [5005, 5010, 5010, 5010]]).length >= 1, 'short pieces that join up still count')
+})

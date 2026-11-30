@@ -2,6 +2,8 @@ import {SignalPlan,type SignalState} from './signals.ts'
 import {axleHeight,contactPose} from './lane-surface.ts'
 import {nearStatic,resolveContact,staticSolids,pickups,type Solid} from './contact.ts'
 import {CAR_SCALE} from '../drive/scale.ts'
+import {NOTICE,SIDE_ROOM,STANDING_FOR,STANDING_SPEED,WAIT_GAP,spanOf,wayFree,waysPast,type Blocker,type Frame,type Overtake,type Span} from './overtake.ts'
+import type {Knock,Pose} from './knock.ts'
 import {bayBehind,canRoute,clearance,engaged,passage,retreatTrack,type Corridor,type Profile} from './narrow.ts'
 import {clampOutsideShizijieNoPedZone,isInShizijieNoPedZone,isNearShizijiePrecinct,segmentHitsShizijieNoPedZone} from '../shizijie-zone.ts'
 import {QUIET_ZONES,QUIET_ZONE_BUFFER_M,isPointInQuietZone,normalizeQuietZones,segmentHitsQuietZone,type QuietZonePolygon} from '../game/quiet-zones.ts'
@@ -27,7 +29,7 @@ export type Track = Lane & {
   inQuietZone?:boolean,nearQuietZone?:boolean,
   virtual?:boolean,sourceLaneId?:number,
   outwardSign?:1|-1,dodgeMin?:number,dodgeMax?:number,tightEdge?:boolean,
-  surfaceState?:'pending'|'ok'|'rejected',suspectVerge?:boolean,pairTrack?:Track,
+  surfaceState?:'pending'|'ok'|'rejected',suspectVerge?:boolean,pairTrack?:Track,roams?:boolean,roamCheckedAt?:number,
   walkGraph?:boolean,alleySynth?:boolean,nextSurfaceCheckAt?:number,
   origStartX?:number,origStartZ?:number,origEndX?:number,origEndZ?:number,
 }
@@ -35,6 +37,9 @@ type MotorSeg = {id:number,cls?:string,street?:string,ax:number,az:number,bx:num
 const MOTOR_CLEARANCE=.45
 const MEDIAN_HALF_SPAN=10
 const WALK_MIN_LEN=2
+// IDOK-654: a street's whole quota of walkers used to land on the one 2 m scrap of pavement left of it.
+const WALK_MIN_ROAM=8
+const ROAM_RETRY_S=4
 const WALK_EDGE_KEEP=.45
 const isSafeWalkSurface=(kinds:readonly number[])=>(kinds.includes(1)||kinds.includes(6))&&!kinds.includes(0)&&!kinds.includes(5)
 const isVergeSurface=(kinds:readonly number[])=>kinds.includes(4)&&!kinds.includes(1)&&!kinds.includes(6)
@@ -314,17 +319,23 @@ export type Actor = {
   ticketReceiveAnimUntil?:number,ticketReceiveAnimDuration?:number,ticketReceiveAnimActive?:boolean,ticketReceiveAnimElapsed?:number,
   postTicketSlowUntil?:number,
   ghostPassUntil?:number,
+  /** IDOK-676: lane side a fleeing rider keeps to; whether it stands for the officer; whether `dodge` carries `encroachOffset` (pulled over). */
+  fleeSide?:-1|1,officerHold?:boolean,encroachInDodge?:boolean,
   pendingRecycle?:boolean,recycleHeadingX?:number,recycleHeadingZ?:number,recycleSpeed?:number,
   spawnStreet?:string,
   softRetiring?:boolean,
   pedDwellTurn?:boolean,
   farSkipPhase?:number,
+  /** IDOK-649: thrown by the player's car; see knock.ts. */
+  knock?:Knock,
+  /** IDOK-649: going around a standing vehicle; see overtake.ts. */
+  overtake?:Overtake,overtakeCheckAt?:number,
 }
 export type Position = {x:number,z:number,y:number}
 export const MAX_ACTORS=100
-export const MOBILE_ACTORS=80
+export const MOBILE_ACTORS=56
 export const FLOW_DESKTOP_ACTORS=148
-export const FLOW_MOBILE_ACTORS=92
+export const FLOW_MOBILE_ACTORS=64
 export interface CityFlowOptions {
   /** Enables spatial urban heat + 24h diurnal/weather tide + length-weighted street quotas. Default false. */
   enabled?:boolean
@@ -361,6 +372,8 @@ export const SECONDARY_VIOLATION_STACK_PROB=0.28
 export const OVERLOAD_NO_HELMET_STACK_PROB=VIOLATOR_NO_HELMET_CONDITIONAL_RATE
 export const POST_TICKET_SLOW_DURATION_S=3.0
 export const POST_TICKET_SLOW_MAX_SPEED_MS=2.2
+/** How far the vehicle in front must pull ahead of the stop gap before one standing behind it moves up (m). */
+const QUEUE_RESTART_GAP=.35
 const MAX_PLAYER_HIT_SPEED_MS=24.5/3.6
 const HORN_WARN_DIST_M=26
 const BRAKE_START_DIST_M=20
@@ -1234,8 +1247,112 @@ export class Traffic {
     const col=Math.floor(x/16),row=Math.floor(z/16)
     for(let east=col-1;east<=col+1;east++)for(let south=row-1;south<=row+1;south++){
       const bin=this.obstacles.get(east*65536+south)
-      if(bin)for(const item of bin)if('kind' in item&&item.kind!=='person'&&Math.abs(item.x-x)<10&&Math.abs(item.z-z)<10)visit(item)
+      if(bin)for(const item of bin)if('kind' in item&&item.kind!=='person'&&!item.knock&&Math.abs(item.x-x)<10&&Math.abs(item.z-z)<10)visit(item)
     }
+  }
+  private standing?:Blocker
+  private standingSince=Infinity
+  private lastVehicle={x:NaN,z:NaN}
+  private watchVehicle(vehicle:Blocker|undefined,dt:number){
+    const moved=vehicle?Math.hypot(vehicle.x-this.lastVehicle.x,vehicle.z-this.lastVehicle.z):NaN
+    if(!(moved<=STANDING_SPEED*dt))this.standingSince=vehicle?this.time:Infinity
+    this.lastVehicle.x=vehicle?.x??NaN;this.lastVehicle.z=vehicle?.z??NaN
+    this.standing=vehicle&&this.time-this.standingSince>=STANDING_FOR?vehicle:undefined
+  }
+  private laneSide(actor:Actor){return actor.track.offset+actor.dodge+(actor.encroachOffset??0)+(actor.wrongWay?WRONG_WAY_LATERAL_OFFSET:0)}
+  /** Road beside the lane that may be used to get past something: the drawn carriageway, or the lanes of this street where that has not loaded. */
+  private openRoad(track:Track,x:number,z:number){
+    if(track.nearQuietZone&&this.isPointQuiet(x,z))return false
+    const kinds=this.surfaceAt?.(x,z)
+    if(kinds?.length)return kinds.includes(0)&&!kinds.includes(1)&&!kinds.includes(4)&&!kinds.includes(6)
+    const side=(z-track.start.z)*track.dx-(x-track.start.x)*track.dz
+    const within=(offset:number,width?:number)=>Math.abs(side-offset)<=(width??3)/2
+    if(within(track.offset,track.width))return true
+    for(const lane of this.exits.get(track.from)??[])if(!lane.walk&&lane.to===track.to&&within(lane.offset,lane.width))return true
+    for(const lane of this.exits.get(track.to)??[])if(!lane.walk&&lane.to===track.from&&within(-lane.offset,lane.width))return true
+    return false
+  }
+  /** What stands in this actor's way: the player's vehicle, or one left on its lane. */
+  private findStanding(actor:Actor,frame:Frame):{blocker:Blocker,span:Span}|undefined{
+    const {track}=actor
+    let found:{blocker:Blocker,span:Span}|undefined
+    const consider=(blocker:Blocker)=>{
+      if(Math.abs(blocker.y-actor.y)>2)return
+      const span=spanOf(blocker,actor.x,actor.z,frame)
+      const gap=span.along-span.halfAlong-actor.halfLength
+      if(span.along<0||gap>NOTICE||gap<-.5||Math.abs(span.side)>=span.halfSide+actor.halfWidth+.15)return
+      if(!found||span.along<found.span.along)found={blocker,span}
+    }
+    if(this.standing)consider(this.standing)
+    if(pickups.hasNearby(actor.x,actor.z)||pickups.hasNearby(actor.x+frame.dx*16,actor.z+frame.dz*16))for(const {solid} of this.parkingHits(track,false))consider(solid)
+    return found
+  }
+  /** Looks for a free way around a standing vehicle and returns the span to steer by while one is being passed. */
+  private steerAround(actor:Actor,frame:Frame):Span|undefined{
+    const pass=actor.overtake
+    if(pass){
+      const span=spanOf(pass.blocker,actor.x,actor.z,frame)
+      const gone=pass.blocker!==this.standing&&!pickups.hasNearby(pass.blocker.x,pass.blocker.z)
+      let keep=!gone&&span.along>-(span.halfAlong+actor.halfLength+1)&&span.along<NOTICE+10
+      // Still behind it: give up when the way closes, say for someone coming the other way.
+      if(keep&&span.along-span.halfAlong-actor.halfLength>1.5&&this.time>=(actor.overtakeCheckAt??0)){
+        actor.overtakeCheckAt=this.time+.4
+        keep=this.canPass(actor,frame,pass.blocker,span,span.side+pass.side*(span.halfSide+actor.halfWidth+SIDE_ROOM))
+      }
+      if(keep)return span
+      actor.overtake=undefined
+    }
+    if(actor.overtakeCheckAt!==undefined&&this.time<actor.overtakeCheckAt)return
+    const found=this.findStanding(actor,frame)
+    if(!found)return
+    actor.overtakeCheckAt=this.time+.4
+    // Whoever stands in front of a red light is queueing, not blocking the road.
+    const track=actor.track
+    if(!actor.wrongWay&&this.signal.has(track.to)&&this.phase(track)!=='green'&&track.length-actor.dist<40)return
+    for(const {side,shift} of waysPast(found.span,actor.halfWidth))if(this.canPass(actor,frame,found.blocker,found.span,shift)){
+      actor.overtake={blocker:found.blocker,side};return found.span
+    }
+  }
+  private canPass(actor:Actor,frame:Frame,blocker:Blocker,span:Span,shift:number){
+    if(Math.abs(shift)>4.2)return false
+    const {track}=actor,way=frame.reverse?-1:1
+    const open=(along:number,side:number)=>{
+      const x=actor.x+way*along*frame.dx-side*frame.dz,z=actor.z+way*along*frame.dz+side*frame.dx
+      let clear=true
+      if(nearStatic(x,z))staticSolids(x,z,solid=>{
+        if(solid===blocker||Math.abs(solid.y-actor.y)>2)return
+        const dx=x-solid.x,dz=z-solid.z,cosine=Math.cos(solid.yaw),sine=Math.sin(solid.yaw)
+        if(Math.abs(dx*cosine-dz*sine)<solid.halfWidth+.25&&Math.abs(dx*sine+dz*cosine)<solid.halfLength+.25)clear=false
+      })
+      return clear&&this.openRoad(track,x,z)
+    }
+    return wayFree(span,shift,actor.halfWidth,actor.halfLength,open,visit=>{
+      for(const other of this.actors){
+        if(other===actor||other.leaving||Math.abs(other.y-actor.y)>2||Math.abs(other.x-actor.x)>90||Math.abs(other.z-actor.z)>90)continue
+        const at=spanOf(other,actor.x,actor.z,frame)
+        visit(at.along,at.side,at.halfAlong,at.halfSide,other.speed*way*(Math.sin(other.yaw)*frame.dx+Math.cos(other.yaw)*frame.dz))
+      }
+    })
+  }
+  /** Where a thrown rider rides on from: the nearest place of its lane, off-centre by as much as it was thrown aside. */
+  rejoin(actor:Actor):Pose{
+    const {x,z}=actor
+    for(let hop=0;hop<4;hop++){
+      const track=actor.track,along=(x-track.start.x)*track.dx+(z-track.start.z)*track.dz
+      const next=!actor.wrongWay&&along>track.length?(this.exits.get(track.to)??[]).find(lane=>!lane.walk&&lane.kind===track.kind&&lane.to!==track.from&&lane.street===track.street&&lane.dx*track.dx+lane.dz*track.dz>.7&&this.usable(lane)):undefined
+      if(next){actor.track=next;continue}
+      actor.dist=Math.max(.01,Math.min(track.length-.01,along))
+      break
+    }
+    const track=actor.track
+    actor.dodge=0
+    const side=(z-track.start.z)*track.dx-(x-track.start.x)*track.dz-this.laneSide(actor)
+    actor.dodge=Math.max(-3.2,Math.min(3.2,side))
+    const px=track.start.x+track.dx*actor.dist-track.dz*this.laneSide(actor),pz=track.start.z+track.dz*actor.dist+track.dx*this.laneSide(actor)
+    if(!this.openRoad(track,px,pz))actor.dodge=0
+    actor.speed=0;actor.waitingFor=undefined;actor.waitingSince=undefined;actor.overtake=undefined
+    this.position(actor)
+    return {x:actor.x,y:actor.y,z:actor.z,yaw:actor.yaw}
   }
   private random:()=>number
   private checkWaitsAt=0
@@ -1972,20 +2089,43 @@ export class Traffic {
       if(len<2.5)continue
       const dx=(end.x-start.x)/len,dz=(end.z-start.z)/len
       const hasOffset=Math.abs(rawOff)>=.01
-      const sx=hasOffset?start.x-dz*rawOff:start.x
-      const sz=hasOffset?start.z+dx*rawOff:start.z
-      const ex=hasOffset?end.x-dz*rawOff:end.x
-      const ez=hasOffset?end.z+dx*rawOff:end.z
-      if(segmentHitsShizijieNoPedZone(sx,sz,ex,ez))continue
-      // Strictly exclude any walk segment colliding with ANY motor/bus lane (all road classes) or divided medians.
-      let hitsMotor=false
-      const probes=len>24?[0.15,0.35,0.5,0.65,0.85]:[0.2,0.5,0.8]
-      for(let p=0;p<probes.length;p++){
-        const t=probes[p]
-        const px=sx+(ex-sx)*t,pz=sz+(ez-sz)*t
-        if(this.hitsMotorLane(px,pz,.35)||this.sideClearances(px,pz,dx,dz).betweenMotors){hitsMotor=true;break}
+      let sx=hasOffset?start.x-dz*rawOff:start.x
+      let sz=hasOffset?start.z+dx*rawOff:start.z
+      let ex=hasOffset?end.x-dz*rawOff:end.x
+      let ez=hasOffset?end.z+dx*rawOff:end.z
+      let sy=start.y,ey=end.y
+      // Strictly exclude any walk segment colliding with ANY motor/bus lane (all road classes), medians, or no-ped zones.
+      const safeWalkGraphPt=(px:number,pz:number)=>
+        !isInShizijieNoPedZone(px,pz)&&!this.hitsMotorLane(px,pz,MOTOR_CLEARANCE)&&!this.sideClearances(px,pz,dx,dz).betweenMotors
+      const probeSteps=Math.max(4,Math.ceil(len/2))
+      let fullSafe=true
+      for(let p=0;p<=probeSteps;p++){
+        const t=p/probeSteps
+        if(!safeWalkGraphPt(sx+(ex-sx)*t,sz+(ez-sz)*t)){fullSafe=false;break}
       }
-      if(hitsMotor)continue
+      let trimmed=false
+      if(!fullSafe){
+        const segs=this.extractSafeSegments(sx,sz,ex,ez,safeWalkGraphPt)
+        let bestSeg:[number,number,number,number]|undefined,bestLen=0
+        for(const seg of segs){
+          const l=Math.hypot(seg[2]-seg[0],seg[3]-seg[1])
+          if(l>bestLen&&l>=3){bestLen=l;bestSeg=seg}
+        }
+        if(!bestSeg)continue
+        const trimmedStart=Math.hypot(bestSeg[0]-sx,bestSeg[1]-sz)>.15
+        const trimmedEnd=Math.hypot(bestSeg[2]-ex,bestSeg[3]-ez)>.15
+        const inA=trimmedStart?.35:0,inB=trimmedEnd?.35:0
+        if(bestLen-inA-inB<2.5)continue
+        const nsx=bestSeg[0]+dx*inA,nsz=bestSeg[1]+dz*inA
+        const nex=bestSeg[2]-dx*inB,nez=bestSeg[3]-dz*inB
+        const t0=Math.max(0,Math.min(1,((nsx-sx)*dx+(nsz-sz)*dz)/len))
+        const t1=Math.max(0,Math.min(1,((nex-sx)*dx+(nez-sz)*dz)/len))
+        sy=start.y+(end.y-start.y)*t0
+        ey=start.y+(end.y-start.y)*t1
+        sx=nsx;sz=nsz;ex=nex;ez=nez
+        trimmed=true
+      }
+      if(segmentHitsShizijieNoPedZone(sx,sz,ex,ez))continue
       if(nearExistingNpcWalk(sx,sz,ex,ez,dx,dz))continue
       const mx=(sx+ex)*.5,mz=(sz+ez)*.5
       const heat=sampleSpatialHeat(mx,mz)
@@ -2000,13 +2140,13 @@ export class Traffic {
       const fwdId=-(rawId*2+1000001)
       const revId=-(rawId*2+1000002)
       let fNode=fromId,tNode=toId
-      if(hasOffset){
+      if(hasOffset||trimmed){
         fNode=-(rawId*2+5000001)
         tNode=-(rawId*2+5000002)
-        nodes.set(fNode,{id:fNode,x:sx,z:sz,y:start.y})
-        nodes.set(tNode,{id:tNode,x:ex,z:ez,y:end.y})
+        nodes.set(fNode,{id:fNode,x:sx,z:sz,y:sy})
+        nodes.set(tNode,{id:tNode,x:ex,z:ez,y:ey})
       }
-      const rawHeights=Array.isArray(entry[4])&&entry[4].length>=4?entry[4]:undefined
+      const rawHeights=!trimmed&&Array.isArray(entry[4])&&entry[4].length>=4?entry[4]:undefined
       let revHeights:number[]|undefined
       if(rawHeights){
         revHeights=new Array(rawHeights.length)
@@ -2253,6 +2393,24 @@ export class Traffic {
     }
     return best
   }
+  /** Whether a walker on this track can go WALK_MIN_ROAM metres, onward and back together, before running out of pavement. */
+  private roams(track:Track):boolean{
+    if(track.length>=WALK_MIN_ROAM)return true
+    // A yes is final. A no may only mean the neighbouring tile is not in yet, so ask again later.
+    if(track.roams||track.roamCheckedAt!==undefined&&this.time-track.roamCheckedAt<ROAM_RETRY_S)return Boolean(track.roams)
+    let metres=track.length
+    const seen=new Set<Track>([track])
+    for(const from of [track,track.pairTrack]){
+      let at:Track|undefined=from
+      while(at&&metres<WALK_MIN_ROAM){
+        const next:{track:Track,dist:number}|undefined=this.onwardWalk(at)
+        if(!next||seen.has(next.track)||next.track.pairTrack&&seen.has(next.track.pairTrack))break
+        seen.add(next.track);metres+=next.track.length-next.dist;at=next.track
+      }
+    }
+    track.roamCheckedAt=this.time
+    return track.roams=metres>=WALK_MIN_ROAM
+  }
   private shizijieTurnOrReverse(track:Track){
     const {x,z}=track.end
     if(!isNearShizijiePrecinct(x,z,12))return undefined
@@ -2409,7 +2567,7 @@ export class Traffic {
     const candidates:{track:Track,min:number,max:number,end:number}[]=[]
     let availableLength=0
     for(const track of tracks){
-      if(!this.usable(track))continue
+      if(!this.usable(track)||track.walk&&!this.roams(track))continue
       const dx=camera.x-track.start.x+track.dz*track.offset,dz=camera.z-track.start.z-track.dx*track.offset
       const center=dx*track.dx+dz*track.dz,span=Math.sqrt(searchRadius**2-(dx*track.dz-dz*track.dx)**2)
       const min=Math.max(0,center-span),max=Math.min(track.length,center+span)
@@ -2742,7 +2900,7 @@ export class Traffic {
     }
     return budget
   }
-  step(dt:number,camera:Position,vehicle?:Position,visible?:(point:Position)=>boolean,profile?:(spawn:number,grid:number,motion:number)=>void){
+  step(dt:number,camera:Position,vehicle?:Blocker,visible?:(point:Position)=>boolean,profile?:(spawn:number,grid:number,motion:number)=>void){
     const currentRef=latestTrafficRef?.deref()
     if(!this.dutyConfig.dutyOnly){if(currentRef!==this)latestTrafficRef=new WeakRef(this)}
     else if(!currentRef)latestTrafficRef=new WeakRef(this)
@@ -2943,7 +3101,7 @@ export class Traffic {
               actor.cited||actor.ticketReceived||actor.holdingReceipt||
               (actor.dutyState&&actor.dutyState!=='normal')||
               (actor.whistleSlowUntil!==undefined&&actor.whistleSlowUntil>this.time)||
-              actor.lookAtOfficer
+              actor.lookAtOfficer||actor.knock||actor.overtake
             )continue
             const stKey=(actor.spawnStreet??actor.track.street)+':'+actor.track.walk
             const tgt=targetByKey.get(stKey)
@@ -2986,6 +3144,7 @@ export class Traffic {
       if(hasJunctions&&actor.kind!=='person'&&actor.dist<6&&this.junctions.has(actor.track.from)&&!occupiedJunctions.has(actor.track.from))occupiedJunctions.set(actor.track.from,actor)
       this.insertObstacle(actor)
     }
+    this.watchVehicle(vehicle,dt)
     if(vehicle)this.insertObstacle(vehicle)
     if(hasQueues){
       for(const [node,queue] of this.queues){
@@ -3098,6 +3257,14 @@ export class Traffic {
         }else{
           actor.scale=Math.max(0,actor.scale-dt/.4);return
         }
+      }
+      // Thrown by the player's car: `stepKnock` moves it, frame by frame.
+      if(actor.knock){actor.speed=0;return}
+      // `position` drops the encroachment of whoever is pulled over: move it into `dodge`, so that nobody jumps aside.
+      const pulledAside=actor.dutyState==='pulling_over'||actor.dutyState==='pulled_over'
+      if(!person&&pulledAside!==Boolean(actor.encroachInDodge)){
+        actor.dodge+=(pulledAside?1:-1)*(actor.encroachOffset??0)
+        actor.encroachInDodge=pulledAside
       }
       if(person&&this.isPedestrianExcluded(actor.x,actor.z,actor)){actor.leaving=true;actor.scale=Math.max(0,actor.scale-dt/.4);return}
       if(person&&track.surfaceState==='pending'&&this.surfaceAt){
@@ -3251,11 +3418,6 @@ export class Traffic {
           }
           if(!switched){
             actor.dutyState='fleeing'
-            if(!reverse){
-              const side=odz*dirX-odx*dirZ
-              const maxDodgeBound=track.gradeSeparated==='jiefang'?.6:.85
-              actor.dodge=Math.max(-maxDodgeBound,Math.min(maxDodgeBound,actor.dodge-Math.sign(side||1)*.6))
-            }
           }
         }
       }
@@ -3269,6 +3431,8 @@ export class Traffic {
           if(actor.dutyState==='fleeing'||actor.dutyState==='evading')actor.dutyState='normal'
         }
       }
+      const escaping=actor.dutyState==='fleeing'||actor.dutyState==='evading'
+      if(!escaping)actor.fleeSide=undefined
       // Post-ticket slow departure for 3 seconds before resuming normal speed
       if(actor.postTicketSlowUntil!==undefined){
         if(this.time<actor.postTicketSlowUntil){
@@ -3291,13 +3455,21 @@ export class Traffic {
       }
       // Duty-mode honk-first -> decelerate -> gentle-hit logic (and anti-clip yield for fleeing scooters).
       let desiredSpeed=Math.min(maxSpeed,actor.speed+dt*accelRate)
-      if(!person&&officer&&actor.kind==='scooter'&&(actor.dutyState==='fleeing'||actor.dutyState==='evading')){
+      if(!person&&officer&&actor.kind==='scooter'&&escaping){
         const odx=officer.x-actor.x,odz=officer.z-actor.z,ody=Math.abs(officer.y-actor.y)
         const oahead=odx*dirX+odz*dirZ,olateral=Math.abs(odx*dirZ-odz*dirX)
-        if(ody<=2.5&&oahead>0&&oahead<7.5&&olateral<actor.halfWidth+0.85){
-          const side=odz*dirX-odx*dirZ
-          const maxDodgeBound=track.gradeSeparated==='jiefang'?.6:.85
-          actor.dodge=Math.max(-maxDodgeBound,Math.min(maxDodgeBound,actor.dodge-Math.sign(side||1)*dt*2.2))
+        // Swerve away from the officer, in the lane frame so that wrong-way riders do too. The side is kept:
+        // picking it anew each tick made riders hop from side to side, standing ones most of all.
+        const laneSide=odz*track.dx-odx*track.dz
+        if(actor.fleeSide===undefined||laneSide*actor.fleeSide>.6)actor.fleeSide=laneSide>0?-1:1
+        const inWay=ody<=2.5&&oahead>0&&oahead<7.5&&olateral<actor.halfWidth+0.85
+        if(inWay||actor.dutyState==='fleeing'){
+          const bound=track.gradeSeparated==='jiefang'?.6:.85
+          const step=Math.min(2.2,.25+.5*actor.speed)*dt
+          const gap=actor.fleeSide*bound-actor.dodge
+          actor.dodge+=Math.max(-step,Math.min(step,gap))
+        }
+        if(inWay){
           if(oahead<4.2&&olateral<actor.halfWidth+0.62){
             const yieldCap=oahead<=1.8?0:maxSpeed*Math.max(0,(oahead-1.8)/2.4)
             actor.brakingForOfficer=true
@@ -3305,7 +3477,8 @@ export class Traffic {
           }
         }
       }
-      if(!person&&officer&&actor.dutyState!=='fleeing'&&actor.dutyState!=='evading'){
+      let officerHold=false
+      if(!person&&officer&&!escaping){
         const odx=officer.x-actor.x,odz=officer.z-actor.z,ody=Math.abs(officer.y-actor.y)
         const oahead=odx*dirX+odz*dirZ,olateral=Math.abs(odx*dirZ-odz*dirX)
         const inCarLane=actor.kind==='car'&&!officerInSafeZone&&ody<=2.5&&oahead>-1&&oahead<=HORN_WARN_DIST_M&&olateral<actor.halfWidth+1.1
@@ -3345,8 +3518,12 @@ export class Traffic {
           if(oahead<=-2||olateral>actor.halfWidth+1.8)actor.officerWarningSince=undefined
           if(ody<=2.5&&oahead>-1&&oahead<26&&olateral<6.5){
             let cautionCap=maxSpeed
-            if(actor.kind==='scooter'&&olateral<actor.halfWidth+1.0&&oahead>0&&oahead<10){
-              cautionCap=oahead<=2.4?0:maxSpeed*Math.max(0,(oahead-2.2)/8)
+            // Whoever stands for the officer moves off only once the way is clearly open again.
+            const held=actor.officerHold===true
+            if(actor.kind==='scooter'&&olateral<actor.halfWidth+(held?1.3:1.0)&&oahead>0&&oahead<10){
+              officerHold=held||oahead<=2.4
+              if(held&&oahead>2.9)officerHold=false
+              cautionCap=officerHold?0:maxSpeed*Math.max(0,(oahead-2.2)/8)
             }else if(olateral<actor.halfWidth+1.1&&oahead>0&&oahead<14){
               cautionCap=maxSpeed*Math.max(0,(oahead-2.5)/14)
             }else{
@@ -3362,6 +3539,14 @@ export class Traffic {
             }
           }
         }
+      }
+      actor.officerHold=officerHold
+      const around=!person&&!this.dutyConfig.dutyOnly&&!this.dutyConfig.constrainActorPosition&&(actor.dutyState===undefined||actor.dutyState==='normal')
+      const frame:Frame|undefined=around?{x:actor.x,z:actor.z,dx:track.dx,dz:track.dz,reverse}:undefined
+      const passing=frame&&this.steerAround(actor,frame)
+      if(passing&&passing.along-passing.halfAlong-actor.halfLength<14){
+        const slow=actor.kind==='car'?3.6:3.2
+        desiredSpeed=actor.speed>slow?Math.max(slow,actor.speed-5*dt):Math.min(slow,desiredSpeed)
       }
       let advance=desiredSpeed*dt
       if(actor.down>0){actor.down-=dt;actor.waitingFor=previousBlocker;return}
@@ -3379,7 +3564,15 @@ export class Traffic {
       const safeMaxDodge=person?Math.min(squeeze?2*WALK_OFFSET:track.dodgeMax??WALK_OFFSET,room?.[1]??Infinity):WALK_OFFSET
       let minDodge=safeMinDodge,maxDodge=safeMaxDodge
       const previousX=actor.x,previousZ=actor.z
-      if(!person&&actor.dutyState!=='fleeing'&&actor.dutyState!=='halted'&&actor.dutyState!=='pulled_over')actor.dodge*=decay
+      let sideways=0
+      if(passing&&actor.overtake){
+        const shift=passing.side+actor.overtake.side*(passing.halfSide+actor.halfWidth+SIDE_ROOM)
+        const step=Math.min(1.9,.35+.5*actor.speed)*dt
+        sideways=Math.max(-step,Math.min(step,shift))
+        actor.dodge+=sideways
+        // Not clear of it yet: creep up to it, never into it.
+        if(Math.abs(shift)>SIDE_ROOM-.1)advance=Math.min(advance,Math.max(0,passing.along-passing.halfAlong-actor.halfLength-.5))
+      }else if(!person&&actor.dutyState!=='fleeing'&&actor.dutyState!=='halted'&&actor.dutyState!=='pulled_over'&&actor.speed>.05)actor.dodge*=decay
       let minX:number,maxX:number,minZ:number,maxZ:number
       if(person){
         minX=actor.x-4.2;maxX=actor.x+4.2;minZ=actor.z-4.2;maxZ=actor.z+4.2
@@ -3397,7 +3590,7 @@ export class Traffic {
         if(!bin)continue
         for(let index=0;index<bin.length;index++){
         const other=bin[index]
-        if(other===actor||other.x<minX||other.x>maxX||other.z<minZ||other.z>maxZ||Math.abs(other.y-actor.y)>2)continue
+        if(other===actor||(actor.overtake&&other===actor.overtake.blocker)||other.x<minX||other.x>maxX||other.z<minZ||other.z>maxZ||Math.abs(other.y-actor.y)>2)continue
         const dx=other.x-actor.x,dz=other.z-actor.z
         const ahead=dx*dirX+dz*dirZ,lateral=Math.abs(dx*dirZ-dz*dirX)
         if(person){
@@ -3461,8 +3654,10 @@ export class Traffic {
             }
           }
           if(!ghostActive&&ahead>0&&lateral<minLat){
-            const stopGap=actor.kind==='scooter'&&!otherIsCar?2.8:5
-            const margin=Math.max(0,ahead-stopGap)
+            const stopGap=other===this.standing?Math.min(WAIT_GAP,Math.max(5,ahead)):actor.kind==='scooter'&&!otherIsCar?2.8:5
+            // Standing in a queue: follow when the one in front has really moved off, not at every centimetre.
+            const queued=actor.speed<.05&&other===previousBlocker&&otherIsNpc&&other.speed<.3
+            const margin=queued&&ahead-stopGap<QUEUE_RESTART_GAP?0:Math.max(0,ahead-stopGap)
             let limit=margin
             if(margin>0&&ahead<=14){
               let leaderSpeed=0
@@ -3722,9 +3917,13 @@ export class Traffic {
           actor.track=choices[Math.floor(this.random()*choices.length)]
         }
         actor.dist=0;this.transitions++
+        // Mid-swerve: the next lane may sit further aside, the vehicle must not jump with it.
+        if(actor.overtake)actor.dodge=Math.max(-4.2,Math.min(4.2,actor.dodge+track.offset-actor.track.offset))
         if(!this.occupiedJunctions.has(actor.track.from))this.occupiedJunctions.set(actor.track.from,actor)
       }
       this.position(actor)
+      // Point the nose where it is going while it swerves.
+      if(sideways&&advance>1e-4&&actor.track===track)actor.yaw=Math.atan2(dirX*advance-track.dz*Math.max(-.6*advance,Math.min(.6*advance,sideways)),dirZ*advance+track.dx*Math.max(-.6*advance,Math.min(.6*advance,sideways)))
       if(person&&actor.waitingForSignal&&waitingSignalYaw!==undefined)actor.yaw=waitingSignalYaw
       else if(person&&!actor.backing&&actor.track===track&&Math.hypot(actor.x-previousX,actor.z-previousZ)>1e-5)actor.yaw=Math.atan2(actor.x-previousX,actor.z-previousZ)
       // Player collision check: sidewalk & nonmotor lane are 100% car-hit-free; walking calmly rarely gets hit;

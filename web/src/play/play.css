@@ -2,7 +2,7 @@
    rice paper for things you read, vermilion seal for the one thing that matters. Glass button material lives in hud.css.
    IDOK-542 批 2：只换材质，不动 fixed 元素的位置和尺寸盒子；新小像是 ../ui/ico-*.svg 遮罩 + currentColor。 */
 
-/* 右上 dock（IDOK-468）：小地图 + 一行「工具」。景册、拍照、反馈、视角、设置、相机、无人机都收在工具册页里，点开才出现；
+/* 右上 dock（IDOK-468）：小地图 + 一行「工具」。景册、拍照、视角、设置、相机、无人机都收在工具册页里，点开才出现；
    起飞（游览模式）留在工具旁。 */
 .dock{position:fixed;right:calc(12px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));z-index:5;
   display:grid;grid-template-areas:"mini" "bar";justify-items:end;align-items:start;gap:8px}
@@ -26,10 +26,17 @@ body[data-mifen-indoor="1"] .dock .btn-mode{display:none!important}
   -webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat}
 .dock-more{--ico:url("../ui/hud-tools.svg")}
 .dock .btn-mode{--ico:url("../ui/hud-fly.svg")}
-.dock .dock-bar>.dock-more[aria-expanded=true]{color:var(--ui-ink);background:var(--ui-paper)}
-.dock .dock-bar>.dock-more[aria-expanded=true]:hover{background:var(--ui-paper-hi)}
-.dock .dock-bar>.dock-more[aria-expanded=true]:active{background:var(--ui-paper-2)}
-.dock .dock-bar>.dock-more[aria-expanded=true]::after{border-color:var(--ui-paper-line-strong)}
+.dock .dock-bar>:is(.dock-more[aria-expanded=true],.dock-fs[aria-pressed=true]){color:var(--ui-ink);background:var(--ui-paper)}
+.dock .dock-bar>:is(.dock-more[aria-expanded=true],.dock-fs[aria-pressed=true]):hover{background:var(--ui-paper-hi)}
+.dock .dock-bar>:is(.dock-more[aria-expanded=true],.dock-fs[aria-pressed=true]):active{background:var(--ui-paper-2)}
+.dock .dock-bar>:is(.dock-more[aria-expanded=true],.dock-fs[aria-pressed=true])::after{border-color:var(--ui-paper-line-strong)}
+/* 全屏（IDOK-635）：「工具」左边一块方匾，同一张墨青纸、同一道 3px 印框，宽 = 高（随各档条高）。
+   小像是四角刻刀箭头：L 形刀口 + 一刀收锋的楔形——向外 = 展开全屏，向内 = 收拢退出，四角中间留白。
+   已全屏 = 开着的状态，整块换宣纸签（同「工具」展开）。小像画在子节点 <i> 上：::before 留给 .ui-hit 撑 42px 热区，::after 是印框。 */
+.dock .dock-bar>.dock-fs{--ico:url("../ui/ico-fullscreen.svg");flex:none;width:var(--ui-h);padding:0;justify-content:center}
+.dock .dock-bar>.dock-fs[data-fullscreen=on]{--ico:url("../ui/ico-fullscreen-exit.svg")}
+.dock-fs>i{display:block;flex:none;width:var(--ui-ico);height:var(--ui-ico);background:currentColor;pointer-events:none;
+  -webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat}
 /* 工具册页：一张不透明的墨青纸（--ui-surface），只有一道内衬印框（outline 内收，一层、闭合，不再是外框 + 两道内衬 + 投影）。
    每条 = 刻线小像（::before 读 --ico）+ 名称 + 桌面键帽（::after 读 aria-keyshortcuts，不加子节点、不动 textContent）。
    挂在工具条里、贴「工具」按钮正下方右对齐弹出，不参与 dock 排版；边框留 1px 透明，盒子尺寸与改前一致。 */
@@ -42,13 +49,15 @@ body[data-mifen-indoor="1"] .dock .btn-mode{display:none!important}
   font-family:var(--ui-serif);font-size:var(--ui-fs-sm);letter-spacing:.14em;color:var(--ui-text);display:flex;align-items:center;justify-content:flex-start;gap:8px;
   cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
   transition:background var(--ui-fast),color var(--ui-fast),transform var(--ui-fast)}
-.dock-buttons>:is(.dock-book,.dock-photo,.dock-feedback,.dock-view,.dock-settings,.dock-gear,.dock-drone,.dock-rotate)::before{content:"";flex:none;width:var(--ui-ico);height:var(--ui-ico);
+.dock-buttons>:is(.dock-book,.dock-photo,.dock-view,.dock-settings,.dock-gear,.dock-drone,.dock-rotate,.dock-about)::before{content:"";flex:none;width:var(--ui-ico);height:var(--ui-ico);
   background:currentColor;-webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat}
-/* 景册 = 经折册页带小印、拍照 = 取景框框住象鼻山、反馈 = 竹简毛笔、视角 = 蓑笠翁背影看一峰、设置 = 算盘三档、
-   相机 = 相机、无人机 = 桨盘画成方孔钱、横屏 = 手卷横展 */
-.dock-book{--ico:url("../ui/ico-book.svg")}.dock-photo{--ico:url("../ui/ico-photo.svg")}.dock-feedback{--ico:url("../ui/ico-feedback.svg")}
+/* 景册 = 经折册页带小印、拍照 = 取景框框住象鼻山、视角 = 蓑笠翁背影看一峰、设置 = 算盘三档、
+   相机 = 相机、无人机 = 桨盘画成方孔钱、横屏 = 手卷横展、关于 = 一轴立轴（挂绳 + 题跋两行 + 落款小印，地杆两头出轴头，免得读成碑座） */
+.dock-book{--ico:url("../ui/ico-book.svg")}.dock-photo{--ico:url("../ui/ico-photo.svg")}
 .dock-view{--ico:url("../ui/ico-view.svg")}.dock-settings{--ico:url("../ui/ico-settings.svg")}.dock-gear{--ico:url("../ui/ico-camera.svg")}
 .dock-drone{--ico:url("../ui/ico-drone.svg")}.dock-rotate{--ico:url("../ui/ico-rotate.svg")}
+/* 关于永远排在册页最后（无人机、调键位是后挂进来的），DOM 顺序不动 */
+.dock-about{--ico:url("../ui/ico-about.svg");order:1}
 .dock-buttons>button:hover{background:var(--ui-wash-hover)}
 .dock-buttons>button:active{color:var(--ui-paper);background:var(--ui-wash-press);transform:scale(var(--ui-press));transition-duration:var(--ui-press-t);transition-timing-function:var(--ui-ease-press)}
 .dock-buttons>button:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:-2px}
@@ -326,6 +335,7 @@ body>.photo-exit:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);o
   /* 横屏：工具条在小地图左侧，册页从工具条下方展开，三列更矮，不伸进右侧拇指区 */
   .dock{grid-template-areas:"bar mini";gap:6px 8px}.minimap{width:96px;height:96px}
   .dock-bar>button{height:34px;padding:0 12px;font-size:13px}
+  .dock .dock-bar>.dock-fs{width:34px}
   .dock-buttons{grid-template-columns:repeat(3,auto)}.dock-buttons>button{height:34px;min-width:4.8em;padding:0 9px;gap:6px;font-size:13px}
   .atlas-legend{display:none}
   .spot-card{max-height:calc(100vh - 20px);overflow:auto;width:min(560px,calc(100vw - 260px))}
@@ -340,10 +350,15 @@ body>.photo-exit:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);o
 @media (pointer:coarse) and (not (any-pointer:fine)) and (orientation:portrait) and (max-width:600px){
   .dock{gap:5px}
   .dock .minimap{width:96px;height:96px}
+  /* IDOK-635：条上多了一块全屏方匾。工具 / 起飞的左右留白收一点、条内间距 5px，整条（36 + 5 + 约 71）≈ 112px：
+     360 宽时左缘约 236px，仍让开左上匾（右缘 230px），不把 dock 的外框推到它头上 */
+  .dock-bar{gap:5px}
+  .dock .dock-bar>:is(.dock-more,.btn-mode){padding:0 10px 0 9px;gap:5px}
 }
 /* 竖屏手机：工具条与册页仍在小地图下方，按钮略矮 */
 @media (pointer:coarse) and (not (any-pointer:fine)) and (min-height:501px){
   .dock-bar>button,.dock-buttons>button{height:36px;font-size:13px}
+  .dock .dock-bar>.dock-fs{width:36px}
 }
 @media (max-width:520px){.book ol{grid-template-columns:1fr}.spot-card{width:calc(100vw - 20px)}}
 /* Short landscape phones (IDOK-146: 770x265 with browser bars, 844x390 iPhone): a column of five dock buttons
@@ -351,6 +366,7 @@ body>.photo-exit:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);o
    ends above 跃/远近, and float the road name over the map's lower rim. */
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:430px){
   .dock-bar>button{height:32px;padding:0 11px;font-size:12.5px}
+  .dock .dock-bar>.dock-fs{width:32px}
   .dock-buttons>button{height:32px;font-size:12.5px}
   body:not([data-hud=street]) .dock-mini{position:relative}
   body:not([data-hud=street]) .dock .minimap{width:72px;height:72px;border-width:2px}
@@ -418,4 +434,8 @@ body>.photo-exit:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);o
   .dock{right:calc(6px + env(safe-area-inset-right))}
   :root .dock .minimap{width:68px;height:68px}
   :root .sky-ui{max-width:calc(100vw - 104px);padding:4px 6px}
+}
+/* 竖屏手机：滤镜、落款等小键收窄并保持一行一词，不再折成竖排（IDOK-616） */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:520px) and (min-height:501px){
+  .photo-bar .chips button{padding-inline:5px;font-size:12px;letter-spacing:0;white-space:nowrap}
 }

@@ -36,7 +36,7 @@ export const XXG_WELL_DOOR = {
   /** Full open or close time. */
   travelS: 0.45,
   /** The doors open while the player is within this distance of the door centre. */
-  triggerM: 2.2,
+  triggerM: 2.8,
 } as const
 
 const LEAF_W = W.doorHalfWidth - XXG_WELL_DOOR.frameW - (XXG_WELL_DOOR.gap + XXG_WELL_DOOR.stileW)

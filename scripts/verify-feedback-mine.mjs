@@ -446,6 +446,27 @@ async function runViewportScenario(context, origin, jpgBytes, vp, label, { check
   records.push({ stage: 'form-ready', ...formBox })
   if (saveShots && savePrefix) await page.screenshot({ path: join(shotDir, `${savePrefix}-form.png`) })
 
+  // IDOK-663：bug 类才有「附带位置」开关；关掉后位置条说明改变，外框与一页约束不变
+  await fb.locator('.fb-chip', { hasText: '游戏 bug' }).click()
+  const place = fb.getByRole('switch', { name: '附带位置' })
+  await place.waitFor()
+  assert.equal(await place.isChecked(), true, `${label}: 附带位置默认开`)
+  const bugBox = await measureBox(page)
+  assertBoxDelta(openBox, bugBox, `${label} [bug]`)
+  assertOnePage(bugBox, `${label} [bug]`)
+  if (saveShots && savePrefix) await page.screenshot({ path: join(shotDir, `${savePrefix}-bug.png`) })
+  await fb.locator('.fb-place').click()
+  assert.equal(await place.isChecked(), false)
+  assert.match(await fb.locator('.fb-loc').innerText(), /不带位置/)
+  assert.match(await fb.locator('.fb-count').innerText(), /不带位置/)
+  assertOnePage(await measureBox(page), `${label} [bug-no-place]`)
+  const sendRect = await fb.locator('.fb-submit .fb-btn--primary').boundingBox()
+  assert.ok(sendRect && sendRect.y + sendRect.height <= vp.height, `${label}: 提交按钮不在一屏内`)
+  if (saveShots && savePrefix) await page.screenshot({ path: join(shotDir, `${savePrefix}-bug-noplace.png`) })
+  await fb.locator('.fb-place').click()
+  await fb.locator('.fb-chip').first().click()
+  assert.equal(await place.isVisible(), false, `${label}: 实景类不应出现位置开关`)
+
   // 如果需要测加满 4 张照片的表单（例如 mobile 430x932）
   if (checkPhotosForm) {
     await fb.getByLabel('添加照片').setInputFiles([
@@ -909,8 +930,12 @@ try {
     ['desktop-1280x720', { width: 1280, height: 720 }, {}],
     ['desktop-960x620', { width: 960, height: 620 }, { savePrefix: 'desktop-960' }],
     ['mobile-430x932', { width: 430, height: 932 }, { checkPhotosForm: true, savePrefix: 'mobile-430' }],
+    ['mobile-844x390-touch', { width: 844, height: 390 }, { isMobile: true, hasTouch: true, savePrefix: 'mobile-844-touch' }],
+    ['mobile-740x360-touch', { width: 740, height: 360 }, { isMobile: true, hasTouch: true, savePrefix: 'mobile-740-touch' }],
     ['mobile-390x844-touch', { width: 390, height: 844 }, { isMobile: true, hasTouch: true, savePrefix: 'mobile-390-touch' }],
   ]) {
+    // FB_ONLY=844 只跑标签里含该字样的视口
+    if (process.env.FB_ONLY && !label.includes(process.env.FB_ONLY)) continue
     const ctx = await browser.newContext({
       viewport: vp,
       isMobile: !!opts.isMobile,

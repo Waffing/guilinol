@@ -1,8 +1,9 @@
 import {getPlayMode} from './game/play-mode'
 import {sessionMetrics, visitor, vitals} from './session-metrics'
-import {describeRejectionReason, installExpectedAbortGuard, isCrossOriginScriptError, isExpectedAbort, sendTelemetryPayload} from './lib/error-normalize'
+import {describeRejectionReason, installExpectedAbortGuard, isCrossOriginScriptError, isExpectedAbort, isThirdPartyWebViewError, sendTelemetryPayload} from './lib/error-normalize'
 import type {WebGLRenderer} from 'three'
 import {breadcrumb, captureSignal, setSentryState} from './sentry'
+import {isRendererContextLost} from './shader-warmup'
 
 // Idempotent fallback if telemetry is loaded outside entry.ts/sentry-boot.ts.
 installExpectedAbortGuard()
@@ -16,6 +17,15 @@ const percentile = (sorted: number[], p: number) => sorted[Math.max(0, Math.ceil
 type State = {mode:string;x:number;z:number;chunks:number}
 let currentState:(()=>State)|undefined
 const session=enabled?sessionMetrics(()=>currentState?.()):undefined
+/** Message and the first five frames as file:line:column (IDOK-627). Query strings and addresses are left out, and the
+ *  length keeps any single row well inside the 4 KB request limit. */
+function faultDetail(reason:unknown):Fields {
+  if(reason===undefined||reason===null)return {}
+  const text=reason instanceof Error?[reason.name,reason.message].filter(Boolean).join(': '):describeRejectionReason(reason).summary
+  const message=Array.from(text.replace(/\p{C}+/gu,' ').replace(/[?#][^\s"')]*/g,'').replace(/\S+@\S+/g,'…').trim()).slice(0,160).join('')
+  const frames=reason instanceof Error?Array.from((reason.stack??'').matchAll(/([\w.-]{1,60}):(\d{1,7}):(\d{1,7})\)?$/gm),([,file,line,column])=>`${file}:${line}:${column}`).slice(0,5):[]
+  return {...(message?{message}:{}),...(frames.length?{stack:frames.join('|')}:{})}
+}
 export function fault(errorKind:string,filename='',line=0,reason?:unknown) {
   if(!enabled)return
   let signatureSource=''
@@ -28,7 +38,7 @@ export function fault(errorKind:string,filename='',line=0,reason?:unknown) {
   const key=file?file+':'+line:(signatureSource||':0')
   let hash=2166136261
   for(const c of key) hash=Math.imul(hash^c.charCodeAt(0),16777619)
-  record('error',{count:1,errorKind,signature:(hash>>>0).toString(16).padStart(8,'0')})
+  record('error',{count:1,errorKind,signature:(hash>>>0).toString(16).padStart(8,'0'),...faultDetail(reason)})
 }
 export function record(kind: string, fields: Fields) {
   if (!enabled || queue.length>=512)return
@@ -44,18 +54,30 @@ export function operation(kind: string, start: number, completed=true) {
   record(kind, {ms: Math.round(performance.now() - start)})
 }
 
+const LOADING_FUNNEL_STEPS = new Set(['manifestReady', 'landmarkReady', 'firstChunk'])
+const isLoadingFunnel = (event: Fields) =>
+  event.kind === 'funnel' && typeof event.step === 'string' && LOADING_FUNNEL_STEPS.has(event.step)
+
 function flush() {
-  while (queue.length) {
-    const rows: Fields[] = []
-    let blob = new Blob()
-    for (const event of queue) {
-      const next = new Blob([JSON.stringify({sid, context, rows:[...rows,event]})], {type:'application/json'})
-      if (next.size > 3900) break
-      rows.push(event)
-      blob = next
+  // 灰度兼容：新增进城阶段 funnel（manifestReady/landmarkReady/firstChunk）独立分批上报，
+  // 避免前端先于旧版后端灰度时 rows.every(...) 拒收整批而丢失 playable / vitals / session。
+  for (const loadingBatch of [false, true]) {
+    while (true) {
+      const indices: number[] = []
+      const rows: Fields[] = []
+      let blob = new Blob()
+      for (let i = 0; i < queue.length; i++) {
+        const event = queue[i]
+        if (isLoadingFunnel(event) !== loadingBatch) continue
+        const next = new Blob([JSON.stringify({sid, context, rows:[...rows, event]})], {type:'application/json'})
+        if (next.size > 3900) break
+        indices.push(i)
+        rows.push(event)
+        blob = next
+      }
+      if (!rows.length || !sendTelemetryPayload('/api/t', blob)) break
+      for (let k = indices.length - 1; k >= 0; k--) queue.splice(indices[k], 1)
     }
-    if (!rows.length || !sendTelemetryPayload('/api/t', blob)) break
-    queue.splice(0, rows.length)
   }
 }
 
@@ -102,7 +124,9 @@ if (enabled) {
     browser:/Edg|Firefox|Chrome|Safari/.exec(ua.replace(/.*(Edg\/)/,'$1'))?.[0]??'other',
     cores:nav.hardwareConcurrency,memory:nav.deviceMemory,width:screen.width,height:screen.height,dpr:devicePixelRatio,
     effectiveType:nav.connection?.effectiveType,rtt:nav.connection?.rtt,downlink:Number.isFinite(nav.connection?.downlink)?nav.connection?.downlink:undefined,quality:'default'})
-  void fetch('/version.json').then(r=>r.json()).then(v=>{context.build=String(v.sha).slice(0,64)}).catch(()=>{})
+  const compiledSha = typeof __BUILD_SHA__ === 'string' && __BUILD_SHA__ ? __BUILD_SHA__.slice(0, 64) : ''
+  if (compiledSha) context.build = compiledSha
+  else void fetch('/version.json').then(r=>r.json()).then(v=>{context.build=String(v.sha).slice(0,64)}).catch(()=>{})
   if (typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes.includes('resource')) {
     observer = new PerformanceObserver(list=>collect(list.getEntries()))
     observer.observe({type:'resource',buffered:true})
@@ -118,11 +142,12 @@ if (enabled) {
   const getVitals=vitals()
   const checkpoint=()=>{record('session',{...session!.snapshot(),playMode:getPlayMode()});const values=getVitals();if(Object.keys(values).length)record('vitals',values);report()}
   addEventListener('error',e=>{
+    if(isThirdPartyWebViewError(e.error, e.message))return
     if(isCrossOriginScriptError(e))fault('script','',0)
     else fault('error',e.filename,e.lineno,e.error)
   })
   addEventListener('unhandledrejection',e=>{
-    if(isExpectedAbort(e.reason))return
+    if(isExpectedAbort(e.reason)||isThirdPartyWebViewError(e.reason))return
     const info=describeRejectionReason(e.reason)
     if(info.isPlainObject)console.warn('[telemetry] non-Error rejection:',info.summary)
     fault('rejection',info.filename,info.line,e.reason)
@@ -140,20 +165,39 @@ export function instrument(renderer: WebGLRenderer, state:()=>State) {
   // Sentry 不跟着遥测采样开关走：玩法/位置标签和 WebGL 上下文丢失都要记，
   // 否则 VITE_TELEMETRY_SAMPLE_RATE<1 或老浏览器没有 randomUUID 时这些线索会一并丢失。
   setSentryState(state)
-  const onContextLost = () => captureSignal('WebGL context lost', {
-    webgl2: Number(renderer.capabilities.isWebGL2),
-    dpr: window.devicePixelRatio,
-    drawingBufferWidth: renderer.domElement.width,
-    drawingBufferHeight: renderer.domElement.height,
-  })
+  const onContextLost = (event: Event) => {
+    // Always prevent default so the browser is allowed to restore the WebGL context even if called standalone.
+    event.preventDefault()
+    captureSignal('WebGL context lost', {
+      webgl2: Number(renderer.capabilities.isWebGL2),
+      dpr: window.devicePixelRatio,
+      drawingBufferWidth: renderer.domElement.width,
+      drawingBufferHeight: renderer.domElement.height,
+    })
+    if (enabled) {
+      record('contextLost', { count: 1 })
+      fault('webgl')
+    }
+  }
+  const onContextRestored = () => {
+    breadcrumb('contextRestored', {
+      drawingBufferWidth: renderer.domElement.width,
+      drawingBufferHeight: renderer.domElement.height,
+    })
+  }
   renderer.domElement.addEventListener('webglcontextlost', onContextLost)
-  if (!enabled) return () => renderer.domElement.removeEventListener('webglcontextlost', onContextLost)
+  renderer.domElement.addEventListener('webglcontextrestored', onContextRestored)
+  if (!enabled) return () => {
+    renderer.domElement.removeEventListener('webglcontextlost', onContextLost)
+    renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored)
+  }
   currentState=state
-  const gl=renderer.getContext(), ext=gl.getExtension('WEBGL_debug_renderer_info')
-  context.maxTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE)
   context.webgl2=Number(renderer.capabilities.isWebGL2)
-  if(ext) context.gpu=String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)).replace(/[^\p{L}\p{N} (),.:_+/@\[\]-]/gu,' ').slice(0,160)
-  renderer.domElement.addEventListener('webglcontextlost',()=>{record('contextLost',{count:1});fault('webgl')})
+  if (!isRendererContextLost(renderer)) {
+    const gl=renderer.getContext(), ext=gl.getExtension('WEBGL_debug_renderer_info')
+    context.maxTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE)
+    if(ext) context.gpu=String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)).replace(/[^\p{L}\p{N} (),.:_+/@\[\]-]/gu,' ').slice(0,160)
+  }
   let frames:number[]=[]
   setInterval(()=>{
     const s=state()
