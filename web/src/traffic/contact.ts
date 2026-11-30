@@ -63,7 +63,7 @@ export function resolveContact(point:Point,footY:number,yaw:number,width:number,
     }
     if(!canPush||canPush(point,pushX,pushZ,yaw,length)){point.x+=pushX;point.z+=pushZ}
     hit=true
-    solid.holdUntil=performance.now()+250
+    solid.holdUntil=Math.max(solid.holdUntil??0,performance.now()+250)
   })
   if(sampling)contactSamples[sampleIndex++%1024]=performance.now()-start
   return hit

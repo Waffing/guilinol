@@ -53,7 +53,7 @@
     "verify:ride-audio": "node scripts/ride-audio-levels.mjs",
     "verify:car": "node scripts/car.mjs",
     "verify:drive": "node scripts/drive.mjs && npm run verify:car && node scripts/verify-zone-impact.mjs car",
-    "verify:traffic": "node --import tsx --test scripts/test-traffic-knock-overtake.mjs scripts/test-npc-pose-and-sidewalk.mjs && tsx scripts/test-traffic-wall.ts && node --experimental-strip-types scripts/verify-traffic-recovery.mjs && node --experimental-strip-types scripts/verify-traffic.mjs && node --experimental-strip-types scripts/verify-traffic-popin.mjs && node scripts/traffic-street.mjs",
+    "verify:traffic": "node --import tsx --test web/src/walk/vehicle-launch.test.mjs scripts/test-traffic-knock-overtake.mjs scripts/test-npc-pose-and-sidewalk.mjs && tsx scripts/test-traffic-wall.ts && node --experimental-strip-types scripts/verify-traffic-recovery.mjs && node --experimental-strip-types scripts/verify-traffic.mjs && node --experimental-strip-types scripts/verify-traffic-popin.mjs && node scripts/traffic-street.mjs",
     "test:npc-pose": "node --import tsx --test scripts/test-npc-pose-and-sidewalk.mjs && uv run --locked python -m unittest pipeline/test_npc_sidewalks.py",
     "verify:npc-pose": "node scripts/verify-npc-scarecrow-sidewalk.mjs",
     "verify:traffic-heights": "uv run python pipeline/verify_traffic_heights.py",

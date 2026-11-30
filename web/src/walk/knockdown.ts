@@ -72,6 +72,8 @@ export interface KnockdownTriggerOptions {
   impactSpeed?: number
   /** 是否从两轮车骑行姿态触发。 */
   fromRide?: boolean
+  /** 被车撞飞（IDOK-675）：水平位移由 vehicle-launch 驱动，这里只按腾空 / 滑行时长排姿态。 */
+  launch?: {flightSec: number; slideSec: number}
 }
 
 export const HIGH_FALL_THRESHOLDS = {
@@ -192,6 +194,8 @@ export interface KnockdownSnapshot {
   lastMashAgeSec?: number
   mashWindowSec?: number
   fromRide?: boolean
+  /** 被撞飞的翻滚进度 0..1（0 = 不翻滚）。 */
+  tumble?: number
 }
 
 export interface KnockdownHudHandle {
@@ -246,6 +250,8 @@ const DEFAULT_RISE_SEC = 1.35
 const BREATH_MIN_SEC = 0.95
 const BREATH_MAX_SEC = 1.75
 const BREATH_FADE_SEC = 0.38
+/** 力度到这档的撞飞会在空中和落地时翻滚。 */
+const TUMBLE_SEVERITY = 0.5
 
 /** 各倒法默认时长（含落地停顿），随力度略放大。 */
 const VARIANT_FALL_SEC: Record<KnockdownVariant, number> = {
@@ -865,6 +871,10 @@ export function evaluateKnockdownPose(snap: KnockdownSnapshot): KnockdownEvalPos
   if (snap.phase === 'falling') {
     const fromRide = snap.fromRide ?? (snap.kind === 'bike_crash' || snap.kind === 'ebike_slip')
     out = sampleKeys(fallKeys(variant, snap.severity, side, snap.rolls ?? 1, snap.directionLocal, fromRide), snap.fallU ?? 0)
+    // 撞飞：边倒边沿身体长轴滚一圈，转完正好回到原姿态（front_launch 自带后空翻）
+    if (snap.tumble && variant !== 'front_launch') {
+      out.q.multiply(_qTumble.setFromAxisAngle(_axisY, -side * TAU * smoothstep(snap.tumble)))
+    }
   } else if (snap.phase === 'stunned' || snap.phase === 'mashing' || snap.phase === 'rising') {
     const rising = snap.phase === 'rising'
     const r = rising ? clamp01(snap.riseProgress) : 0
@@ -920,6 +930,7 @@ export function evaluateKnockdownPose(snap: KnockdownSnapshot): KnockdownEvalPos
   return {...out, sway}
 }
 
+const _qTumble = new T.Quaternion()
 const _qYaw = new T.Quaternion()
 const _qSway = new T.Quaternion()
 const _qSlope = new T.Quaternion()
@@ -1089,6 +1100,7 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
   let elapsedSec = 0
   let phaseElapsedSec = 0
   let fallDurationSec = 1
+  let launch: {flightSec: number; slideSec: number} | null = null
   let breathPhase = 0
   let propUpBlend = 0
   let riseProgress = 0
@@ -1143,6 +1155,7 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
     cameraShake = 0
     camBias = 0
     knockbackVel = {x: 0, z: 0}
+    launch = null
     directionLocal = {forward: 0, right: 0}
     mashCount = 0
     progress = 0
@@ -1198,6 +1211,7 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
       fallbackCount,
       landed,
       lastMashAgeSec: Math.max(0, sinceMash),
+      tumble: phase === 'falling' && launch && severity >= TUMBLE_SEVERITY ? clamp01((phaseElapsedSec - launch.flightSec * 0.35) / (launch.flightSec * 0.65 + launch.slideSec * 0.6)) : 0,
       mashWindowSec,
       fromRide,
     }
@@ -1236,6 +1250,9 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
     elapsedSec = 0
     phaseElapsedSec = 0
     fallDurationSec = Math.max(fixedFallSec ?? 0, VARIANT_FALL_SEC[nextVariant] * (0.9 + 0.25 * sev))
+    launch = opts?.launch ?? null
+    // 撞飞：落地那一帧对齐真实落地时刻（不足时放慢，过长时压缩）
+    if (launch) fallDurationSec = Math.max(0.6, launch.flightSec / VARIANT_LAND_T[nextVariant])
     breathPhase = 0
     propUpBlend = 0
     riseProgress = 0
@@ -1243,7 +1260,7 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
     // 镜头震动随力度：轻擦 ≈0.3，正面撞飞 ≈1
     cameraShake = (nextVariant === 'stagger_kneel' ? 0.18 : 0.3) + sev * 0.7
     directionLocal = {forward: dirInfo.forward, right: dirInfo.right}
-    knockbackVel = {x: dirInfo.wx * impulse, z: dirInfo.wz * impulse}
+    knockbackVel = launch ? {x: 0, z: 0} : {x: dirInfo.wx * impulse, z: dirInfo.wz * impulse}
     mashCount = 0
     progress = 0
     progressVel = 0
@@ -1291,7 +1308,8 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
       if (variant === 'bike_slide' && landed && u < 0.82) {
         cameraShake = Math.max(cameraShake, 0.06 + severity * 0.12)
       }
-      if (phaseElapsedSec >= fallDurationSec) {
+      // 撞飞的人滑停之后才开始缓气
+      if (phaseElapsedSec >= Math.max(fallDurationSec, launch ? launch.flightSec + launch.slideSec : 0)) {
         phase = 'stunned'
         phaseElapsedSec = 0
         landed = true
@@ -1777,43 +1795,6 @@ export function triggerBikeSlipKnockdown(opts: BikeSlipKnockdownOptions = {}): K
     impactSpeed: spd,
     fromRide: opts.fromRide ?? true,
   })
-}
-
-/**
- * IDOK-620（Rock 直播反馈：靠近车太容易摔倒）：只有车速明显、且车头冲着人撞上来才倒地。
- * 静止 / 低速车、侧面擦过、人自己走向车 —— 只推开或挡住，不摔。
- */
-export const VEHICLE_HIT_THRESHOLDS = {
-  /** 车辆对地速度下限（m/s）：15 km/h。原先 2.0 m/s（7 km/h）蹭一下就倒。 */
-  minSpeedMs: 4.2,
-  /** 车辆速度方向与人被推开方向夹角余弦下限：≥0.5 视为正面撞上，以下算擦过。 */
-  minFrontalCos: 0.5,
-} as const
-
-export interface VehicleHitInput {
-  /** 车辆速度（m/s）。 */
-  vx: number
-  vz: number
-  /** 本帧碰撞把人推开的位移。 */
-  pushX?: number
-  pushZ?: number
-}
-
-/** 判断车辆接触是否算“被车撞倒”；返回 null 表示只推开不倒地。 */
-export function evaluateVehicleHit(input: VehicleHitInput): {severity: number; impactSpeed: number} | null {
-  const vx = Number.isFinite(input.vx) ? input.vx : 0
-  const vz = Number.isFinite(input.vz) ? input.vz : 0
-  const speed = Math.hypot(vx, vz)
-  if (speed < VEHICLE_HIT_THRESHOLDS.minSpeedMs) return null
-  const px = Number.isFinite(input.pushX) ? (input.pushX as number) : 0
-  const pz = Number.isFinite(input.pushZ) ? (input.pushZ as number) : 0
-  const pushMag = Math.hypot(px, pz)
-  if (pushMag > 1e-3) {
-    const cos = (vx * px + vz * pz) / (speed * pushMag)
-    if (cos < VEHICLE_HIT_THRESHOLDS.minFrontalCos) return null
-  }
-  const severity = Math.min(1, Math.max(0.28, (speed - VEHICLE_HIT_THRESHOLDS.minSpeedMs) / 8.5 + 0.28))
-  return {severity, impactSpeed: speed}
 }
 
 export const OBSTACLE_TRIP_THRESHOLDS = {

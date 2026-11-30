@@ -14,7 +14,7 @@ import {emotePlayback} from '../emote/playback'
 import {createTicketHandover, bindTicketHandover} from '../emote/ticket-handover'
 import {interrupted,emotesEnabled,dutyEmoteByKey} from '../emote/emotes'
 import {createDutyProps} from '../gear/duty-props'
-import {HIGH_FALL_THRESHOLDS,createTrafficMotionTracker,evaluateHighFallImpact,evaluateObstacleTripImpact,evaluateVehicleHit,knockdown,triggerBikeSlipKnockdown,triggerKnockdown,isDown as isKnockdownDown,type BikeSlipKnockdownOptions,type KnockdownKind,type TrafficSlotSample} from './knockdown'
+import {HIGH_FALL_THRESHOLDS,createTrafficMotionTracker,evaluateHighFallImpact,evaluateObstacleTripImpact,knockdown,triggerBikeSlipKnockdown,triggerKnockdown,isDown as isKnockdownDown,type BikeSlipKnockdownOptions,type KnockdownKind,type TrafficSlotSample} from './knockdown'
 import {takeCigaretteIntent, smokeEnabled} from '../citizen/use-item'
 import {selectSlot,hotbarSlot,showSmokeDiscard,showFishingSlot} from '../ui/hotbar'
 import {nearestFishingShore} from '../fishing/zones'
@@ -60,7 +60,8 @@ import {
   type ObstacleBox,
   type ObstacleVolumeSpec,
 } from './obstacle-volumes'
-import {knockRiders,resolveContact,staticSolids,type Solid} from '../traffic/contact'
+import {confineLaunch,evaluateVehicleContact,startLaunch,stepLaunch,type Launch,type VehicleLaunch} from './vehicle-launch'
+import {knockRiders,resolveContact,staticSolids,visitTrafficSolids,type Solid} from '../traffic/contact'
 import {visitBusSolids} from '../bus/collision'
 import {createCameraRig,placeFirstPersonCamera} from './camera'
 import {isFirstPerson} from './view-mode'
@@ -1790,8 +1791,38 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     captureSignal('rapier_oom_burst',burstPayload)
     showRefreshPill('物理碰撞加载受限，请刷新释放内存')
   })
+  // IDOK-675: thrown by a vehicle. No ground snap and no stair step while in the air.
+  let launch:Launch|null=null
+  function beginLaunch(hit:VehicleLaunch,foot:number){
+    launch=startLaunch(hit,sim.sampleKnockdownGround(sim.body.translation().x,sim.body.translation().z,foot)?.y??foot)
+    velocity=hit.vy;grounded=false;vx=hit.vx;vz=hit.vz;setSnap(false)
+    if(!sim.locked)sim.controller.disableAutostep()
+  }
+  function endLaunch(){
+    if(!launch)return
+    launch=null;if(!sim.locked)applyFootController()
+  }
+  /** The moving car or e-bike whose front has just run into the player. */
+  function vehicleHitAt(x:number,footY:number,z:number,playerVx:number,playerVz:number){
+    const player={x,z,vx:playerVx,vz:playerVz,radius:cfg.radius}
+    let best:{hit:VehicleLaunch,solid?:Solid}|undefined
+    visitTrafficSolids(x,z,solid=>{
+      const {kind,speed=0,leaving,scale=1}=solid as Solid&{kind?:string,speed?:number,leaving?:boolean,scale?:number}
+      if((kind!=='car'&&kind!=='scooter')||leaving||scale<.6||solid.knock)return
+      if(footY>=solid.y+solid.height||footY+1.5<=solid.y)return
+      const hit=evaluateVehicleContact({kind,x:solid.x,z:solid.z,fx:Math.sin(solid.yaw),fz:Math.cos(solid.yaw),halfWidth:solid.halfWidth,halfLength:solid.halfLength,speed},player)
+      if(hit&&(!best||hit.closing>best.hit.closing))best={hit,solid}
+    })
+    return best
+  }
+  const launchWorld={
+    groundAt:(x:number,z:number,y:number)=>sim.sampleKnockdownGround(x,z,y)?.y,
+    insideHouse:(x:number,z:number,y:number)=>sim.insideHouse(x,z,y),
+    pathBlocked:(x0:number,z0:number,x1:number,z1:number,y:number)=>sim.pathBlocked(x0,z0,x1,z1,y),
+    withinBounds:(x:number,z:number)=>sim.withinBounds(x,z),
+  }
   function setSnap(on:boolean){if(snapEnabled===on)return;snapEnabled=on;if(sim.locked)return;if(on)sim.controller.enableSnapToGround(cfg.snap);else sim.controller.disableSnapToGround()}
-  function resetMotion(){vx=vz=velocity=visualSpeed=coyoteTimer=jumpTimer=bankLean=strideLean=prevSpeed=jumpStageTimer=0;grounded=false;wasGroundedFoot=true;crouching=false;wasLandmarkHit=false;jumpStage='none';resetAirTracker();setSnap(true);figure.rotation.x=figure.rotation.z=0;if(traveller)traveller.rotation.set(0,0,0)}
+  function resetMotion(){endLaunch();vx=vz=velocity=visualSpeed=coyoteTimer=jumpTimer=bankLean=strideLean=prevSpeed=jumpStageTimer=0;grounded=false;wasGroundedFoot=true;crouching=false;wasLandmarkHit=false;jumpStage='none';resetAirTracker();setSnap(true);figure.rotation.x=figure.rotation.z=0;if(traveller)traveller.rotation.set(0,0,0)}
   const {supportAt,carSupportAt,carTreadAt}=playerSupport(sim)
   function loadRides(){if(loading||rides||!active||!manifest.vehicles)return;loading=true
     const file=manifest.vehicles.file
@@ -2797,8 +2828,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       input.syncRideHud(null,null)
       if(knockdown.isDown){
         const sup=sim.sampleKnockdownGround(pos.x,pos.z,footY)??sim.groundSurface(pos.x,pos.z,footY)??supportAt(pos.x,pos.z,footY)
-        const gy=sup&&Math.abs(sup.y-footY)<=.6?visualFloorAt(pos.x,pos.z,sup.y):footY
-        knockdown.applyPose(figure,riderJoints,{x:pos.x,y:gy,z:pos.z},(wx,wz)=>sampleKnockdownY(wx,wz,gy))
+        const gy=!launch?.air&&sup&&Math.abs(sup.y-footY)<=.6?visualFloorAt(pos.x,pos.z,sup.y):footY
+        knockdown.applyPose(figure,riderJoints,{x:pos.x,y:gy,z:pos.z},launch?.air?undefined:(wx,wz)=>sampleKnockdownY(wx,wz,gy))
         actionButtonEl ??= document.querySelector<HTMLButtonElement>('.vehicle-action')
         if(actionButtonEl)actionButtonEl.hidden=true
       }else if(standUpSession){
@@ -3077,6 +3108,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(!kdSnap.isDown&&crashSession){
       beginStandUpFromCrash(false)
     }
+    if(!kdSnap.isDown)endLaunch()
     syncKnockdownDomState(kdSnap.isDown)
     if(rideCtrl.recover&&kdSnap.isDown)knockdown.recordRecoverMash()
     if(kdSnap.isDown||wasCar||rides?.boat||stuck||piloting||combat.f.down)resetAirTracker()
@@ -3269,11 +3301,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       const stepBeginBody=sim.body.translation()
       poseInterp.beginSubstep(stepBeginBody.x,stepBeginBody.y,stepBeginBody.z,aboardGround?rides?.heading:undefined)
       if(grounded)coyoteTimer=cfg.coyote;else coyoteTimer=Math.max(0,coyoteTimer-step)
-      if(!aboardGround&&!busyFootAnim&&jumpTimer>0&&coyoteTimer>0){
+      if(!aboardGround&&!busyFootAnim&&!launch&&jumpTimer>0&&coyoteTimer>0){
         velocity=Math.sqrt(-2*cfg.gravity*cfg.jump)
         grounded=false;coyoteTimer=0;jumpTimer=0;crouching=false;jumpStage='start';jumpStageTimer=0;setSnap(false)
       }else jumpTimer=Math.max(0,jumpTimer-step)
-      if(velocity<=0)setSnap(true)
+      if(velocity<=0&&!launch?.air)setSnap(true)
 
       if(wasCar&&rides?.car){
         const previous=rides.heading
@@ -3321,7 +3353,14 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         else if(!crashLocked)yaw+=shortestAngle(yaw,rides.heading)*(1-Math.exp(-10*step))
         vx=wish.x*bikeSpeed;vz=wish.y*bikeSpeed
       }else if(!aboardGround){
-        if(kdSnap.isDown){vx=kdSnap.knockbackVel.x;vz=kdSnap.knockbackVel.z}
+        if(launch){
+          if(stepLaunch(launch,step,grounded)){
+            if(!sim.locked)applyFootController()
+            ebikeAudio.playCrashImpact(2+Math.hypot(launch.vx,launch.vz)*.4)
+          }
+          vx=launch.vx;vz=launch.vz
+        }
+        else if(kdSnap.isDown){vx=kdSnap.knockbackVel.x;vz=kdSnap.knockbackVel.z}
         else if(busyFootAnim){vx=vz=0}
         else{
         const tgtSpd=maxSpeed*inputMag
@@ -3355,7 +3394,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
 
       const pos=sim.body.translation()
       const preStepFootY=pos.y-cfg.height/2, wasGroundedStep=grounded
-      const canTrackAir=!wasCar&&!rides?.boat&&!stuck&&!piloting&&!combat.f.down&&!kdSnap.isDown&&!crashSession&&!standUpSession&&!pickupSession
+      const canTrackAir=!wasCar&&!rides?.boat&&!stuck&&!piloting&&!combat.f.down&&!kdSnap.isDown&&!launch&&!crashSession&&!standUpSession&&!pickupSession
       velocity+=(velocity>0?cfg.gravity:cfg.fallGravity)*step
       const stepDx=(wasCar?vx:aboardGround?wish.x*bikeSpeed:vx)*step, stepDz=(wasCar?vz:aboardGround?wish.y*bikeSpeed:vz)*step
       const foot=pos.y-cfg.height/2
@@ -3642,32 +3681,31 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           }
         }
         const preContactX=next.x,preContactZ=next.z
-        const preContactVx=preColVx,preContactVz=preColVz
         const contactFootY=next.y-cfg.height/2
         const hitBusFoot=resolveContact(next,contactFootY,rides?.heading??0,cfg.radius,0,visitBusSolids,sim.canTrafficPush)
         if(resolveContact(next,contactFootY,rides?.heading??0,cfg.radius,0,undefined,sim.canTrafficPush)||hitBusFoot){
-          const pushX=next.x-preContactX,pushZ=next.z-preContactZ,pushMag=Math.hypot(pushX,pushZ)
+          const pushX=next.x-preContactX,pushZ=next.z-preContactZ
           const hitSlot=findMovingTrafficHitAt(preContactX,preContactZ,next.x,contactFootY,next.z,pushX,pushZ)
           vx=vz=0
+          // A vehicle waits for whoever lies in front of it; it does not push the body along.
+          if(knockdown.isDown&&!launch?.air){next.x=preContactX;next.z=preContactZ}
           if(!aboardGround&&!knockdown.isDown&&!standUpSession&&!pickupSession&&!combat.f.down&&(!trafficDutyRef||trafficDutyRef.getSnapshot().phase!=='active')){
             const nowMs=performance.now()
-            const vehHit=hitSlot?evaluateVehicleHit({vx:hitSlot.vx,vz:hitSlot.vz,pushX,pushZ}):null
-            if(hitSlot&&vehHit){
-              if(nowMs-prevContactKnockdownAt>=1500&&(!trafficDutyRef||trafficDutyRef.canStartKnockdown())){
-                const pDir=pushMag>1e-3?{x:pushX/pushMag,z:pushZ/pushMag}:{x:0,z:0}
-                const vLen=Math.hypot(hitSlot.vx,hitSlot.vz)
-                const hitDir=vLen>.1?{x:(hitSlot.vx/vLen)*.7+pDir.x*.3,z:(hitSlot.vz/vLen)*.7+pDir.z*.3}:pDir
-                const relSpd=vehHit.impactSpeed
-                const sev=vehHit.severity
-                emote.stop();cancelSmoke();jumpTimer=0;crouching=false;resetAirTracker()
-                knockdown.triggerKnockdown('vehicle_hit',hitDir,sev,{
-                  yaw:figure.rotation.y,
-                  impactSpeed:relSpd,
-                  fromRide:false,
-                })
-                prevContactKnockdownAt=nowMs
-                syncKnockdownDomState(true)
-              }
+            const struck=vehicleHitAt(preContactX,contactFootY,preContactZ,preColVx,preColVz)
+              ??(hitSlot?{hit:evaluateVehicleContact({kind:'car',x:hitSlot.x,z:hitSlot.z,fx:hitSlot.vx/(hitSlot.speed||1),fz:hitSlot.vz/(hitSlot.speed||1),halfWidth:hitSlot.hw,halfLength:hitSlot.hl,speed:hitSlot.speed},{x:preContactX,z:preContactZ,vx:preColVx,vz:preColVz,radius:cfg.radius}),solid:undefined}:undefined)
+            if(struck?.hit&&nowMs-prevContactKnockdownAt>=1500&&(!trafficDutyRef||trafficDutyRef.canStartKnockdown())){
+              const {hit,solid}=struck
+              emote.stop();cancelSmoke();jumpTimer=0;crouching=false;resetAirTracker()
+              knockdown.triggerKnockdown('vehicle_hit',{x:hit.vx,z:hit.vz},hit.severity,{
+                yaw:figure.rotation.y,impactSpeed:hit.closing,fromRide:false,
+                launch:{flightSec:hit.flightSec,slideSec:hit.slideSec},
+              })
+              // The driver stops instead of rolling on over whoever lies in front.
+              if(solid)solid.holdUntil=nowMs+3500
+              ebikeAudio.playCrashImpact(hit.closing)
+              beginLaunch(hit,contactFootY)
+              prevContactKnockdownAt=nowMs
+              syncKnockdownDomState(true)
             }
             // IDOK-620：人走/跑向车（静止或低速）只被挡住，不再判定绊倒。
           }
@@ -3760,7 +3798,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           rides?.stop();bikeSpeed=vx=vz=0;bikeObstacle='collision'
         }
       }
-      if(!aboardGround&&knockdown.isDown&&knockdown.getSnapshot().landed&&(next.x!==pos.x||next.z!==pos.z)){
+      if(launch&&!aboardGround){
+        if(blockedWater)launch.vx=launch.vz=0
+        if(!confineLaunch(launch,pos,next,step,launchWorld))vx=vz=0
+      }
+      if(!aboardGround&&!launch&&knockdown.isDown&&knockdown.getSnapshot().landed&&(next.x!==pos.x||next.z!==pos.z)){
         const curFoot=pos.y-cfg.height/2
         const nextSurf=sim.sampleKnockdownGround(next.x,next.z,curFoot)
         if(!nextSurf||nextSurf.y<curFoot-.7){
