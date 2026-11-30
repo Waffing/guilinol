@@ -67,6 +67,17 @@ export function reportAssetFailure(info: AssetFetchFailure, error: unknown): voi
   }
 }
 
+// 纯传输失败（断网、CORS、连接中断）：Chrome/Safari/Firefox 三种措辞归并成一个原因，
+// 让上层按一条 warning 聚合，而不是按措辞拆成多条 error（IDOK-715 4/C/6/Q/N/M/V）。
+const TRANSPORT_RE = /failed to fetch|load failed|networkerror|network request failed|net::err|connection (?:closed|reset|aborted)|the network connection was lost/i
+export function isTransportFailure(message: string): boolean {
+  return TRANSPORT_RE.test(message)
+}
+function transportReason(message: string): string {
+  if (!message) return 'network-error'
+  return isTransportFailure(message) ? 'network-transport' : `network-error: ${message}`
+}
+
 export function wait(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0) return signal?.aborted ? Promise.reject(signal.reason) : Promise.resolve()
   return new Promise((resolve, reject) => {
@@ -213,7 +224,7 @@ export async function fetchValidatedAsset(
           url,
           ...(responseStatus !== undefined ? { status: responseStatus } : {}),
           ...(responseContentType !== undefined ? { contentType: responseContentType } : {}),
-          reason: message ? `network-error: ${message}` : 'network-error',
+          reason: transportReason(message),
         }
       }
       if (options.signal?.aborted) throw error
