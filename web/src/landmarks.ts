@@ -23,6 +23,14 @@ export interface Landmark {
 }
 export type LoadedLandmarks = Map<Landmark,THREE.Group>
 
+declare const __LANDMARK_HASHES__:Record<string,string>|undefined
+const landmarkHashes=typeof __LANDMARK_HASHES__==='undefined'?{}:__LANDMARK_HASHES__??{}
+/** Request path of a landmark model: built pages ask for the exact content they were released with. */
+export function landmarkUrl(file:string,hashes:Record<string,string>=landmarkHashes){
+  const id=/^landmarks\/([^/]+)\.glb$/.exec(file)?.[1],hash=id&&hashes[id]
+  return './'+(hash?`landmarks/${id}.${hash}.glb`:file)
+}
+
 export interface LandmarkStreamOptions {
   collisionLandmarks?:LoadedLandmarks
   camera?: THREE.Camera
@@ -338,7 +346,7 @@ export function landmarkStream(
     if(isPriority)priorityPending.add(entry)
     if(retry.has(entry))record('retry',{category:'landmark'})
     if(entry.id===profileId)requestedAt=performance.now()
-    fetch('./'+entry.file).then(response=>{
+    fetch(landmarkUrl(entry.file)).then(response=>{
       if(!response.ok)throw Error(`HTTP ${response.status}`)
       return response.arrayBuffer()
     }).then(buffer=>{

@@ -1,5 +1,6 @@
 import {defineConfig, type Plugin} from 'vite'
-import {existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync} from 'node:fs'
+import {copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -30,6 +31,30 @@ function sentrySourcemaps(): Plugin[] {
     sourcemaps: {assets: [join(root, 'dist/**')], filesToDeleteAfterUpload: [join(root, 'dist/**/*.map')]},
     telemetry: false,
   }) as unknown as Plugin]
+}
+
+/** IDOK-707: the CDN ignores query strings and some nodes keep old files after a purge, so a release could pair new code
+ *  with a landmark from days earlier. Landmark requests carry the content hash in the path instead. */
+const landmarkHashes: Record<string, string> = Object.fromEntries(
+  (existsSync(join(root, 'public/landmarks')) ? readdirSync(join(root, 'public/landmarks')) : [])
+    .filter(name => name.endsWith('.glb'))
+    .map(name => [name.slice(0, -4), createHash('sha256').update(readFileSync(join(root, 'public/landmarks', name))).digest('hex').slice(0, 12)]))
+
+/** dist/landmarks/<id>.<hash>.glb. The plain names stay for pages opened before the release. */
+function landmarkFiles(): Plugin {
+  return {
+    name: 'landmark-files',
+    apply: 'build',
+    closeBundle() {
+      const dir = join(root, 'dist/landmarks')
+      if (pwaBuildFailed || !existsSync(dir)) return
+      for (const [id, hash] of Object.entries(landmarkHashes)) {
+        const link = join(dir, `${id}.${hash}.glb`)
+        if (existsSync(link)) continue
+        try { symlinkSync(`${id}.glb`, link) } catch { copyFileSync(join(dir, id + '.glb'), link) }
+      }
+    },
+  }
 }
 
 function rapierExternalWasm(): Plugin {
@@ -99,7 +124,7 @@ function worldPrecache() {
   for (const id of landmarkIds) {
     const glb = join(root, 'public/landmarks', id + '.glb')
     if (!existsSync(glb) || statSync(glb).size > CORE_LANDMARK_MAX_BYTES) continue
-    landmarks.push(`/landmarks/${id}.glb`)
+    landmarks.push(`/landmarks/${id}.${landmarkHashes[id]}.glb`)
     if (existsSync(join(root, 'public/landmarks', id + '.json'))) landmarks.push(`/landmarks/${id}.json`)
   }
   return {core: [...new Set(core)], tiles: [...new Set(tiles)], landmarks}
@@ -121,9 +146,9 @@ function legacyPolyfills(): Plugin {
   }
 }
 
-export default defineConfig({
+export default defineConfig(({command}) => ({
   publicDir: '../public',
-  plugins: [legacyPolyfills(), rapierExternalWasm(), {name:'world-preloads',transformIndexHtml:{order:'post',handler(html,ctx){
+  plugins: [legacyPolyfills(), landmarkFiles(), rapierExternalWasm(), {name:'world-preloads',transformIndexHtml:{order:'post',handler(html,ctx){
     if(ctx.filename!==join(root,'web/index.html'))return html
     const syncedHtml=html.replace(/\/\*__DEEP_LINK_KEYS__\*\/\[[^\]]*\]/,`/*__DEEP_LINK_KEYS__*/${JSON.stringify(DEEP_LINK_KEYS)}`)
     const chunks=Object.values(ctx.bundle??{}).filter(chunk=>chunk.type==='chunk')
@@ -191,9 +216,10 @@ export default defineConfig({
     citizen: join(root,'web/id.html'), backpack: join(root,'web/backpack.html'),
   }}},
   define: {
+    __LANDMARK_HASHES__: JSON.stringify(command === 'build' ? landmarkHashes : {}),
     __APP_VERSION__: JSON.stringify(version),
     __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
     // IDOK-204: the page compares this with /version.json to notice it is running a build that has since been replaced.
     __BUILD_SHA__: JSON.stringify((()=>{try{return buildSha()}catch{return ''}})()),
   },
-})
+}))
