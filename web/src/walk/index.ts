@@ -1202,12 +1202,15 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       void trafficDutyRef?.interact()
     },
     onVehicleOrBoatInteract(){
+      // The tick has not finished getting off yet; boarding another vehicle now would charge and skip its mount (IDOK-449).
+      if((wasBike&&!rides?.bike)||(wasCar&&!rides?.car))return
       if(rides?.car||rides?.bike){
         const pNow=sim.body.translation()
         poseInterp.snap(pNow.x,pNow.y,pNow.z,rides.heading)
         follow(0,true)
       }
       rides?.interact()
+      publishMountedEbike()
     },
     onDamagedVehicleInteract(){
       const now=performance.now()
@@ -1562,6 +1565,33 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     prevTwoWheelSpeed=0
     bicyclePedalPhase=0;bicycleFootWeight=1
     prevAudioPark=false;prevAudioGear=2;prevAudioLight='off';prevAudioBlink=false;prevAudioHorn=false
+  }
+  function resetEbikeForMount(ride:NonNullable<typeof rides>,bike:NonNullable<NonNullable<typeof rides>['bike']>){
+    const vType:EbikeVehicleType=ride.vehicleType??(ride.isShared||bike.userData.shared?'shared':'normal')
+    const savedBat=(bike.userData.battery as number|undefined)??ride.ebikeBattery??100
+    const visualMods=bike.userData.visualMods as PersistedEbikeVisual|undefined
+    const isPersonalOrTest=ride.bikeOwnership==='personal'||ride.bikeOwnership==='test_ride'
+    const savedMod:EbikeModPreset=vType==='shared'?'stock':(visualMods?.preset??(bike.userData.modPreset as EbikeModPreset|undefined)??'stock')
+    ebikeFx.resetForMount(vType,savedBat)
+    ebikeFx.setModPreset(savedMod)
+    if(!isPersonalOrTest){
+      ride.setEbikeUpgrades(ebikeModUpgrades(vType,ebikeFx.modPreset))
+    }
+    return {vType,visualMods}
+  }
+  // IDOK-449: pressing F charges the unlock fee and takes the bike at once, but the mount itself runs in
+  // the next tick. When the browser holds frames back (a busy GPU delayed one by 16-25 s) the player had
+  // paid and still saw no ride. Publish the riding state and HUD in the same turn as the charge.
+  function publishMountedEbike(){
+    if(!rides||wasBike||wasCar)return
+    if(rides.bike&&rides.rideKind==='bike'){
+      resetEbikeForMount(rides,rides.bike)
+      ebikeState=ebikeFx.step(0,{speed:0,heading:rides.heading,lean:0,steerInput:0,braking:false,obstacle:'',allowAutoCrash:false},ZERO_RIDE_INPUT)
+      input.syncRideHud(ebikeState,'bike')
+    }else if(!rides.bike&&ebikeState&&!crashSession){
+      // Off again before any tick saw the ride, so the tick's own release never runs.
+      releaseDynamicBike();input.syncRideHud(null,null)
+    }
   }
   let fishing:ReturnType<typeof import('../fishing/session').createFishing>|undefined
   let fishingLoad:Promise<NonNullable<typeof fishing>>|undefined
@@ -2324,7 +2354,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     side:-1|1,
     kdOpts?:{kind?:KnockdownKind;reason?:string;severity?:number;dir?:{x:number;z:number};speedMs?:number;suppressToast?:boolean;crashCause?:TwoWheelCrashCause;bypassCompGate?:boolean},
   ){
-    if(crashSession||!rides?.bike)return
+    // The tick that seats the rider clears crashSession, so a crash before it would be half applied (IDOK-449).
+    if(crashSession||!rides?.bike||!wasBike)return
     const kind=rides.rideKind==='bicycle'?'bicycle':'bike'
     const p=sim.body.translation(), refY=p.y-cfg.height/2
     const sideX=Math.cos(rides.heading)*side, sideZ=-Math.sin(rides.heading)*side
@@ -3224,16 +3255,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
       ebikeAudio.playPowerOn(rKind)
       if(rides.rideKind==='bike'){
-        const vType:EbikeVehicleType=rides.vehicleType??(rides.isShared||rides.bike.userData.shared?'shared':'normal')
-        const savedBat=(rides.bike.userData.battery as number|undefined)??rides.ebikeBattery??100
-        const visualMods=rides.bike.userData.visualMods as PersistedEbikeVisual|undefined
-        const isPersonalOrTest=rides.bikeOwnership==='personal'||rides.bikeOwnership==='test_ride'
-        const savedMod:EbikeModPreset=vType==='shared'?'stock':(visualMods?.preset??(rides.bike.userData.modPreset as EbikeModPreset|undefined)??'stock')
-        ebikeFx.resetForMount(vType,savedBat)
-        ebikeFx.setModPreset(savedMod)
-        if(!isPersonalOrTest){
-          rides.setEbikeUpgrades(ebikeModUpgrades(vType,ebikeFx.modPreset))
-        }
+        const {vType,visualMods}=resetEbikeForMount(rides,rides.bike)
         bicycleRig.root.visible=false
         ebikeRig.root.visible=true
         ebikeRig.setVehicleType(vType,paint)

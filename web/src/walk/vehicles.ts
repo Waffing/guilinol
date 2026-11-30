@@ -945,6 +945,8 @@ export async function vehicles(
   }
 
   function mountBikeMesh(target: T.Object3D, forceBoard = false): boolean {
+    // A roadside record that has already been taken has no cell left; refuse before anything is charged (IDOK-449).
+    if (!(target instanceof T.Mesh) && !target.parent) return false
     if (target.userData.damaged) {
       window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text: '该共享电动车已摔坏，无法再次解锁骑行', ms: 2400}}))
       return false
@@ -994,6 +996,8 @@ export async function vehicles(
     }
 
     const targetMesh = takeRecord(target)
+    // The proximity scan only runs once per frame. Pressing F again before it must not board the record just taken.
+    if (nearBike === target) nearBike = null
     targetMesh.rotation.reorder('YXZ')
     targetMesh.position.set(safePos.x, safePos.bikeY, safePos.z)
     const rideKind: RideKind = targetMesh.name === 'bicycle' ? 'bicycle' : 'bike'
@@ -1116,6 +1120,7 @@ export async function vehicles(
       if (!safePos) return
       clearUnlockedSharedSession()
       car = lastCar = takeRecord(nearBike)
+      nearBike = null
       car.position.set(safePos.x, safePos.bikeY, safePos.z)
       group.add(car)
       // A parked marker is restored from a quaternion. Extract yaw before
