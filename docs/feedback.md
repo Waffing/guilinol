@@ -50,6 +50,7 @@ sg 主机 systemd timer：feedback-bridge（每 5 分钟）
 ### 用户提交什么
 
 - **位置（必填）**：默认取当前视角/角色所在点；可在小地图（`web/src/map/atlas.ts`）上点选微调。存 WGS84 `lat,lon`（用 `pipeline/common.py` 同一套投影的 TS 版换算）+ 可选朝向 `heading`（度）+ 可选关联 `landmark_id`。必须在当前 bbox 内。
+- **附带位置**：实景类必带；「游戏 bug」有开关，关掉后不传坐标、朝向和视角（`lat/lon` 存投影原点，用 `hasPlace()` 判断）；封禁申诉从不带。
 - **类型**：缺失建筑 / 位置或朝向不对 / 外观不像 / 道路水系 / 其他。
 - **标题**（≤40 字）+ **描述**（≤2000 字）。
 - **照片**：1–20 张，单张 ≤12 MB，jpg/png/webp/heic；界面鼓励“正面、两侧、背面、远景、细节”多个视角，每张可选填“拍摄视角”标签。客户端先压到长边 ≤3072 px、去掉 EXIF，**但先读出 EXIF 的 GPS/方向/拍摄时间单独上传**（建模定位要用，存为字段，不随图片公开）。
@@ -120,7 +121,7 @@ bridge 请求均用 Bearer token。回写字段 `status,message,multica_issue,pr
 ## 游戏视角（0004）
 新版审批和对话（迁移 `0005_feedback_chat.sql`）：提交即建协调 issue，但只能沟通。关联 issue 不等于批准。管理员从 `submitted` 或 `need_info` 发起 AI 制作后，bridge 发出开工通知并推进到 `queued`。旧 `queued` 不回填、不重新发通知。用户、管理员的回复按消息 ID 转发；协调人用 `feedback-reply` 回复。`feedback-status need_info` 同时写入对话。详情同步显示状态和消息。
 
-邮件提醒由同一个 bridge 定时任务调用 `POST /api/bridge/mail` 消费 D1 通知队列；停用 bridge 也会暂停发信。每条反馈合并十分钟内的提醒，个人可在账号面板关闭，或使用邮件中的签名链接退订。`EMAIL_DEV_LOG=1` 使用本地记录而不发真实邮件。
+邮件提醒由同一个 bridge 定时任务调用 `POST /api/bridge/mail` 消费 D1 通知队列；停用 bridge 也会暂停发信。只在两种情况发信（IDOK-663，迁移 `0023` / `036`）：需要补充（`need_info`、管理员回复、协调人带问号的提问）和上线致谢（`live`）；封禁申诉的处理结果照旧通知。提交确认、排队、制作中、审核中、普通反馈的驳回与重复都只在游戏内显示。同一个人两封信至少隔一小时，期间的多条反馈合并成一封；信里写明在游戏内补充、回信收不到。个人可在账号面板关闭，或使用邮件中的签名链接退订。`EMAIL_DEV_LOG=1` 使用本地记录而不发真实邮件。
 
 新草稿的 `view` 使用 `lib/feedback-contract.ts` 中的 `FeedbackView`。朝向、俯仰、FOV 都是角度；世界坐标为实际相机位置（米），不记录步行角色位置。`target` 是中心射线命中点，无命中为 `null`。
 

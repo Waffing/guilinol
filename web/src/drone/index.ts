@@ -1,4 +1,8 @@
 import * as THREE from 'three'
+import {isNight,isSunriseSet} from '../achievements/catalog'
+import {listShops} from '../game/shops'
+import {spots} from '../play/spots'
+import type {MountActorSnapshot} from '../traffic'
 import type {Host} from '../play/host'
 import './drone.css'
 import {DRONE_IDS, drone, type DroneId} from './specs'
@@ -9,27 +13,34 @@ import {createRc, type RcView} from './rc-ui'
 import {createNav, type NavMark, type NavTarget, type NavView} from './radar'
 import {createRoute, type RouteView} from './route'
 import {addWear, batteryOf, chargeFleet, clearDamage, damageOf, DAMAGE_INTEGRITY, healthSnapshot, integrityOf, raiseDamage, resetHealth, setBattery, setCharging, stateOf, CHARGE_SECONDS, type DamageCause} from './health'
+import {campusReturn} from './campus-return'
 import {getState} from '../game/state'
+import {setAirFishPose} from '../game/air-fish'
 import {roster} from '../mp-roster'
 import {applyFine} from '../game/commerce'
 import {recordingProblem, startRecording, saveRecording, type Recording} from '../gear/video'
-import {isNight,isSunriseSet} from '../achievements/catalog'
 
 // IDOK-215: 机库 → 放置 → 起飞 → 遥控画面。The dock entry opens the hangar; once a drone is out,
 // the same entry becomes 起飞, and the RC overlay takes over the camera until 退出.
 
 export type LoadKind = 'none' | 'cargo' | 'person' | 'ebike' | 'car'
 
-/** IDOK-613: 遥控画面里扫描到的可挂载物。人、车、电动车/外卖都走同一张表。 */
+/** IDOK-653: 遥控画面里扫描到的可挂载物。人、车、电动车/外卖都走同一张表。 */
 export interface MountCandidate {
   id:string
   kind:Exclude<LoadKind,'none'>
   label:string
   weightG:number
   x:number
+  /** 目标的世界高度；空中吊挂时要算飞机与目标的落差。 */
+  y?:number
   z:number
+  /** 到飞机的水平距离（米），面板里直接显示。 */
+  distance?:number
   /** 真人玩家（联机）才带；挂载前要本人确认。 */
   playerId?:string
+  /** 本机玩家自己：不需要确认，挂上后把玩家本体吊到机腹下一起飞。 */
+  self?:boolean
   /** 车辆涂装索引。 */
   paint?:number
 }
@@ -74,6 +85,16 @@ export interface DroneMode {
   debugMount?(kind:Exclude<LoadKind,'none'>):boolean
   /** IDOK-613: 测试钩子 —— 往「附近可挂载」里塞一项，验证面板按钮。 */
   debugAddMount?(kind:Exclude<LoadKind,'none'>):boolean
+  /** 测试钩子 —— 直接设载重（克），用来比较空载 / 半载 / 满载的限速与实飞速度。 */
+  debugSetLoad?(grams:number):number
+  /** IDOK-653: 测试钩子 —— 在任意世界坐标跑一次真实扫描，验证数据源接线。 */
+  debugScanAt?(x:number,y:number,z:number):Record<string,unknown>[]
+  /** 测试钩子 —— 直接挂载「我自己」（不依赖扫描时机）。 */
+  debugMountSelf?():boolean
+  /** 测试钩子 —— 把飞机瞬移到世界坐标，用来飞到河边钓点上空。 */
+  debugFlyTo?(x:number,y:number,z:number):boolean
+  /** 测试钩子 —— 开关空中垂钓。 */
+  debugAirFish?(on:boolean):boolean
   debugCrash?(cause?:DamageCause):boolean
   debugRepair?(seconds:number):number|null
   /** Test hook: third-person chase camera on the placed / flying drone (null = normal camera). */
@@ -82,10 +103,15 @@ export interface DroneMode {
 
 const PLACE_DISTANCE = 4.2
 const PLACE_SIDE = .42
-/** IDOK-613: 挂载物的估重；运载机 200 kg 以内才允许挂。 */
+/** IDOK-653: 挂载物的估重；运载机 200 kg 以内才允许挂，超重的照旧列出来但标「超载」。 */
 const MOUNT_WEIGHT:Record<Exclude<LoadKind,'none'>,number> = {cargo:100000,person:80000,ebike:80000,car:1200000}
-/** IDOK-613: 遥控画面里附近可挂载物的扫描半径（米）。 */
-const MOUNT_SCAN = 28
+/** 店铺门口待送的外卖箱比整车轻得多，单独给个重量。 */
+const DELIVERY_BOX_G = 25000
+/** IDOK-653: 遥控画面里附近可挂载物的水平扫描半径（米）。 */
+const MOUNT_SCAN = 40
+/** 从空中往下吊：目标在飞机下方这段落差内都算「飞到上方」；比飞机还高的楼顶物件不算。 */
+const MOUNT_MAX_DROP = 90
+const MOUNT_MAX_ABOVE = 12
 /** 联机挂真人：等对方确认的时长，比服务端 20 秒的有效期略长；确认卡略短，保证点了就算数。 */
 const MOUNT_WAIT_MS = 21000
 const CONSENT_MS = 18000
@@ -106,6 +132,10 @@ export function droneMode(host:Host, deps:{
   waterY?:(x:number,z:number)=>number|null
   /** IDOK-613: 机库里点损坏的卡片时，直接把步行导航设到残骸。 */
   navigateTo?:(x:number,z:number,name:string)=>void
+  /** 飞机水平位置是否落在钓区水面上空（空中垂钓判定，由 play 层用 fishing/zones 提供）。 */
+  fishingAt?:(x:number,z:number)=>boolean
+  /** 把真实地图底图画到导航盘画布上（play/map.ts 的 paint，mini 模式）；返回是否已就绪。 */
+  paintMap?:(g:CanvasRenderingContext2D,w:number,h:number,dpr:number,cx:number,cz:number,scale:number)=>boolean
 }):DroneMode {
   const input = new PilotInput()
   let placed:DroneId|null = null
@@ -166,7 +196,7 @@ export function droneMode(host:Host, deps:{
   mask.innerHTML = `<div class="about-panel drone-panel" role="dialog" aria-label="无人机">
       <header><h2>无人机机库</h2><button class="about-close" aria-label="关闭">×</button></header>
       <div class="drone-grid"></div>
-      <p class="drone-foot">选一台放到身前；没满电点「充电」，损坏的点卡片导航过去修（维修 ¥10，修好才能充电）。运载机飞到人/车/外卖上方，在遥控画面点「附近可挂载」。放好后点物品栏的遥控器进遥控画面（键盘 5）。</p>
+      <p class="drone-foot">选一台放到身前；没满电点「充电」，损坏的点卡片导航过去修（维修 ¥10，修好才能充电）。运载机进遥控画面后，左侧「附近可挂载」会自动扫描 40 m 内的路人、电动车、外卖箱与轿车，点一下就能吊起来，超重的会标出来。放好后点物品栏的遥控器进遥控画面（键盘 5）。</p>
     </div>`
   document.body.append(mask)
   const grid = mask.querySelector<HTMLElement>('.drone-grid')!
@@ -225,7 +255,7 @@ export function droneMode(host:Host, deps:{
           <div><dt>重量</dt><dd>${(spec.weightG / 1000).toFixed(2)} kg</dd></div>
           <div><dt>遥控</dt><dd>${spec.rc === 'simple' ? '傻瓜式' : '专业遥控器'}</dd></div>
         </dl>
-        ${cap ? `<span class="drone-load">载荷 ${(cap / 1000).toFixed(0)} kg · 飞到目标上方，在遥控画面点「附近可挂载」</span>` : ''}
+        ${cap ? `<span class="drone-load">载荷 ${(cap / 1000).toFixed(0)} kg · 遥控画面自动扫描附近 40 m 可挂载物</span>` : ''}
         <span class="drone-cta">${cta}</span>
       </button>`
     }).join('')
@@ -387,11 +417,16 @@ export function droneMode(host:Host, deps:{
     const id = placed
     const at = flight.pos.clone()
     raiseDamage(id,cause,{x:at.x,y:at.y,z:at.z})
+    // IDOK-643: 成就 —— 炸机/潜水按原因记账（撞击按当前完整度折算损伤）。
+    window.dispatchEvent(new CustomEvent('glol:drone-crash',{detail:{cause,damage:cause === '落水' || cause === '淋雨' ? 100 : Math.max(0,100 - integrityOf(id))}}))
     if (rcActive) exitRc()
+    // IDOK-618: 摔进关着门的校园里走不过去，残骸改到校外公共街道上，走近时再重建模型。
+    const back = campusReturn(at.x,at.z)
     const wreckMesh = mesh
     wreckMesh.root.position.y = deps.groundAt(at.x,at.z) + drone(id).height * .32
     wreckMesh.root.rotation.set(cause === '落水' ? 0 : .35,wreckMesh.root.rotation.y,1.15)
-    wreck = {id,pos:wreckMesh.root.position.clone(),mesh:wreckMesh,cause}
+    if (back) disposeDrone(wreckMesh)
+    else wreck = {id,pos:wreckMesh.root.position.clone(),mesh:wreckMesh,cause}
     mesh = null
     flight = null
     placed = null
@@ -400,9 +435,7 @@ export function droneMode(host:Host, deps:{
     hideHint()
     refreshDock()
     notifySlot()
-    // IDOK-643: 成就 —— 炸机/潜水按原因记账（撞击按当前完整度折算损伤）。
-    window.dispatchEvent(new CustomEvent('glol:drone-crash',{detail:{cause,damage:cause === '落水' || cause === '淋雨' ? 100 : Math.max(0,100 - integrityOf(id))}}))
-    window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`${drone(id).short} ${cause}损坏，走近它点击维修`,ms:5200}}))
+    window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:back ? `${drone(id).short} 掉进${back.name}，已送到校外路边，在机库点它就能导航过去` : `${drone(id).short} ${cause}损坏，走近它点击维修`,ms:5200}}))
   }
 
   function seekWreck(id:DroneId, quiet = false) {
@@ -560,6 +593,7 @@ export function droneMode(host:Host, deps:{
         window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`维修需要 ¥${REPAIR_FEE}，余额不足，机身还没修好`,ms:4200}}))
         return
       }
+      window.dispatchEvent(new CustomEvent('glol:drone-repair',{detail:{id}}))
       const fee = applyFine({
         amount:REPAIR_FEE,
         reason:`drone_repair:${id}`,
@@ -582,7 +616,6 @@ export function droneMode(host:Host, deps:{
     clearDamage(id,Math.max(35,batteryOf(id)))
     renderHangar()
     notifySlot()
-    window.dispatchEvent(new CustomEvent('glol:drone-repair',{detail:{id}}))
     window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`${drone(id).short} 维修完成，机库可以重新取用`,ms:4200}}))
   }
 
@@ -647,7 +680,8 @@ export function droneMode(host:Host, deps:{
       for (const x of [-.12,.12]) sling(new THREE.Vector3(0,-.08,0),new THREE.Vector3(x,-.5,0),.012)
       payload.maxDrop = 2.6
       payload.below = 1.95
-      void Promise.all([import('../traffic/crowd'),import('../walk/character'),import('../walk/avatar-rig')]).then(async ([crowd,character,avatarRig]) => {
+      // 挂的是玩家自己时不再造一个随机路人：真正被吊在绳上的是 walk 里的玩家本体。
+      if (!mounted?.self) void Promise.all([import('../traffic/crowd'),import('../walk/character'),import('../walk/avatar-rig')]).then(async ([crowd,character,avatarRig]) => {
         const model = await character.previewCharacter(crowd.randomPasserby(Math.random))
         if (!payload || payload.token !== token) { character.disposeCharacterParts(model.scene); return }
         const figure = model.scene
@@ -727,7 +761,9 @@ export function droneMode(host:Host, deps:{
     const drop = THREE.MathUtils.clamp(hookAgl - payload.below,.15,payload.maxDrop)
     payload.cable.scale.y = drop
     payload.rig.position.y = -drop
-    const sway = flight.phase === 'landed' ? 0 : Math.min(1,hookAgl / 4)
+    // 悬停停住时载荷也别自己晃：只有机身在移动才带一点摆动。
+    const motion = Math.min(1,Math.hypot(flight.vel.x,flight.vel.z) / 4)
+    const sway = flight.phase === 'landed' ? 0 : Math.min(1,hookAgl / 4) * motion
     payload.rig.rotation.z = Math.sin(flight.elapsed * 1.1) * .03 * sway
   }
 
@@ -809,10 +845,19 @@ export function droneMode(host:Host, deps:{
       photo:() => void snapshot(),
       record:() => void toggleRecord(),
       exit:() => exitRc(),
-      gimbal:deg => { gimbalTarget = deg },
+      // IDOK-658: 真实拖动滑块时角度直接跟手（不缓动）；键盘 Q/E 与程序化设定仍走原来的缓动追靶。
+      gimbal:(deg,live) => {
+        gimbalTarget = deg
+        if (live && flight) flight.gimbal = deg
+      },
+      gimbalEnd:() => {
+        // 松手即停：把目标锁到当前角度，advance() 里的缓动就再也没有差值可追。
+        if (flight) gimbalTarget = flight.gimbal
+      },
       sticks:patch => input.setTouch(patch),
       mount:id => requestMount(id),
       unmount:() => unmount(),
+      fish:() => toggleAirFish(),
       hangar:() => { exitRc(); openHangar() },
       avoid:(on:boolean) => {
         avoidance = on
@@ -845,6 +890,8 @@ export function droneMode(host:Host, deps:{
   function exitRc() {
     if (!rcActive) return
     rcActive = false
+    // 下机前先把吊着的玩家放回地面、收掉空中垂钓，别把人留在天上。
+    endCarry()
     input.enabled = false
     input.detach()
     if (recording) { void stopRecord() }
@@ -1170,50 +1217,113 @@ export function droneMode(host:Host, deps:{
     near.right = probe(rx,rz)
   }
 
-  // --- IDOK-613: 遥控画面里的「附近可挂载」
-  /** 无人机附近的人 / 车 / 电动车；真人玩家带 playerId，联机时要本人确认。 */
+  // --- IDOK-653: 遥控画面里的「附近可挂载」
+  /** 无人机附近的人 / 车 / 电动车 / 外卖箱；真人玩家带 playerId，联机时要本人确认。 */
   const mpOnline = () => host.walker()?.net?.status().state === 'online'
-  function scanMountables():MountCandidate[] {
-    const at = flight?.pos
-    if (!at) return []
+  /** 各数据源这一轮读到的候选数，供调试与回归套件核对接线是否通。 */
+  let mountSources = {traffic:0,parked:0,cargo:0,players:0,self:0}
+  /** 挂的是本机玩家自己：每帧把步行角色搬到机腹下，卸载/退出时落回地面。 */
+  let selfCarried = false
+  /** 「空中垂钓」已开启：借用飞机位置给钓鱼会话。 */
+  let airFishOn = false
+
+  function scanMountablesAt(at:THREE.Vector3,limit = 8):MountCandidate[] {
     const cap = flight?.spec.payloadG ?? 0
     const out:MountCandidate[] = []
+    mountSources = {traffic:0,parked:0,cargo:0,players:0,self:0}
     if (!cap) return out
     const seen = new Set<string>()
     const add = (item:MountCandidate) => {
-      if (seen.has(item.id) || item.weightG > cap) return
+      if (seen.has(item.id)) return false
+      const horizontal = Math.hypot(item.x - at.x,item.z - at.z)
+      if (horizontal > MOUNT_SCAN) return false
+      // 允许飞在目标上方往下吊；比飞机还高一截的楼顶物件不算，避免隔着楼列一堆够不着的目标。
+      const drop = at.y - (item.y ?? at.y)
+      if (drop < -MOUNT_MAX_ABOVE || drop > MOUNT_MAX_DROP) return false
       seen.add(item.id)
+      item.distance = horizontal
+      // 超重的照旧列出来，由面板标「超载」并禁用；以前在这里直接丢掉，玩家根本不知道有车可挂。
       out.push(item)
+      return true
     }
+
+    // 1) 动态交通：车 / 电动车 / 行人都在 BatchedMesh 里按 instance 渲染，场景里没有逐车 Object3D，
+    //    旧代码靠 scene.traverse 找 'car'/'bike' 永远扫不到东西，改从 traffic 暴露的 sim 快照读世界坐标。
+    const readActors = host.scene.getObjectByName('G2 traffic')?.userData.mountActors as (()=>MountActorSnapshot[]) | undefined
+    for (const actor of readActors?.() ?? []) {
+      if (!(actor.scale > .5)) continue
+      const base = {x:actor.x,y:actor.y,z:actor.z}
+      let listed:boolean
+      if (actor.kind === 'person') {
+        listed = add({id:`actor:${actor.id}`,kind:'person',label:'路人',weightG:MOUNT_WEIGHT.person,...base})
+      } else if (actor.kind === 'scooter') {
+        // 稳定地把一部分电动车标成外卖车，让「人 / 电动车 / 外卖 / 轿车」在列表里都看得见。
+        const seq = Number.parseInt(actor.id.slice(1),36)
+        const delivery = Number.isFinite(seq) && seq % 3 === 0
+        listed = add({id:`actor:${actor.id}`,kind:'ebike',label:delivery ? '外卖电动车' : '电动车',weightG:MOUNT_WEIGHT.ebike,...base})
+      } else {
+        listed = add({id:`actor:${actor.id}`,kind:'car',label:'轿车',weightG:MOUNT_WEIGHT.car,...base})
+      }
+      if (listed) mountSources.traffic++
+    }
+
+    // 2) 路边停放的共享单车 / 电动车：读瓦片源数据，不受 30 m 渲染筛选影响，id 也稳定。
+    for (const bike of host.stream.batches.bikesWithin(at.x,at.z,MOUNT_SCAN)) {
+      if (add({id:`parked:${bike.id}`,kind:'ebike',label:'停放电动车',weightG:MOUNT_WEIGHT.ebike,x:bike.x,y:bike.y,z:bike.z})) mountSources.parked++
+
+    }
+
+    // 3) 静态挂载点：交通系统是懒加载的（低空且瓦片就绪后才起来），冷启动/高空时它还没数据。
+    //    观景点、店铺配送口、玩家脚边的行李不依赖那套渲染，保证「附近可挂载」不会永远是空态。
+    const boxAt = (id:string,label:string,x:number,z:number,y?:number) => {
+      // 半径外的先跳过；高度不缓存——瓦片没就绪时 groundAt 给的是玩家脚下高度，缓存会一直错下去。
+      if (Math.hypot(x - at.x,z - at.z) > MOUNT_SCAN) return
+      if (add({id,kind:'cargo',label,weightG:DELIVERY_BOX_G,x,y:y ?? deps.groundAt(x,z),z})) mountSources.cargo++
+    }
+    for (const spot of spots) boxAt(`spot:${spot.id}`,`${spot.name} 行李`,spot.x,spot.z)
+    for (const shop of listShops()) {
+      const bay = shop.deliveryBay
+      if (bay) boxAt(`cargo:${shop.shopId}`,'待送外卖箱',bay.x,bay.z,bay.y)
+      else boxAt(`shop:${shop.shopId}`,'店铺货箱',shop.triggerPos[0],shop.triggerPos[2])
+    }
+    // 起飞时玩家一般就在机身附近：脚边的随身行李 + 玩家本人。以前只列行李、还要求 walker.active，
+    // 进遥控后飞行者根本不在候选里，用户「飞到自己身边」当然点不到挂载。本人不需要确认。
+    const walker = host.walker()
+    const me = walker?.position
+    if (me) {
+      add({id:'self:me',kind:'person',label:'我自己',weightG:MOUNT_WEIGHT.person,
+        x:me.x,y:me.y,z:me.z,self:true})
+      mountSources.self++
+      boxAt('self:luggage','随身行李',me.x,me.z,me.y)
+    }
+
+    // 4) 联机真人：列出来，点了之后要本人点「同意」才挂得上。
     if (mpOnline()) {
       for (const player of roster().players) {
         if (player.far) continue
-        const distance = Math.hypot(player.x - at.x,player.z - at.z)
         // 服务端只转发飞手本人 80 m 内的请求，够不着的就别列出来让人白等。
         const pilot = roster().me
-        if (distance > MOUNT_SCAN || !pilot || Math.hypot(player.x - pilot.x,player.z - pilot.z) > 75) continue
-        add({id:`player:${player.id}`,kind:'person',label:player.name,weightG:MOUNT_WEIGHT.person,
-          x:player.x,z:player.z,playerId:player.id})
+        if (!pilot || Math.hypot(player.x - pilot.x,player.z - pilot.z) > 75) continue
+        if (add({id:`player:${player.id}`,kind:'person',label:player.name,weightG:MOUNT_WEIGHT.person,
+          x:player.x,z:player.z,playerId:player.id})) mountSources.players++
       }
     }
-    host.scene.traverse(node => {
-      if (!node.visible) return
-      const name = node.name
-      let kind:MountCandidate['kind']|null = null
-      let label = ''
-      if (name === 'G2 passer-by') { kind = 'person'; label = '路人' }
-      else if (name === 'bike' || name === 'bicycle') { kind = 'ebike'; label = name === 'bicycle' ? '自行车' : '电动车' }
-      else if (name === 'car') { kind = 'car'; label = '轿车' }
-      if (!kind) return
-      // 自己机身上的载荷、自己这架飞机都不算。
-      if (mesh && (node === mesh.root || node.parent === mesh.root)) return
-      if (loadMesh && (node === loadMesh || node.parent === loadMesh)) return
-      const distance = Math.hypot(node.position.x - at.x,node.position.z - at.z)
-      if (distance > MOUNT_SCAN || Math.abs(node.position.y - at.y) > 18) return
-      add({id:`obj:${node.uuid}`,kind,label,weightG:MOUNT_WEIGHT[kind],
-        x:node.position.x,z:node.position.z,paint:Number(node.userData.paint) || 0})
-    })
-    return out.sort((a,b) => Math.hypot(a.x-at.x,a.z-at.z) - Math.hypot(b.x-at.x,b.z-at.z)).slice(0,6)
+    out.sort((a,b) => (a.distance ?? 0) - (b.distance ?? 0))
+    // 「我自己」永远排在最前：飞到身边时第一眼就能看到，不用在一堆车/行李里翻。
+    const bySelf = (a:MountCandidate,b:MountCandidate) => a.self === b.self ? (a.distance ?? 0) - (b.distance ?? 0) : a.self ? -1 : 1
+    if (out.length <= limit) return out.sort(bySelf)
+    // 整排停放车或一队轿车会占满列表：超载最多 2 个、停放车最多 3 辆先入选，空位再按距离补齐。
+    // 本人永远占一个名额，不被超载车或停放车挤掉。
+    const over = out.filter(item => item.self || item.weightG > cap).slice(0,2)
+    let parked = 0
+    const liftable = out.filter(item => item.self || (item.weightG <= cap && (!item.id.startsWith('parked:') || parked++ < 3))).slice(0,limit - over.length)
+    const pick = new Set([...over,...liftable])
+    for (const item of out) { if (pick.size >= limit) break; pick.add(item) }
+    return out.filter(item => pick.has(item)).sort(bySelf)
+  }
+
+  function scanMountables():MountCandidate[] {
+    return flight ? scanMountablesAt(flight.pos) : []
   }
 
   function refreshMountUI() {
@@ -1223,24 +1333,34 @@ export function droneMode(host:Host, deps:{
       id:item.id,label:item.label,detail:kgText(item.weightG),
       disabled:item.weightG > cap,
       player:!!item.playerId,
+      self:!!item.self,
+      kind:item.kind,
+      distance:item.distance ?? null,
     })), mounted ? {label:mounted.label,detail:kgText(mounted.weightG)} : null,
-    pendingMount ? `等待 ${roster().players.find(p => p.id === pendingMount!.playerId)?.name ?? '对方'} 确认挂载…` : null)
+    pendingMount ? `等待 ${roster().players.find(p => p.id === pendingMount!.playerId)?.name ?? '对方'} 确认挂载…` : null,
+    {radius:MOUNT_SCAN,lifter:cap > 0,count:mountables.length})
+    refreshFishUI()
   }
 
   function applyMount(item:MountCandidate) {
     if (!flight) return
     const cap = flight.spec.payloadG ?? 0
     if (item.weightG > cap) { rc?.toast(`超重：${kgText(item.weightG)} > ${kgText(cap)} 载荷`); return }
+    // 换挂别的载荷时，先把上一次吊着的「我自己」放回地面。
+    if (selfCarried && !item.self) endCarry()
     mounted = item
     pendingMount = null
     flight.load = item.weightG
     attachLoad()
+    // 挂的是本人：每帧把步行角色吊在机腹下，跟着飞机一起走（ Flying self = 真被运走）。
+    if (item.self) { selfCarried = true; carrySelf() }
     refreshMountUI()
-    rc?.toast(`已挂载 ${item.label} · ${kgText(item.weightG)}`)
+    rc?.toast(item.self ? `已挂载我自己 · 飞到河边可空中垂钓` : `已挂载 ${item.label} · ${kgText(item.weightG)}`)
   }
 
   function unmount() {
     if (!mounted) return
+    endCarry()
     detachLoad()
     mounted = null
     if (flight) flight.load = 0
@@ -1248,10 +1368,70 @@ export function droneMode(host:Host, deps:{
     rc?.toast('已卸下载荷')
   }
 
+  // --- 运载「我自己」：把 walk 的角色搬到吊钩下，卸载/退出时落到飞机正下方的地面。
+  /** 吊钩在机腹下约 3 m；RC 期间物理冻结，直接 setTranslation 不会被重力拉回。 */
+  function carrySelf() {
+    if (!flight || !selfCarried) return
+    host.walker()?.carry?.({x:flight.pos.x,y:flight.pos.y - 3.1,z:flight.pos.z})
+  }
+  function endCarry() {
+    if (!selfCarried) return
+    selfCarried = false
+    const walker = host.walker()
+    if (walker?.carry && flight) {
+      const ground = deps.groundAt(flight.pos.x,flight.pos.z)
+      walker.carry({x:flight.pos.x,y:Number.isFinite(ground) ? ground : flight.pos.y - 3.1,z:flight.pos.z})
+      walker.carry(null)
+    }
+    stopAirFish()
+    refreshFishUI()
+  }
+
+  // --- 空中垂钓：把飞机位置借给钓鱼会话，RC 里给一个开关按钮。
+  function publishAirFish() {
+    if (!flight) return
+    setAirFishPose(airFishOn ? {x:flight.pos.x,y:flight.pos.y,z:flight.pos.z,
+      heading:flight.yaw + Math.PI,active:true} : null)
+  }
+  function refreshFishUI() {
+    if (!rc || !flight) return
+    const available = !!mounted?.self && !!deps.fishingAt?.(flight.pos.x,flight.pos.z)
+    rc.setFish({available,on:airFishOn,carrying:selfCarried})
+    // 飞离水面上空就自动收竿，别让钓鱼会话悬在空中判定失败。
+    if (airFishOn && !available) { stopAirFish(); droneToast('离开水面上空，已收竿') }
+  }
+  function stopAirFish() {
+    if (!airFishOn) return
+    airFishOn = false
+    setAirFishPose(null)
+    delete document.body.dataset.airFishing
+    if (document.body.dataset.fishing === 'on') {
+      window.dispatchEvent(new Event('fishing:slot'))   // 让 hotbar 退回上一个槽位
+      window.dispatchEvent(new Event('fishing:cancel')) // 兜底：同步清 UI，会话加载是微任务
+    }
+    refreshFishUI()
+  }
+  function toggleAirFish() {
+    if (!flight || !mounted?.self) { droneToast('先挂载「我自己」才能空中垂钓'); return }
+    if (airFishOn) { stopAirFish(); droneToast('已收竿'); return }
+    if (!deps.fishingAt?.(flight.pos.x,flight.pos.z)) { droneToast('飞到河边钓点上空再开竿'); return }
+    airFishOn = true
+    publishAirFish()
+    document.body.dataset.airFishing = 'on'
+    // walk 层监听独立事件懒加载钓鱼会话并强制开竿；空中模式由 air-fish pose 接管位置/岸上判定。
+    window.dispatchEvent(new Event('glol:air-fish'))
+    refreshFishUI()
+    droneToast('空中垂钓 · 悬停飞机就能抛竿')
+  }
+
   function requestMount(id:string) {
     if (!flight || pendingMount) { if (pendingMount) rc?.toast('已有挂载请求在等对方确认'); return }
-    const item = mountables.find(candidate => candidate.id === id)
-    if (!item) return
+    const listed = mountables.find(candidate => candidate.id === id)
+    if (!listed) return
+    // 列表 0.6 s 才刷一次，车/人会开走：按下时再扫一遍，走远了就不挂（测试钩子塞的项除外）。
+    // 重扫不受「前 8」限制，否则刚好掉到第 9 名的会被误判成走远。
+    const item = id.startsWith('debug:') ? listed : scanMountablesAt(flight.pos,Infinity).find(candidate => candidate.id === id)
+    if (!item) { rc?.toast(`${listed.label} 已离开挂载范围`); mountScanAt = 0; return }
     const cap = flight.spec.payloadG ?? 0
     if (item.weightG > cap) { rc?.toast(`超重：${kgText(item.weightG)} > ${kgText(cap)} 载荷`); return }
     if (item.playerId) {
@@ -1316,6 +1496,15 @@ export function droneMode(host:Host, deps:{
 
   // --- Frame
   let hangarPaintAt = 0
+  /** IDOK-618: 远处重建的残骸拿不到当地地面高度，走近、碰撞加载好之后再落到地上。 */
+  function settleWreck() {
+    if (!wreck || !host.walker()?.active) return
+    const y = deps.groundAt(wreck.pos.x,wreck.pos.z) + drone(wreck.id).height * .32
+    if (Math.abs(y - wreck.pos.y) < .3) return
+    wreck.pos.y = wreck.mesh.root.position.y = y
+    if (beacon) beacon.position.y = y
+  }
+
   function autoSeekNearby() {
     // 只在地面上找人：飞在天上时不为了 40 m 外的残骸去建模型。
     if (rcActive) return
@@ -1325,7 +1514,10 @@ export function droneMode(host:Host, deps:{
     const walker = host.walker()
     const from = walker?.active ? walker.position : host.camera.position
     // 已经有一台残骸就在附近，就别为了另一台反复换模型。
-    if (wreck && Math.hypot(wreck.pos.x - from.x,wreck.pos.z - from.z) < 48) return
+    if (wreck && Math.hypot(wreck.pos.x - from.x,wreck.pos.z - from.z) < 48) {
+      settleWreck()
+      return
+    }
     let best:DroneId|null = null
     let bestDist = 48
     for (const id of DRONE_IDS) {
@@ -1445,7 +1637,7 @@ export function droneMode(host:Host, deps:{
     const throttle = flight.phase === 'landed' ? .06 : .5 + Math.min(.5,Math.hypot(flight.vel.x,flight.vel.y,flight.vel.z) / Math.max(1,flight.spec.speed))
     spinProps(mesh,dt,throttle)
     mesh.gimbal.rotation.x = THREE.MathUtils.degToRad(flight.gimbal) * .35
-    if (loadMesh) loadMesh.rotation.y = Math.sin(flight.elapsed * .7) * .04
+    if (loadMesh) loadMesh.rotation.y = Math.sin(flight.elapsed * .7) * .04 * Math.min(1,Math.hypot(flight.vel.x,flight.vel.z) / 4)
     stepPayload()
 
     // IDOK-529: 返航路线 —— 绿色弧线 + 沿弧线流动的亮点，只在返航时出现。
@@ -1461,6 +1653,9 @@ export function droneMode(host:Host, deps:{
     lastObstacle = obstacle
 
     if (rcActive && rc) {
+      // 挂的是本人：玩家本体吊在机腹下跟着飞；空中垂钓的钓位也跟着飞机更新。
+      if (selfCarried) carrySelf()
+      publishAirFish()
       lensPose(flight,lens)
       host.camera.position.copy(lens.pos)
       // IDOK-526: the 傻瓜式 remote is the only one steered by the mouse/finger — add its look offset.
@@ -1483,6 +1678,8 @@ export function droneMode(host:Host, deps:{
         marks:navMarks(),target:currentTarget(),
         // IDOK-527: 穿越机看得远（观光直升机常在 500 m 外的停机坪），普通航拍机量程收一点。
         radar:fpvView,range:fpvView ? 1000 : 400,auto:navAuto,
+        // 导航盘改成真实地图底图；扫描扇面照旧保留。
+        paintMap:deps.paintMap,
       })
       // IDOK-529: 返航时中间出现绿色返航条 + 距离，同时机身下面那条绿色弧线一起走。
       rc.setReturning(returning ? Math.hypot(flight.pos.x - flight.home.x,flight.pos.z - flight.home.z) : null)
@@ -1572,11 +1769,34 @@ export function droneMode(host:Host, deps:{
     },
     debugAddMount: (kind:Exclude<LoadKind,'none'>) => {
       if (!flight) return false
-      const item:MountCandidate = {id:`debug:${kind}`,kind,label:kind === 'person' ? '测试乘客' : kind === 'ebike' ? '测试电动车' : kind === 'car' ? '测试轿车' : '测试货箱',weightG:MOUNT_WEIGHT[kind],x:flight.pos.x,z:flight.pos.z}
+      const item:MountCandidate = {id:`debug:${kind}`,kind,label:kind === 'person' ? '测试乘客' : kind === 'ebike' ? '测试电动车' : kind === 'car' ? '测试轿车' : '测试货箱',weightG:MOUNT_WEIGHT[kind],x:flight.pos.x,z:flight.pos.z,distance:0}
       mountables = [item,...mountables.filter(candidate => candidate.id !== item.id)]
       mountScanAt = performance.now() + 60000
       refreshMountUI()
       return true
+    },
+    // 测试钩子：直接设载重（克），让回归能精确比较空载 / 半载 / 满载的限速与实飞速度。
+    debugSetLoad: (grams:number) => { if (flight) flight.load = Math.max(0,grams); return flight ? flight.load : 0 },
+    // IDOK-653: 不挪飞机，在任意世界坐标跑一次真实扫描，验证交通/停放/外卖箱数据源都接上了。
+    debugScanAt: (x:number,y:number,z:number) => scanMountablesAt(new THREE.Vector3(x,y,z)).map(item => ({
+      id:item.id,kind:item.kind,label:item.label,weightG:item.weightG,distance:item.distance,
+      self:!!item.self,overload:item.weightG > (flight?.spec.payloadG ?? 0),
+    })),
+    debugMountSelf: () => {
+      if (!flight) return false
+      applyMount({id:'self:me',kind:'person',label:'我自己',weightG:MOUNT_WEIGHT.person,
+        x:flight.pos.x,y:flight.pos.y,z:flight.pos.z,self:true})
+      return selfCarried
+    },
+    debugFlyTo: (x:number,y:number,z:number) => {
+      if (!flight) return false
+      flight.pos.set(x,y,z); flight.vel.set(0,0,0)
+      safePos = flight.pos.clone()
+      return true
+    },
+    debugAirFish: (on:boolean) => {
+      if (on !== airFishOn) toggleAirFish()
+      return airFishOn
     },
     debugCrash: (cause:DamageCause = '撞击') => { crash(cause); return !!wreck },
     debugRepair: (seconds:number) => {
@@ -1587,7 +1807,11 @@ export function droneMode(host:Host, deps:{
     },
     debugState: () => ({placed,rc:rcActive,load:mounted?.kind ?? 'none',attached:loadAttached,money:getState().money,mesh:mesh?.root.name ?? null,
       model:mesh ? {source:mesh.root.userData.source ?? 'procedural',props:mesh.props.map(node => node.name),gimbal:mesh.gimbal.name,lens:mesh.lens.name,gear:mesh.gear?.name ?? null,cargoBox:mesh.root.getObjectByName('cargo_box')?.visible ?? null} : null,
-      mounts:mountables.map(item => ({id:item.id,kind:item.kind,label:item.label,weightG:item.weightG,player:!!item.playerId})),
+      mounts:mountables.map(item => ({id:item.id,kind:item.kind,label:item.label,weightG:item.weightG,player:!!item.playerId,self:!!item.self,distance:item.distance ?? null})),
+      carry:{self:selfCarried,airFish:airFishOn,mountedSelf:!!mounted?.self,
+        player:(() => {const p=host.walker()?.position;return p?{x:p.x,y:p.y,z:p.z}:null})(),
+        fishingAt:flight ? !!deps.fishingAt?.(flight.pos.x,flight.pos.z) : false},
+      mountScan:{radius:MOUNT_SCAN,maxDrop:MOUNT_MAX_DROP,sources:{...mountSources}},
       payload:payload ? {kind:mounted?.kind ?? 'none',parts:payload.rig.children.length,figure:payload.rig.children.some(node => node.userData.dronePayloadFigure)} : null,flight:flight ? {...telemetry(flight),x:flight.pos.x,y:flight.pos.y,z:flight.pos.z} : null,recording:!!recording,
       // IDOK-526: simple-mode drag look offsets, so tests can see the camera actually turned.
       look: {yaw:lookYaw,pitch:lookPitch},
@@ -1622,6 +1846,11 @@ export function droneMode(host:Host, deps:{
     window.droneFlow = api.debugFlow
     window.droneMount = api.debugMount
     window.droneAddMount = api.debugAddMount
+    window.droneSetLoad = api.debugSetLoad
+    window.droneScanAt = api.debugScanAt
+    window.droneMountSelf = api.debugMountSelf
+    window.droneFlyTo = api.debugFlyTo
+    window.droneAirFish = api.debugAirFish
     window.droneWrecks = api.wrecks
     window.droneCrash = api.debugCrash
     window.droneRepair = api.debugRepair
@@ -1652,6 +1881,11 @@ declare global {
     droneFlow?:(on:boolean) => boolean
     droneMount?:(kind:Exclude<LoadKind,'none'>) => boolean
     droneAddMount?:(kind:Exclude<LoadKind,'none'>) => boolean
+    droneSetLoad?:(grams:number) => number
+    droneScanAt?:(x:number,y:number,z:number) => Record<string,unknown>[]
+    droneMountSelf?:() => boolean
+    droneFlyTo?:(x:number,y:number,z:number) => boolean
+    droneAirFish?:(on:boolean) => boolean
     droneWrecks?:() => DroneWreck[]
     droneCrash?:(cause?:DamageCause) => boolean
     droneRepair?:(seconds:number) => number|null

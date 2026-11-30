@@ -4,6 +4,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {inventory} from './inventory'
 import {species} from './config'
 import {buildFish,looks} from './fish-model'
+import {isRendererContextLost} from '../shader-warmup'
 import './fishing.css'
 
 const intro:Record<string,string>={
@@ -29,7 +30,6 @@ export async function inspect(id:string){
   const stage=dialog.querySelector<HTMLElement>('.fi-stage')!
   const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});renderer.outputColorSpace=THREE.SRGBColorSpace
   renderer.setPixelRatio(Math.min(2,devicePixelRatio));stage.append(renderer.domElement)
-  renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();renderer.setAnimationLoop(null)})
   const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(30,1,.01,20),fish=buildFish(row.id)
   scene.add(fish,new THREE.HemisphereLight(0xfff6e6,0x2a3a36,2));const key=new THREE.DirectionalLight(0xffffff,2);key.position.set(1,2,2.5);scene.add(key)
   const rim=new THREE.DirectionalLight(0x9fe0d0,1.2);rim.position.set(-2,.5,-2);scene.add(rim)
@@ -39,10 +39,25 @@ export async function inspect(id:string){
   controls.addEventListener('start',()=>{controls.autoRotate=false})
   const fit=()=>{const w=stage.clientWidth||300,h=stage.clientHeight||300;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
   const observer=new ResizeObserver(fit);observer.observe(stage);fit()
+  let closed=false,contextLost=isRendererContextLost(renderer)
+  const renderLoop=()=>{
+    if(closed||contextLost||isRendererContextLost(renderer))return
+    controls.update()
+    try{renderer.render(scene,camera)}catch(error){if(!isRendererContextLost(renderer))throw error}
+  }
+  const onContextLost=(event:Event)=>{event.preventDefault();contextLost=true;renderer.setAnimationLoop(null)}
+  const onContextRestored=()=>{contextLost=false;if(!closed&&!isRendererContextLost(renderer))renderer.setAnimationLoop(renderLoop)}
+  renderer.domElement.addEventListener('webglcontextlost',onContextLost)
+  renderer.domElement.addEventListener('webglcontextrestored',onContextRestored)
   dialog.querySelector('.fi-close')!.addEventListener('click',()=>dialog.close())
   dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close()})
   safeShowModal(dialog)
-  renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera)})
-  dialog.addEventListener('close',()=>{renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();renderer.dispose();renderer.forceContextLoss();dialog.remove()},{once:true})
+  if(!contextLost)renderer.setAnimationLoop(renderLoop)
+  dialog.addEventListener('close',()=>{
+    closed=true
+    renderer.domElement.removeEventListener('webglcontextlost',onContextLost)
+    renderer.domElement.removeEventListener('webglcontextrestored',onContextRestored)
+    renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();renderer.dispose();renderer.forceContextLoss();dialog.remove()
+  },{once:true})
   return info
 }

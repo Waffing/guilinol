@@ -41,7 +41,8 @@ await build({
         VIOLATOR_NO_HELMET_CONDITIONAL_RATE,
       } from './web/src/traffic/sim.ts'
       export {resolveTwoWheelSpec, trafficModels} from './web/src/traffic/models.ts'
-      export {resolveRiderDriverHasHelmet, riderSkeletonCost} from './web/src/traffic/rider-pool.ts'
+      export {PoseTrack} from './web/src/traffic/render-pose.ts'
+      export {resolveRiderDriverHasHelmet, riderSkeletonCost, selectWithinSkeletonBudget} from './web/src/traffic/rider-pool.ts'
       export {
         classifyJiefangCrossSectionZone,
         constrainJiefangActorPosition,
@@ -151,6 +152,8 @@ const {
   trafficModels,
   resolveRiderDriverHasHelmet,
   riderSkeletonCost,
+  selectWithinSkeletonBudget,
+  PoseTrack,
   classifyJiefangCrossSectionZone,
   constrainJiefangActorPosition,
   createDutyTraffic,
@@ -2368,4 +2371,143 @@ test('IDOK-539 FIX-4: storyOverride.weights beats basePolicy, Traffic.inherit pr
     assert.notEqual(s.violation, 'wrong_way', 'primary violation must not remain wrong_way when finalWrongWay === false')
     assert.equal(s.violationMask, encodeViolationMask(getActorViolations(s)), 'violationMask must stay consistent after stripping wrong_way')
   }
+})
+
+// ─── IDOK-676 queues and stopped riders at an intercept stand still ───
+
+/** 60 fps around an officer who steps about the non-motor lane; what each rider near them did, drawn frame by frame. */
+async function watchIntercept({seed, lz, flag}) {
+  const rng = makeSeededRng(seed)
+  const duty = createDutyTraffic({graph: jiefangCellGraph, random: rng})
+  const [ox, oz] = jiefangBridgeLocalToWorld(10, lz)
+  const officer = {x: ox, y: 151.7, z: oz}
+  const last = new Map()
+  const seen = {frames: 0, standing: 0, back: 0, hops: 0, maxSide: 0, sideFlips: 0, worstStopGo: 0, standingDrift: 0}
+  await duty.start()
+  try {
+    for (let i = 0; i < 60 * 90; i++) {
+      officer.x = ox + 3 * Math.sin((i / 60) * 0.5)
+      officer.z = oz + 1.2 * Math.sin((i / 60) * 0.83)
+      if (flag && i % 600 === 300) duty.commandHalt(officer, {kind: 'flag'})
+      duty.step(1 / 60, officer, {officerActive: true, officerYaw: 0})
+      for (const a of duty.getActors()) {
+        if (a.kind !== 'scooter' || Math.hypot(a.x - ox, a.z - oz) > 45) continue
+        const at = duty.getRenderPose(a)
+        const was = last.get(a)
+        const now = {i, ...at, flips: was?.flips ?? [], side: was?.side ?? 0, sideAt: was?.sideAt ?? -99, dodgeAt: a.dodge, hop: was?.hop ?? 0, hopAt: was?.hopAt ?? -99, going: a.speed < 0.02 ? false : a.speed > 0.1 ? true : was?.going, stops: was?.stops ?? []}
+        if (was?.i === i - 1) {
+          const dx = at.x - was.x, dz = at.z - was.z
+          const along = dx * Math.sin(at.yaw) + dz * Math.cos(at.yaw)
+          const side = dx * Math.cos(at.yaw) - dz * Math.sin(at.yaw)
+          seen.frames++
+          if (along < -0.003) seen.back++
+          seen.maxSide = Math.max(seen.maxSide, Math.abs(side))
+          if (Math.abs(side) > 0.015) {
+            if (now.side * side < 0 && i - now.sideAt < 12) seen.sideFlips++
+            now.side = side
+            now.sideAt = i
+          }
+          const hop = a.dodge - was.dodgeAt
+          if (Math.abs(hop) > 0.05) {
+            if (now.hop * hop < 0 && i - now.hopAt < 12) seen.hops++
+            now.hop = hop
+            now.hopAt = i
+          }
+          if (a.speed === 0 && (a.dutyState === 'pulled_over' || a.dutyState === 'halted')) {
+            now.stoppedFrames = (was.stoppedFrames ?? 0) + 1
+            if (now.stoppedFrames > 60) {
+              seen.standing++
+              seen.standingDrift = Math.max(seen.standingDrift, Math.hypot(dx, dz))
+            }
+          }
+          if (was.going !== undefined && now.going !== was.going) {
+            now.stops = [...now.stops, i].filter(t => i - t < 300)
+            seen.worstStopGo = Math.max(seen.worstStopGo, now.stops.length)
+          }
+        }
+        last.set(a, now)
+      }
+    }
+  } finally {
+    duty.stop()
+  }
+  return seen
+}
+
+test('IDOK-676: riders held up at an intercept never jump back, hop from side to side or twitch while stopped', async () => {
+  let standing = 0
+  for (const {seed, lz, flag} of [{seed: 2, lz: -14}, {seed: 4, lz: 14, flag: true}, {seed: 3, lz: -14, flag: true}]) {
+    const seen = await watchIntercept({seed: seed * 977, lz, flag})
+    const where = `seed ${seed}: ${JSON.stringify(seen)}`
+    assert.ok(seen.frames > 2000, where)
+    assert.equal(seen.back, 0, `drawn backwards, ${where}`)
+    assert.equal(seen.hops, 0, `dodge reversed, ${where}`)
+    assert.equal(seen.sideFlips, 0, `drawn from side to side, ${where}`)
+    assert.ok(seen.maxSide < 0.16, `drawn sidestep of one frame, ${where}`)
+    assert.ok(seen.standingDrift < 1e-6, `a stopped rider moved, ${where}`)
+    assert.ok(seen.worstStopGo <= 4, `stop and go within 5 s, ${where}`)
+    standing += seen.standing
+  }
+  assert.ok(standing > 600, `pulled-over riders were watched for ${standing} frames`)
+})
+
+test('IDOK-676: a fleeing wrong-way rider with the officer dead ahead picks one side and keeps it', () => {
+  for (const wrongWay of [false, true]) {
+    const sim = new Traffic(makeStraightCorridorGraph(), makeSeededRng(5), 40, {classes: ['primary'], carMin: 0, carMax: 0, personMin: 0, personMax: 0})
+    sim.setDutyConfig({active: true, dutyOnly: true, center: {x: 60, z: 5}, radius: 100, desiredCars: 0, desiredScooters: 1, hiddenLifecycle: undefined})
+    sim.step(0.05, {x: 60, y: 151.7, z: 5})
+    const rider = sim.actors.find(a => a.kind === 'scooter')
+    assert.ok(rider)
+    Object.assign(rider, {wrongWay, violation: 'no_helmet', violations: ['no_helmet'], dist: 60, dodge: 0, speed: 0, encroachOffset: 0, dutyState: 'normal'})
+    sim.step(0.05, {x: 60, y: 151.7, z: 5})
+    const dodges = []
+    const at = {x: rider.x, z: rider.z}
+    for (let i = 0; i < 80; i++) {
+      const way = rider.wrongWay ? -1 : 1
+      const along = (rider.x - at.x) * rider.track.dx + (rider.z - at.z) * rider.track.dz + way * 2
+      const officer = {x: at.x + along * rider.track.dx, y: rider.y, z: at.z + along * rider.track.dz}
+      Object.assign(rider, {dutyState: 'fleeing', fleeUntil: sim.time + 5})
+      sim.setDutyOfficer({pos: officer, active: true})
+      sim.step(0.05, {x: 60, y: 151.7, z: 5})
+      dodges.push(rider.dodge)
+    }
+    const steps = dodges.slice(1).map((d, i) => d - dodges[i])
+    assert.ok(steps.every(d => d >= -1e-9) || steps.every(d => d <= 1e-9), `wrongWay=${wrongWay}: ${steps.map(d => d.toFixed(3))}`)
+  }
+})
+
+test('IDOK-676: the rider budget does not swap two riders at its edge, and a drawn pose lies between two ticks', () => {
+  const make = (id, x) => ({id, kind: 'scooter', x, y: 0, z: 0, yaw: 0, speed: 0, down: 0, scale: 1, violations: ['no_helmet'], violation: 'no_helmet'})
+  const actors = Array.from({length: 8}, (_, i) => make(i, 10 + i)).concat(make(8, 17.05))
+  let shown = new Set()
+  let swaps = 0
+  for (let i = 0; i < 40; i++) {
+    const camera = {x: i % 2 ? 0.2 : -0.2, z: 0}
+    actors[8].x = i % 2 ? 16.9 : 17.1
+    const next = new Set(selectWithinSkeletonBudget(actors, camera, false, () => false, a => shown.has(a)).selected)
+    if (i && [...next].some(a => !shown.has(a))) swaps++
+    shown = next
+  }
+  assert.equal(swaps, 0)
+
+  const track = new PoseTrack(0.05)
+  const actor = {x: 0, y: 0, z: 0, yaw: 0}
+  track.capture([actor])
+  actor.z = 0.3
+  track.capture([actor])
+  assert.ok(Math.abs(track.sample(actor, 0.025).z - 0.15) < 1e-9)
+  actor.x = 0.6
+  track.capture([actor])
+  let before = track.sample(actor, 0).x
+  assert.ok(Math.abs(before) < 1e-9, 'a sidestep starts where it was drawn')
+  for (let i = 1; i <= 60; i++) {
+    track.advance(1 / 60)
+    const x = track.sample(actor, Math.min(0.05, i / 60)).x
+    assert.ok(x >= before - 1e-9 && x - before < 0.12, `${before} -> ${x}`)
+    before = x
+  }
+  assert.ok(Math.abs(before - 0.6) < 0.01)
+  actor.z = 40
+  track.capture([actor])
+  assert.equal(track.sample(actor, 0).z, 40, 'a teleport is not drawn as motion')
 })

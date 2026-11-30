@@ -1,6 +1,6 @@
 import { type Env, Problem, equal, hash, invalid, limited, now, sessionAccount, sessionHash, unauthorized } from './auth'
 import { ll2xz } from './projection'
-import { APPEAL, BUG, TERMINAL_STATUSES, appealEdges, edges, extractBanRecordId, kinds, labels, photosOptional, stripAppealTemplate, views, validView } from './feedback-contract'
+import { APPEAL, BUG, TERMINAL_STATUSES, appealEdges, edges, extractBanRecordId, hasPlace, kinds, labels, photosOptional, stripAppealTemplate, validAppealUid, views, validView } from './feedback-contract'
 import { adminList, adminMergeUsers, adminSetEmail, adminSetPassword, adminUserDetail, audit, setBan, setRole } from './admin'
 import {flushMail} from './feedback-mail'
 
@@ -140,7 +140,7 @@ export async function feedback(request: Request, env: Env, path: string) {
     return json(
       (
         await stmt(
-          "SELECT f.*,u.email AS submitter_email,u.role AS submitter_role FROM feedback f JOIN users u ON u.id=f.user_id WHERE f.status IN ('submitted','approved','need_info') OR (f.multica_issue IS NOT NULL AND f.status NOT IN ('draft','live','resolved','rejected','duplicate','unbanned','upheld')) ORDER BY f.updated_at,f.id",
+          "SELECT f.*,u.uid AS submitter_uid,u.nickname AS submitter_nickname,u.email AS submitter_email,u.role AS submitter_role FROM feedback f JOIN users u ON u.id=f.user_id WHERE f.status IN ('submitted','approved','need_info') OR (f.multica_issue IS NOT NULL AND f.status NOT IN ('draft','live','resolved','rejected','duplicate','unbanned','upheld')) ORDER BY f.updated_at,f.id",
         ).all()
       ).results,
     )
@@ -171,15 +171,23 @@ export async function feedback(request: Request, env: Env, path: string) {
       invalid()
     let banRecordId: string | null = null
     let appealTriage: Record<string, unknown> | null = null
+    let appealUid: number | null = null
+    let appealNickname: string | null = null
     if (kindStr === APPEAL) {
       if (Array.from(stripAppealTemplate(bodyStr)).length < 2) {
         throw new Problem(400, 'empty_appeal', '请填写具体的申诉说明，不能留空或只保留模板')
       }
+      // 账号标识必填：封禁记录被撤销/清理后，凭记录编号无法反查申诉人（IDOK-664）
+      const rawAppealUid = String(data.appeal_uid ?? '').trim()
+      if (!rawAppealUid) throw new Problem(400, 'appeal_uid_required', '请填写申诉账号 UID，便于核对账号状态')
+      if (!validAppealUid(rawAppealUid)) throw new Problem(400, 'appeal_uid_invalid', '申诉账号 UID 应为 5–10 位数字')
+      appealUid = Number(rawAppealUid)
+      appealNickname = text(data.appeal_nickname, 24)
       const rawRecordId = text(data.ban_record_id, 64)
       if (rawRecordId && !/^[A-Za-z0-9_-]{6,64}$/.test(rawRecordId)) invalid()
       banRecordId = rawRecordId || extractBanRecordId(bodyStr)
       if (env.appealTriage) {
-        const result = await env.appealTriage({ uid: accountUid, userId: user, banRecordId, body: bodyStr })
+        const result = await env.appealTriage({ uid: accountUid, userId: user, banRecordId, body: bodyStr, claimedUid: appealUid ?? undefined, claimedNickname: appealNickname ?? undefined })
         if (result?.ownerMismatch) {
           throw new Problem(403, 'record_owner_mismatch', '该记录编号不属于当前账号')
         }
@@ -195,19 +203,29 @@ export async function feedback(request: Request, env: Env, path: string) {
     let created
     try {
       created = await stmt(
-        `INSERT INTO feedback(id,user_id,kind,title,body,lat,lon,heading,landmark_id,view_json,ban_record_id,appeal_triage) SELECT ?,?,?,?,?,?,?,?,?,?,?,?
+        `INSERT INTO feedback(id,user_id,kind,title,body,lat,lon,heading,landmark_id,view_json,ban_record_id,appeal_triage,appeal_uid,appeal_nickname) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?
          WHERE (SELECT count(*) FROM feedback WHERE user_id=? AND status='draft')<3`,
         id, user, kindStr, titleStr, bodyStr, lat, lon, headingVal, landmarkVal, viewJson,
-        banRecordId, appealTriage ? JSON.stringify(appealTriage) : null, user,
+        banRecordId, appealTriage ? JSON.stringify(appealTriage) : null, appealUid, appealNickname, user,
       ).run()
     } catch (error) {
       // 兼容尚未迁移 ban_record_id / appeal_triage 列的旧环境
       if (/column|no such column/i.test(String((error as Error)?.message ?? error))) {
-        created = await stmt(
-          `INSERT INTO feedback(id,user_id,kind,title,body,lat,lon,heading,landmark_id,view_json) SELECT ?,?,?,?,?,?,?,?,?,?
-           WHERE (SELECT count(*) FROM feedback WHERE user_id=? AND status='draft')<3`,
-          id, user, kindStr, titleStr, bodyStr, lat, lon, headingVal, landmarkVal, viewJson, user,
-        ).run()
+        try {
+          created = await stmt(
+            `INSERT INTO feedback(id,user_id,kind,title,body,lat,lon,heading,landmark_id,view_json,ban_record_id,appeal_triage) SELECT ?,?,?,?,?,?,?,?,?,?,?,?
+             WHERE (SELECT count(*) FROM feedback WHERE user_id=? AND status='draft')<3`,
+            id, user, kindStr, titleStr, bodyStr, lat, lon, headingVal, landmarkVal, viewJson,
+            banRecordId, appealTriage ? JSON.stringify(appealTriage) : null, user,
+          ).run()
+        } catch (retry) {
+          if (!/column|no such column/i.test(String((retry as Error)?.message ?? retry))) throw retry
+          created = await stmt(
+            `INSERT INTO feedback(id,user_id,kind,title,body,lat,lon,heading,landmark_id,view_json) SELECT ?,?,?,?,?,?,?,?,?,?
+             WHERE (SELECT count(*) FROM feedback WHERE user_id=? AND status='draft')<3`,
+            id, user, kindStr, titleStr, bodyStr, lat, lon, headingVal, landmarkVal, viewJson, user,
+          ).run()
+        }
       } else throw error
     }
     if (!created.meta.changes) throw new Problem(429, 'draft_limit', '最多保留 3 条草稿，请先提交或删除草稿')
@@ -221,7 +239,7 @@ export async function feedback(request: Request, env: Env, path: string) {
   const [, , id, action] = match,
     row = await stmt(
       (admin || machine
-        ? 'SELECT f.*,u.email,u.nickname,u.role AS submitter_role FROM feedback f JOIN users u ON u.id=f.user_id WHERE f.id=? AND (f.user_id=? OR ?=1)'
+        ? 'SELECT f.*,u.uid AS submitter_uid,u.email,u.nickname,u.role AS submitter_role FROM feedback f JOIN users u ON u.id=f.user_id WHERE f.id=? AND (f.user_id=? OR ?=1)'
         : 'SELECT * FROM feedback WHERE id=? AND (user_id=? OR ?=1)'),
       id,
       user,
@@ -231,7 +249,7 @@ export async function feedback(request: Request, env: Env, path: string) {
           (isAdmin && method === 'GET' && (action === 'view-shot' || action?.startsWith('photos/'))) ||
           false,
       ),
-    ).first<{ kind: string; status: string; body?: string; ban_record_id?: string | null; appeal_triage?: unknown; multica_issue: string | null; view_json: string | null; shot_state: number }>()
+    ).first<{ kind: string; status: string; body?: string; ban_record_id?: string | null; appeal_triage?: unknown; multica_issue: string | null; view_json: string | null; shot_state: number; lat: number; lon: number }>()
   if (!row) missing()
   if(method==='POST'&&bridge&&action==='bind'){
     const issue=text((await fields(request)).issue,128,true)!
@@ -356,6 +374,8 @@ export async function feedback(request: Request, env: Env, path: string) {
       view_json: undefined,
       shot_state: undefined,
       view: row.view_json ? JSON.parse(row.view_json) : null,
+      // 没附位置的反馈存的是投影原点：给 bridge 的证据里写 null，免得被当成真实位置（IDOK-663）
+      ...(machine && !hasPlace({ lat: row.lat, lon: row.lon, view: row.view_json }) ? { lat: null, lon: null } : {}),
       has_view_shot: row.shot_state === 1,
       ...(admin
         ? {

@@ -1,3 +1,4 @@
+import {assertModuleExports,createGuardedChunkLoader,recoverFromChunkError} from '../lib/chunk-recovery'
 import * as THREE from 'three'
 import {Effect,EffectComposer,RenderPass,EffectPass,BloomEffect,SMAAEffect,SMAAPreset,HueSaturationEffect,BrightnessContrastEffect,BlendFunction} from 'postprocessing'
 import {N8AOPostPass} from 'n8ao'
@@ -5,18 +6,26 @@ import {type gfxState,sample,type Tier} from './gfx-state'
 import {env} from './time'
 import {sunShadows} from './sun-shadows'
 import {renderWithLabels} from './nameplates'
+import {isRendererContextLost} from '../shader-warmup'
 
-class DisplayScenePass extends RenderPass {
+export class DisplayScenePass extends RenderPass {
   mapping:THREE.ToneMapping=THREE.NeutralToneMapping
   override render(...args:Parameters<RenderPass['render']>){
     const [renderer,input]=args
+    if(isRendererContextLost(renderer))return
     if(!input)throw Error('Display scene requires an offscreen target')
     const target=input as THREE.WebGLRenderTarget & {isXRRenderTarget?:boolean}
+    const previousTarget=renderer.getRenderTarget()
     const colorSpace=target.texture.colorSpace, mapping=renderer.toneMapping, presentation=target.isXRRenderTarget
     try{
       target.isXRRenderTarget=true;target.texture.colorSpace=renderer.outputColorSpace;renderer.toneMapping=this.mapping
       super.render(...args)
-    }finally{target.isXRRenderTarget=presentation;target.texture.colorSpace=colorSpace;renderer.toneMapping=mapping}
+    }finally{
+      target.isXRRenderTarget=presentation
+      target.texture.colorSpace=colorSpace
+      renderer.toneMapping=mapping
+      try{renderer.setRenderTarget(previousTarget)}catch{/**/}
+    }
   }
 }
 
@@ -41,11 +50,22 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
   const grade=new EffectPass(camera,decodeScene(decodeInGrade),saturation,contrast), aa=new EffectPass(camera,new SMAAEffect({preset:SMAAPreset.LOW}))
   for(const pass of [scenePass,decode,ao,glow,grade,aa])composer.addPass(pass)
   let high:ReturnType<typeof import('./gfx-high').highEffects>|undefined
-  let loading=false
-  async function loadHigh(){
-    loading=true;high=(await import('./gfx-high')).highEffects(light,camera)
-    composer.addPass(high.rays,composer.passes.indexOf(glow));composer.addPass(high.focus,composer.passes.indexOf(aa))
-  }
+  const highLoader=createGuardedChunkLoader({
+    async load(){
+      const mod=await import('./gfx-high')
+      return assertModuleExports<typeof import('./gfx-high')>(mod,'./gfx-high',['highEffects']).highEffects(light,camera)
+    },
+    onLoaded(loaded){
+      high=loaded
+      composer.addPass(high.rays,composer.passes.indexOf(glow));composer.addPass(high.focus,composer.passes.indexOf(aa))
+    },
+    onChunkError(error){
+      void recoverFromChunkError(error,{force:true})
+    },
+    onError(error){
+      console.warn('High effects unavailable',error)
+    },
+  })
   let lastTier:Tier|undefined, width=0,height=0,config=state.config,hour=NaN,options=sample(config,env.hour),density=-1
   return {render(focus:THREE.Vector3,cabin=false){
     const canvas=renderer.domElement
@@ -59,7 +79,7 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
       try{renderer.render(scene,camera)}finally{renderer.toneMapping=THREE.NoToneMapping}
       return 0
     }
-    if(quality==='high'&&!loading)void loadHigh().catch(error=>console.warn('High effects unavailable',error))
+    if(quality==='high')highLoader.maybeLoad()
     if(lastTier!==quality){
       lastTier=quality;ao.configuration.halfRes=quality!=='high';ao.setQualityMode(quality==='high'?'Low':'Performance')
       if(quality==='low'){ao.configuration.aoSamples=4;ao.configuration.denoiseIterations=1}

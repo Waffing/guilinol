@@ -143,7 +143,7 @@ export function landmarkCulling(stream:Stream){
       const refreshShadows=tileRevision!==stream.tileRevision || projectionChanged ||
         shadowAnchor.distanceToSquared(camera.position)>=margin*margin
       const moved=refreshShadows || anchor.distanceToSquared(camera.position)>=margin*margin ||
-        !rotation.equals(camera.quaternion) || mirror!==lastMirror || cullHorizon!==lastHorizon
+        rotation.angleTo(camera.quaternion)>=.002 || mirror!==lastMirror || cullHorizon!==lastHorizon
       if(moved){
         if(refreshShadows){
           shadowAnchor.copy(camera.position)

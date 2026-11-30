@@ -3,7 +3,8 @@
  *
  * Pure, dependency-free domain module shared across `tuning.ts`, `ride.ts`,
  * `vehicles.ts`, `shared-ebike-unlock.ts`, `commerce.ts`, and unit tests:
- *  - Speed cap locked to 25 km/h & single-gear lockout (no shifting).
+ *  - Speed cap locked to 38 km/h & single-gear lockout (no shifting).
+ *  - No P-gear park lock on shared e-bikes (unlock & mount -> twist throttle and go immediately).
  *  - Shared e-bike & shared bicycle headlight beam-switching lockout (no high-beam toggle).
  *  - Deliberate turn-event detector with signed yaw accumulation, speed hysteresis,
  *    and per-turn cooldown (prevents 60fps re-rolling into guaranteed crash) for exact 1% slip odds.
@@ -11,9 +12,9 @@
  */
 
 import type {EbikeHeadlightMode} from './config'
-import type {EbikeVehicleType} from './tuning'
+import {EBIKE_SHARED_MAX_KMH, type EbikeVehicleType} from './tuning'
 
-export const SHARED_EBIKE_MAX_KMH = 25
+export const SHARED_EBIKE_MAX_KMH = EBIKE_SHARED_MAX_KMH
 export const SHARED_EBIKE_SLIP_PROBABILITY = 0.01
 export const SHARED_EBIKE_COMPENSATION_YUAN = 200
 export const SHARED_EBIKE_COMPENSATION_COPY = '商家对于你的不幸感到糟糕的赔偿'
@@ -44,6 +45,11 @@ export function isSharedEbike(kind: TwoWheelRideKind, vehicleType: EbikeVehicleT
 /** Shared e-bikes are fixed single-gear commuters (no manual gear shifting). */
 export function isSharedEbikeGearLocked(kind: TwoWheelRideKind, vehicleType: EbikeVehicleType): boolean {
   return isSharedEbike(kind, vehicleType)
+}
+
+/** Personal / normal e-bikes retain P-gear park lock; shared e-bikes & bicycles have no P-gear (twist-and-go). */
+export function hasEbikeParkGear(kind: TwoWheelRideKind, vehicleType: EbikeVehicleType): boolean {
+  return kind === 'bike' && vehicleType !== 'shared'
 }
 
 /** Shared e-bikes and shared bicycles cannot switch between low beam and high beam. */

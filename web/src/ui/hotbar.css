@@ -41,7 +41,24 @@ body[data-hotbar=on] .hint{bottom:calc(76px + env(safe-area-inset-bottom))}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)){
   .hotbar-slot kbd{display:none}
-  .hotbar-slot{width:50px;height:46px}
+  .hotbar{gap:4px;padding:4px}
+  body:not([data-hud=street]) .hotbar{padding:4px}
+  .hotbar-slot{width:40px;height:38px;padding:3px 0 2px;font-size:10px;letter-spacing:.04em}
+  body:not([data-hud=street]) .hotbar-slot{color:color-mix(in srgb,var(--ui-paper) 84%,transparent)}
+  .hotbar-slot::before{width:17px;height:17px}
+  body:not([data-hud=street]) .hotbar-slot:is(.on,[data-discard=true])::before{width:15px;height:15px}
+  .hotbar-shop{margin-left:4px;width:42px}
+  .hotbar-shop::after{left:-4px;top:8px;bottom:8px}
+  .pack-count{right:2px;top:2px;min-width:12px;height:12px;font-size:8.5px;line-height:12px}
+}
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
+  /* IDOK-636 横屏手机：精巧缩小道具栏，留足视野不压脚，顶沿严格控制在 50px，方便上方紧贴个性气血条 */
+  .hotbar{bottom:calc(6px + env(safe-area-inset-bottom));gap:4px;padding:4px}
+  body:not([data-hud=street]) .hotbar{padding:4px}
+  .hotbar-slot{width:38px;height:34px;padding:2px 0;gap:1px;font-size:9.5px;letter-spacing:.03em}
+  .hotbar-slot::before{width:16px;height:16px}
+  body:not([data-hud=street]) .hotbar-slot:is(.on,[data-discard=true])::before{width:14px;height:14px}
+  .hotbar-shop{margin-left:4px;width:40px}
 }
 /* 香烟格角标：持有包数，一枚宣纸小签（--ui-num 等宽数字，IDOK-542）；0 包时退成空心线框，提示该去香烟铺了 */
 .pack-count{position:absolute;right:4px;top:4px;min-width:13px;height:13px;padding:0 3px;box-sizing:border-box;border-radius:var(--ui-r-xs);
@@ -72,6 +89,3 @@ body:not([data-hud=street]) .hotbar-slot.on .pack-count.empty{color:var(--ui-ink
 .shop-swatch.pack-thumb{width:28px;height:40px;display:grid;place-items:center;color:#fff;font:8px serif;text-shadow:0 1px 2px #222;border-radius:2px}
 
 body[data-shop-open="1"] .hotbar{display:none}
-@media(pointer:coarse) and (max-height:500px){
-  body[data-hotbar=on] .hud-stats{left:calc(126px + env(safe-area-inset-left));bottom:calc(6px + env(safe-area-inset-bottom));transform:none;max-width:calc(50vw - 248px)}
-}

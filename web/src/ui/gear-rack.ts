@@ -1,7 +1,7 @@
 import {CAMERAS, BODY_IDS, focalLabel, type BodyId, type CameraBody} from '../gear/cameras'
 import {prefs, setPrefs} from './prefs'
 
-// 装备面板（IDOK-182）：四台机身的"相机包"。选一台就戴到手上，拍照模式也用这台。
+// 装备面板（IDOK-182）：GLI 单反 / Pocket 两台机身的"相机包"。选一台就戴到手上，拍照模式也用这台。
 // 从 dock 的「相机」按钮打开，也能被拍照模式里的「换机」拉起。
 
 let mask: HTMLElement | null = null

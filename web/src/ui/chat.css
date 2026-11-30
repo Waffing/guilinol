@@ -198,14 +198,50 @@ body:has(.mp-roster:not([hidden])) .chat-dock { display: none; }
 @media (pointer: fine) and (max-width: 1100px) {
   .chat-bubble, .chat-panel { bottom: calc(84px + env(safe-area-inset-bottom)); }
 }
-/* 手机：左下是摇杆 → 气泡停在摇杆上方；面板展开时盖住摇杆（打字时本来也不走路）。
-   匾、页签、收起键都挂了 .ui-hit，可点区撑到 --ui-hit 见方，画面不变 */
+/* IDOK-636 手机左上角整齐收拢：聊天条紧随 .hud-me / 同城按钮在左上角整齐排列，彻底清空左摇杆上方；
+   展开时从左上角自然向下舒展（transform-origin: left top）；蜜雪打工值班态让位给挂票条。 */
 @media (pointer: coarse) and (not (any-pointer: fine)) {
-  .chat-bubble { bottom: calc(170px + env(safe-area-inset-bottom)); max-width: min(240px, 52vw); height: 34px; }
-  .chat-panel { bottom: calc(8px + env(safe-area-inset-bottom)); width: min(340px, 56vw); }
+  .chat-bubble {
+    left: calc(12px + env(safe-area-inset-left));
+    top: calc(90px + env(safe-area-inset-top));
+    bottom: auto;
+    max-width: min(214px, 52vw);
+    height: 32px;
+    font-size: 12.5px;
+  }
+  body:has(.hud-stats[hidden]) .chat-bubble { top: calc(56px + env(safe-area-inset-top)); }
+  body:has(.sky-ui:not([hidden])) .chat-bubble { top: calc(132px + env(safe-area-inset-top)); }
+  body:has(.sky-ui:not([hidden])):has(.hud-stats[hidden]) .chat-bubble { top: calc(98px + env(safe-area-inset-top)); }
+  body[data-drinks-staff="1"] .chat-dock { display: none !important; }
+  .chat-panel {
+    left: calc(12px + env(safe-area-inset-left));
+    top: calc(56px + env(safe-area-inset-top));
+    bottom: auto;
+    width: min(320px, 58vw);
+    max-height: calc(100dvh - 70px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    transform: translateY(-8px) scale(.98);
+    transform-origin: left top;
+  }
   .chat-input { font-size: 16px; }
 }
 @media (pointer: coarse) and (not (any-pointer: fine)) and (max-height: 500px) {
-  .chat-bubble { bottom: auto; top: calc(156px + env(safe-area-inset-top)); }
+  .chat-bubble {
+    top: calc(80px + env(safe-area-inset-top));
+    bottom: auto;
+    height: 28px;
+    max-width: min(210px, 34vw);
+    font-size: 12px;
+  }
+  body:has(.hud-stats[hidden]) .chat-bubble { top: calc(50px + env(safe-area-inset-top)); }
+  body:has(.sky-ui:not([hidden])) .chat-bubble { top: calc(116px + env(safe-area-inset-top)); }
+  body:has(.sky-ui:not([hidden])):has(.hud-stats[hidden]) .chat-bubble { top: calc(86px + env(safe-area-inset-top)); }
+  /* 饮品店叫号台占 left:146px top:96px 时自动收窄，保持零重叠 */
+  body:has(.drinks-pickup-hud:not([hidden])) .chat-bubble { max-width: 126px; }
+  .chat-panel {
+    top: calc(50px + env(safe-area-inset-top));
+    bottom: auto;
+    width: min(310px, 46vw);
+    max-height: calc(100dvh - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
 }
 @media (prefers-reduced-motion: reduce) { .chat-bubble, .chat-panel { transition: none; } }

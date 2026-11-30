@@ -22,9 +22,9 @@ from features import area, points
 from school_frontage import frontage
 
 ROOT = Path(__file__).resolve().parents[1]
-BRIDGES = {'guanyi_bridge':693754766,'lize_bridge':702246385,'jiefang_bridge':693451306,'huaqiao':246520676}
+BRIDGES = {'guanyi_bridge':693754766,'lize_bridge':702246385,'ximen_bridge':129250764,'jiefang_bridge':693451306,'huaqiao':246520676}
 # Cross-sections of the modeled span, not the decorative approach or stairs.
-SPAN_CORNERS={'guanyi_bridge':(-55,53,20), 'lize_bridge':(-61.5,61.5,11.5),
+SPAN_CORNERS={'guanyi_bridge':(-55,53,20), 'lize_bridge':(-61.5,61.5,11.5), 'ximen_bridge':(-43.24,43.24,9),
               'jiefang_bridge':(-140.5,140.5,21.5),'huaqiao':(-35.2,35.2,3.6)}
 PHOTO_TARGETS = {'lize_bridge':[1354,1355,1356,1357], 'ronghu:library':[1337,1338,1339],
                  'gunanmen:gate':[1313,1314,1315,1316]}

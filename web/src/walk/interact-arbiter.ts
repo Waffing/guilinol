@@ -310,12 +310,19 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
 
   function applyButton(buttonEl: HTMLButtonElement | null, decision: InteractionDecision): void {
     if (!buttonEl) return
-    if (decision.ebikeTier) buttonEl.dataset.ebikeTier = decision.ebikeTier
-    else delete buttonEl.dataset.ebikeTier
-    if (decision.ownership) buttonEl.dataset.ownership = decision.ownership
-    else delete buttonEl.dataset.ownership
-    buttonEl.dataset.interactAction = decision.action
-    buttonEl.hidden = !decision.label
+    if (decision.ebikeTier) {
+      if (buttonEl.dataset.ebikeTier !== decision.ebikeTier) buttonEl.dataset.ebikeTier = decision.ebikeTier
+    } else if ('ebikeTier' in buttonEl.dataset) {
+      delete buttonEl.dataset.ebikeTier
+    }
+    if (decision.ownership) {
+      if (buttonEl.dataset.ownership !== decision.ownership) buttonEl.dataset.ownership = decision.ownership
+    } else if ('ownership' in buttonEl.dataset) {
+      delete buttonEl.dataset.ownership
+    }
+    if (buttonEl.dataset.interactAction !== decision.action) buttonEl.dataset.interactAction = decision.action
+    const nextHidden = !decision.label
+    if (buttonEl.hidden !== nextHidden) buttonEl.hidden = nextHidden
     if (buttonEl.textContent !== decision.label) buttonEl.textContent = decision.label
   }
 
@@ -400,6 +407,10 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
     const decision = trigger()
     if (decision.action !== 'none') {
       event.preventDefault()
+    } else if (decision.priority === 7 && isDutyScopeActive()) {
+      // 执勤中按 F 但身边没有可拦的车：交给执勤模块提示原因，不能毫无反应。
+      event.preventDefault()
+      callbacks.onWhistleCite?.()
     }
   }
 

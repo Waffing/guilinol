@@ -158,6 +158,39 @@ export function fishingTransaction(key:string,ref:string,change:(block:LocalSave
     return {ok:true,code:'OK',delta}
   }finally{inFlightLocks.delete(lock)}
 }
+/** 牌局结算：战绩与金币一次落盘，key 用 roundId 防重复结算。 */
+export function cardsTransaction(key: string, ref: string, change: (block: LocalSaveV1['cards']) => number | string) {
+  const lock = 'cards', base = getActiveSaveSnapshot()
+  if (inFlightLocks.has(lock)) return {ok: false, code: 'IN_FLIGHT', delta: 0}
+  if (!key || base.cards.recentActions.includes(key) || findIdempotentTx(base, key)) {
+    return {ok: false, code: 'IDEMPOTENT_REPLAY', delta: 0}
+  }
+  inFlightLocks.add(lock)
+  try {
+    const next = cloneSave(base)
+    const delta = change(next.cards)
+    if (typeof delta === 'string') return {ok: false, code: delta, delta: 0}
+    if (!Number.isSafeInteger(delta) || base.money + delta > MAX_SAFE_MONEY) return {ok: false, code: 'INVALID_AMOUNT', delta: 0}
+    if (base.money + delta < 0) return {ok: false, code: 'INSUFFICIENT_FUNDS', delta: 0}
+    next.money += delta
+    const at = Date.now(), txId = nextTxId(at)
+    next.updatedAt = at
+    if (delta !== 0) {
+      appendTx(next, {txId, at, idempotencyKey: key, kind: delta > 0 ? 'reward' : 'purchase', refId: `cards:${ref}`, delta, balanceAfter: next.money})
+    } else {
+      next.cards.recentActions = [...next.cards.recentActions, key].slice(-RECENT_ACTION_LIMIT)
+    }
+    if (!persistSaveSync(next)) return {ok: false, code: 'PERSIST_FAILED', delta: 0}
+    if (delta) {
+      _commitPersistedSlice({money: next.money, bumpWalletSeq: true})
+      emit({type: 'money:change', delta, balance: next.money, reason: 'cards', txId})
+    }
+    return {ok: true, code: 'OK', delta}
+  } finally {
+    inFlightLocks.delete(lock)
+  }
+}
+
 let txCounter = 0
 
 function nextTxId(nowMs: number): string {

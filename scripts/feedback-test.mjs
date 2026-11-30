@@ -248,8 +248,7 @@ export async function uiTest(page, origin, sql) {
     { timeout: 120000 },
   )
 
-  await page.locator('.dock-more').click() // 反馈收在「工具」里（IDOK-468）
-  await page.locator('.dock-feedback').click()
+  await page.locator('.btn-feedback').click()
   await fb.locator('.fb-view-shot').waitFor({ timeout: 60000 })
   await page.waitForTimeout(300)
   await fb.locator('.fb-loc').getByText(/翊武路/).waitFor().catch(async (error) => {
@@ -394,8 +393,7 @@ export async function uiTest(page, origin, sql) {
   console.log('Deep link camera replay errors:', replay)
   await shot('deep-link-replay')
 
-  await page.locator('.dock-more').click()
-  await page.locator('.dock-feedback').click()
+  await page.locator('.btn-feedback').click()
   await fb.locator('.fb-view-shot').waitFor({ timeout: 60000 })
   await fb.locator('.fb-view-shot').evaluate((image) => image.decode())
   await fb.locator('.fb-loc').getByText(/翊武路/).waitFor()
@@ -447,8 +445,7 @@ export async function uiTest(page, origin, sql) {
   await page.evaluate(() => {
     window.viewer.camera.position.set(4500, 180, 0)
   })
-  await page.locator('.dock-more').click()
-  await page.locator('.dock-feedback').click()
+  await page.locator('.btn-feedback').click()
   await fb.waitFor({ timeout: 60000 })
   await fb.locator('.fb-count', { hasText: '请先截取游戏画面' }).waitFor()
   await fb.getByText('游戏 bug', { exact: true }).click()

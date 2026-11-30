@@ -194,6 +194,8 @@ def main():
     expected_assets = {
         "shop-fascias.webp": (3840, 2560),
         "shop-fascias-emit.webp": (3840, 2560),
+        "shop-fascias-half.webp": (1920, 1280),
+        "shop-fascias-emit-half.webp": (1920, 1280),
         "shop-blades.webp": (1024, 1024),
     }
     loaded: dict[str, Image.Image] = {}

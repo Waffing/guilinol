@@ -14,7 +14,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 from shop_lettering import letters
 from xiaoyao_roof import tiled_roof
-from jingjiang import Model, SWATCHES, atlas
+from jingjiang import Model, SWATCHES, atlas, clip_x_stations
 from xiaoyao_access import CENTER, FOOT, WIDTH
 
 
@@ -49,6 +49,7 @@ class LandmarkModel(Model):
     def __init__(self, detail, flood_roof=False, night_glow=False):
         super().__init__(detail)
         self.curbs=[]
+        self.roads=[]
         self.planters=[]
         self.lamps=[]
         self.lit_tiles=[]
@@ -83,6 +84,9 @@ class LandmarkModel(Model):
         if isinstance(color,str) and color=='curb':
             super().mesh(vertices,faces,'granite',collide)
             self.curbs.append((self.visible.pop(),self.uv.pop()))
+        elif isinstance(color,str) and color=='road':
+            super().mesh(vertices,faces,'tile',collide)
+            self.roads.append((self.visible.pop(),self.uv.pop()))
         elif isinstance(color, str) and color in ('planter_frame', 'planter_soil'):
             swatch = 'granite' if color=='planter_frame' else 'earth'
             super().mesh(vertices, faces, swatch, collide)
@@ -474,7 +478,7 @@ def tower(model):
 
 
 
-def generate(name='xiaoyao_tower', build=tower, folder='E', lift=None, colors=None, smooth=(), flood_roof=False, lettering=None, terrain_offset=None, lateral_offset=None, night_glow=False, cells=None, masonry=False):
+def generate(name='xiaoyao_tower', build=tower, folder='E', lift=None, colors=None, smooth=(), flood_roof=False, lettering=None, terrain_offset=None, lateral_offset=None, night_glow=False, cells=None, masonry=False, cut_stations=None):
     import json
     from c_kit import landmark_surface
     from native_paving import NativePaving
@@ -514,7 +518,15 @@ def generate(name='xiaoyao_tower', build=tower, folder='E', lift=None, colors=No
         group = f'lod{level}'
         scene.graph.update(frame_to=group)
         def add(parts, uvs, texture, name, emissive=None, emissive_texture=None, role=None, roughness=1):
-            vertices = np.concatenate(parts).reshape(-1,3)
+            triangles = np.concatenate(parts).reshape(-1, 3, 3)
+            coords = np.concatenate(uvs).reshape(-1, 3, 2) if texture is not None else None
+            if cut_stations is not None and len(cut_stations):
+                if coords is not None:
+                    combined = clip_x_stations(np.concatenate([triangles, coords], axis=2), cut_stations)
+                    triangles, coords = combined[:, :, :3], combined[:, :, 3:]
+                else:
+                    triangles = clip_x_stations(triangles, cut_stations)
+            vertices = triangles.reshape(-1, 3).copy()
             if lateral_offset is not None:
                 vertices[:,2] += lateral_offset(vertices[:,0])
             if lift is not None:
@@ -522,7 +534,7 @@ def generate(name='xiaoyao_tower', build=tower, folder='E', lift=None, colors=No
             if terrain_offset is not None:
                 points, inverse = np.unique(vertices[:,::2],axis=0,return_inverse=True)
                 vertices[:,1] += np.array([terrain_offset(x,z) for x,z in points])[inverse]
-            coords=np.concatenate(uvs).reshape(-1,2) if texture is not None else None
+            coords = coords.reshape(-1, 2) if coords is not None else None
             if coords is not None and street_roles.get(role or name) in ('sidewalk','curb'):
                 vertices,coords=pavement.clip(vertices,coords)
                 if not len(vertices):return
@@ -553,6 +565,9 @@ def generate(name='xiaoyao_tower', build=tower, folder='E', lift=None, colors=No
         if model.curbs:
             faces,uvs=zip(*model.curbs)
             add(faces,uvs,Image.new('RGB',(1,1),'#aaa9a6'),'curb')
+        if model.roads:
+            faces,uvs=zip(*model.roads)
+            add(faces,uvs,Image.new('RGB',(1,1),'#4c535b'),'road')
         if model.planters:
             faces, uvs = zip(*model.planters)
             finish = Image.new('RGB', (256, 128))

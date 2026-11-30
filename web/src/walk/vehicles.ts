@@ -1,16 +1,18 @@
+import {pagedBits} from './bitmask'
 import * as T from 'three'
-import {pickups,type Solid} from '../traffic/contact'
+import {pickups, resolveContact, type Solid} from '../traffic/contact'
 import type {Stream} from '../stream'
 import type {ParkedBike} from '../batch'
 import {onJiefangJunction} from '../game/car-free'
 import {CAR_SCALE} from '../drive/scale'
 import {ParkedBatches, parkedParts} from './parked-batches'
 import {probeParkedPickupCarGround, resetReparkedCarGroundState} from './parked-car-ground'
+import {drapeGroundRing, groundRingTopology} from './ground-ring'
 import {fetchAsset} from '../world'
 import {createFreeBoats, type MooringSlot} from './boat'
 import type {createPhysics} from './physics'
 import {createCarControl, type CarDynamicTelemetry, type CarStepControl} from './car'
-import type {CarDriveMode, EbikeHeadlightMode, EbikeTurnSignal} from './config'
+import {walkConfig as wcfg, type CarDriveMode, type EbikeHeadlightMode, type EbikeTurnSignal} from './config'
 import {env as skyEnv} from '../look/time'
 import {
   resolveEbikeKind,
@@ -27,6 +29,7 @@ import {
   type RideKind,
 } from './ride'
 import {setStaticBikeKickstand, vehicleModel} from './vehicle-model'
+import {EBIKE_AXLES, fitTwoWheelPose} from './two-wheel-ground'
 import {createBoatLanternRig, type BoatLanternProbe} from './vehicle-lights'
 import {resolveDismountSupport, resolveKickstandStrict} from './kickstand'
 import {KICKSTAND_REST_ROLL_RAD} from './ebike-state-coupling'
@@ -37,6 +40,7 @@ import {getShop} from '../game/shops'
 import {isPointInQuietZone} from '../game/quiet-zones'
 import {emit, getState, setActiveTestRide, setActiveWorldInstanceId, setSummonCooldownUntil,
   type PersistedEbikeVisual, type PersonalEbikeModelId, type VehicleOwnership} from '../game/state'
+import {hasEbikeParkGear} from './shared-ebike-logic'
 import {requestSharedEbikeReturn, requestSharedEbikeUnlock} from './shared-ebike-unlock'
 
 const SUMMON_COOLDOWN_MS = 10_000
@@ -227,12 +231,14 @@ export async function vehicles(
   }
   loadPersistedBatteries()
 
-  const mask = await roadBits(data.mask, data.maskEncoding)
+  const mask = pagedBits(await roadBits(data.mask, data.maskEncoding))
   const [left, top, width, height, step] = data.grid
   const group = new T.Group()
   scene.add(group)
-  const mMask = data.motorMask ? await roadBits(data.motorMask, data.maskEncoding) : mask
+  const mMask = data.motorMask ? pagedBits(await roadBits(data.motorMask, data.maskEncoding)) : mask
   const [mLeft, mTop, mWidth, mHeight, mStep] = data.motorGrid ?? data.grid
+  data.mask = ''
+  data.motorMask = undefined
   type Spawn = {kind: 'bike' | 'bicycle' | 'car'; row: Data['bikes'][number]; shared: boolean; spawnKey?: string; pickup?: () => void; solid?: Solid}
   type ParkingCell = {pending: Spawn[]; group?: T.Group}
   const cells = new Map<string, ParkingCell>()
@@ -401,12 +407,12 @@ export async function vehicles(
     for (const original of rows) {
       const row = [...original] as Spawn['row']
       const spawnKey = bikeCoordKey(row[0],row[2])
-      if (kind === 'bike' && (!pavement(row[0],row[2]) || motorPavement(row[0],row[2]))) {
+      if (kind === 'bike' && (!maskPavement(row[0],row[2]) || motorPavement(row[0],row[2]))) {
         let best = Infinity
         for (let dc=-9; dc<=9; dc++) for (let dr=-9; dr<=9; dr++) {
           const x = original[0] + dc*step, z = original[2] + dr*step
           const d = dc*dc + dr*dr
-          if (d < best && pavement(x,z) && !motorPavement(x,z) && !occupiedBays.has(bikeCoordKey(x,z))) { row[0]=x; row[2]=z; best=d }
+          if (d < best && maskPavement(x,z) && !motorPavement(x,z) && !occupiedBays.has(bikeCoordKey(x,z))) { row[0]=x; row[2]=z; best=d }
         }
       }
       const [x, y, z, yaw] = row
@@ -487,9 +493,29 @@ export async function vehicles(
   const freeBoats = env ? createFreeBoats({group, docks, routes, sim: env.sim, stream: env.stream}) : null
 
   const ringMat = new T.MeshBasicMaterial({color: 0xd86b4a, transparent: true, opacity: 0.45, depthWrite: false, side: T.DoubleSide, fog: false})
-  const interactRing = new T.Mesh(new T.RingGeometry(0.86, 1.08, 32).rotateX(-Math.PI / 2), ringMat)
+  const ringShape = groundRingTopology(0.86, 1.08)
+  const ringGeometry = new T.BufferGeometry()
+  const ringPosition = new T.BufferAttribute(ringShape.position, 3)
+  ringGeometry.setAttribute('position', ringPosition).setIndex(ringShape.index)
+  const interactRing = new T.Mesh(ringGeometry, ringMat)
+  interactRing.name = 'vehicle-interact-ring'
   interactRing.renderOrder = 4
   interactRing.visible = false
+  interactRing.frustumCulled = false
+  const ringHeights = new Float32Array(ringShape.position.length / 3)
+  let ringKey = ''
+  let ringDrapedAt = 0
+  function drapeInteractRing(hint: {x: number; y: number; z: number; radius: number; car: boolean}, now: number) {
+    const key = `${hint.x.toFixed(2)},${hint.y.toFixed(2)},${hint.z.toFixed(2)},${hint.radius}`
+    // Colliders stream in and kerbs are repaired after the fact, so a held target is sampled again now and then.
+    if (key === ringKey && now - ringDrapedAt < 4000) return
+    ringKey = key
+    ringDrapedAt = now
+    const sample = (hint.car ? env?.carSupportYAt : env?.supportYAt) ?? (() => undefined)
+    drapeGroundRing(hint.x, hint.y, hint.z, hint.radius * 0.86, hint.radius * 1.08, sample, ringHeights)
+    for (let i = 0; i < ringHeights.length; i++) ringPosition.setY(i, ringHeights[i])
+    ringPosition.needsUpdate = true
+  }
   group.add(interactRing)
 
   const button =
@@ -607,7 +633,8 @@ export async function vehicles(
     const ownership: VehicleOwnership = (mesh.userData.ownership as VehicleOwnership | undefined) ?? prev?.ownership ?? 'shared'
     const instanceId = (mesh.userData.instanceId as string | undefined) ?? prev?.instanceId
     const modelId = (mesh.userData.modelId as PersonalEbikeModelId | undefined) ?? prev?.modelId
-    const parkLocked = parkOverride?.parkLocked ?? prev?.parkLocked ?? true
+    const supportsPark = hasEbikeParkGear('bike', bikeCtrl.vehicleType)
+    const parkLocked = supportsPark ? (parkOverride?.parkLocked ?? prev?.parkLocked ?? true) : false
     const kickstandDown = parkOverride?.kickstandDown ?? prev?.kickstandDown ?? true
     const durabilityPct = (mesh.userData.durability as number | undefined) ?? prev?.durabilityPct ?? 100
     const damaged = Boolean(mesh.userData.damaged || prev?.damaged)
@@ -798,11 +825,12 @@ export async function vehicles(
           paint: savedPaint,
         }
       } else {
-        saveBikeInstanceState(bike, {parkLocked: isEbike, kickstandDown: true})
+        saveBikeInstanceState(bike, {parkLocked: isEbike && !bikeCtrl.isShared, kickstandDown: true})
         bike.userData.downed = false
         bike.userData.tipping = false
         if (isEbike) setStaticBikeKickstand(bike, true)
-        bike.rotation.set(bikeCtrl.pitch, bikeCtrl.heading, isEbike ? KICKSTAND_REST_ROLL_RAD : 0, 'YXZ')
+        bike.rotation.set(bike.rotation.x, bikeCtrl.heading, isEbike ? KICKSTAND_REST_ROLL_RAD : 0, 'YXZ')
+        bike.userData.nextGroundProbe = 0
         if (bike.userData.decorId) bike.userData.parkedModel = 'bike:1:true'
         attachMeshToCell(bike)
       }
@@ -881,12 +909,15 @@ export async function vehicles(
     mesh.rotation.set(0, yaw, roll, 'YXZ')
     mesh.userData.downed = false
     mesh.userData.tipping = false
+    mesh.userData.nextGroundProbe = 0
     if (mesh.name === 'bike') {
       setStaticBikeKickstand(mesh, parkState?.kickstandDown ?? true)
       const prev = bikeStates.get(mesh)
       const prevOwnership = prev?.ownership ?? ((mesh.userData.ownership as VehicleOwnership | undefined) ?? 'shared')
+      const resolvedType = resolveEffectiveRoadsideType((mesh.userData.paint as number | undefined) ?? 0, prevOwnership, prev?.vehicleType, mesh.userData.vehicleType ?? mesh.userData.ebikeTier)
+      const supportsPark = hasEbikeParkGear('bike', resolvedType)
       const nextState: BikeInstanceState = {
-        vehicleType: resolveEffectiveRoadsideType((mesh.userData.paint as number | undefined) ?? 0, prevOwnership, prev?.vehicleType, mesh.userData.vehicleType ?? mesh.userData.ebikeTier),
+        vehicleType: resolvedType,
         ownership: prevOwnership,
         instanceId: prev?.instanceId ?? (mesh.userData.instanceId as string | undefined),
         modelId: prev?.modelId ?? (mesh.userData.modelId as PersonalEbikeModelId | undefined),
@@ -894,7 +925,7 @@ export async function vehicles(
         durabilityPct: prev?.durabilityPct ?? (mesh.userData.durability as number | undefined) ?? 100,
         mods: prev?.mods ?? null,
         visualMods: prev?.visualMods,
-        parkLocked: parkState?.parkLocked ?? prev?.parkLocked ?? true,
+        parkLocked: supportsPark ? (parkState?.parkLocked ?? prev?.parkLocked ?? true) : false,
         kickstandDown: parkState?.kickstandDown ?? prev?.kickstandDown ?? true,
       }
       bikeStates.set(mesh, nextState)
@@ -1182,7 +1213,7 @@ export async function vehicles(
     nearRoute = -1
     nearRouteDist = Infinity
     let bestScore = 4.6
-    let bestHint: {x: number; y: number; z: number; dist: number; reach: number; radius: number} | null = null
+    let bestHint: {x: number; y: number; z: number; dist: number; reach: number; radius: number; car: boolean} | null = null
     const nextCells = new Set<T.Group>()
     for (let col = Math.floor((x - 110) / cellSize); col <= Math.floor((x + 110) / cellSize); col++) {
       for (let row = Math.floor((z - 110) / cellSize); row <= Math.floor((z + 110) / cellSize); row++) {
@@ -1205,16 +1236,19 @@ export async function vehicles(
           const damaged = !!mesh.userData.damaged
           const reach = downed || damaged ? 4.4 : isCar ? 4.6 : 4.2
           const visible = rolling ? false : distance < 110
-          if (visible && mesh.name === 'bike' && mesh.userData.parkedModel) {
-            const farModel = distance >= 40 ? 'bike:far' : ''
+          if (visible && mesh.name === 'bike') {
+            const farModel = mesh.userData.parkedModel && distance >= 40 ? 'bike:far' : ''
             if (farModel && !models.has(farModel)) models.set(farModel,parkedParts(vehicleModel('bike',0,{distant:true,shared:true})))
-            if (farModel !== mesh.userData.farModel) { mesh.userData.farModel=farModel; visibilityChanged=true }
-            if (distance < 18 && !downed && !damaged && env?.supportYAt && now >= (mesh.userData.nextGroundProbe ?? 0)) {
-              mesh.userData.nextGroundProbe = now + 1000
-              const ground = env.supportYAt(mesh.position.x,mesh.position.z,mesh.position.y)
-              if (Number.isFinite(ground) && Math.abs(mesh.position.y-ground)>.015) {
-                mesh.position.y=ground; mesh.updateMatrix()
-                parkedCells.get(cell)!.invalidate(mesh.userData.parkedModel); visibilityChanged=true
+            if (mesh.userData.parkedModel && farModel !== mesh.userData.farModel) { mesh.userData.farModel=farModel; visibilityChanged=true }
+            if (distance < 18 && !downed && !tipping && !damaged && env?.supportYAt && now >= (mesh.userData.nextGroundProbe ?? 0)) {
+              const centre = env.supportYAt(mesh.position.x,mesh.position.z,mesh.position.y)
+              const fit = fitTwoWheelPose(env.supportYAt,mesh.position.x,mesh.position.z,mesh.rotation.y,centre,EBIKE_AXLES)
+              const moved = Number.isFinite(fit.y) && (Math.abs(mesh.position.y-fit.y)>.012 || Math.abs(mesh.rotation.x-fit.pitch)>.012)
+              // Spread the rechecks so a full rack does not probe in one frame.
+              mesh.userData.nextGroundProbe = now + (moved ? 1000 : 2000) + Math.random()*500
+              if (moved) {
+                mesh.position.y=fit.y; mesh.rotation.x=fit.pitch; mesh.updateMatrix()
+                if (mesh.userData.parkedModel) { parkedCells.get(cell)!.invalidate(mesh.userData.parkedModel); visibilityChanged=true }
               }
             }
           } else if (visible && isCar && mesh.userData.parkedModel && distance < 75 && !rolling && !damaged && env?.carSupportYAt && now >= (mesh.userData.nextGroundProbe ?? 0)) {
@@ -1243,7 +1277,7 @@ export async function vehicles(
           }
           const hintCap = isCar ? 28 : 24
           if (!damaged && distance < hintCap && vertOk && (!bestHint || distance < bestHint.dist)) {
-            bestHint = {x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, dist: distance, reach, radius: isCar ? 2.35 : 1.15}
+            bestHint = {x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, dist: distance, reach, radius: isCar ? 2.35 : 1.15, car: isCar}
           }
         }
         if (visibilityChanged || !cell.userData.batchReady) {
@@ -1278,7 +1312,7 @@ export async function vehicles(
         if (!m.bank) continue
         const dist = Math.hypot(m.bank[0] - x, m.bank[2] - z)
         if (dist < 28 && (!bestHint || dist < bestHint.dist)) {
-          bestHint = {x: m.bank[0], y: m.bank[1], z: m.bank[2], dist, reach: 5.5, radius: 1.45}
+          bestHint = {x: m.bank[0], y: m.bank[1], z: m.bank[2], dist, reach: 5.5, radius: 1.45, car: false}
         }
       }
     }
@@ -1286,9 +1320,11 @@ export async function vehicles(
     if (onFoot && bestHint) {
       const inReach = bestHint.dist < bestHint.reach
       const wave = 0.5 + 0.5 * Math.sin(performance.now() * 0.005)
+      const spread = bestHint.radius * (inReach ? 1 + 0.05 * wave : 1.06 + 0.08 * wave)
+      drapeInteractRing(bestHint, performance.now())
       interactRing.visible = true
-      interactRing.position.set(bestHint.x, bestHint.y + 0.08, bestHint.z)
-      interactRing.scale.setScalar(bestHint.radius * (inReach ? 1 + 0.05 * wave : 1.06 + 0.08 * wave))
+      interactRing.position.set(bestHint.x, bestHint.y, bestHint.z)
+      interactRing.scale.set(spread, 1, spread)
       ringMat.opacity = inReach ? 0.72 + 0.18 * wave : 0.3 + 0.16 * wave
     } else {
       interactRing.visible = false
@@ -1296,18 +1332,23 @@ export async function vehicles(
     syncHud()
   }
 
-  function pavement(x: number, z: number) {
+  function maskPavement(x: number, z: number) {
     const col = Math.round((x - left) / step)
     const row = Math.round((z - top) / step)
     const index = row * width + col
-    return col >= 0 && row >= 0 && col < width && row < height && !!(mask[index >> 3] & (128 >> (index & 7)))
+    return col >= 0 && row >= 0 && col < width && row < height && mask.has(index)
+  }
+
+  function pavement(x: number, z: number, refFootY?: number) {
+    if (maskPavement(x, z)) return true
+    return Boolean(env?.sim?.isPavedAt(x, z, refFootY ?? (bike ? bike.position.y : undefined)))
   }
 
   function motorPavement(x: number, z: number) {
     const col = Math.round((x - mLeft) / mStep)
     const row = Math.round((z - mTop) / mStep)
     const index = row * mWidth + col
-    return col >= 0 && row >= 0 && col < mWidth && row < mHeight && !!(mMask[index >> 3] & (128 >> (index & 7)))
+    return col >= 0 && row >= 0 && col < mWidth && row < mHeight && mMask.has(index)
   }
 
   function summonPersonalBike(playerPos: {x: number; y: number; z: number}, playerYaw: number, vehicleId?: string): SummonPersonalBikeResult {
@@ -1657,8 +1698,9 @@ export async function vehicles(
     get bikeY() { return lastBike?.position.y ?? 0 },
     get carPitch() { return lastCar?.rotation.x ?? 0 },
     get carY() { return lastCar?.position.y ?? 0 },
-    show(on: boolean) {
-      if (!on && getState().garage.activeTestRide) endTestRide('mode_switch')
+    get testRidePosition(): T.Vector3 | null { return activeTestRideMesh?.position ?? null },
+    show(on: boolean, keepTestRide = false) {
+      if (!on && !keepTestRide && getState().garage.activeTestRide) endTestRide('mode_switch')
       reset()
       interactRing.visible = false
       document.body.removeAttribute('data-aboard')
@@ -1676,9 +1718,9 @@ export async function vehicles(
     },
     stop() { carCtrl.stop(); bikeCtrl.stop(); freeBoats?.stop() },
     dampSpeed(stepDt: number) { return bikeCtrl.dampSpeed(stepDt) },
-    dampCarSpeed(stepDt: number) { return carCtrl.dampSpeed(stepDt) },
     capSpeed(stepDt: number, limit: number) { return bikeCtrl.capSpeed(stepDt, limit) },
     setPitch(frontY: number | undefined, backY: number | undefined, dt: number) { bikeCtrl.setPitch(frontY, backY, dt) },
+    slowCar(share: number) { carCtrl.slow(share) },
     setCarPitch(frontY: number | undefined, backY: number | undefined, dt: number) { carCtrl.setPitch(frontY, backY, dt) },
     setCarMode(mode: CarDriveMode) { return carCtrl.setMode(mode) },
     setCarModeByIndex(idx: number) { return carCtrl.setModeByIndex(idx) },
@@ -1753,7 +1795,43 @@ export async function vehicles(
       saveBikeInstanceState(bike)
       return next
     },
-    resolveMove(ctx: Parameters<typeof bikeCtrl.resolveMove>[0]) { return bikeCtrl.resolveMove(ctx) },
+    resolveMove(ctx: Parameters<typeof bikeCtrl.resolveMove>[0]) {
+      const sim = env?.sim
+      if (!sim) return bikeCtrl.resolveMove(ctx)
+      const footY = ctx.pos.y - wcfg.height / 2
+      const bikePitch = bikeCtrl.pitch
+      const pavedFn = (x: number, z: number) => ctx.pavement(x, z) || sim.isPavedAt(x, z, footY)
+      const wetAtNext = sim.isWetSurfaceAt(ctx.next.x, ctx.next.z, footY)
+      const probeHull: NonNullable<typeof ctx.probeHull> = (prevX, prevZ, nextX, nextZ, hdg, dirSign, rideKind) => {
+        const staticHit = sim.probeBikeHull({
+          prevX, prevZ, x: nextX, z: nextZ, footY, heading: hdg, pitch: bikePitch, dirSign, kind: rideKind,
+        })
+        if (staticHit.blocked) return staticHit
+        const halfW = rideKind === 'bicycle' ? .30 : .34
+        const halfL = rideKind === 'bicycle' ? .78 : .85
+        const probePt = {x: nextX, y: ctx.pos.y, z: nextZ}
+        if (resolveContact(probePt, footY, hdg, halfW, halfL)) {
+          const px = probePt.x - nextX, pz = probePt.z - nextZ, pLen = Math.hypot(px, pz)
+          const prevPt = {x: prevX, y: ctx.pos.y, z: prevZ}
+          const wasOverlapping = resolveContact(prevPt, footY, hdg, halfW, halfL)
+          if (pLen > 1e-4) {
+            const nx = px / pLen, nz = pz / pLen
+            if (wasOverlapping && (nextX - prevX) * nx + (nextZ - prevZ) * nz > .002) {
+              return {blocked: false, reason: '', normalX: 0, normalZ: 0, wasOverlapping: true}
+            }
+            return {blocked: true, reason: 'collision', normalX: nx, normalZ: nz, wasOverlapping}
+          }
+          return {blocked: true, reason: 'collision', normalX: 0, normalZ: 0, wasOverlapping}
+        }
+        return staticHit
+      }
+      return bikeCtrl.resolveMove({
+        ...ctx,
+        pavement: pavedFn,
+        wetSurface: wetAtNext,
+        probeHull: ctx.probeHull ?? probeHull,
+      })
+    },
     tryBikeImpactCrash(preSpeedMs: number) { return bike ? bikeCtrl.tryImpactCrash(preSpeedMs) : false },
     resolveCarMove(ctx: Parameters<typeof carCtrl.resolveMove>[0]) { return carCtrl.resolveMove(ctx) },
     steer(forward: number, right: number, dt: number, mounted = true, control?: EbikeStepControl) {
@@ -1872,14 +1950,14 @@ export async function vehicles(
       }
       return out
     },
-    park(pos: T.Vector3) {
+    park(pos: T.Vector3, bikePosePitch = bikeCtrl.pitch) {
       if (car) {
         car.position.copy(pos)
         car.rotation.set(carCtrl.pitch, carCtrl.heading, carCtrl.roll, 'YXZ')
       }
       if (bike) {
         bike.position.copy(pos)
-        bike.rotation.set(bikeCtrl.pitch, bikeCtrl.heading, bikeCtrl.lean, 'YXZ')
+        bike.rotation.set(bikePosePitch, bikeCtrl.heading, bikeCtrl.lean, 'YXZ')
       }
     },
     pavement,

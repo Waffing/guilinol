@@ -19,8 +19,22 @@ export const RENDER_RADIUS_MIN = 192
 export const RENDER_RADIUS_MAX = 1600
 export const RENDER_RADIUS_STEP = 32
 export const RENDER_RADIUS_DEFAULT = 480
+export const RENDER_RADIUS_MOBILE_DEFAULT = 256
 export const RENDER_STORAGE_KEY = 'glol.render-range'
 export const RENDER_RANGE_STORAGE_KEY = RENDER_STORAGE_KEY
+
+/** Strict mobile/touch-only check (IDOK-235 / IDOK-672): excludes touchscreen laptops with a fine pointer. */
+export function isStrictMobileDevice(): boolean {
+  if (typeof matchMedia !== 'function') return false
+  return matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches
+}
+
+function defaultRenderConfig(): RenderRangeConfig {
+  if (isStrictMobileDevice()) {
+    return {preset: 'fast', radius: RENDER_RADIUS_MOBILE_DEFAULT, source: 'default'}
+  }
+  return {preset: 'balanced', radius: RENDER_RADIUS_DEFAULT, source: 'default'}
+}
 
 export const RENDER_PRESETS: readonly RenderPreset[] = [
   {id: 'fast', label: '极速', radius: 256, summary: '低耗秒落地'},
@@ -147,7 +161,7 @@ export function loadRenderConfig(params: URLSearchParams): RenderRangeConfig {
   if (fromQuery) return {...fromQuery, source: 'url'}
   const fromStorage = readStoredConfig()
   if (fromStorage) return fromStorage
-  return {preset: 'balanced', radius: RENDER_RADIUS_DEFAULT, source: 'default'}
+  return defaultRenderConfig()
 }
 
 export const resolveInitialRenderRange = loadRenderConfig
@@ -171,5 +185,5 @@ export function resetRenderConfig(): RenderRangeConfig {
   } catch {
     // Ignore storage errors in restricted environments.
   }
-  return {preset: 'balanced', radius: RENDER_RADIUS_DEFAULT, source: 'default'}
+  return defaultRenderConfig()
 }

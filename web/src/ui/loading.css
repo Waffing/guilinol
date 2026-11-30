@@ -1,9 +1,14 @@
 /* 载入（IDOK-140；S1 重做）——三级：进城全屏宣纸 / 场景雾幕 / 角落小签。只用 theme.css 的 --ui-* 变量。
-   进城是一整张宣纸：Logo、一道墨线进度、等宽百分比、一句轮换的话。朱砂只在失败（紧急）和「重试」上出现。 */
+   进城是一整张宣纸：Logo、一道墨线进度、四枚阶段小印（IDOK-495）、等宽百分比、一句轮换的话。朱砂只在失败（紧急）和「重试」上出现。 */
 
 /* ── 一级 · 进城 ─────────────────────────────────────────── */
-#boot.ld-full{z-index:110;background:var(--ui-paper);color:var(--ui-ink);transition:opacity 420ms var(--ui-ease)}
-.ld-full .boot-card{width:min(320px,80vw)}
+#boot.ld-full{z-index:110;background:var(--ui-paper);color:var(--ui-ink);transition:opacity 360ms var(--ui-ease)}
+/* 从标题页进：宣纸在标题画面上化开（opacity 0→1），不闪一帧空白；深链直进则同一帧就铺满 */
+#boot.ld-full.enter{opacity:0}
+#boot.ld-full.out{pointer-events:none}
+.ld-full .boot-card{width:min(320px,80vw);transition:opacity 280ms var(--ui-ease),transform 360ms var(--ui-ease),filter 360ms var(--ui-ease)}
+/* 收起：背后的城已经在动。纸面淡去，卡片微微上浮、晕开半个像素——像晨雾散开，不是一刀切 */
+#boot.ld-full.out .boot-card{opacity:0;transform:translateY(calc(var(--ui-rise) * -.5));filter:blur(1.5px)}
 .ld-full .boot-logo{width:min(200px,56vw);margin-bottom:28px}
 .ld-full .boot-card h1{margin-bottom:22px}
 
@@ -14,12 +19,40 @@
 .ld-full .boot-bar b{transform:translateX(calc((var(--fraction,0) - 1) * 100%));pointer-events:none}
 .ld-full .boot-bar b:after{content:'';position:absolute;right:-3px;top:-2px;width:6px;height:6px;border-radius:var(--ui-r-xs);background:var(--ui-ink)}
 
+/* 四段节点（IDOK-495）：清单 · 地标 · 首瓦片 · 可操作。四枚 9px 小方印由发丝线串起，只用墨：
+   未开始是淡墨框；进行中墨从印底洇上来，洇到的高度就是这一段的真实进度，墨色轻轻呼吸；完成是一方实心墨印。
+   几段可以同时在走（地标与街区并行下载），各自如实显示。 */
+.ld-steps{display:flex;align-items:center;margin:14px 0 0;padding:0;list-style:none}
+.ld-steps li{display:flex;align-items:center;flex:none;min-width:0;font:400 11px/1 var(--ui-serif);letter-spacing:.12em;color:var(--ui-ink-3);
+  transition:color var(--ui-slow) var(--ui-ease)}
+.ld-steps li:not(:last-child){flex:1}
+.ld-steps li:not(:last-child):after{content:'';flex:1;min-width:10px;height:1px;margin:0 8px;background:var(--ui-paper-line);
+  transition:background var(--ui-slow) var(--ui-ease)}
+.ld-steps i{position:relative;flex:none;box-sizing:border-box;width:9px;height:9px;margin-right:6px;overflow:hidden;
+  border:1px solid var(--ui-paper-line-strong);border-radius:var(--ui-r-xs);
+  transition:border-color var(--ui-slow) var(--ui-ease),background-color var(--ui-slow) var(--ui-ease)}
+.ld-steps i:after{content:'';position:absolute;inset:1px;border-radius:1px;background:var(--ui-ink);opacity:0;
+  transform-origin:center bottom;transform:scaleY(var(--f,0));transition:transform .35s var(--ui-ease),opacity var(--ui-slow) var(--ui-ease)}
+.ld-steps span{white-space:nowrap}
+.ld-steps [data-state=active]{color:var(--ui-ink-soft)}
+.ld-steps [data-state=active] i{border-color:var(--ui-ink-soft)}
+.ld-steps [data-state=active] i:after{opacity:.5;animation:ld-ink 1.8s ease-in-out infinite alternate}
+.ld-steps [data-state=done]{color:var(--ui-ink)}
+.ld-steps [data-state=done] i{border-color:var(--ui-ink);background-color:var(--ui-ink)}
+.ld-steps [data-state=done] i:after{opacity:0}
+.ld-steps [data-state=done]:after{background:var(--ui-paper-line-strong)}
+@keyframes ld-ink{from{opacity:.3}to{opacity:.66}}
+
 .ld-row{display:flex;justify-content:space-between;align-items:baseline;margin-top:14px}
 .ld-full .boot-card .ld-row p{margin:0;font-size:13px;letter-spacing:.14em;color:var(--ui-ink-soft);opacity:1}
 .ld-percent{font:600 var(--ui-fs-md)/1 var(--ui-num);color:var(--ui-ink);font-variant-numeric:tabular-nums}
 .ld-percent:not(:empty):after{content:'%';margin-left:1px;font-size:11px;color:var(--ui-ink-soft)}
 .ld-full .boot-card .ld-detail{margin:6px 0 0;min-height:1.4em;text-align:left;font-size:11px;letter-spacing:.04em;
   font-variant-numeric:tabular-nums;color:var(--ui-ink-3);opacity:1}
+/* 慢网：一行温和的墨字，前缀一粒呼吸的墨点；不用朱砂——慢不是错 */
+.ld-full .boot-card .ld-slow{display:flex;align-items:center;gap:8px;margin:10px 0 0;font-size:var(--ui-fs-xs);line-height:1.5;letter-spacing:.08em;
+  text-align:left;color:var(--ui-ink-soft);opacity:1;animation:ld-in .4s var(--ui-ease)}
+.ld-full .boot-card .ld-slow:before{content:'';flex:none;width:4px;height:4px;border-radius:50%;background:var(--ui-ink-soft);animation:ld-ink 1.4s ease-in-out infinite alternate}
 
 .ld-tipbox{margin-top:36px;padding-top:16px;border-top:1px solid var(--ui-paper-line)}
 .ld-tipbox small{display:none}
@@ -32,6 +65,10 @@
 .ld-full.failed #boot-msg{color:var(--ui-seal)}
 .ld-full.failed .ld-percent{display:none}
 .ld-full.failed .ld-detail{color:var(--ui-ink-soft)}
+/* 失败停在哪一段，哪一方印转朱砂 */
+.ld-full.failed .ld-steps [aria-current=step]{color:var(--ui-seal)}
+.ld-full.failed .ld-steps [aria-current=step] i{border-color:var(--ui-seal)}
+.ld-full.failed .ld-steps [aria-current=step] i:after{background:var(--ui-seal);opacity:.7;animation:none}
 
 /* 按钮：「重试」是这一屏唯一的朱砂；其余线框 */
 .ld-actions{display:flex;justify-content:center;gap:10px;margin-top:24px}
@@ -64,6 +101,17 @@
 .ld-veil .ld-btn.ghost:hover{border-color:var(--ui-line-hover);background:var(--ui-fill)}
 .ld-veil .ld-btn[hidden]{display:none}
 .ld-place{display:none}
+
+/* 联机进场：没连上之前停住操作（IDOK-652） */
+.ld-veil.mp-gate{z-index:109}
+.ld-veil.mp-gate[hidden]{display:none}
+.ld-veil.mp-gate section{box-sizing:border-box;width:min(300px,86vw)}
+.mp-gate svg{animation:ld-spin 1.4s linear infinite}
+.mp-gate.halted svg{display:none}
+.mp-gate.halted p{margin-top:0}
+.mp-gate-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:16px}
+.mp-gate-actions[hidden]{display:none}
+.ld-veil .mp-gate-actions .ld-btn{margin:0;padding:0 16px;white-space:nowrap}
 
 /* 去某处：宣纸雾立刻起，地名居中；300 ms 后还没到才出现进度环 */
 .ld-veil.travel{background:color-mix(in srgb,var(--ui-paper) 97%,transparent);color:var(--ui-ink);
@@ -109,20 +157,43 @@
 @media (pointer:coarse) and (not (any-pointer:fine)){
   .ld-corner{right:auto;bottom:auto;left:calc(12px + env(safe-area-inset-left));top:calc(192px + env(safe-area-inset-top))}
 }
+/* 竖屏：钱包「接活」牌占着左侧 188–218，角标站到它右边（IDOK-616） */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:560px) and (min-height:501px){
+  .ld-corner{left:auto;right:calc(100px + env(safe-area-inset-right));padding:6px 10px 6px 8px;letter-spacing:.02em}
+}
 @media (max-width:600px){
   .ld-veil.travel .ld-place{font-size:26px}
 }
-/* 横屏手机：进城卡收紧，Logo、进度、重试按钮一屏放下 */
+/* 窄屏（≤340px，约 256px 宽的卡）：节点字距、连线留白收一档，四段仍一行 */
+@media (max-width:340px){
+  .ld-steps li{letter-spacing:.06em}
+  .ld-steps li:not(:last-child):after{margin:0 5px}
+  .ld-steps i{margin-right:4px}
+}
+/* 横屏手机：进城卡收紧，Logo、进度、节点、重试按钮一屏放下 */
 @media (max-height:520px) and (orientation:landscape){
   .ld-full .boot-logo{width:132px;margin-bottom:16px}
+  .ld-steps{margin-top:10px}
+  .ld-row{margin-top:10px}
   .ld-tipbox{margin-top:18px;padding-top:10px}
   .ld-full .boot-card .ld-tip{min-height:0}
+  .ld-full .boot-card .ld-slow{margin-top:6px}
   .ld-actions{margin-top:14px}
+}
+/* 很矮的横屏（≤400px 高）：轮换的小贴士让位，进度信息优先 */
+@media (max-height:400px) and (orientation:landscape){
+  .ld-full .boot-logo{width:104px;margin-bottom:10px}
+  .ld-tipbox{display:none}
 }
 @media (prefers-reduced-motion:reduce){
   #boot.ld-full{transition:opacity 120ms!important}
+  .ld-full .boot-card{transition:none!important}
+  #boot.ld-full.out .boot-card{transform:none;filter:none}
+  .ld-steps li,.ld-steps i,.ld-steps i:after,.ld-steps li:after{transition:none}
+  .ld-steps [data-state=active] i:after,.ld-full .boot-card .ld-slow,.ld-full .boot-card .ld-slow:before{animation:none}
   .ld-veil{transition:none}
   .ld-full .boot-bar i,.ld-full .boot-bar b,.ld-veil .arc,.ld-veil.travel .ld-place{transition:none}
   .ld-skeleton i,.ld-corner{animation:none!important}
+  .mp-gate svg{animation-duration:3s}
   .ld-corner i,.ld-inline[aria-busy=true]:after{animation-duration:2.4s!important;animation-iteration-count:infinite!important}
 }

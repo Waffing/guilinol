@@ -7,6 +7,7 @@ import {
   getStairwell,
   indoorToStairLocal,
   indoorToWorld,
+  stairLanding,
   stairLocalToIndoor,
   validateSzjLayout,
   worldToIndoor,
@@ -23,6 +24,7 @@ import { SZJ_STAIR_DOOR, szjDoorCentre } from '../look/stairwell-geometry.ts'
 import { SHIZIJIE_B1_LAYOUT } from '../layout/index.ts'
 import { buildSzjWayfinding, type SzjHangingSign } from '../wayfinding/index.ts'
 import { createStairEyeSmoother, projectWorldToStair, type StairPlacement } from '../../locomotion/stairs/index.ts'
+import { STICK_RUN_MAG, createIndoorLook, thumbStick } from '../../lib/indoor-touch.ts'
 import { isRendererContextLost, warmShaders } from '../../shader-warmup.ts'
 import {
   buildSzjCollisionWorld,
@@ -184,9 +186,6 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
   let lastLandingError = 0
 
   const pressedKeys = new Set<string>()
-  let draggingLook = false
-  let lastPointerX = 0
-  let lastPointerY = 0
   let styleLinkEl: HTMLLinkElement | null = null
 
   function setBodyFlags(active: boolean): void {
@@ -336,34 +335,16 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
 
   function onWindowBlur(): void {
     pressedKeys.clear()
-    draggingLook = false
+    look.reset()
   }
 
-  function onPointerDown(e: PointerEvent): void {
-    if (machine.getState() !== 'inside') return
-    if (e.button !== 0) return
-    draggingLook = true
-    lastPointerX = e.clientX
-    lastPointerY = e.clientY
-    e.stopPropagation?.()
-  }
-
-  function onPointerMove(e: PointerEvent): void {
-    if (machine.getState() !== 'inside') return
-    const pointerLocked = typeof document !== 'undefined' && Boolean(document.pointerLockElement)
-    if (!draggingLook && !pointerLocked) return
-    const dx = pointerLocked ? e.movementX : e.clientX - lastPointerX
-    const dy = pointerLocked ? e.movementY : e.clientY - lastPointerY
-    lastPointerX = e.clientX
-    lastPointerY = e.clientY
-    playerYaw = normalizeAngleRad(playerYaw - dx * LOOK_SENSITIVITY_RAD_PER_PX)
-    playerPitch = clampSzjPitch(collisionWorld, playerPitch - dy * LOOK_SENSITIVITY_RAD_PER_PX)
-    e.stopPropagation?.()
-  }
-
-  function onPointerUp(): void {
-    draggingLook = false
-  }
+  const look = createIndoorLook(
+    () => machine.getState() === 'inside' && !isOverlayBlockingHud(),
+    (dx, dy) => {
+      playerYaw = normalizeAngleRad(playerYaw - dx * LOOK_SENSITIVITY_RAD_PER_PX)
+      playerPitch = clampSzjPitch(collisionWorld, playerPitch - dy * LOOK_SENSITIVITY_RAD_PER_PX)
+    },
+  )
 
   function mountDomAndListeners(): void {
     if (typeof document === 'undefined' || typeof window === 'undefined' || !document.body) return
@@ -383,10 +364,10 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onWindowBlur)
-    window.addEventListener('pointerdown', onPointerDown, true)
-    window.addEventListener('pointermove', onPointerMove, true)
-    window.addEventListener('pointerup', onPointerUp, true)
-    window.addEventListener('pointercancel', onPointerUp, true)
+    window.addEventListener('pointerdown', look.down, true)
+    window.addEventListener('pointermove', look.move, true)
+    window.addEventListener('pointerup', look.up, true)
+    window.addEventListener('pointercancel', look.up, true)
   }
 
   function unmountDomAndListeners(): void {
@@ -394,15 +375,15 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onWindowBlur)
-      window.removeEventListener('pointerdown', onPointerDown, true)
-      window.removeEventListener('pointermove', onPointerMove, true)
-      window.removeEventListener('pointerup', onPointerUp, true)
-      window.removeEventListener('pointercancel', onPointerUp, true)
+      window.removeEventListener('pointerdown', look.down, true)
+      window.removeEventListener('pointermove', look.move, true)
+      window.removeEventListener('pointerup', look.up, true)
+      window.removeEventListener('pointercancel', look.up, true)
     }
     styleLinkEl?.remove()
     styleLinkEl = null
     pressedKeys.clear()
-    draggingLook = false
+    look.reset()
   }
 
   async function mount(ctx: SzjHostContext): Promise<void> {
@@ -462,7 +443,7 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
     playerYaw = normalizeAngleRad(yaw)
     playerPitch = clampSzjPitch(collisionWorld, pitch)
     currentTraverseMaxEyeDy = 0
-    draggingLook = false
+    look.reset()
     resetDoors()
     machine.setActiveStairId(st.id)
     setBodyFlags(true)
@@ -502,7 +483,7 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
     if (!machine.transitionTo('exiting')) return false
     const swapStart = nowFn()
     const world = indoorToWorld({ x: playerX, z: playerZ })
-    draggingLook = false
+    look.reset()
     setBodyFlags(false)
     sendViewBlend(1)
     void host
@@ -557,6 +538,20 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
     return exitToStairs(best)
   }
 
+  /** The street walker was moved elsewhere (teleport, vehicle, flight): drop the indoor view, hand nothing back. */
+  function abandon(): void {
+    if (machine.getState() !== 'inside' || !machine.transitionTo('exiting')) return
+    pressedKeys.clear()
+    look.reset()
+    setBodyFlags(false)
+    sendViewBlend(null)
+    machine.setActiveStairId(null)
+    activeStairId = null
+    activeShopId = null
+    trackedInteractiveStairId = null
+    machine.transitionTo('idle')
+  }
+
   /** On the street: ease the walker into first person down a well, swap in on its bottom landing. */
   function stepSurface(): void {
     const walker = hostCtx?.getWalker() ?? null
@@ -606,8 +601,13 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
     if (pressedKeys.has('KeyS') || pressedKeys.has('ArrowDown')) forwardAxis -= 1
     if (pressedKeys.has('KeyD')) strafeAxis += 1
     if (pressedKeys.has('KeyA')) strafeAxis -= 1
+    const hudBlocked = isOverlayBlockingHud()
+    if (!hudBlocked) {
+      forwardAxis -= thumbStick.y
+      strafeAxis += thumbStick.x
+    }
 
-    const isRunning = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight')
+    const isRunning = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight') || (!hudBlocked && thumbStick.mag > STICK_RUN_MAG)
     // Running keeps the street pace on a landing so the swap never brakes the walker.
     const baseSpeed = isRunning
       ? SZJ_PLAYER.runSpeed + (SZJ_PLAYER.streetRunSpeed - SZJ_PLAYER.runSpeed) * landingMatch()
@@ -621,6 +621,8 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
     let dirX = fx * forwardAxis + rx * strafeAxis
     let dirZ = fz * forwardAxis + rz * strafeAxis
     const dirLen = Math.hypot(dirX, dirZ)
+    /** A stick pushed part way walks slower, as on the street. */
+    const throttle = Math.min(1, dirLen)
     if (dirLen > 1e-6) {
       dirX /= dirLen
       dirZ /= dirLen
@@ -634,7 +636,7 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
       const preMoveStair = activeStairId ? getStairwell(activeStairId) : null
       const preLz = preMoveStair ? indoorToStairLocal(preMoveStair, { x: playerX, z: playerZ }).z : null
       const stairScale = getStairSpeedScale(preMoveStair, preLz, dirX, dirZ)
-      const effSpeed = dirLen > 1e-6 ? baseSpeed * stairScale : 0
+      const effSpeed = dirLen > 1e-6 ? baseSpeed * throttle * stairScale : 0
       const cmdVx = dirX * effSpeed
       const cmdVz = dirZ * effSpeed
 
@@ -781,6 +783,26 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
     return activeStairId ? null : detectActiveSzjShop(layout, playerX, playerZ)
   }
 
+  function abortToSurface(): { x: number; z: number; yaw: number } | null {
+    const st = machine.getState()
+    if (st !== 'entering' && st !== 'inside' && st !== 'exiting') return null
+    const targetId: SzjStairId = activeStairId ?? machine.getActiveStairId() ?? 'nw'
+    const landing = stairLanding(getStairwell(targetId))
+    look.reset()
+    pressedKeys.clear()
+    setBodyFlags(false)
+    sendViewBlend(null)
+    if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('.szj-veil').forEach(el => el.remove())
+    }
+    resetDoors()
+    machine.resetToIdle()
+    activeStairId = null
+    activeShopId = null
+    trackedInteractiveStairId = null
+    return landing
+  }
+
   function dispose(): void {
     if (machine.getState() === 'disposed') return
     sendViewBlend(null)
@@ -808,8 +830,10 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
     mount,
     enter,
     exit,
+    abandon,
     step,
     renderFrame,
+    abortToSurface,
     getMetrics,
     getPlayerSnapshot,
     getCrowdMetrics: () => (contentHandle ? contentHandle.crowd.getMetrics() : null),

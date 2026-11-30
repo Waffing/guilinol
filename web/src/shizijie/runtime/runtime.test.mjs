@@ -241,6 +241,8 @@ test('mountLazyShizijie exposes clean read-only probe and szj-ui.css obeys theme
   assert.match(cssText, /body\[data-szj-active="1"\]\s+\.sky-ui/)
   assert.match(cssText, /body\[data-szj-active="1"\]\s+\.render-entry/)
   assert.match(cssText, /body\[data-szj-active="1"\]\s+\.dock/)
+  assert.match(cssText, /body\[data-szj-active="1"\]\s+\.walk-ui\s*>\s*:not\(\.joystick\)/)
+  assert.match(cssText, /body\[data-szj-active="1"\]\s+\.cb-ui/)
 
   const worldCamera = new THREE.PerspectiveCamera(55, 16 / 9, 1, 2000)
   const renderer = {
@@ -384,5 +386,61 @@ test('B1 roller shutters sit on the door line and roll fully up', () => {
     }
   } finally {
     content.dispose()
+  }
+})
+
+test('IDOK-634: Shizijie abortToSurface exits cleanly to safe street landing and shared thumbStick moves indoors', async () => {
+  const cssText = fs.readFileSync(path.join(__dirname, 'szj-ui.css'), 'utf8')
+  assert.match(cssText, /body\[data-szj-active="1"\]\s+\.hud-me\s*>\s*:not\(\.btn-unstuck\)/)
+  assert.equal(/body\[data-szj-indoor="1"\]\s+\.btn-unstuck/.test(cssText), false)
+
+  const { isUnsafeStairwellSpot } = await import('../../safe-spot.ts')
+  const { thumbStick } = await import('../../lib/indoor-touch.ts')
+  const worldCamera = new THREE.PerspectiveCamera(55, 16 / 9, 1, 2000)
+  const renderer = {
+    info: { render: { calls: 0 }, reset() {} },
+    render() {
+      this.info.render.calls = 18
+    },
+  }
+  const blends = []
+  const lazy = mountLazyShizijie({
+    renderer,
+    worldCamera,
+    bodyFlag: 'szjActive',
+    getWalker: () => null,
+    suspendWorld() {},
+    resumeWorldAt: async () => true,
+    setWorldViewBlend: b => blends.push(b),
+  })
+  try {
+    assert.equal(await lazy.enter('nw'), true)
+    assert.equal(lazy.isIndoor(), true)
+    const p0 = lazy.getProbe().getState().player
+    assert.ok(p0)
+    thumbStick.x = 0
+    thumbStick.y = -1
+    thumbStick.mag = 1
+    for (let i = 0; i < 20; i++) lazy.step(0.05)
+    const p1 = lazy.getProbe().getState().player
+    assert.ok(p1 && Math.hypot(p1.x - p0.x, p1.z - p0.z) > 0.4, 'thumbStick moves player inside Shizijie')
+    thumbStick.x = 0
+    thumbStick.y = 0
+    thumbStick.mag = 0
+
+    const landing = lazy.abortToSurface()
+    assert.ok(landing, 'abortToSurface returns safe street landing')
+    assert.equal(isUnsafeStairwellSpot(landing.x, landing.z), false, 'Shizijie abortToSurface landing outside stairwell')
+    assert.equal(lazy.isIndoor(), false)
+    assert.equal(lazy.getProbe().getState().state, 'idle')
+    assert.equal(blends[blends.length - 1], null)
+
+    assert.equal(await lazy.enter('se'), true)
+    assert.equal(lazy.isIndoor(), true)
+  } finally {
+    thumbStick.x = 0
+    thumbStick.y = 0
+    thumbStick.mag = 0
+    lazy.dispose()
   }
 })

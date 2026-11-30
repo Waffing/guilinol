@@ -332,16 +332,26 @@ def optimize_glb_textures(path: Path) -> tuple[int, int, int]:
     return before_imgs, len(new_images), saved
 
 
-def _pack_with_gltfpack(src: Path, dst: Path, position_bits=None):
+def _pack_with_gltfpack(src: Path, dst: Path, position_bits=None, position_float=False):
     cmd = [
         os.getenv('GLTFPACK', 'gltfpack'),
         '-i', str(src),
         '-o', str(dst),
         '-cc', '-tc', '-tl', '1024', '-kn',
     ]
-    if position_bits:
+    if position_float:
+        cmd.append('-vpf')
+    elif position_bits:
         cmd.extend(['-vp', str(position_bits)])
     subprocess.run(cmd, check=True)
+
+
+def _max_quant_step_mm(path: Path) -> float:
+    doc, _ = read_glb(path)
+    if 'KHR_mesh_quantization' not in doc.get('extensionsUsed', []):
+        return 0.0
+    steps = [max(abs(v) for v in n['scale']) * 1000.0 for n in doc.get('nodes', []) if 'scale' in n and max(abs(v) for v in n['scale']) < 0.2]
+    return max(steps, default=0.0)
 
 
 def run_audit(landmarks_dir: Path, strict: bool = True) -> int:
@@ -393,6 +403,8 @@ def main():
     if args.audit:
         sys.exit(run_audit(landmarks_dir, strict=not args.no_strict_budget))
 
+    seam_ids = set(json.loads((root / 'seam-surfaces.json').read_text()).get('surfaces', {}))
+
     if args.optimize_existing:
         targets = sorted(landmarks_dir.glob('*.glb'))
         if args.ids:
@@ -401,12 +413,14 @@ def main():
         for glb in targets:
             info = inspect_glb_textures(glb)
             spec = specs.get(glb.stem, {})
+            pos_float = bool(spec.get('positionFloat'))
+            pos_bits = spec.get('positionBits') or (16 if glb.stem in seam_ids and not pos_float else None)
             if info['non_ktx2'] or not info['meshopt']:
                 with TemporaryDirectory() as temp:
                     tmp_in = Path(temp) / glb.name
                     tmp_in.write_bytes(glb.read_bytes())
                     optimize_glb_textures(tmp_in)
-                    _pack_with_gltfpack(tmp_in, glb, spec.get('positionBits'))
+                    _pack_with_gltfpack(tmp_in, glb, pos_bits, pos_float)
                 b, a, saved = optimize_glb_textures(glb)
                 after = inspect_glb_textures(glb)
                 print(
@@ -448,15 +462,23 @@ def main():
             before, after = prune(raw_glb, entry['id'], ground)
             print(f"render triangles {entry['id']} {before} {after}", flush=True)
             optimize_glb_textures(raw_glb)
-            # campus-wide models (IDOK-165): 14-bit positions over ~1 km snap facade layers onto walls
-            _pack_with_gltfpack(raw_glb, target, entry.get('positionBits'))
+            # campus-wide & seam-surface models (IDOK-165 / IDOK-673): 14-bit positions snap thin paving/tactile layers
+            pos_float = bool(entry.get('positionFloat'))
+            pos_bits = entry.get('positionBits') or (16 if entry['id'] in seam_ids and not pos_float else None)
+            _pack_with_gltfpack(raw_glb, target, pos_bits, pos_float)
             optimize_glb_textures(target)
+            quant_mm = _max_quant_step_mm(target)
             audit = inspect_glb_textures(target)
             print(
                 f"texture budget {entry['id']} imgs={audit['images']} non_ktx2={audit['non_ktx2']} "
-                f"ktx2VRAM={audit['gpu_vram_mb']:.2f}MB rgba={audit['rgba_mb']:.2f}MB",
+                f"ktx2VRAM={audit['gpu_vram_mb']:.2f}MB rgba={audit['rgba_mb']:.2f}MB quantStep={quant_mm:.2f}mm",
                 flush=True,
             )
+            if entry['id'] in seam_ids and quant_mm > 5.0:
+                print(
+                    f"WARNING {entry['id']}: position quantization step {quant_mm:.2f}mm > 5.0mm (consider positionFloat: true)",
+                    file=sys.stderr,
+                )
             if not args.no_strict_budget and (audit['non_ktx2'] > 0 or audit['gpu_vram_bytes'] > SINGLE_LANDMARK_VRAM_BUDGET_BYTES):
                 raise SystemExit(
                     f"Landmark {entry['id']} exceeded texture budget: "
