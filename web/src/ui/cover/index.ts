@@ -20,6 +20,9 @@ import {createTrees, roofBox} from './trees'
 import {loadView} from './view'
 import {createWater} from './water'
 import {invalidateShaderWarmup, isRendererContextLost, warmShaders} from '../../shader-warmup'
+import {sessionMarkPass, type SessionMarkPass} from '../../session-mark-pass'
+
+const COVER_PASS_OPTIONS = {fast: 22, slow: 25} as const
 
 export type {CoverTier}
 
@@ -54,7 +57,7 @@ export interface Cover {
   /** 恢复渲染；若在俯冲中则复位机位，并换上最新捏的角色 */
   resume(): void
   dispose(): void
-  stats(): {fps: number; calls: number; triangles: number; dpr: number; tier: CoverTier}
+  stats(): {fps: number; calls: number; triangles: number; dpr: number; tier: CoverTier; gpuMs?: number; gpuOk?: boolean}
 }
 
 const VIEW_URL = import.meta.env.BASE_URL + 'home/cover-view.bin'
@@ -275,6 +278,7 @@ export function mountCover(host: HTMLElement, options: CoverOptions): Cover {
   }
 
   let contextLost = false
+  let drawMark: SessionMarkPass | null = null
   function loop(now: number) {
     if (disposed || contextLost || isRendererContextLost(renderer)) {
       stop()
@@ -290,6 +294,10 @@ export function mountCover(host: HTMLElement, options: CoverOptions): Cover {
     renderer.info.reset()
     if (frame++ % reflEvery === 0) world!.water.render(renderer, scene, camera)
     renderer.render(scene, camera)
+    if (ready) {
+      if (!drawMark) drawMark = sessionMarkPass(renderer, COVER_PASS_OPTIONS)
+      drawMark?.()
+    }
     timer.end()
     const cpu = performance.now() - t0
     gov.sample(frameMs, timer.ok && timer.last >= 0 ? Math.max(cpu, timer.last) : frameMs, dt)
@@ -381,6 +389,14 @@ export function mountCover(host: HTMLElement, options: CoverOptions): Cover {
     pause() {
       userPaused = true
       stop()
+      if (!disposed && !contextLost && compiled && world && !isRendererContextLost(renderer)) {
+        if (!drawMark && ready) drawMark = sessionMarkPass(renderer, COVER_PASS_OPTIONS)
+        if (drawMark) {
+          renderer.info.reset()
+          renderer.render(scene, camera)
+          drawMark.drawStill?.()
+        }
+      }
     },
     resume() {
       userPaused = false
@@ -397,6 +413,8 @@ export function mountCover(host: HTMLElement, options: CoverOptions): Cover {
       triangles: renderer.info.render.triangles,
       dpr: +renderer.getPixelRatio().toFixed(2),
       tier,
+      gpuMs: timer.last,
+      gpuOk: timer.ok,
     }),
     dispose() {
       if (disposed) return
@@ -409,6 +427,8 @@ export function mountCover(host: HTMLElement, options: CoverOptions): Cover {
       world?.hero.dispose()
       for (const o of owned) o.dispose()
       owned.clear()
+      drawMark?.dispose?.()
+      drawMark = null
       timer.dispose()
       const after = {...renderer.info.memory}
       const dbg = coverDebug.get(cover)
@@ -435,7 +455,7 @@ export function mountCover(host: HTMLElement, options: CoverOptions): Cover {
     },
     tap,
     peek: () => ({world, renderer, scene, camera, u}),
-    info: () => ({time, tod, uTime: u.uTime.value, uPx: u.uPx.value, focal: rig.focalPx, dpr: renderer.getPixelRatio(), tier: tier as unknown as number, W, H}),
+    info: () => ({time, tod, uTime: u.uTime.value, uPx: u.uPx.value, focal: rig.focalPx, dpr: renderer.getPixelRatio(), tier: tier as unknown as number, W, H, gpuMs: timer.last, gpuOk: timer.ok}),
     crop(x, y, w, h) {
       rig.crop = w ? [x, y, w, h] : null
     },

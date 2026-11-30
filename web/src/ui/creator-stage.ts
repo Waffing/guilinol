@@ -5,7 +5,11 @@ import {resetCharacterLight, setCharacterLight, type CharacterLightSettings} fro
 import type {Avatar} from '../../../lib/avatar'
 import type {EquippedOutfit} from '../game/catalog'
 import {creatorEnv} from './creator-env'
+import {GpuTimer} from './cover/quality'
 import {isRendererContextLost} from '../shader-warmup'
+import {sessionMarkPass, type SessionMarkPass} from '../session-mark-pass'
+
+const STAGE_PASS_OPTIONS = {fast: 22, slow: 25} as const
 
 export type CreatorShot = 'body' | 'face' | 'hair' | 'outfit' | 'confirm'
 type Model = Awaited<ReturnType<typeof previewCharacter>>
@@ -256,6 +260,18 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
   let jobRunning = false,
     staged: {m: Model; mixer: T.AnimationMixer; job: Job; ps: number; crown: number} | undefined
   let contextLost = isRendererContextLost(renderer)
+  let drawMark: SessionMarkPass | null = null
+  let firstFrame = false
+  let lastFrameMs = 0
+  const debugPerf = !capture && typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug')
+  const gpuTimer = debugPerf ? new GpuTimer(renderer.getContext() as WebGL2RenderingContext) : null
+  if (gpuTimer) {
+    ;(window as Window & {__creatorStagePerf?: {gpuMs: () => number; gpuOk: boolean; frameMs: () => number}}).__creatorStagePerf = {
+      gpuMs: () => gpuTimer.last,
+      gpuOk: gpuTimer.ok,
+      frameMs: () => lastFrameMs,
+    }
+  }
   async function pump() {
     if (jobRunning || !drawn || disposed || contextLost || !jobs.length) return
     jobRunning = true
@@ -405,7 +421,9 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
       return
     }
     frame = requestAnimationFrame(draw)
-    const dt = Math.min(0.08, (now - last) / 1000)
+    const rawMs = now - last
+    lastFrameMs = rawMs
+    const dt = Math.min(0.08, rawMs / 1000)
     last = now
     clock += dt
     entrance = Math.min(1, entrance + dt / (capture ? 0.6 : 1.3))
@@ -434,7 +452,17 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     env?.update(dt, camera)
     try {
       if (!contextLost && !isRendererContextLost(renderer)) {
+        gpuTimer?.begin()
         renderer.render(scene, camera)
+        if (!capture) {
+          if (!firstFrame) {
+            firstFrame = true
+          } else {
+            if (!drawMark) drawMark = sessionMarkPass(renderer, STAGE_PASS_OPTIONS)
+            drawMark?.()
+          }
+        }
+        gpuTimer?.end()
       }
     } catch (err) {
       if (!isRendererContextLost(renderer)) throw err
@@ -454,6 +482,9 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
   }
   const onContextRestored = () => {
     contextLost = false
+    drawMark?.dispose?.()
+    drawMark = null
+    firstFrame = false
     if (!disposed && !document.hidden && !frame) {
       last = performance.now()
       frame = requestAnimationFrame(draw)
@@ -658,6 +689,9 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
       disc?.geometry.dispose()
       disc?.material.dispose()
       env?.dispose()
+      drawMark?.dispose?.()
+      drawMark = null
+      gpuTimer?.dispose()
       if (!capture) resetCharacterLight()
       renderer.dispose()
       renderer.forceContextLoss()
