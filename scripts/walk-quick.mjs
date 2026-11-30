@@ -96,13 +96,16 @@ try {
   const grounding=await page.evaluate(async()=>{
     const {walk}=window.viewer
     // 1) Default spawn on Jingjiang stone plaza slab (+0.17m above terrain) through full idle breathing cycle.
+    const {camera}=window.viewer, camMin=camera.position.clone().setScalar(Infinity), camMax=camMin.clone().negate()
     let idleMaxSink=-Infinity, idleMinSink=Infinity, spawnSurfaceY=0, spawnSoleY=0
     for(let i=0;i<180;i++){
       walk.tick(1/60)
       const p=walk.probe()
       if(i===10){spawnSurfaceY=p.surfaceY??0;spawnSoleY=p.soleY??0}
       if(p.grounded){idleMaxSink=Math.max(idleMaxSink,p.footSink);idleMinSink=Math.min(idleMinSink,p.footSink)}
+      if(i>=60){camMin.min(camera.position);camMax.max(camera.position)}
     }
+    const idleCamDrift=camMax.distanceTo(camMin)
     // 2) Walk directly onto Jingjiang stone plaza from outside (-588, -193 -> north) without jumping.
     walk.leave()
     if(!await walk.enter(-588,-193,0,'slab-step'))throw Error('Spawn failed: slab-step')
@@ -150,7 +153,7 @@ try {
     walk.drive(0,0,false)
     const diagEnd=walk.probe()
     return {
-      spawnSurfaceY,spawnSoleY,idleMaxSink,idleMinSink,
+      spawnSurfaceY,spawnSoleY,idleMaxSink,idleMinSink,idleCamDrift,
       slabDist:slabStart.z-slabEnd.z,slabClimb:slabEnd.soleY-slabStart.soleY,slabMaxSink,slabGroundedFrames,slabEndSurface:slabEnd.surfaceY,
       curbStartKind:curbStart.surfaceKind,curbStartY:curbStart.surfaceY,curbEndKind:curbEnd.surfaceKind,curbEndY:curbEnd.surfaceY,
       curbDist:curbEnd.x-curbStart.x,curbHitSidewalk,curbMaxSink,curbMaxY,
@@ -158,6 +161,7 @@ try {
     }
   })
   assert(grounding.spawnSurfaceY>157.82&&grounding.idleMaxSink<=.015&&grounding.idleMinSink>=-.05,`idle/plaza grounding bad: ${JSON.stringify(grounding)}`)
+  assert(grounding.idleCamDrift<.0005,`IDOK-696 camera moves with the idle clip: ${grounding.idleCamDrift} m`)
   assert(grounding.slabDist>6&&grounding.slabEndSurface>157.75&&grounding.slabMaxSink<=.02&&grounding.slabGroundedFrames>100,`plaza slab step-up bad: ${JSON.stringify(grounding)}`)
   assert(grounding.curbDist>3&&grounding.curbHitSidewalk&&grounding.curbMaxSink<=.02&&grounding.curbMaxY>(grounding.curbStartY??0)+.08,`curb step-up bad: ${JSON.stringify(grounding)}`)
   assert(grounding.diagDist>6&&grounding.diagHitSidewalk&&grounding.diagAirborne<=4&&grounding.diagMaxSink<=.02,`diagonal curb step-up bad: ${JSON.stringify(grounding)}`)

@@ -2549,7 +2549,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     return snap
   }
   let viewBlend:number|null=null
-  const blendFrom=new THREE.Vector3(),blendTurn=new THREE.Quaternion(),blendEye=new THREE.Quaternion()
+  const camAnchor=new THREE.Vector3(),blendFrom=new THREE.Vector3(),blendTurn=new THREE.Quaternion(),blendEye=new THREE.Quaternion()
   const bikeGround=createTwoWheelGround(),bikeHeightAt=(x:number,z:number,refY:number)=>supportAt(x,z,refY)?.y
   let bikeGroundMesh:THREE.Object3D|null=null
   let carStepMesh:THREE.Object3D|null=null,carStepX=0,carStepBase=0,carStepZ=0,carStepLift=0
@@ -2557,6 +2557,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     const alpha=(snap||document.body.dataset.drone==='rc')?1:accumulator*60
     const pos=poseInterp.sample(alpha,rawPos.x,rawPos.y,rawPos.z,rawHeading,snap,visPoseOut),footY=pos.y-cfg.height/2
     const visHeading=rawHeading!==undefined?pos.yaw:0
+    // The part of the figure's height that only keeps its soles on the ground through the clip; the camera leaves it out.
+    let poseLift=0
     figure.position.set(pos.x,footY,pos.z)
     if(downedBikes.size>0)syncAllDownedPoses(dt,pos.x,pos.z)
     if(rides?.boat){
@@ -2853,7 +2855,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         const surf=(grounded||Math.abs(velocity)<.05)?sim.groundSurface(pos.x,pos.z,footY):null
         const rawBase=surf&&Math.abs(surf.y-(footY-cfg.skin))<=.14?surf.y:footY-cfg.skin
         const baseY=(grounded||Math.abs(velocity)<.05)?visualFloorAt(pos.x,pos.z,rawBase):rawBase
-        figure.position.y=baseY+(grounded||Math.abs(velocity)<.05?animLift:soleOffset)
+        poseLift=grounded||Math.abs(velocity)<.05?animLift-soleOffset:0
+        figure.position.y=baseY+soleOffset+poseLift
         rides?.park(figure.position)
         const dismountDone=ridePose.applyDismount(figure.position,facing,dt)||driverPose.applyDismount(figure.position,facing,dt)
         if(dismountDone){
@@ -2898,14 +2901,16 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     const camYaw=yaw+shakeYaw,camPitch=pitch+shakePitch+knockdown.cameraPitchBias,lowerFocus=combat.f.down ? .72 : 0
     // Open-stairwell blend: pull the arm in with the blend so its collision ray never reaches the well lip or the slab over
     // the landing; a clamp kicking in or letting go mid-blend is a visible camera jump.
-    rig.update(camera,figure.position,camYaw,camPitch,(arm+ridePose.cameraArm(!!rides?.bike,dt,snap)+driverPose.cameraArm(!!rides?.car,dt,snap)+(rides?.car?carSpeedArm:0))*(1-blend)**2,dt,snap,!!rides?.car,firstPerson,lowerFocus,onFoot&&viewBlend===null)
-    if(sim.clampCamera(figure.position,camera.position,firstPerson?.18:cfg.camRadius)&&!firstPerson){
+    // IDOK-696: on the figure itself the camera bobbed with every breath and the whole ground crawled on screen.
+    camAnchor.copy(figure.position);camAnchor.y-=poseLift
+    rig.update(camera,camAnchor,camYaw,camPitch,(arm+ridePose.cameraArm(!!rides?.bike,dt,snap)+driverPose.cameraArm(!!rides?.car,dt,snap)+(rides?.car?carSpeedArm:0))*(1-blend)**2,dt,snap,!!rides?.car,firstPerson,lowerFocus,onFoot&&viewBlend===null)
+    if(sim.clampCamera(camAnchor,camera.position,firstPerson?.18:cfg.camRadius)&&!firstPerson){
       camera.lookAt(rig.focus)
     }
     // Open stairwells (小香港, 十字街): ease the third-person camera into the eyes by foot depth, no second rig pass.
     if(!firstPerson&&blend>0){
       blendFrom.copy(camera.position);blendTurn.copy(camera.quaternion)
-      placeFirstPersonCamera(camera,figure.position,camYaw,camPitch,lowerFocus);blendEye.copy(camera.quaternion)
+      placeFirstPersonCamera(camera,camAnchor,camYaw,camPitch,lowerFocus);blendEye.copy(camera.quaternion)
       camera.position.lerpVectors(blendFrom,camera.position,blend);camera.quaternion.copy(blendTurn).slerp(blendEye,blend)
     }
     // 只在切换的那一下动 figure.visible，不每帧覆盖拍照模式「隐藏人物」、商店展台等别处的设定。
