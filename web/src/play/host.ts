@@ -19,6 +19,8 @@ export interface Walker {
   waterAt?(x:number,z:number):number|null
   /** 联机客户端（IDOK-613：无人机挂真人要先征得对方同意）。 */
   net?:{send:(packet:object)=>void;status:()=>{state:string};me?:()=>{id:string;uid:number;name:string};list?:()=>{uid?:number;name:string}[]}
+  /** 运载无人机把「我自己」吊在机腹下：每帧把步行角色搬到指定脚底坐标；null = 结束运载。 */
+  carry?(at:{x:number;y:number;z:number}|null):void
 }
 export interface Clock {
   hour:number; weather:Weather; flowing:boolean; rate:number; goal:number|null

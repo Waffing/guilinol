@@ -9,6 +9,7 @@ import {bait} from './bait'
 import {fishThumb} from './fish-model'
 import {reportCatch} from './report'
 import {createRod,createWaterFx} from './fx'
+import {airFishPose} from '../game/air-fish'
 import {isModalOrOverlayOpen} from '../walk/input-guard'
 import './fishing.css'
 
@@ -102,8 +103,13 @@ export function createFishing(host:Host,verify:boolean){
     where.textContent=water?`${water.name} · ${zoneName[water.zone]} · ${rank.rank} Lv ${rank.level}`:''
   }
   let bankCache:{x:number,z:number,angle:number,water:ReturnType<typeof nearby>}|undefined
+  // 无人机把玩家吊在河面上空时，「钓者」就是飞机：位置/朝向都借 air-fish pose，
+  // 岸上判定（onLand/ashore）跳过，鱼竿仍挂在玩家右手（玩家本体被吊在机腹下）。
+  const air = () => airFishPose()
+  function fisherPos():Point {const a=air();return a?{x:a.x,y:a.y,z:a.z}:host.position()}
+  function fisherHeading():number {const a=air();return a?(bankCache?.angle??a.heading):host.heading()}
   function spot(){
-    const pos=host.position();if(!host.onLand(pos.x,pos.z)&&!host.ashore())return undefined
+    const pos=fisherPos();if(!air()&&!host.onLand(pos.x,pos.z)&&!host.ashore())return undefined
     if(bankCache&&bankCache.x===pos.x&&bankCache.z===pos.z&&bankCache.water)return bankCache.water
     const water=nearby(pos.x,pos.z);if(!water)return undefined
     const {shore}=nearestFishingShore(pos.x,pos.z),aim=Math.atan2(shore.target[0]-pos.x,shore.target[2]-pos.z)
@@ -112,10 +118,11 @@ export function createFishing(host:Host,verify:boolean){
       if(resolveCast(pos,angle,1,host.waterAt)){bankCache={x:pos.x,z:pos.z,angle,water};return water}
     }
   }
-  function active(){return hotbarSlot()==='fishing'&&host.canUse()}
-  function toggle(){if(hotbarSlot()==='fishing'){selectSlot(previous);return}if(!host.canUse()||!spot())return
+  function active(){const a=air();return hotbarSlot()==='fishing'&&(a?.active?true:host.canUse())}
+  function toggle(){if(hotbarSlot()==='fishing'){selectSlot(previous);return}
+    const a=air();if((!a?.active&&!host.canUse())||!spot())return
     const methods=spot()!.methods;if(!methods.includes(method))method=methods[0];q<HTMLButtonElement>('[data-method]').classList.toggle('single',methods.length===1)
-    host.face(bankCache!.angle)
+    if(a||!bankCache)host.face(bankCache?.angle??fisherHeading())
     previous=hotbarSlot()==='camera'?'camera':'hand';selectSlot('fishing');host.scene.add(view);ui.hidden=false;document.body.dataset.fishing='on';engine.equip();options()}
   window.addEventListener('fishing:cancel',()=>{resetInput();away=0;suspended=false;view.visible=true;view.removeFromParent();float.visible=line.visible=false;fx.clear();flying=false;chargeBox.hidden=true;fightBox.hidden=true;ui.hidden=true;closeDrawer();delete document.body.dataset.fishing;origin=undefined;engine.cancel()})
 
@@ -149,7 +156,7 @@ export function createFishing(host:Host,verify:boolean){
 
   function cast(power:number){const water=spot();if(!active()||!water||!terminal.includes(engine.stage))return false
     if(!water.methods.includes(method))return false
-    const pos=host.position(),landing=resolveCast({x:pos.x,y:pos.y,z:pos.z},host.heading(),power,host.waterAt)
+    const pos=fisherPos(),landing=resolveCast(pos,fisherHeading(),power,host.waterAt)
     if(!landing){signal('cast-blocked',{reason:'no-open-water'});toast('抛到岸上了 · 未消耗饵','dim');return false}
     const id=baitSelect.value,key=crypto.randomUUID(),debit=consume(id,key);if(!debit.ok){toast(debit.code==='BAG_FULL'?'渔利背包已满 · 先去出售或丢弃':debit.code==='NO_BAIT'?'这款饵用完了 · 去渔利补货':debit.code,'dim');return false}
     receipt={key,baitId:id}
@@ -299,12 +306,12 @@ export function createFishing(host:Host,verify:boolean){
     rodKit.tick(dt)
     // 鱼竿挂在右手位置，朝人物前方斜向上（角力时压低指向鱼线）
     const hand=host.hand();if(hand){hand.updateWorldMatrix(true,false);hand.getWorldPosition(rod.position)}
-    const a=host.heading(),fwd=rodDir.set(Math.sin(a),0,Math.cos(a)),lift=st==='fight'?.45:chargeStart!==null?1.6:.85
+    const a=fisherHeading(),fwd=rodDir.set(Math.sin(a),0,Math.cos(a)),lift=st==='fight'?.45:chargeStart!==null?1.6:.85
     fwd.y=lift;fwd.normalize();rod.quaternion.setFromUnitVectors(UP,fwd)
     clock+=dt;engine.tick(dt);line.visible=!!origin&&!terminal.includes(engine.stage);float.visible=line.visible&&method==='台钓'
     if(engine.reel)rodKit.spin(dt)
     if(line.visible&&origin&&target){
-      tip.getWorldPosition(tipWorld);const fight=engine.stage==='fight',pos=host.position()
+      tip.getWorldPosition(tipWorld);const fight=engine.stage==='fight',pos=fisherPos()
       const fl=flying?fx.flying():undefined
       if(fl)endVec.copy(fl)
       else{endVec.set(target.x,target.y,target.z);if(fight){const dx=target.x-pos.x,dz=target.z-pos.z,len=Math.hypot(dx,dz)||1,k=Math.min(1,Math.max(.08,engine.distance/len))
@@ -321,12 +328,27 @@ export function createFishing(host:Host,verify:boolean){
         float.visible=!flying;float.position.set(x,y+.02+bob,z);float.rotation.z=Math.sin(clock*1.7)*.06}
     }
     // 抛竿后走开超过 roam（4 m）：自动收线（不把人钉在原地）
-    if(castFrom&&!terminal.includes(engine.stage)){const p=host.position();if(Math.hypot(p.x-castFrom.x,p.z-castFrom.z)>castRules.roam){const lost=engine.stage==='fight';castFrom=undefined;fx.clear();flying=false;line.visible=float.visible=false;origin=undefined;engine.cancel();engine.equip();toast(lost?'走开了 · 鱼跑了':'走动了 · 已收线','dim')}}
+    // 空中垂钓时飞机悬停也会有轻微晃动，把「走开收线」的阈值放宽到 40 m。
+    if(castFrom&&!terminal.includes(engine.stage)){const p=fisherPos();if(Math.hypot(p.x-castFrom.x,p.z-castFrom.z)>(air()?castRules.roam*10:castRules.roam)){const lost=engine.stage==='fight';castFrom=undefined;fx.clear();flying=false;line.visible=float.visible=false;origin=undefined;engine.cancel();engine.equip();toast(lost?'走开了 · 鱼跑了':'走动了 · 已收线','dim')}}
     if(engine.stage==='fight'){
       ffFill.style.transform=`scaleX(${engine.tension.toFixed(3)})`;ffMark.style.left=`${(engine.tension*100).toFixed(1)}%`
       fightBox.classList.toggle('red',engine.tension>=.85);fightBox.classList.toggle('slack',engine.tension<=.1);fightBox.classList.toggle('surge',fightSurge)
       ffDist.textContent=`距岸 ${Math.max(0,engine.distance).toFixed(1)} m`;ffStam.textContent=`鱼体力 ${Math.round(engine.stamina*100)}%`
       hint.textContent=fightSurge?'鱼在冲，松开放线':engine.tension>=.85?'拉力太大，快松线':engine.tension<=.1?`线太松，按住${coarse()?'':'空格'}收线`:`按住${coarse()?'':'空格'}收线，松开放线`}
+  }
+  /** 无人机「空中垂钓」专用开竿：进 RC 前若还留着一局地面钓鱼，先清掉再以飞机为钓位重开。
+      走独立事件而不是 fishing:slot，避免 hotbar 已经停在 fishing 时被当成「收竿」。 */
+  function toggleAir(){
+    if(!air()?.active)return false
+    const water=spot();if(!water)return false
+    if(document.body.dataset.fishing==='on')window.dispatchEvent(new Event('fishing:cancel'))
+    const methods=water.methods;if(!methods.includes(method))method=methods[0]
+    q<HTMLButtonElement>('[data-method]').classList.toggle('single',methods.length===1)
+    previous=hotbarSlot()==='camera'?'camera':'hand'
+    if(hotbarSlot()!=='fishing')selectSlot('fishing')
+    suspended=false;view.visible=true;host.scene.add(view);ui.hidden=false;document.body.dataset.fishing='on'
+    engine.equip();options()
+    return true
   }
   const teleportToSpot=async(id:string,index=0)=>{const bank=waters.find(row=>row.id===id)?.banks[index];return !!bank&&await host.teleport(bank.x,bank.z,bank.yaw)}
   Object.assign(window,{fishing:{waters,journal,profile:certification,inspect,state:()=>({stage:engine.stage,phase:chargeStart!==null?'charge':engine.stage,distance:engine.distance,stamina:engine.stamina,direction:engine.direction,tension:engine.tension,method,spot:spot()?.id,inventory:structuredClone(inventory())}),
@@ -337,5 +359,5 @@ export function createFishing(host:Host,verify:boolean){
     receipt=undefined
     selectSlot('hand')
   }
-  return {toggle,tick,teleportToSpot,interruptCast,suspend,resume}
+  return {toggle,toggleAir,tick,teleportToSpot,interruptCast,suspend,resume}
 }

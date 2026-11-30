@@ -757,6 +757,9 @@ export class ChunkBatcher {
         if(this.parked){this.scene.remove(this.parked);this.parked.dispose()}
         const bike=vehicleModel('bike',1)
         this.parked=new THREE.InstancedMesh(bike.geometry,bike.material,2**Math.ceil(Math.log2(count)))
+        // IDOK-653: 停放的共享单车/电动车是 InstancedMesh，没有逐车节点；给个名字让遥控画面
+        // 能从 instanceMatrix 里读出世界坐标，作为可挂载目标。
+        this.parked.name='G2 parked bikes'
         this.parked.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(this.parked.instanceMatrix.count*3),3)
         const shared=new THREE.Color(look.streets.sharedBike),privateBike=new THREE.Color(0xffffff)
         for(let index=0;index<this.parked.instanceMatrix.count;index++)this.parked.setColorAt(index,Math.floor(index/3)%3===0?shared:privateBike)

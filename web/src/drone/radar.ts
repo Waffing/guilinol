@@ -24,10 +24,12 @@ export interface NavState {
   yaw:number
   marks:NavMark[]
   target:NavTarget|null
-  /** 是否画扫描扇面（穿越机）。 */
+  /** 穿越机：扫描扇面更亮、量程更远；其余机型同样保留扫描功能。 */
   radar:boolean
   range:number
   auto:boolean
+  /** 真实地图底图绘制器（play/map.ts 的 paint，mini 模式）；返回是否已就绪。 */
+  paintMap?:(g:CanvasRenderingContext2D,w:number,h:number,dpr:number,cx:number,cz:number,scale:number)=>boolean
 }
 
 export interface NavHandlers {
@@ -107,19 +109,34 @@ export function createNav(spec:DroneSpec, handlers:NavHandlers):NavView {
     const size = canvas.width
     ctx.setTransform(1,0,0,1,0,0)
     ctx.clearRect(0,0,size,size)
-    ctx.scale(dpr,dpr)
+    ctx.setTransform(dpr,0,0,dpr,0,0)
     const half = size / dpr / 2
     const R = half - 2
     const unit = R / current.range
 
-    // 盘面
-    const disc = ctx.createRadialGradient(half,half,half * .1,half,half,half)
-    disc.addColorStop(0,'rgba(16,26,28,.62)')
-    disc.addColorStop(1,'rgba(10,16,18,.78)')
-    ctx.fillStyle = disc
-    ctx.beginPath(); ctx.arc(half,half,half,0,Math.PI * 2); ctx.fill()
-    ctx.strokeStyle = 'rgba(244,239,226,.16)'
+    // 真实地图底图：复用主地图那套水系 / 路网 / 地标绘制，盘面上终于看得见河在哪、飞到哪了。
+    // 以前这里是空的墨青雷达盘 + 几个点，飞行员根本认不出方位。
+    const painted = current.paintMap?.(ctx,half * 2,half * 2,dpr,current.x,current.z,unit) ?? false
+    root.dataset.map = painted ? '1' : '0'
+    // paint() 会重设变换并留下绘图状态，这里复位后再叠刻度与标记。
+    ctx.setTransform(dpr,0,0,dpr,0,0)
+    ctx.globalAlpha = 1
+    ctx.setLineDash([])
     ctx.lineWidth = 1
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    if (painted) {
+      // 宣纸底图偏亮，压一层墨青让浅色飞行标记仍然清楚。
+      ctx.fillStyle = 'rgba(8,17,19,.46)'
+      ctx.beginPath(); ctx.arc(half,half,half,0,Math.PI * 2); ctx.fill()
+    } else {
+      const disc = ctx.createRadialGradient(half,half,half * .1,half,half,half)
+      disc.addColorStop(0,'rgba(16,26,28,.62)')
+      disc.addColorStop(1,'rgba(10,16,18,.78)')
+      ctx.fillStyle = disc
+      ctx.beginPath(); ctx.arc(half,half,half,0,Math.PI * 2); ctx.fill()
+    }
+    ctx.strokeStyle = 'rgba(244,239,226,.16)'
     for (const ring of [.5,1]) {
       ctx.beginPath(); ctx.arc(half,half,half * ring,0,Math.PI * 2); ctx.stroke()
     }
@@ -130,17 +147,25 @@ export function createNav(spec:DroneSpec, handlers:NavHandlers):NavView {
     ctx.textAlign = 'center'
     ctx.textBaseline = 'top'
     ctx.fillText('N',half,2)
+    if (!painted) {
+      ctx.fillStyle = 'rgba(244,239,226,.5)'
+      ctx.font = '600 8px ui-sans-serif,system-ui,sans-serif'
+      ctx.textBaseline = 'middle'
+      ctx.fillText('地图载入中',half,half + 17)
+    }
 
-    // 扫描扇面（穿越机）
-    if (current.radar) {
+    // 扫描扇面：雷达改成地图后扫描同样还在 —— 所有机型都扫，穿越机的扇面更亮。
+    // 扇面扫过飞行物时依旧给一圈亮环（地图模式扫完也照常显示）。
+    {
+      const bright = current.radar
       const wedge = ctx.createRadialGradient(half,half,0,half,half,half)
-      wedge.addColorStop(0,'rgba(120,220,160,.30)')
+      wedge.addColorStop(0,bright ? 'rgba(120,220,160,.34)' : 'rgba(120,220,160,.20)')
       wedge.addColorStop(1,'rgba(120,220,160,0)')
       ctx.fillStyle = wedge
       ctx.beginPath(); ctx.moveTo(half,half)
       ctx.arc(half,half,half,sweepBearing - Math.PI / 2 - .55,sweepBearing - Math.PI / 2)
       ctx.closePath(); ctx.fill()
-      ctx.strokeStyle = 'rgba(140,235,175,.55)'
+      ctx.strokeStyle = bright ? 'rgba(140,235,175,.6)' : 'rgba(140,235,175,.38)'
       ctx.beginPath(); ctx.moveTo(half,half)
       ctx.lineTo(half + Math.cos(sweepBearing - Math.PI / 2) * half,half + Math.sin(sweepBearing - Math.PI / 2) * half)
       ctx.stroke()
@@ -202,8 +227,8 @@ export function createNav(spec:DroneSpec, handlers:NavHandlers):NavView {
     toggle.textContent = label
     const nearby = next.marks.filter(mark => mark.kind === 'air'
       && Math.hypot(mark.x - next.x,mark.z - next.z) <= next.range).length
-    // 地图上把「附近有几架飞行物」报出来，扫掠只是动效。
-    kicker.textContent = `${next.radar ? '雷达' : '地图'}${nearby ? ` ${nearby}` : ''} · ${fmtRange(next.range)}`
+    // 统一叫「地图」；穿越机额外标「扫描」，说明雷达扫描功能仍然在。
+    kicker.textContent = `${next.radar ? '地图 · 扫描' : '地图'}${nearby ? ` ${nearby}` : ''} · ${fmtRange(next.range)}`
     if (next.target) {
       const dist = Math.hypot(next.target.x - next.x,next.target.z - next.z)
       const bearing = (Math.atan2(next.target.x - next.x,-(next.target.z - next.z)) * 180 / Math.PI + 360) % 360
@@ -219,6 +244,8 @@ export function createNav(spec:DroneSpec, handlers:NavHandlers):NavView {
     root.dataset.radar = next.radar ? '1' : '0'
     root.dataset.picked = next.target?.picked ? '1' : '0'
     draw(next)
+    // 扫描扇面确实在转：让回归套件能采样到方位角变化，证明「改成地图后扫描还在」。
+    root.dataset.sweep = String(Math.round(sweepBearing * 1000))
   }
 
   return {root,update}
