@@ -350,7 +350,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       .catch(error=>{walkModPromise=undefined;void recoverFromChunkError(error,{force:isChunkLoadError(error)});throw error})
     return walkModPromise
   }
-  if(soloStart||params.get('mode')==='walk'||params.has('spawn')){void prefetchWalk();void warmArrival()}
+  if(soloStart||params.get('mode')==='walk'||params.has('spawn')){void preloadQuietly('prefetchWalk',prefetchWalk);void preloadQuietly('warmArrival',warmArrival)}
   const controls = flight(camera,renderer.domElement,bounds.extent,()=>getPlayMode()==='tour'&&!paused&&!walker?.active&&!switching&&!cinema)
   // Apply the opening pose here, after flight() has set rotation.order='YXZ'. lookAt()/rotation.set()
   // before that line would be recomputed in the wrong Euler order and leave a permanent roll.
@@ -922,8 +922,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   })
   const touch=touchUi(),hint=document.querySelector<HTMLElement>('.hint')!,toast=document.querySelector<HTMLElement>('.toast')
   const modeButton=document.createElement('button');modeButton.className='btn-mode'
-  modeButton.addEventListener('pointerenter',()=>void prefetchWalk())
-  modeButton.addEventListener('touchstart',()=>void prefetchWalk(),{passive:true})
+  modeButton.addEventListener('pointerenter',()=>void preloadQuietly('prefetchWalk',prefetchWalk))
+  modeButton.addEventListener('touchstart',()=>void preloadQuietly('prefetchWalk',prefetchWalk),{passive:true})
   function showMode(){const walking=!!walker?.active
     if(!walking&&getPlayMode()==='solo')delete document.body.dataset.mode
     else document.body.dataset.mode=walking?'walk':'fly'
@@ -1587,6 +1587,16 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const onFoot=!!walker?.active&&walker.vehicle==='foot'&&!heli.active&&!cityBus.active&&!xxg.isIndoor()&&!szj.isIndoor()
     squareFlag?.tick(dt,walker?.active?walker.footPosition:undefined,camera.position,onFoot)
   }
+  // 火忘式预加载（进模式前预热 chunk）：失败只记 breadcrumb，不能让 unhandledrejection 变成 Sentry error（IDOK-715 C/P）
+  function preloadQuietly(label:string,run:()=>Promise<unknown>){
+    try{
+      return run().catch(error=>{breadcrumb('preloadFailed',{label,message:error instanceof Error?error.message:String(error)})})
+    }catch(error){
+      breadcrumb('preloadFailed',{label,message:error instanceof Error?error.message:String(error)})
+      return Promise.resolve()
+    }
+  }
+
   function animate(now:number){
     if(glGuard.lost)return
     const start=performance.now()
