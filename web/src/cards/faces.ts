@@ -191,6 +191,14 @@ export function faceUrl(game: CardGameId, c: CardView): string {
   return url
 }
 
+const escape = (s: string): string => s.replace(/[&<>"]/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[ch] ?? ch))
+
+/** 一张立体牌；带 attrs 时是可点的按钮，否则只是展示。 */
+export function faceHtml(game: CardGameId, c: CardView, extra = '', attrs = ''): string {
+  const tag = attrs ? 'button' : 'span'
+  return `<${tag} class="cd-card cd-face cd-k-${game}${extra}" ${attrs} aria-label="${escape(c.label + (c.sub ?? ''))}" style="--face:url(${faceUrl(game, c)})"></${tag}>`
+}
+
 /** 面板打开时等字体就绪，避免先画成默认字体。 */
 export async function fontsReady(): Promise<boolean> {
   const before = document.fonts.check(`900 60px "Noto Serif SC"`, '萬')

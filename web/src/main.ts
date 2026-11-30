@@ -9,8 +9,8 @@ import {createExpectedAbort,isAbortError} from './lib/error-normalize'
 import * as THREE from 'three'
 import {createViewportSync} from './viewport'
 import {compactTextures} from './compact-textures'
-import {armCrashGuard,takeCrash} from './crash-guard'
-import {breadcrumb, captureSignal} from './sentry'
+import {armCrashGuard,markCrashReported,readCrashReported,takeCrash} from './crash-guard'
+import {breadcrumb, captureError, captureSignal} from './sentry'
 import {createWebGLContextGuard,isRendererContextLost,landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
 import {vehicleModel} from './walk/vehicle-model'
 import {bytes, fetchAsset, measureFirstWorldBytes, openingTerrain, startOverview, type Manifest} from './world'
@@ -38,6 +38,7 @@ import {atmo, env, evaluate, setFogMetrics} from './look/time'
 import {prepareMirror, renderMirror, resetWaterMirror, WATER_LAYER} from './look/water'
 import {invalidateSunShadows} from './look/sun-shadows'
 import {createWebGLRestoreWatchdog, readWebGLDprPenalty, type WebGLRecoveryReport} from './lib/webgl-recovery'
+import {isRapierOomError, isRapierWorldLockedError} from './walk/rapier-guard'
 import {MAIN_DETAIL_LAYER} from './look/mirror-layer'
 import {rain} from './look/rain'
 import {windowLight} from './look/buildings'
@@ -163,7 +164,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     get hidden() { return document.hidden },
     on(type, run) { if (type === 'hide') addEventListener('pagehide', run); else document.addEventListener('visibilitychange', run) },
   })
-  if (crash?.crashed) captureSignal('Page reloaded after a foreground crash', {radius:rangeStore.getMetrics().radius,dpr:devicePixelRatio})
+  if (crash?.crashed && !readCrashReported(sessionStorage)) {
+    // 手机前台被系统杀掉属于产品事实而不是错误：降为 info，每标签页只报一次（IDOK-715 J）
+    markCrashReported(sessionStorage)
+    captureSignal('Page reloaded after a foreground crash', {radius:rangeStore.getMetrics().radius,dpr:devicePixelRatio,reduced:!!crash.reduced}, {level:'info', fingerprint:['foreground-crash']})
+  }
   const initialMetrics = rangeStore.getMetrics()
   setFogMetrics(initialMetrics)
 
@@ -259,7 +264,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     },
     onReport(report: WebGLRecoveryReport) {
       breadcrumb('webglRecovery', { ...report })
-      captureSignal('webgl_recovery', { ...report })
+      // 只有没恢复成功才值得一条 error：恢复成功也上报会把 H/9 的结局重复记一遍（IDOK-715 W）
+      if (!report.recovered) captureSignal('webgl_recovery_failed', { ...report }, { fingerprint: ['webgl_recovery_failed'] })
     },
   })
   document.addEventListener('visibilitychange', () => {
@@ -1587,6 +1593,23 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const onFoot=!!walker?.active&&walker.vehicle==='foot'&&!heli.active&&!cityBus.active&&!xxg.isIndoor()&&!szj.isIndoor()
     squareFlag?.tick(dt,walker?.active?walker.footPosition:undefined,camera.position,onFoot)
   }
+  // IDOK-715 F-Y：物理 trap 从 walker.tick() 抛出后，three 的 rAF 循环是「先回调、再订阅下一帧」，
+  // 异常逃出去就再也不会订阅 → 画面永久停住、没有提示。这里只拦 Rapier 两类错误，其它照旧抛出。
+  let physicsTrapReported = false
+  function safeWalkerTick(dt:number){
+    if(!walker) return
+    if(physicsTrapReported) return
+    try{ walker.tick(dt) }
+    catch(error){
+      if(!isRapierOomError(error) && !isRapierWorldLockedError(error)) throw error
+      physicsTrapReported = true
+      captureError(error, {subsystem:'walker-loop', step:'tick', dpr:devicePixelRatio})
+      showContextLostBanner('物理引擎异常，画面可能不再更新，请刷新页面')
+      console.error('[physics] tick trapped; frame loop kept alive', error)
+
+    }
+  }
+
   // 火忘式预加载（进模式前预热 chunk）：失败只记 breadcrumb，不能让 unhandledrejection 变成 Sentry error（IDOK-715 C/P）
   function preloadQuietly(label:string,run:()=>Promise<unknown>){
     try{
@@ -1594,6 +1617,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }catch(error){
       breadcrumb('preloadFailed',{label,message:error instanceof Error?error.message:String(error)})
       return Promise.resolve()
+
     }
   }
 
@@ -1611,7 +1635,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     leaveIndoorIfMoved()
     flagTick(elapsed/1000)
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()
-    if(!switching&&!anyIndoor){if(walker?.active&&!heli.active&&!cityBus.active)walker.tick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000);cityBus.tick(elapsed/1000)}
+    if(!switching&&!anyIndoor){if(walker?.active&&!heli.active&&!cityBus.active)safeWalkerTick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000);cityBus.tick(elapsed/1000)}
     cabinCruise=heli.first&&heli.phase==='cruise'
     if(frame===1) {
       if(!first)markFirstFrame()
