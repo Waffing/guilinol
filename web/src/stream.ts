@@ -21,7 +21,7 @@ import {buildingGeometry, type Building} from './buildings'
 import {ensureShardForTile, hasShardForTile, releaseUnusedShards, shardKeyForTile} from './city-upgrade/state'
 import {registerTunnels, loadShizijieUnderground} from './tunnels'
 import {freezeStatic} from './static-freeze'
-import {captureError} from './sentry'
+import {breadcrumb,captureError,captureSignal} from './sentry'
 import {setBatchErrorReporter} from './batch'
 import {phaseStep} from './loading-phase'
 
@@ -87,8 +87,17 @@ export class Stream {
     this.grid = new TileGrid(manifest)
     if(manifest.distantBuildings)this.distant=new DistantBuildings(scene,manifest.distantBuildings.file,manifest.chunks)
     this.forest = new Forest(scene,this.grid,camera,initialMetrics)
+    // 内存不足降级成功属于产品事实（已保住了近处瓦片），每会话一条 warning；彻底失败才报 error（IDOK-715 S/T）
+    let batchDowngradeReported = false
     setBatchErrorReporter((diag, error) => {
       const err = error instanceof Error ? error : new RangeError(`[batch] ${diag.reason} (${diag.estimatedBytes} B)`)
+      if (diag.downgraded) {
+        breadcrumb('batchDowngraded', { ...diag })
+        if (batchDowngradeReported) return
+        batchDowngradeReported = true
+        captureSignal('batch_allocation_downgraded', { ...diag })
+        return
+      }
       fault('chunk', diag.file ?? 'batch.ts', 0, err)
       captureError(err, { ...diag })
     })
