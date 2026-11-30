@@ -259,6 +259,21 @@ function scoreTile(c: CardView, hand: CardView[]): number {
   return s
 }
 
+/** 建议打哪张：能听就选听得最多的，否则先打最少的那门（缺一门），再打最孤的牌。 */
+export function mahjongAdvice(hand: CardView[], melds: MeldView[]): number {
+  let best = -1, most = 0
+  hand.forEach((_, i) => {
+    const waits = mahjongWaits(hand, melds, i).length
+    if (waits > most) { most = waits; best = i }
+  })
+  if (best >= 0) return best
+  const count = (suit: string): number => [...hand, ...melds.flatMap(m => m.cards)].filter(c => c.suit === suit).length
+  const locked = new Set(melds.flatMap(m => m.cards.map(c => c.suit)))
+  const drop = SUITS.every(count) ? SUITS.filter(s => !locked.has(s)).sort((a, b) => count(a) - count(b))[0] : undefined
+  const scores = hand.map(c => scoreTile(c, hand) - (c.suit === drop ? 100 : 0))
+  return scores.indexOf(Math.min(...scores))
+}
+
 function aiDiscard(state: GameState, idx: number): void {
   const seat = state.seats[idx]
   if (!seat.hand.length) {

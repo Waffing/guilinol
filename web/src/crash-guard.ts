@@ -22,3 +22,12 @@ export function armCrashGuard(store: Store, page: {readonly hidden: boolean; on(
   page.on('hide', () => write(false))
   page.on('change', () => write(!page.hidden))
 }
+
+/** 崩溃信号每标签页只上报一次：复制标签页会复制 sessionStorage，重复上报是噪音（IDOK-715 J）。 */
+const REPORTED = 'glol.crashReported'
+export function readCrashReported(store: Store): boolean {
+  try { return store.getItem(REPORTED) === '1' } catch { return true }
+}
+export function markCrashReported(store: Store) {
+  try { store.setItem(REPORTED, '1') } catch {}
+}
