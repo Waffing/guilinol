@@ -67,8 +67,9 @@ import {AdaptiveDprController, initialAdaptiveDpr} from './lib/adaptive-dpr'
 import {renderRangeControl} from './ui/render-range'
 import type {FeedbackView} from '../../lib/feedback-contract'
 import {getPlayMode, onPlayMode, soloServices, trafficEnabled} from './game/play-mode'
-import {getState} from './game/state'
+import {emit as emitGameEvent, getState} from './game/state'
 import {loadLocalSave} from './game/save'
+import * as achievements from './achievements'
 import {isGlobalHotkeyBlocked,isModalOrOverlayOpen} from './walk/input-guard'
 import {freezeStatic} from './static-freeze'
 
@@ -122,6 +123,35 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   armOrientationGate()
   loadLocalSave(undefined, Date.now(), getPlayMode() === 'solo')
   const params = new URLSearchParams(location.search)
+  // IDOK-643: 成就面板先挂上（解锁 toast 有宿主线程），再启动引擎钩子；verify 模式暴露测试钩子。
+  achievements.mountAchievements()
+  achievements.bootAchievements()
+  if (params.has('verify')) {
+    ;(window as unknown as {achievementsDebug?: unknown}).achievementsDebug = {
+      state: achievements.achievementsState,
+      progress: achievements.achievementProgress,
+      defs: achievements.ACHIEVEMENTS,
+      titles: achievements.TITLES,
+      titleCount: achievements.TITLE_COUNT,
+      titleKindCount: achievements.TITLE_KIND_COUNT,
+      add: achievements.debugAddStats,
+      reset: achievements.debugResetAchievements,
+      equipTitle: achievements.equipTitle,
+      grantTitle: achievements.grantTitle,
+      buyTitle: achievements.buyTitle,
+      claimReward: achievements.claimAchievementReward,
+      claimAll: achievements.claimAllAchievementRewards,
+      claimable: achievements.claimableCount,
+      fund: achievements.debugFund,
+      // verify-only: 造一笔收入/支出，验证「累计收入」类成就不被消费扣掉。
+      money: (delta:number) => emitGameEvent({type:'money:change',delta,balance:getState().money,reason:'verify',txId:'verify'}),
+      // verify-only: 触发任意 GameEvent，覆盖任务/罚单/商店/装扮等事件型成就。
+      emit: (event:unknown) => emitGameEvent(event as Parameters<typeof emitGameEvent>[0]),
+      open: achievements.openAchievements,
+      close: achievements.closeAchievements,
+      tick: achievements.tick,
+    }
+  }
   const crash = compactTextures && !params.has('verify') ? takeCrash(sessionStorage) : null
   const renderConfig = loadRenderConfig(params)
   // The page was killed for memory: come back with the short range, unless the player chose one.
@@ -1599,6 +1629,18 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
     updateAtmosphere(now,elapsed)
     const stepDt = Math.min(0.1, elapsed/1000)
+    // IDOK-643: 成就引擎每帧喂一次 —— 步行/飞行坐标、时辰天气、摔倒状态、无人机/直升机身姿。
+    const achWalker = walker, achPos = achWalker?.active ? achWalker.position : camera.position
+    achievements.tick({
+      dt: stepDt,
+      x: achPos.x, z: achPos.z,
+      vehicle: achWalker?.vehicle ?? 'foot',
+      hour: clock.hour,
+      weather: clock.weather,
+      drone: tour?.dronePose ?? null,
+      heli: heli.flying ? {...heli.position, active: true} : null,
+      bikeDown: isKnockdownDown(),
+    })
     if(!anyIndoor){
       tour?.tick(elapsed/1000)
       solo?.step(stepDt)

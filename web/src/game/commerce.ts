@@ -50,7 +50,10 @@ import {
   getState,
   type OwnedPersonalEbike,
 } from './state'
-import {EBIKE_UPGRADE_MAX_KMH} from '../walk/tuning'
+import {
+  EBIKE_UPGRADE_MAX_KMH,
+} from '../walk/tuning'
+import {TITLE_BY_ID} from '../achievements/titles'
 
 import {rules} from '../smoke/data'
 import {RECENT_ACTION_LIMIT} from '../fishing/limits'
@@ -70,6 +73,7 @@ export type CatalogItemType =
   | 'ebike_upgrade'
   | 'ebike_visual'
   | 'ebike_service'
+  | 'title'
 
 export interface PurchaseRequest {
   shopId: string
@@ -91,6 +95,7 @@ export type PurchaseErrorCode =
   | 'VEHICLE_NOT_FOUND'
   | 'SHARED_UPGRADE_FORBIDDEN'
   | 'UPGRADE_CAP_EXCEEDED'
+  | 'TITLE_LOCKED'
   | 'PERSIST_FAILED'
 
 export interface PurchaseResult {
@@ -105,7 +110,7 @@ export interface PurchaseResult {
 }
 
 export interface RewardRequest {
-  source: 'mission_delivery' | 'mission_errand' | 'mission_taxi' | 'mission_race' | 'spot_bounty' | 'mission_first_clear'
+  source: 'mission_delivery' | 'mission_errand' | 'mission_taxi' | 'mission_race' | 'spot_bounty' | 'mission_first_clear' | 'achievement'
   refId: string
   amount: number
   firstClearOnly?: boolean
@@ -256,6 +261,10 @@ export function quotePurchasePrice(
       const v = targetVehicleId ? save.garage.vehicles[targetVehicleId] : undefined
       if (!v) return null
       return calcFullServiceCost(v.batteryPct, v.durabilityPct)
+    }
+    case 'title': {
+      const def = TITLE_BY_ID.get(itemId)
+      return def?.kind === 'purchase' ? def.price ?? null : null
     }
     default:
       return null
@@ -464,6 +473,17 @@ export function executePurchase(req: PurchaseRequest): PurchaseResult {
           cost: chargedCost,
         }),
       )
+    } else if (req.itemType === 'title') {
+      // 成就面板的购买型称号：定价以称号目录为 SSOT，门槛（成就点/达成数）由引擎侧判定，
+      // 这里只挡重复购买与非法商品；真实余额扣减、落盘、事件走下面的统一六步流程。
+      const def = TITLE_BY_ID.get(req.itemId)
+      if (!def || def.kind !== 'purchase' || !Number.isSafeInteger(def.price ?? NaN)) {
+        return {ok: false, code: 'INVALID_ITEM', charged: 0, balanceAfter: baseSave.money}
+      }
+      if ((baseSave.achievements.titles ?? []).includes(req.itemId)) {
+        return {ok: true, code: 'ALREADY_OWNED', charged: 0, balanceAfter: baseSave.money}
+      }
+      realPrice = def.price ?? null
     } else {
       return {ok: false, code: 'INVALID_ITEM', charged: 0, balanceAfter: baseSave.money}
     }
@@ -599,6 +619,9 @@ export function creditReward(req: RewardRequest): RewardResult {
     if (!nextSave.economy.claimedSpotBounties.includes(req.refId)) {
       nextSave.economy.claimedSpotBounties.push(req.refId)
     }
+  } else if (req.source === 'achievement') {
+    // 成就奖励只发钱：不写任务/观景点账本，避免污染 missionsDone、completedMissionCounts 等统计。
+    // 领取标记存在 achievements.claimed 里，由成就引擎自己持久化。
   } else {
     if (!nextSave.missionsDone.includes(req.refId)) nextSave.missionsDone.push(req.refId)
     if (req.source === 'mission_first_clear' || req.firstClearOnly) {

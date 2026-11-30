@@ -147,5 +147,9 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
     }
     if(phase==='exit'&&clock>=duration){if(queue?.mine?.offered&&queue.flight?.t0===sessionFlight?.t0){if(!busy)void command('unload',{ticket:queue.mine.ticket});return}player.heli.end(ground);first=false;sessionFlight=null;setPhase('idle')}
   }
-  return {tick,get active(){return phase!=='idle'},get lookAhead(){return phase==='cruise'?ahead:null},get phase(){return phase},get mode(){return mode},get first(){return first},...(verify?{seek:(seconds:number,azimuth?:number,pitch?:number)=>{verificationAzimuth=azimuth;verificationPitch=pitch;if(sessionFlight)verificationClock=sessionFlight.t0+seconds*1000},queue:()=>queue,positionAt:(time:number)=>queue?.flight&&aircraftPose(time,queue.flight.t0,queue.flight.mode),visible:()=>craft.visible}: {})}
+  return {tick,get active(){return phase!=='idle'},get lookAhead(){return phase==='cruise'?ahead:null},get phase(){return phase},get mode(){return mode},get first(){return first},
+    // IDOK-643: 成就引擎 —— 在飞（起飞/巡航/下降）时的机身坐标与高度。
+    get flying(){return phase==='ascend'||phase==='cruise'||phase==='descend'},
+    get position(){return {x:craft.position.x,y:craft.position.y,z:craft.position.z}},
+    ...(verify?{seek:(seconds:number,azimuth?:number,pitch?:number)=>{verificationAzimuth=azimuth;verificationPitch=pitch;if(sessionFlight)verificationClock=sessionFlight.t0+seconds*1000},queue:()=>queue,positionAt:(time:number)=>queue?.flight&&aircraftPose(time,queue.flight.t0,queue.flight.mode),visible:()=>craft.visible}: {})}
 }

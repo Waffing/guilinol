@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import {isNight,isSunriseSet} from '../achievements/catalog'
 import {listShops} from '../game/shops'
 import {spots} from '../play/spots'
 import type {MountActorSnapshot} from '../traffic'
@@ -64,6 +65,8 @@ export interface DroneMode {
   wrecks():DroneWreck[]
   /** 当前在飞/已放置机身的位置（没有就是 null），开图与挂载扫描用。 */
   position():{x:number,z:number}|null
+  /** IDOK-643: 成就引擎用 —— 在飞时的机身坐标/高度（离地也算在飞）。 */
+  flightPose():{x:number;y:number;z:number;active:boolean}|null
   /** Test hook: place + lift off + enter RC without a pointer. */
   debugStart?(id:DroneId):Promise<void>
   /**
@@ -414,6 +417,8 @@ export function droneMode(host:Host, deps:{
     const id = placed
     const at = flight.pos.clone()
     raiseDamage(id,cause,{x:at.x,y:at.y,z:at.z})
+    // IDOK-643: 成就 —— 炸机/潜水按原因记账（撞击按当前完整度折算损伤）。
+    window.dispatchEvent(new CustomEvent('glol:drone-crash',{detail:{cause,damage:cause === '落水' || cause === '淋雨' ? 100 : Math.max(0,100 - integrityOf(id))}}))
     if (rcActive) exitRc()
     // IDOK-618: 摔进关着门的校园里走不过去，残骸改到校外公共街道上，走近时再重建模型。
     const back = campusReturn(at.x,at.z)
@@ -588,6 +593,7 @@ export function droneMode(host:Host, deps:{
         window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`维修需要 ¥${REPAIR_FEE}，余额不足，机身还没修好`,ms:4200}}))
         return
       }
+      window.dispatchEvent(new CustomEvent('glol:drone-repair',{detail:{id}}))
       const fee = applyFine({
         amount:REPAIR_FEE,
         reason:`drone_repair:${id}`,
@@ -952,6 +958,10 @@ export function droneMode(host:Host, deps:{
     const name = `${deps.name() || '桂林'}-航拍-${stamp()}.jpg`
     save(blob,name)
     window.lastDronePhoto = {name,bytes:blob.size,width:grab.width,height:grab.height,drone:flight?.spec.id ?? null}
+    // IDOK-643: 航拍成片计入拍照成就（航拍/夜景/雨景/日出日落）。
+    const hour = host.clock.hour
+    window.dispatchEvent(new CustomEvent('glol:photo-saved',{detail:{aerial:true,landmark:null,
+      night:isNight(hour),rain:host.clock.weather === 'rain',sunrise:isSunriseSet(hour)}}))
     window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`已保存航拍 ${name}`,ms:2600}}))
     if (rc && rc.root.isConnected) rc.toast(`已保存 ${name}`)
   }
@@ -1736,6 +1746,7 @@ export function droneMode(host:Host, deps:{
     get placed() { return placed },
     mountEntry,
     position: () => flight ? {x:flight.pos.x,z:flight.pos.z} : null,
+    flightPose: () => flight ? {x:flight.pos.x,y:flight.pos.y,z:flight.pos.z,active:flight.phase !== 'landed'} : null,
     wrecks: () => DRONE_IDS.flatMap(id => {
       const damage = damageOf(id)
       if (!damage) return []

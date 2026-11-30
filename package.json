@@ -99,6 +99,7 @@
     "verify:hud-layout": "npm run build && node scripts/verify-hud-layout.mjs && node scripts/verify-hud-layout.mjs --duty && node scripts/verify-hud-layout.mjs --menu && node scripts/verify-hud-layout.mjs --drinks",
     "verify:camera": "node --import tsx --test scripts/test-walk-camera-obstruction.mjs && node --experimental-strip-types --test scripts/camera-hold-test.mjs && node scripts/verify-camera.mjs",
     "verify:drone": "node scripts/verify-drone.mjs",
+    "verify:achievements": "node scripts/verify-achievements.mjs",
     "verify:cards": "node --import tsx --test scripts/test-cards-rules.mjs && node scripts/verify-cards.mjs",
     "verify:cards:mp": "node scripts/verify-cards-mp.mjs",
     "verify:map-fog": "node scripts/verify-map-fog.mjs",

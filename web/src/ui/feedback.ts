@@ -1835,6 +1835,7 @@ export async function openFeedback(
 
           await api(`feedback/${id}/${supplement ? 'supplement' : 'submit'}`, { body: text })
           if (!supplement) record('funnel', { step: 'feedbackSuccess' })
+          if (!supplement) window.dispatchEvent(new CustomEvent('glol:feedback-submitted'))
         } finally {
           send.textContent = supplement ? '提交补充' : '提交反馈'
         }
