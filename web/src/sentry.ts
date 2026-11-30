@@ -88,9 +88,22 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
 }
 
 /** 业务里已经判定为异常、但被 catch 住不想抛的地方，用这个显式上报。 */
+/** 非 Error 的抛出（Firefox 内存耗尽会抛字符串 'out of memory'）归一成 Error，避免上报成不可读事件。 */
+function normalizeThrown(error: unknown): Error {
+  if (error instanceof Error) return error
+  let text: string
+  if (typeof error === 'string') text = error
+  else {
+    try { text = JSON.stringify(error) ?? String(error) } catch { text = String(error) }
+  }
+  const normalized = new Error(text || 'Non-Error thrown')
+  normalized.name = 'NonError'
+  return normalized
+}
+
 export function captureError(error: unknown, context?: Record<string, unknown>) {
   if (!sentryEnabled) return
-  Sentry.captureException(error, context ? { extra: context } : undefined)
+  Sentry.captureException(normalizeThrown(error), context ? { extra: context } : undefined)
 }
 
 /** 非异常信号（WebGL 上下文丢失等），发一条带标签的 message，不做指纹聚合之外的噪音。 */
