@@ -2,7 +2,6 @@
 import { APPEAL, TERMINAL_STATUSES, hasPlace, labels, viewToken } from '../../lib/feedback-contract'
 import './ui/theme.css'
 import './admin.css'
-import {markSession,markSurface} from './session-mark'
 import {safeShowModal} from './lib/dom-guards'
 import {socialIcon} from './ui/social-icon'
 
@@ -4322,7 +4321,7 @@ async function boot() {
     return denied(error instanceof ApiError && error.status === 403 ? 403 : 401)
   }
   if (me.role !== 'admin') return denied(403)
-  markSurface(document.body); markSession(me.uid)
+  // 管理后台不挂载会话标记（历史后台截图仍可解码，后台操作由审计日志记录）。
   // Legacy links: ?view=perf / ?view=timeseries etc.
   const legacy: Record<string, string> = { bans:'security', perf: 'breakdown', timeseries: 'trends', funnel: 'overview' }
   if (legacy[params.get('view') ?? '']) go({ view: legacy[params.get('view')!] }, false, true)
@@ -4427,10 +4426,6 @@ function watermarkSwitchCard() {
           throw new Error(traceErrors[data?.error] ?? `保存失败（${response.status}）`)
         }
         paintState(data)
-        if (me?.uid) {
-          markSession(null)
-          markSession(me.uid)
-        }
         toast(data.enabled ? '暗水印已开启' : '暗水印已关闭，已截的图仍可核对')
       } catch (error) {
         toggle.checked = current
