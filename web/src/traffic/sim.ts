@@ -1,9 +1,9 @@
 import {SignalPlan,type SignalState} from './signals.ts'
 import {axleHeight,contactPose} from './lane-surface.ts'
-import {nearStatic,resolveContact,staticSolids,pickups,type Solid} from './contact.ts'
+import {getActiveBusSolids,nearStatic,resolveContact,staticSolids,pickups,type Solid} from './contact.ts'
 import {CAR_SCALE} from '../drive/scale.ts'
 import {NOTICE,SIDE_ROOM,STANDING_FOR,STANDING_SPEED,WAIT_GAP,spanOf,wayFree,waysPast,type Blocker,type Frame,type Overtake,type Span} from './overtake.ts'
-import type {Knock,Pose} from './knock.ts'
+import {stepKnock,type Knock,type Pose} from './knock.ts'
 import {bayBehind,canRoute,clearance,engaged,passage,retreatTrack,type Corridor,type Profile} from './narrow.ts'
 import {clampOutsideShizijieNoPedZone,isInShizijieNoPedZone,isNearShizijiePrecinct,segmentHitsShizijieNoPedZone} from '../shizijie-zone.ts'
 import {QUIET_ZONES,QUIET_ZONE_BUFFER_M,isPointInQuietZone,normalizeQuietZones,segmentHitsQuietZone,type QuietZonePolygon} from '../game/quiet-zones.ts'
@@ -32,6 +32,7 @@ export type Track = Lane & {
   surfaceState?:'pending'|'ok'|'rejected',suspectVerge?:boolean,pairTrack?:Track,roams?:boolean,roamCheckedAt?:number,
   walkGraph?:boolean,alleySynth?:boolean,nextSurfaceCheckAt?:number,
   origStartX?:number,origStartZ?:number,origEndX?:number,origEndZ?:number,
+  junctionGroup?:number,isJunctionInternal?:boolean,signalControlled?:boolean,stopLineDist:number,downstreamSignalTrack?:Track,
 }
 type MotorSeg = {id:number,cls?:string,street?:string,ax:number,az:number,bx:number,bz:number,dx:number,dz:number,len:number,halfW:number,active:boolean}
 const MOTOR_CLEARANCE=.45
@@ -330,6 +331,15 @@ export type Actor = {
   knock?:Knock,
   /** IDOK-649: going around a standing vehicle; see overtake.ts. */
   overtake?:Overtake,overtakeCheckAt?:number,
+  /** IDOK-733: realistic junction state (committed clearance, 30m exit pre-selection, physical unstick). */
+  junctionCommitted?:number,
+  junctionEntryTrack?:Track,
+  waitingForBus?:boolean,
+  plannedExit?:Track,
+  plannedExitFrom?:number,
+  unstickPriorityUntil?:number,
+  unstickBackUntil?:number,
+  onCrosswalk?:boolean,
 }
 export type Position = {x:number,z:number,y:number}
 export const MAX_ACTORS=100
@@ -1243,11 +1253,43 @@ export class Traffic {
     }
     bin.push(item)
   }
+  private stepBuses:Solid[]=[]
+  private stepFrame:Frame={x:0,z:0,dx:0,dz:1,reverse:false}
+  private staticProbePt={x:0,y:0,z:0}
+  private cachedTideHour=NaN
+  private cachedTideWeather:CityWeather='clear'
+  private cachedTide={motorFactor:1,pedFactor:1,scooterShare:0.42,pedSpeedFactor:1}
+  private candidateScratch:{track:Track,min:number,max:number,end:number}[]=[]
+  private candidateResult={candidates:[] as {track:Track,min:number,max:number,end:number}[],availableLength:0}
+  private nextSpawnTopupAt=0
+  private cachedStreetQuotaKey=''
+  private cachedOrderedStreets:{street:string,group:unknown,motorDesired:number,pedDesired:number,priority:number}[]=[]
+  private cachedTargetByKey=new Map<string,number>()
+  private guardBlocker:Actor|undefined
+  private poseScratch={y:0,pitch:0,roll:0}
   nearSolids=(x:number,z:number,visit:(actor:Actor)=>void)=>{
     const col=Math.floor(x/16),row=Math.floor(z/16)
     for(let east=col-1;east<=col+1;east++)for(let south=row-1;south<=row+1;south++){
       const bin=this.obstacles.get(east*65536+south)
-      if(bin)for(const item of bin)if('kind' in item&&item.kind!=='person'&&!item.knock&&Math.abs(item.x-x)<10&&Math.abs(item.z-z)<10)visit(item)
+      if(!bin)continue
+      for(let i=0;i<bin.length;i++){
+        const item=bin[i]
+        if('kind' in item&&item.kind!=='person'&&!item.knock&&Math.abs(item.x-x)<14&&Math.abs(item.z-z)<14)visit(item)
+      }
+    }
+  }
+  nearPedestrians=(x:number,z:number,visit:(solid:Solid)=>void)=>{
+    const col=Math.floor(x/16),row=Math.floor(z/16)
+    for(let east=col-1;east<=col+1;east++)for(let south=row-1;south<=row+1;south++){
+      const bin=this.obstacles.get(east*65536+south)
+      if(!bin)continue
+      for(let i=0;i<bin.length;i++){
+        const item=bin[i]
+        if('kind' in item&&item.kind==='person'&&!item.leaving&&Math.abs(item.x-x)<14&&Math.abs(item.z-z)<14){
+          item.onCrosswalk=Boolean(item.track.painted)
+          visit(item)
+        }
+      }
     }
   }
   private standing?:Blocker
@@ -1275,6 +1317,13 @@ export class Traffic {
   /** What stands in this actor's way: the player's vehicle, or one left on its lane. */
   private findStanding(actor:Actor,frame:Frame):{blocker:Blocker,span:Span}|undefined{
     const {track}=actor
+    const hasPickup=pickups.hasNearby(actor.x,actor.z)||pickups.hasNearby(actor.x+frame.dx*16,actor.z+frame.dz*16)
+    let hasStoppedBus=false
+    for(let b=0;b<this.stepBuses.length;b++){
+      const bus=this.stepBuses[b]
+      if((bus.isDwelling||((bus.speed??0)<0.2&&!track.signalControlled))&&(bus.x-actor.x)**2+(bus.z-actor.z)**2<=30*30){hasStoppedBus=true;break}
+    }
+    if(!this.standing&&!hasStoppedBus&&!hasPickup)return undefined
     let found:{blocker:Blocker,span:Span}|undefined
     const consider=(blocker:Blocker)=>{
       if(Math.abs(blocker.y-actor.y)>2)return
@@ -1284,7 +1333,13 @@ export class Traffic {
       if(!found||span.along<found.span.along)found={blocker,span}
     }
     if(this.standing)consider(this.standing)
-    if(pickups.hasNearby(actor.x,actor.z)||pickups.hasNearby(actor.x+frame.dx*16,actor.z+frame.dz*16))for(const {solid} of this.parkingHits(track,false))consider(solid)
+    if(hasStoppedBus){
+      for(let b=0;b<this.stepBuses.length;b++){
+        const bus=this.stepBuses[b]
+        if((bus.isDwelling||((bus.speed??0)<0.2&&!track.signalControlled))&&(bus.x-actor.x)**2+(bus.z-actor.z)**2<=30*30)consider(bus)
+      }
+    }
+    if(hasPickup)for(const {solid} of this.parkingHits(track,false))consider(solid)
     return found
   }
   /** Looks for a free way around a standing vehicle and returns the span to steer by while one is being passed. */
@@ -1292,7 +1347,10 @@ export class Traffic {
     const pass=actor.overtake
     if(pass){
       const span=spanOf(pass.blocker,actor.x,actor.z,frame)
-      const gone=pass.blocker!==this.standing&&!pickups.hasNearby(pass.blocker.x,pass.blocker.z)
+      const busBlocker=(pass.blocker as Solid).isBus===true
+      const gone=busBlocker
+        ?(!(pass.blocker as Solid).isDwelling&&((pass.blocker as Solid).speed??0)>0.6)
+        :(pass.blocker!==this.standing&&!pickups.hasNearby(pass.blocker.x,pass.blocker.z))
       let keep=!gone&&span.along>-(span.halfAlong+actor.halfLength+1)&&span.along<NOTICE+10
       // Still behind it: give up when the way closes, say for someone coming the other way.
       if(keep&&span.along-span.halfAlong-actor.halfLength>1.5&&this.time>=(actor.overtakeCheckAt??0)){
@@ -1331,6 +1389,13 @@ export class Traffic {
         if(other===actor||other.leaving||Math.abs(other.y-actor.y)>2||Math.abs(other.x-actor.x)>90||Math.abs(other.z-actor.z)>90)continue
         const at=spanOf(other,actor.x,actor.z,frame)
         visit(at.along,at.side,at.halfAlong,at.halfSide,other.speed*way*(Math.sin(other.yaw)*frame.dx+Math.cos(other.yaw)*frame.dz))
+      }
+      for(let b=0;b<this.stepBuses.length;b++){
+        const bus=this.stepBuses[b]
+        if(bus===blocker||Math.abs(bus.y-actor.y)>2.5||Math.abs(bus.x-actor.x)>90||Math.abs(bus.z-actor.z)>90)continue
+        const at=spanOf(bus,actor.x,actor.z,frame)
+        const bSpd=bus.speed??0
+        visit(at.along,at.side,at.halfAlong,at.halfSide,bSpd*way*(Math.sin(bus.yaw)*frame.dx+Math.cos(bus.yaw)*frame.dz))
       }
     })
   }
@@ -1909,7 +1974,7 @@ export class Traffic {
       if(!start||!end)return undefined
       const length=Math.hypot(end.x-start.x,end.z-start.z)
       if(length<.5)return undefined
-      const track:Track={...lane,start,end,length,dx:(end.x-start.x)/length,dz:(end.z-start.z)/length,yaw:Math.atan2(end.x-start.x,end.z-start.z),walk,virtual,sourceLaneId,surfaceState:walk?'pending':'ok'}
+      const track:Track={...lane,start,end,length,stopLineDist:length,dx:(end.x-start.x)/length,dz:(end.z-start.z)/length,yaw:Math.atan2(end.x-start.x,end.z-start.z),walk,virtual,sourceLaneId,surfaceState:walk?'pending':'ok'}
       if(walk)this.computeWalkSafety(track)
       else if(this.quietZones.length){
         track.inQuietZone=this.trackHitsQuietZone(track,QUIET_ZONE_BUFFER_M)
@@ -2039,10 +2104,102 @@ export class Traffic {
     for(const [node,neighbors] of arms)if(neighbors.size>=3)this.junctions.add(node)
     for(const signal of graph.signals){this.signal.set(signal.node,signal);this.junctions.delete(signal.node)}
     this.signalPlan.add(graph.signals)
+    this.compileJunctionRealism()
     this.buildPedestrianSignalIndex(graph,nodes)
     this.linkCorridors()
     if(this.walkGraphEnabled){
       this.buildWalkGraphTracks(graph.walks??[],graph.lanes,nodes,add)
+    }
+  }
+  private compileJunctionRealism(){
+    const groupNodes=new Map<number,Set<number>>()
+    for(const sig of this.signal.values()){
+      let set=groupNodes.get(sig.group)
+      if(!set){set=new Set();groupNodes.set(sig.group,set)}
+      set.add(sig.node)
+    }
+    const expandedGroupNodes=new Map<number,Set<number>>()
+    const nodeToGroup=new Map<number,number>()
+    for(const [grp,coreNodes] of groupNodes){
+      const exp=new Set(coreNodes)
+      for(const startNode of coreNodes){
+        const stack:{u:number,d:number,path:number[]}[]=[{u:startNode,d:0,path:[startNode]}]
+        while(stack.length){
+          const cur=stack.pop()!
+          if(cur.path.length>4)continue
+          for(const edge of this.exits.get(cur.u)??[]){
+            if(edge.walk||cur.d+edge.length>55)continue
+            if(coreNodes.has(edge.to)&&edge.to!==startNode){
+              for(const pn of cur.path)exp.add(pn)
+            }else if(!cur.path.includes(edge.to)){
+              stack.push({u:edge.to,d:cur.d+edge.length,path:[...cur.path,edge.to]})
+            }
+          }
+        }
+      }
+      expandedGroupNodes.set(grp,exp)
+      for(const nid of exp){
+        this.junctions.delete(nid)
+        nodeToGroup.set(nid,grp)
+      }
+    }
+
+    for(const list of this.exits.values()){
+      for(const track of list){
+        if(track.walk){track.stopLineDist=track.length;continue}
+        const gFrom=nodeToGroup.get(track.from)
+        const gTo=nodeToGroup.get(track.to)
+        if(gTo!==undefined&&gFrom===gTo){
+          track.junctionGroup=gTo
+          track.isJunctionInternal=true
+          track.signalControlled=false
+          track.stopLineDist=track.length
+          continue
+        }
+        if(this.signal.has(track.to)){
+          const sig=this.signal.get(track.to)!
+          track.junctionGroup=sig.group
+          track.isJunctionInternal=false
+          track.signalControlled=true
+          let crossHalfW=2.5
+          for(const inc of this.entries.get(track.to)??[]){
+            if(inc.walk)continue
+            if(Math.abs(track.dx*inc.dz-track.dz*inc.dx)>0.45){
+              crossHalfW=Math.max(crossHalfW,Math.abs(inc.offset||0)+(inc.width??3)*0.5)
+            }
+          }
+          for(const out of this.exits.get(track.to)??[]){
+            if(out.walk)continue
+            if(Math.abs(track.dx*out.dz-track.dz*out.dx)>0.45){
+              crossHalfW=Math.max(crossHalfW,Math.abs(out.offset||0)+(out.width??3)*0.5)
+            }
+          }
+          crossHalfW=Math.min(8.0,crossHalfW)
+          const desiredSetback=Math.min(10.0,crossHalfW+3.0)
+          const setback=Math.min(desiredSetback,Math.max(1.2,track.length-3.3))
+          track.stopLineDist=Math.max(0,track.length-setback)
+        }else if(this.junctions.has(track.to)){
+          track.signalControlled=false
+          const setback=Math.min(4.8,Math.max(1.5,track.length-3.2))
+          track.stopLineDist=Math.max(0,track.length-setback)
+        }else{
+          track.signalControlled=false
+          track.stopLineDist=track.length
+        }
+      }
+    }
+
+    // Link upstream feeder tracks to short signalized approaches (<26m) so 12 m/s vehicles brake smoothly in advance.
+    for(const list of this.exits.values()){
+      for(const sTrack of list){
+        if(!sTrack.signalControlled||sTrack.stopLineDist>=26)continue
+        for(const uTrack of this.entries.get(sTrack.from)??[]){
+          if(uTrack.walk||uTrack.signalControlled||uTrack.isJunctionInternal)continue
+          if(uTrack.dx*sTrack.dx+uTrack.dz*sTrack.dz>0.8){
+            uTrack.downstreamSignalTrack=sTrack
+          }
+        }
+      }
     }
   }
   private buildWalkGraphTracks(
@@ -2560,7 +2717,7 @@ export class Traffic {
         }
       }
     }
-    const pose=track.floor?contactPose(track,dist,undefined,undefined,undefined,actor.dodge+encroachLat+(actor.wrongWay?WRONG_WAY_LATERAL_OFFSET:0)):undefined
+    const pose=track.floor?contactPose(track,dist,undefined,undefined,undefined,actor.dodge+encroachLat+(actor.wrongWay?WRONG_WAY_LATERAL_OFFSET:0),this.poseScratch):undefined
     actor.pitch=pose?(actor.wrongWay?-pose.pitch:pose.pitch):0
     actor.roll=pose?(actor.wrongWay?-pose.roll:pose.roll):0
     const reference=pose?.y??trackHeight(track,dist)
@@ -2580,19 +2737,35 @@ export class Traffic {
   phase(track:{id:number,to:number},time=this.time+this.signalShift):'green'|'red'|'yellow'{
     return this.signalPlan.color(track.to,track.id,time)??(this.signal.has(track.to)?'red':'green')
   }
-  green(track:{id:number,to:number},time=this.time+this.signalShift){
+  green(track:{id:number,to:number,isJunctionInternal?:boolean},time=this.time+this.signalShift){
+    if(track.isJunctionInternal)return true
     return this.phase(track,time)==='green'
   }
-  private collectCandidates(tracks:readonly Track[],camera:Position,searchRadius=200){
-    const candidates:{track:Track,min:number,max:number,end:number}[]=[]
+  private collectCandidates(tracks:readonly Track[],camera:Position,searchRadius=200,reuse=false){
+    const candidates=reuse?this.candidateResult.candidates:[]
+    if(reuse)candidates.length=0
     let availableLength=0
-    for(const track of tracks){
-      if(!this.usable(track)||track.walk&&!this.roams(track))continue
+    for(let i=0;i<tracks.length;i++){
+      const track=tracks[i]
+      if(track.isJunctionInternal||!this.usable(track)||track.walk&&!this.roams(track))continue
       const dx=camera.x-track.start.x+track.dz*track.offset,dz=camera.z-track.start.z-track.dx*track.offset
-      const center=dx*track.dx+dz*track.dz,span=Math.sqrt(searchRadius**2-(dx*track.dz-dz*track.dx)**2)
+      const perpSq=(dx*track.dz-dz*track.dx)**2
+      if(perpSq>=searchRadius*searchRadius)continue
+      const center=dx*track.dx+dz*track.dz,span=Math.sqrt(searchRadius*searchRadius-perpSq)
       const min=Math.max(0,center-span),max=Math.min(track.length,center+span)
-      if(max>min){availableLength+=max-min;candidates.push({track,min,max,end:availableLength})}
+      if(max>min){
+        availableLength+=max-min
+        if(reuse){
+          let slot=this.candidateScratch[candidates.length]
+          if(!slot){slot={track,min,max,end:availableLength};this.candidateScratch.push(slot)}
+          else{slot.track=track;slot.min=min;slot.max=max;slot.end=availableLength}
+          candidates.push(slot)
+        }else{
+          candidates.push({track,min,max,end:availableLength})
+        }
+      }
     }
+    if(reuse){this.candidateResult.availableLength=availableLength;return this.candidateResult}
     return {candidates,availableLength}
   }
   private evalHiddenGate(
@@ -2809,7 +2982,45 @@ export class Traffic {
       return null
     }
     const minSpacing=walk?.5:hl?14:5
-    if(this.actors.some(other=>distanceSq(other,actor)<minSpacing**2))return null
+    const minSpacingSq=minSpacing*minSpacing
+    const scCol=Math.floor(actor.x/16),scRow=Math.floor(actor.z/16)
+    if(walk){
+      for(let ec=scCol-1;ec<=scCol+1;ec++)for(let er=scRow-1;er<=scRow+1;er++){
+        const bin=this.obstacles.get(ec*65536+er)
+        if(!bin)continue
+        for(let i=0;i<bin.length;i++){
+          const other=bin[i]
+          if('kind' in other&&distanceSq(other,actor)<minSpacingSq)return null
+        }
+      }
+    }else{
+      const aDirX=finalWrongWay?-track.dx:track.dx
+      const aDirZ=finalWrongWay?-track.dz:track.dz
+      // O(1) spatial grid check: never pop-spawn inside 28m braking corridor of nearby vehicles
+      for(let ec=scCol-2;ec<=scCol+2;ec++)for(let er=scRow-2;er<=scRow+2;er++){
+        const bin=this.obstacles.get(ec*65536+er)
+        if(!bin)continue
+        for(let i=0;i<bin.length;i++){
+          const other=bin[i]
+          if(!('kind' in other))continue
+          if(distanceSq(other,actor)<minSpacingSq)return null
+          if(other.kind==='person'||other.leaving)continue
+          const dx=actor.x-other.x,dz=actor.z-other.z
+          const oUx=other.wrongWay?-other.track.dx:other.track.dx
+          const oUz=other.wrongWay?-other.track.dz:other.track.dz
+          const aheadFromOther=dx*oUx+dz*oUz
+          const latFromOther=Math.abs(dx*oUz-dz*oUx)
+          const sumLen=actor.halfLength+other.halfLength
+          const sumWid=actor.halfWidth+other.halfWidth
+          if(this.cityFlowEnabled&&!hl){
+            if(aheadFromOther>-6&&aheadFromOther<28&&latFromOther<sumWid+1.1)return null
+            const aheadFromMe=-dx*aDirX-dz*aDirZ
+            const latFromMe=Math.abs(dx*aDirZ-dz*aDirX)
+            if(aheadFromMe>-4&&aheadFromMe<24&&latFromMe<sumWid+1.1)return null
+          }
+        }
+      }
+    }
     if(hl&&!walk){
       const headway=kind==='car'?(hl.minCarHeadwayM??34):(hl.minScooterHeadwayM??36)
       if(headway>minSpacing){
@@ -2826,8 +3037,16 @@ export class Traffic {
       }
     }
     if(!walk&&nearStatic(actor.x,actor.z)&&resolveContact(actor,actor.y,actor.yaw,actor.halfWidth,actor.halfLength,staticSolids))return null
+    if(!walk&&this.stepBuses.length>0){
+      for(let b=0;b<this.stepBuses.length;b++){
+        const bus=this.stepBuses[b]
+        if(Math.abs(bus.y-actor.y)>3)continue
+        if(this.obbDepth(actor.x,actor.z,actor.yaw,actor.halfWidth+1.4,actor.halfLength+18.0,bus.x,bus.z,bus.yaw,bus.halfWidth,bus.halfLength)>0)return null
+      }
+    }
     actorOwners.set(actor,this)
     this.actors.push(actor)
+    this.insertObstacle(actor)
     this.emitLifecycle('spawn',actor,camera,visible)
     return actor
   }
@@ -2927,7 +3146,12 @@ export class Traffic {
     const start=profile?performance.now():0
     this.time+=dt
     if(this.cityFlowEnabled){
-      const tideNow=sampleCityTide(this.cityHour,this.cityWeather,'commercial')
+      if(this.cityHour!==this.cachedTideHour||this.cityWeather!==this.cachedTideWeather){
+        this.cachedTideHour=this.cityHour
+        this.cachedTideWeather=this.cityWeather
+        this.cachedTide=sampleCityTide(this.cityHour,this.cityWeather,'commercial')
+      }
+      const tideNow=this.cachedTide
       const tau=this.time<this.clockJumpBoostUntil?2.2:10
       this.smoothedMotorTide=stepSmoothedValue(this.smoothedMotorTide,tideNow.motorFactor,dt,tau)
       this.smoothedPedTide=stepSmoothedValue(this.smoothedPedTide,tideNow.pedFactor,dt,tau)
@@ -2994,11 +3218,32 @@ export class Traffic {
       }
     }
     this.actors.length=write
+    // Build spatial obstacle hash BEFORE spawning so both trySpawnFromPool and advanceActors share O(1) bin queries!
+    for(let i=0;i<this.activeObstacleBins.length;i++){
+      const bin=this.activeObstacleBins[i]
+      bin.length=0
+      this.obstaclePool.push(bin)
+    }
+    this.activeObstacleBins.length=0
+    this.obstacles.clear()
+    for(let i=0;i<this.actors.length;i++)this.insertObstacle(this.actors[i])
+    this.watchVehicle(vehicle,dt)
+    if(vehicle)this.insertObstacle(vehicle)
+
+    // Populate active nearby buses once per step (zero heap allocations) so spawns & avoidance see all bus states.
+    const allBuses=getActiveBusSolids()
+    this.stepBuses.length=0
+    for(let b=0;b<allBuses.length;b++){
+      const bus=allBuses[b]
+      if((bus.x-camera.x)**2+(bus.z-camera.z)**2<=240**2)this.stepBuses.push(bus)
+    }
     let budget=hl?2:(warm?48:8)
     if(!dutyOnly){
-      const canSpawn=budget>0&&this.actors.length<this.actorLimit
+      const urgentSpawn=!this.cityFlowEnabled||warm||this.time>=this.nextSpawnTopupAt
+      const canSpawn=urgentSpawn&&budget>0&&this.actors.length<this.actorLimit
       const needSoftRetire=this.cityFlowEnabled&&this.time>=this.nextSoftRetireAt&&!warm
       if(canSpawn||needSoftRetire){
+        if(!warm)this.nextSpawnTopupAt=this.time+0.6
         const counts=this.spawnCounts;counts.clear()
         let scooterCount=0,motorCount=0
         for(let i=0;i<this.actors.length;i++){
@@ -3013,28 +3258,39 @@ export class Traffic {
         type StreetEntry={street:string,group:StreetGroup,motorDesired:number,pedDesired:number,priority:number}
         let orderedStreets:StreetEntry[]|undefined
         if(this.cityFlowEnabled){
-          orderedStreets=[]
-          for(const [street,group] of siteMap){
-            const midX=group.sampleCount?group.sumX/group.sampleCount:camera.x
-            const midZ=group.sampleCount?group.sumZ/group.sampleCount:camera.z
-            const q=computeStreetQuota({
-              street,
-              primaryCls:group.primaryCls??'secondary',
-              motorLenM:group.motorLen,
-              walkLenM:group.walkLen,
-              midX,
-              midZ,
-              isWalkGraphOnly:Boolean(group.isWalkGraphOnly),
-              mobile:mobileCap,
-              rules:this.rules,
-              hour:this.cityHour,
-              weather:this.cityWeather,
-              smoothedMotorTide:this.smoothedMotorTide,
-              smoothedPedTide:this.smoothedPedTide,
-            })
-            orderedStreets.push({street,group,motorDesired:q.motorTarget,pedDesired:q.pedTarget,priority:q.priority})
+          const quotaKey=`${this.cellKey}|${Math.floor(this.cityHour*12)}|${this.cityWeather}|${mobileCap?1:0}|${Math.round(this.smoothedMotorTide*50)}|${Math.round(this.smoothedPedTide*50)}`
+          if(quotaKey===this.cachedStreetQuotaKey){
+            orderedStreets=this.cachedOrderedStreets as StreetEntry[]
+          }else{
+            this.cachedStreetQuotaKey=quotaKey
+            const cacheArr=this.cachedOrderedStreets as StreetEntry[]
+            cacheArr.length=0
+            this.cachedTargetByKey.clear()
+            for(const [street,group] of siteMap){
+              const midX=group.sampleCount?group.sumX/group.sampleCount:camera.x
+              const midZ=group.sampleCount?group.sumZ/group.sampleCount:camera.z
+              const q=computeStreetQuota({
+                street,
+                primaryCls:group.primaryCls??'secondary',
+                motorLenM:group.motorLen,
+                walkLenM:group.walkLen,
+                midX,
+                midZ,
+                isWalkGraphOnly:Boolean(group.isWalkGraphOnly),
+                mobile:mobileCap,
+                rules:this.rules,
+                hour:this.cityHour,
+                weather:this.cityWeather,
+                smoothedMotorTide:this.smoothedMotorTide,
+                smoothedPedTide:this.smoothedPedTide,
+              })
+              cacheArr.push({street,group,motorDesired:q.motorTarget,pedDesired:q.pedTarget,priority:q.priority})
+              this.cachedTargetByKey.set(street+':false',q.motorTarget)
+              this.cachedTargetByKey.set(street+':true',q.pedTarget)
+            }
+            cacheArr.sort((a,b)=>b.priority-a.priority)
+            orderedStreets=cacheArr
           }
-          orderedStreets.sort((a,b)=>b.priority-a.priority)
         }
         if(canSpawn){
           const scooterShare=this.dutyConfig.active
@@ -3053,14 +3309,14 @@ export class Traffic {
               if(existing>=desired)continue
               if(walk){
                 if(!group.walk.length)continue
-                const walkPool=this.collectCandidates(group.walk,camera)
+                const walkPool=this.collectCandidates(group.walk,camera,200,true)
                 for(let count=existing,attempt=0;walkPool.candidates.length&&count<desired&&attempt<24&&budget>0&&this.actors.length<this.actorLimit;attempt++){
                   if(this.trySpawnFromPool(walkPool,'person',camera,hiddenSpawn)){count++;budget--}
                 }
                 continue
               }
               if(!group.motor.length)continue
-              const motorPool=this.collectCandidates(group.motor,camera)
+              const motorPool=this.collectCandidates(group.motor,camera,200,true)
               if(!motorPool.candidates.length)continue
               let otherMotor:Actor|undefined
               for(let i=0;i<this.actors.length;i++){
@@ -3103,16 +3359,9 @@ export class Traffic {
             }
           }
         }
-        // Gentle ebb-tide retirement: runs even at full actorLimit, rate-limited to at most 1 off-screen/far actor every 1.5s,
-        // and never touches any actor in an active duty interaction/citation state.
         if(needSoftRetire&&orderedStreets){
           this.nextSoftRetireAt=this.time+1.5
-          const targetByKey=new Map<string,number>()
-          for(let s=0;s<orderedStreets.length;s++){
-            const entry=orderedStreets[s]
-            targetByKey.set(entry.street+':false',entry.motorDesired)
-            targetByKey.set(entry.street+':true',entry.pedDesired)
-          }
+          const targetByKey=this.cachedTargetByKey
           let bestCandidate:Actor|undefined,bestDistSq=-1
           for(let i=0;i<this.actors.length;i++){
             const actor=this.actors[i]
@@ -3151,21 +3400,11 @@ export class Traffic {
     const occupiedJunctions=this.occupiedJunctions
     if(hasQueues)liveActors.clear()
     if(hasJunctions)occupiedJunctions.clear()
-    for(let i=0;i<this.activeObstacleBins.length;i++){
-      const bin=this.activeObstacleBins[i]
-      bin.length=0
-      this.obstaclePool.push(bin)
-    }
-    this.activeObstacleBins.length=0
-    this.obstacles.clear()
     for(let i=0;i<this.actors.length;i++){
       const actor=this.actors[i]
       if(hasQueues)liveActors.add(actor)
-      if(hasJunctions&&actor.kind!=='person'&&actor.dist<6&&this.junctions.has(actor.track.from)&&!occupiedJunctions.has(actor.track.from))occupiedJunctions.set(actor.track.from,actor)
-      this.insertObstacle(actor)
+      if(hasJunctions&&actor.kind!=='person'&&!actor.wrongWay&&actor.dist<6&&this.junctions.has(actor.track.from)&&!occupiedJunctions.has(actor.track.from))occupiedJunctions.set(actor.track.from,actor)
     }
-    this.watchVehicle(vehicle,dt)
-    if(vehicle)this.insertObstacle(vehicle)
     if(hasQueues){
       for(const [node,queue] of this.queues){
         let qWrite=0
@@ -3185,6 +3424,252 @@ export class Traffic {
       this.stepVisible=undefined
     }
   }
+  private isProtectedInView(pos:Position,camera:Position,visible?:(point:Position)=>boolean):boolean{
+    if(this.dutyConfig.hiddenLifecycle)return false
+    if(visible!==undefined){
+      if(!visible(pos))return false
+      return (pos.x-camera.x)**2+(pos.z-camera.z)**2<=130*130
+    }
+    if(!this.cityFlowEnabled)return false
+    return (pos.x-camera.x)**2+(pos.z-camera.z)**2<=130*130
+  }
+  private isActorInJunction(actor:Actor):boolean{
+    const t=actor.track
+    if(t.isJunctionInternal)return true
+    if(actor.junctionCommitted!==undefined)return true
+    if(t.signalControlled&&actor.dist+actor.halfLength>t.stopLineDist+0.25)return true
+    if(this.junctions.has(t.from)&&actor.dist<6)return true
+    return false
+  }
+  private obbDepth(ax:number,az:number,ayaw:number,ahw:number,ahl:number,bx:number,bz:number,byaw:number,bhw:number,bhl:number):number{
+    const dx=ax-bx,dz=az-bz
+    const reach=ahw+ahl+bhw+bhl
+    if(dx*dx+dz*dz>=reach*reach)return 0
+    const ca=Math.cos(ayaw),sa=Math.sin(ayaw),cb=Math.cos(byaw),sb=Math.sin(byaw)
+    let minD=Infinity
+    let ux=ca,uz=-sa
+    let d=ahw*Math.abs(ca*ux-sa*uz)+ahl*Math.abs(sa*ux+ca*uz)+bhw*Math.abs(cb*ux-sb*uz)+bhl*Math.abs(sb*ux+cb*uz)-Math.abs(dx*ux+dz*uz)
+    if(d<=0)return 0;if(d<minD)minD=d
+    ux=sa;uz=ca
+    d=ahw*Math.abs(ca*ux-sa*uz)+ahl*Math.abs(sa*ux+ca*uz)+bhw*Math.abs(cb*ux-sb*uz)+bhl*Math.abs(sb*ux+cb*uz)-Math.abs(dx*ux+dz*uz)
+    if(d<=0)return 0;if(d<minD)minD=d
+    ux=cb;uz=-sb
+    d=ahw*Math.abs(ca*ux-sa*uz)+ahl*Math.abs(sa*ux+ca*uz)+bhw*Math.abs(cb*ux-sb*uz)+bhl*Math.abs(sb*ux+cb*uz)-Math.abs(dx*ux+dz*uz)
+    if(d<=0)return 0;if(d<minD)minD=d
+    ux=sb;uz=cb
+    d=ahw*Math.abs(ca*ux-sa*uz)+ahl*Math.abs(sa*ux+ca*uz)+bhw*Math.abs(cb*ux-sb*uz)+bhl*Math.abs(sb*ux+cb*uz)-Math.abs(dx*ux+dz*uz)
+    if(d<=0)return 0;if(d<minD)minD=d
+    return minD
+  }
+  private selectExitTrack(actor:Actor,track:Track):Track|undefined{
+    const exits=this.exits.get(track.to)
+    const choices=this.exitChoices;choices.length=0
+    let bestTier=99
+    if(exits&&exits.length){
+      const street=track.street,isCar=actor.kind==='car',dutyOnly=Boolean(this.dutyConfig.dutyOnly)
+      for(let i=0;i<exits.length;i++){
+        const next=exits[i]
+        if(next.walk||next.to===track.from||next.inQuietZone)continue
+        let tier:number
+        if(isCar){
+          if(next.kind==='nonmotor')continue
+          tier=!street||next.street===street?0:1
+        }else{
+          if(dutyOnly?next.kind!=='nonmotor':(next.kind!=='nonmotor'&&next.kind!=='motor'))continue
+          const same=!street||next.street===street
+          if(next.kind==='nonmotor'&&!next.virtual)tier=same?0:1
+          else if(next.kind==='nonmotor')tier=same?2:3
+          else tier=same?4:5
+        }
+        // Deprioritize cul-de-sac / boundary dead-end tracks whenever any connected exit exists
+        const nextOuts=this.exits.get(next.to)
+        let hasOnward=false
+        if(nextOuts){
+          for(let k=0;k<nextOuts.length;k++){
+            if(!nextOuts[k].walk&&nextOuts[k].to!==next.from){hasOnward=true;break}
+          }
+        }
+        if(!hasOnward)tier+=10
+        if(tier>bestTier)continue
+        if(!this.usable(next)||this.hasParkingHitInRange(next,-Infinity,12))continue
+        if(tier<bestTier){bestTier=tier;choices.length=0}
+        choices.push(next)
+      }
+    }
+    if(!choices.length)return undefined
+    const straight=this.exitStraight;straight.length=0
+    for(let i=0;i<choices.length;i++){
+      const next=choices[i]
+      if(next.dx*track.dx+next.dz*track.dz>.88)straight.push(next)
+    }
+    if(straight.length&&this.random()<.85){
+      let best=straight[0],bestDiff=Math.abs(best.offset-track.offset)
+      for(let i=1;i<straight.length;i++){
+        const cand=straight[i],diff=Math.abs(cand.offset-track.offset)
+        if(diff<bestDiff){best=cand;bestDiff=diff}
+      }
+      return best
+    }
+    return choices[Math.floor(this.random()*choices.length)]
+  }
+  private computeStepYaw(chkTrack:Track,dirX:number,dirZ:number,reverse:boolean,adv:number,sw:number,crossing:boolean):number{
+    if(sw&&adv>1e-4&&!crossing){
+      const clampedSw=Math.max(-.6*adv,Math.min(.6*adv,sw))
+      return Math.atan2(dirX*adv-chkTrack.dz*clampedSw,dirZ*adv+chkTrack.dx*clampedSw)
+    }
+    return reverse?Math.atan2(-chkTrack.dx,-chkTrack.dz):chkTrack.yaw
+  }
+  private stepPoseBlocked(actor:Actor,track:Track,dirX:number,dirZ:number,reverse:boolean,encroachLat:number,origSideways:number,testAdv:number,testSw:number,maxDepth=0.03):boolean{
+    this.guardBlocker=undefined
+    const cDist=actor.dist+(reverse?-testAdv:testAdv)
+    let cTrack=track
+    let pDist=cDist
+    let crossing=false
+    if(!reverse&&cDist>=track.length){
+      if(actor.plannedExitFrom!==track.id){
+        actor.plannedExit=this.selectExitTrack(actor,track)
+        actor.plannedExitFrom=track.id
+      }
+      if(actor.plannedExit){cTrack=actor.plannedExit;pDist=cDist-track.length;crossing=true}
+    }else if(!reverse&&cDist<0){
+      pDist=0
+    }else if(reverse&&cDist<=0){
+      pDist=0;crossing=true
+    }
+    const off=cTrack.offset+actor.dodge+(testSw-origSideways)+encroachLat+(reverse?WRONG_WAY_LATERAL_OFFSET:0)
+    const nx=cTrack.start.x+cTrack.dx*pDist-cTrack.dz*off
+    const nz=cTrack.start.z+cTrack.dz*pDist+cTrack.dx*off
+    const nyaw=this.computeStepYaw(cTrack,dirX,dirZ,reverse,Math.max(0,testAdv),testSw,crossing)
+    const nc=Math.floor(nx/16),nr=Math.floor(nz/16)
+    const ahw=actor.halfWidth??(actor.kind==='car'?0.77:0.3)
+    const ahl=actor.halfLength??(actor.kind==='car'?1.8:0.85)
+    for(let ec=nc-1;ec<=nc+1;ec++)for(let er=nr-1;er<=nr+1;er++){
+      const bin=this.obstacles.get(ec*65536+er)
+      if(!bin)continue
+      for(let k=0;k<bin.length;k++){
+        const o=bin[k]
+        if(o===actor||!('kind' in o)||o.kind==='person'||o.leaving||o.knock||Math.abs(o.y-actor.y)>2.2)continue
+        const ohw=o.halfWidth??(o.kind==='car'?0.77:0.3)
+        const ohl=o.halfLength??(o.kind==='car'?1.8:0.85)
+        const nextDepth=this.obbDepth(nx,nz,nyaw,ahw,ahl,o.x,o.z,o.yaw,ohw,ohl)
+        if(nextDepth>maxDepth){
+          const curDepth=this.obbDepth(actor.x,actor.z,actor.yaw,ahw,ahl,o.x,o.z,o.yaw,ohw,ohl)
+          if(crossing||nextDepth>curDepth+1e-4){this.guardBlocker=o;return true}
+        }
+      }
+    }
+    for(let b=0;b<this.stepBuses.length;b++){
+      const bus=this.stepBuses[b]
+      if(Math.abs(bus.y-actor.y)>2.8)continue
+      const nextDepth=this.obbDepth(nx,nz,nyaw,ahw,ahl,bus.x,bus.z,bus.yaw,bus.halfWidth,bus.halfLength)
+      if(nextDepth>maxDepth){
+        const curDepth=this.obbDepth(actor.x,actor.z,actor.yaw,ahw,ahl,bus.x,bus.z,bus.yaw,bus.halfWidth,bus.halfLength)
+        if(crossing||nextDepth>curDepth+1e-4)return true
+      }
+    }
+    return false
+  }
+  private inspectDownstreamCorridor(actor:Actor,dTrack:Track,baseRem:number,dt:number,advance:number):number{
+    const ax=dTrack.start.x-dTrack.dz*dTrack.offset
+    const az=dTrack.start.z+dTrack.dx*dTrack.offset
+    const midLen=Math.min(dTrack.length,Math.max(8,34-baseRem))*0.5
+    const px=ax+dTrack.dx*midLen,pz=az+dTrack.dz*midLen
+    const pc=Math.floor(px/16),pr=Math.floor(pz/16)
+    for(let ec=pc-1;ec<=pc+1;ec++)for(let er=pr-1;er<=pr+1;er++){
+      const bin=this.obstacles.get(ec*65536+er)
+      if(!bin)continue
+      for(let i=0;i<bin.length;i++){
+        const other=bin[i]
+        if(other===actor||!('kind' in other)||other.kind==='person'||other.leaving||other.knock||other.track.to===actor.track.to||Math.abs(other.y-actor.y)>2.2)continue
+        const oUx=other.wrongWay?-other.track.dx:other.track.dx
+        const oUz=other.wrongWay?-other.track.dz:other.track.dz
+        const alignD=oUx*dTrack.dx+oUz*dTrack.dz
+        const rdx=other.x-ax,rdz=other.z-az
+        const alongD=rdx*dTrack.dx+rdz*dTrack.dz
+        if(alongD<-1.2||alongD>dTrack.length+2)continue
+        const latD=Math.abs(rdz*dTrack.dx-rdx*dTrack.dz)
+        const absCD=Math.abs(alignD),absSD=Math.sqrt(Math.max(0,1-absCD*absCD))
+        const oHalfAlongD=other.halfLength*absCD+other.halfWidth*absSD
+        const oHalfSideD=other.halfWidth*absCD+other.halfLength*absSD
+        // Tight 5cm margin for opposite-direction traffic so 2.2m undivided streets never false-block, while still catching wrong-way scooters in our own lane!
+        const latPadD=alignD<-0.5?0.05:0.32
+        if(latD>actor.halfWidth+oHalfSideD+latPadD)continue
+        const arcAhead=baseRem+Math.max(0,alongD)
+        const chordAhead=Math.hypot(other.x-actor.x,other.z-actor.z)+0.35
+        const totalAhead=Math.min(arcAhead,chordAhead)
+        if(totalAhead<=36){
+          const stopGap=actor.halfLength+oHalfAlongD+1.35
+          const margin=Math.max(0,totalAhead-stopGap)
+          const leadSpd=alignD>=0.3?Math.max(0,other.speed*alignD):0
+          const lim=margin<=0.08?0:Math.min(margin,Math.sqrt(leadSpd*leadSpd+2*3.3*margin)*dt)
+          if(lim<advance){
+            advance=lim
+            if(lim<1e-6)actor.waitingFor=other
+          }
+        }
+      }
+    }
+    return advance
+  }
+  private findExitQueueBlocker(actor:Actor,planned:Track|undefined):Actor|undefined{
+    if(!planned)return undefined
+    let receiving=planned
+    let internalFirst:Track|undefined
+    if(planned.isJunctionInternal)internalFirst=planned
+    for(let hop=0;hop<2&&receiving.isJunctionInternal;hop++){
+      const outs=this.exits.get(receiving.to)
+      if(!outs?.length)break
+      let best:Track|undefined,bestDot=-2
+      for(let i=0;i<outs.length;i++){
+        const cand=outs[i]
+        if(cand.walk||cand.to===receiving.from||cand.kind!==receiving.kind)continue
+        const dot=cand.dx*receiving.dx+cand.dz*receiving.dz
+        if(dot>bestDot){bestDot=dot;best=cand}
+      }
+      if(best&&bestDot>0.5)receiving=best;else break
+    }
+    const slotLen=actor.halfLength*2+2.6
+    if(receiving.length<slotLen+1.5)return undefined
+
+    // Count vehicles already in transit inside the junction heading into `receiving` (prevents multi-car spillback into box!)
+    let inTransit=0
+    if(internalFirst){
+      const ic=Math.floor(internalFirst.start.x/16),ir=Math.floor(internalFirst.start.z/16)
+      for(let ec=ic-1;ec<=ic+1;ec++)for(let er=ir-1;er<=ir+1;er++){
+        const bin=this.obstacles.get(ec*65536+er)
+        if(!bin)continue
+        for(let i=0;i<bin.length;i++){
+          const o=bin[i]
+          if(o===actor||!('kind' in o)||o.kind==='person'||o.leaving)continue
+          if(o.track===internalFirst)inTransit++
+        }
+      }
+    }
+
+    const neededRoom=(inTransit+1)*slotLen+0.5
+    const checkDist=Math.min(receiving.length*0.5,neededRoom*0.5)
+    const rx=receiving.start.x+receiving.dx*checkDist-receiving.dz*receiving.offset
+    const rz=receiving.start.z+receiving.dz*checkDist+receiving.dx*receiving.offset
+    const rc=Math.floor(rx/16),rr=Math.floor(rz/16)
+    for(let ec=rc-1;ec<=rc+1;ec++)for(let er=rr-1;er<=rr+1;er++){
+      const bin=this.obstacles.get(ec*65536+er)
+      if(!bin)continue
+      for(let i=0;i<bin.length;i++){
+        const other=bin[i]
+        if(other===actor||!('kind' in other)||other.kind==='person'||other.leaving||other.speed>0.35)continue
+        const trulyHeld=
+          other.waitingFor!==undefined||
+          other.waitingForBus===true||
+          (other.stoppedUntil!==undefined&&other.stoppedUntil>this.time)||
+          (other.waitingSince!==undefined&&this.time-other.waitingSince>=0.4)
+        if(!trulyHeld)continue
+        if(other.track===receiving&&other.dist-other.halfLength<neededRoom){
+          return other
+        }
+      }
+    }
+    return undefined
+  }
   private advanceActors(dt:number,camera:Position,visible?:(point:Position)=>boolean){
     const decay=Math.exp(-dt*1.2)
     const hl=this.dutyConfig.hiddenLifecycle
@@ -3198,7 +3683,7 @@ export class Traffic {
         if(!start.waitingFor||visited.has(start))continue
         chain.clear()
         let actor:Actor|undefined=start
-        while(actor?.waitingFor&&!actor.leaving&&this.time-(actor.waitingSince??this.time)>=6){
+        while(actor?.waitingFor&&!actor.leaving&&this.time-(actor.waitingSince??this.time)>=3.5){
           if(chain.has(actor)){
             if(hl){
               for(const member of chain){
@@ -3206,8 +3691,30 @@ export class Traffic {
                 member.waitingFor=undefined
                 member.waitingSince=undefined
               }
+            }else{
+              let inViewAny=false
+              let bestInJunction:Actor|undefined
+              let fallbackMember:Actor|undefined
+              for(const member of chain){
+                fallbackMember??=member
+                if(this.isProtectedInView(member,camera,visible))inViewAny=true
+                if(this.isActorInJunction(member)&&!bestInJunction)bestInJunction=member
+              }
+              if(inViewAny){
+                const winner=bestInJunction??fallbackMember!
+                winner.unstickPriorityUntil=this.time+3.5
+                winner.waitingFor=undefined
+                winner.waitingSince=undefined
+                for(const member of chain){
+                  if(member!==winner&&member.kind!=='person'){
+                    member.unstickBackUntil=this.time+1.6
+                    member.overtakeCheckAt=0
+                  }
+                }
+              }else if(this.time-(actor.waitingSince??this.time)>=6){
+                actor.leaving=true
+              }
             }
-            else actor.leaving=true
             break
           }
           if(visited.has(actor))break
@@ -3217,15 +3724,38 @@ export class Traffic {
       const starved=this.starvedActors;starved.length=0
       for(let i=0;i<this.actors.length;i++){
         const actor=this.actors[i]
-        if(actor.kind!=='person'&&!actor.leaving&&actor.waitingFor&&
-          actor.waitingFor.waitingSince===undefined&&!actor.waitingFor.leaving&&this.green(actor.track)&&
-          this.time-(actor.waitingSince??this.time)>=18){
+        if(actor.kind==='person'||actor.leaving||actor.haltedByDuty||(actor.stoppedUntil!==undefined&&actor.stoppedUntil>this.time))continue
+        const waitDur=this.time-(actor.waitingSince??this.time)
+        if(actor.waitingFor&&actor.waitingFor.waitingSince===undefined&&!actor.waitingFor.leaving&&this.green(actor.track)&&waitDur>=18){
           starved.push(actor)
+        }else if(!hl&&this.cityFlowEnabled&&waitDur>=10&&this.green(actor.track)&&!actor.waitingForBus){
+          // Close-contact or multi-branch stall on green: trigger physical unstick before 45s G4 threshold
+          actor.overtakeCheckAt=0
+          if(this.isActorInJunction(actor)||waitDur>=22){
+            actor.unstickPriorityUntil=this.time+4.0
+          }else{
+            actor.unstickBackUntil=this.time+1.8
+          }
+          // Try switching to an open adjacent same-direction lane if standing > 16s on green
+          if(waitDur>=16){
+            const adj=this.adjacent(actor.track).find(lane=>!this.actors.some(o=>o!==actor&&o.track===lane&&Math.abs(o.dist-actor.dist)<8))
+            if(adj){
+              actor.dodge+=actor.track.offset-adj.offset
+              actor.track=adj
+              actor.plannedExit=undefined;actor.plannedExitFrom=undefined
+            }
+          }
         }
       }
       for(let i=0;i<starved.length;i++){
         const actor=starved[i]
         if(hl){actor.ghostPassUntil=this.time+4.0;actor.waitingFor=undefined;actor.waitingSince=undefined}
+        else if(this.isProtectedInView(actor,camera,visible)){
+          actor.overtakeCheckAt=0
+          if(this.isActorInJunction(actor))actor.unstickPriorityUntil=this.time+3.5
+          else actor.unstickBackUntil=this.time+1.5
+          actor.waitingSince=this.time-12
+        }
         else actor.leaving=true
       }
       starved.length=0
@@ -3255,12 +3785,20 @@ export class Traffic {
   }
   private advanceActor(actor:Actor,dt:number,decay:number,camera:Position,visible?:(point:Position)=>boolean){
       const obstacles=this.obstacles
+      const hl=this.dutyConfig.hiddenLifecycle
       let {track}=actor;const person=actor.kind==='person'
       const previousBlocker=actor.waitingFor
       actor.waitingFor=undefined
+      actor.waitingForBus=false
       if(person)actor.waitingForSignal=false
       let waitingSignalYaw:number|undefined
       if(actor.pendingRecycle){
+        if(!hl&&!this.isProtectedInView(actor,camera,visible)){
+          actor.leaving=true
+          actor.pendingRecycle=false
+          actor.scale=Math.max(0,actor.scale-dt/.4)
+          return
+        }
         const spd=Math.max(4.5,actor.recycleSpeed??6)
         const hx=actor.recycleHeadingX??(actor.wrongWay?-track.dx:track.dx)
         const hz=actor.recycleHeadingZ??(actor.wrongWay?-track.dz:track.dz)
@@ -3278,8 +3816,15 @@ export class Traffic {
           actor.scale=Math.max(0,actor.scale-dt/.4);return
         }
       }
-      // Thrown by the player's car: `stepKnock` moves it, frame by frame.
-      if(actor.knock){actor.speed=0;return}
+      // Thrown by the player's car: simulation drives `stepKnock` directly so off-screen / headless knocked riders always recover <= 10s.
+      if(actor.knock){
+        actor.speed=0
+        const over=stepKnock(actor.knock,dt,this.sampleGround&&((x,z,y)=>this.sampleGround!(x,z,y,false)),()=>this.rejoin(actor))
+        const {bike}=actor.knock
+        if(actor.knock.phase!=='up'){actor.x=bike.x;actor.z=bike.z;actor.y=bike.ground}
+        if(over){actor.knock=undefined;actor.holdUntil=0}
+        return
+      }
       // `position` drops the encroachment of whoever is pulled over: move it into `dodge`, so that nobody jumps aside.
       const pulledAside=actor.dutyState==='pulling_over'||actor.dutyState==='pulled_over'
       if(!person&&pulledAside!==Boolean(actor.encroachInDodge)){
@@ -3290,12 +3835,43 @@ export class Traffic {
       if(person&&track.surfaceState==='pending'&&this.surfaceAt){
         if(!this.resolveWalkSurface(track)){actor.leaving=true;return}
       }
-      if(!person&&this.hasParkingHitInRange(track,actor.dist-2,actor.dist+28)){
-        const options=this.adjacent(track),next=options.find(lane=>!this.actors.some(other=>other!==actor&&other.track===lane&&Math.abs(other.dist-actor.dist)<10))
+      let pendingParkStopDist=Infinity
+      if(!person&&this.hasParkingHitInRange(track,actor.dist-2,actor.dist+30)){
+        const options=this.adjacent(track)
+        let next:Track|undefined
+        for(let oi=0;oi<options.length;oi++){
+          const lane=options[oi]
+          const candOff=lane.offset
+          const tx=lane.start.x+lane.dx*actor.dist-lane.dz*candOff
+          const tz=lane.start.z+lane.dz*actor.dist+lane.dx*candOff
+          const lc=Math.floor(tx/16),lr=Math.floor(tz/16)
+          let laneFree=true
+          chkAdj:for(let ec=lc-1;ec<=lc+1;ec++)for(let er=lr-1;er<=lr+1;er++){
+            const bin=this.obstacles.get(ec*65536+er)
+            if(!bin)continue
+            for(let k=0;k<bin.length;k++){
+              const other=bin[k]
+              if(other===actor||!('kind' in other)||other.kind==='person'||other.leaving)continue
+              if(other.track===lane&&Math.abs(other.dist-actor.dist)<10){laneFree=false;break chkAdj}
+              if(Math.abs(other.y-actor.y)<=2.2&&this.obbDepth(tx,tz,lane.yaw,actor.halfWidth+0.1,actor.halfLength+0.5,other.x,other.z,other.yaw,other.halfWidth,other.halfLength)>0){laneFree=false;break chkAdj}
+            }
+          }
+          if(laneFree){next=lane;break}
+        }
         if(next){actor.dodge+=track.offset-next.offset;actor.track=track=next}
-        else if(!options.length&&!visible?.(actor)&&!this.dutyConfig.hiddenLifecycle){actor.leaving=true;return}
+        else if(!options.length&&!this.isProtectedInView(actor,camera,visible)&&!visible?.(actor)&&!this.dutyConfig.hiddenLifecycle){actor.leaving=true;return}
+        else{
+          const hits=this.parkingHits(track,false)
+          for(let h=0;h<hits.length;h++){
+            if(hits[h].dist>=actor.dist-1){pendingParkStopDist=hits[h].dist;break}
+          }
+        }
       }
       actor.scale=Math.min(1,actor.scale+dt/.4)
+      if(track.yaw===undefined)track.yaw=Math.atan2(track.dx,track.dz)
+      const aHalfWid=actor.halfWidth??(actor.kind==='car'?0.77:0.3)
+      const aHalfLen=actor.halfLength??(actor.kind==='car'?1.8:0.85)
+      actor.halfWidth=aHalfWid;actor.halfLength=aHalfLen
       ensureActorId(actor)
       // Update ticket-receive right-arm reach animation progress
       if(actor.ticketReceiveAnimUntil!==undefined){
@@ -3399,7 +3975,7 @@ export class Traffic {
       let dirX=reverse?-track.dx:track.dx,dirZ=reverse?-track.dz:track.dz
       let maxSpeed=(person?((actor.pace??=(actor.encroachmentKind==='pedestrian_jaywalk'?1.28:1.1)+.6*this.random())*(this.cityFlowEnabled?this.smoothedPedSpeedFactor:1)):Math.min(track.speedKmh/3.6,actor.kind==='car'?12:7))
       if(person&&track.painted&&track.pedSignal&&this.pedestrianPhase(track)!=='green')maxSpeed=Math.max(maxSpeed,1.65)
-      let accelRate=2
+      let accelRate=track.isJunctionInternal?3.2:(this.cityFlowEnabled&&!person?2.5:2)
       actor.brakingForOfficer=false
       actor.honkingForOfficer=false
       const officerCtx=this.dutyOfficer?.active?this.dutyOfficer:undefined
@@ -3562,11 +4138,16 @@ export class Traffic {
       }
       actor.officerHold=officerHold
       const around=!person&&!this.dutyConfig.dutyOnly&&!this.dutyConfig.constrainActorPosition&&(actor.dutyState===undefined||actor.dutyState==='normal')
-      const frame:Frame|undefined=around?{x:actor.x,z:actor.z,dx:track.dx,dz:track.dz,reverse}:undefined
+      let frame:Frame|undefined
+      if(around){
+        const sf=this.stepFrame
+        sf.x=actor.x;sf.z=actor.z;sf.dx=track.dx;sf.dz=track.dz;sf.reverse=reverse
+        frame=sf
+      }
       const passing=frame&&this.steerAround(actor,frame)
       if(passing&&passing.along-passing.halfAlong-actor.halfLength<14){
         const slow=actor.kind==='car'?3.6:3.2
-        desiredSpeed=actor.speed>slow?Math.max(slow,actor.speed-5*dt):Math.min(slow,desiredSpeed)
+        desiredSpeed=actor.speed>slow?Math.max(slow,actor.speed-4.1*dt):Math.min(slow,desiredSpeed)
       }
       let advance=desiredSpeed*dt
       if(actor.down>0){actor.down-=dt;actor.waitingFor=previousBlocker;return}
@@ -3584,23 +4165,107 @@ export class Traffic {
       const safeMaxDodge=person?Math.min(squeeze?2*WALK_OFFSET:track.dodgeMax??WALK_OFFSET,room?.[1]??Infinity):WALK_OFFSET
       let minDodge=safeMinDodge,maxDodge=safeMaxDodge
       const previousX=actor.x,previousZ=actor.z
+      const prevBinKey=Math.floor(previousX/16)*65536+Math.floor(previousZ/16)
+      const vehEncroachLat=!person&&actor.dutyState!=='pulled_over'?(actor.encroachOffset??0):0
       let sideways=0
       if(passing&&actor.overtake){
         const shift=passing.side+actor.overtake.side*(passing.halfSide+actor.halfWidth+SIDE_ROOM)
         const step=Math.min(1.9,.35+.5*actor.speed)*dt
-        sideways=Math.max(-step,Math.min(step,shift))
-        actor.dodge+=sideways
-        // Not clear of it yet: creep up to it, never into it.
-        if(Math.abs(shift)>SIDE_ROOM-.1)advance=Math.min(advance,Math.max(0,passing.along-passing.halfAlong-actor.halfLength-.5))
-      }else if(!person&&actor.dutyState!=='fleeing'&&actor.dutyState!=='halted'&&actor.dutyState!=='pulled_over'&&actor.speed>.05)actor.dodge*=decay
+        const rawSide=Math.max(-step,Math.min(step,shift))
+        const candDodge=actor.dodge+rawSide
+        const candOff=track.offset+candDodge+vehEncroachLat+(reverse?WRONG_WAY_LATERAL_OFFSET:0)
+        const tx=track.start.x+track.dx*actor.dist-track.dz*candOff
+        const tz=track.start.z+track.dz*actor.dist+track.dx*candOff
+        let clearOvt=true
+        const tc=Math.floor(tx/16),tr=Math.floor(tz/16)
+        chkOvt:for(let ec=tc-1;ec<=tc+1;ec++)for(let er=tr-1;er<=tr+1;er++){
+          const bin=this.obstacles.get(ec*65536+er)
+          if(!bin)continue
+          for(let k=0;k<bin.length;k++){
+            const o=bin[k]
+            if(o===actor||!('kind' in o)||o.kind==='person'||o.leaving||o.knock)continue
+            if(this.obbDepth(tx,tz,actor.yaw,actor.halfWidth+0.06,actor.halfLength+0.15,o.x,o.z,o.yaw,o.halfWidth,o.halfLength)>0){
+              clearOvt=false;break chkOvt
+            }
+          }
+        }
+        if(clearOvt){
+          for(let b=0;b<this.stepBuses.length;b++){
+            const bus=this.stepBuses[b]
+            if(actor.overtake.blocker===bus||Math.abs(bus.y-actor.y)>2.8)continue
+            if(this.obbDepth(tx,tz,actor.yaw,actor.halfWidth+0.06,actor.halfLength+0.15,bus.x,bus.z,bus.yaw,bus.halfWidth,bus.halfLength)>0){clearOvt=false;break}
+          }
+        }
+        if(clearOvt){
+          sideways=rawSide
+          actor.dodge=candDodge
+        }
+        // Not clear of it yet: creep/brake smoothly up to it, never into it.
+        if(Math.abs(shift)>SIDE_ROOM-.1){
+          const ovtGap=Math.max(0,passing.along-passing.halfAlong-actor.halfLength-.6)
+          const ovtLim=ovtGap<=0.08?0:Math.min(ovtGap,Math.sqrt(2*3.4*ovtGap)*dt)
+          advance=Math.min(advance,ovtLim)
+        }
+      }else if(!person&&actor.dutyState!=='fleeing'&&actor.dutyState!=='halted'&&actor.dutyState!=='pulled_over'){
+        if(!this.cityFlowEnabled&&this.dutyConfig.active&&actor.kind==='scooter'){
+          if(actor.speed>.05)actor.dodge*=decay
+        }else if(actor.speed>.25&&Math.abs(actor.dodge)>1e-3){
+          const candDodge=actor.dodge*decay
+          const candOff=track.offset+candDodge+vehEncroachLat+(reverse?WRONG_WAY_LATERAL_OFFSET:0)
+          const tx=track.start.x+track.dx*actor.dist-track.dz*candOff
+          const tz=track.start.z+track.dz*actor.dist+track.dx*candOff
+          let clearDecay=true
+          const tc=Math.floor(tx/16),tr=Math.floor(tz/16)
+          chkDec:for(let ec=tc-1;ec<=tc+1;ec++)for(let er=tr-1;er<=tr+1;er++){
+            const bin=this.obstacles.get(ec*65536+er)
+            if(!bin)continue
+            for(let k=0;k<bin.length;k++){
+              const o=bin[k]
+              if(o===actor||!('kind' in o)||o.kind==='person'||o.leaving||o.knock)continue
+              if(this.obbDepth(tx,tz,actor.yaw,actor.halfWidth+0.04,actor.halfLength,o.x,o.z,o.yaw,o.halfWidth,o.halfLength)>0){
+                clearDecay=false;break chkDec
+              }
+            }
+          }
+          if(clearDecay){
+            for(let b=0;b<this.stepBuses.length;b++){
+              const bus=this.stepBuses[b]
+              if(Math.abs(bus.y-actor.y)>2.8)continue
+              if(this.obbDepth(tx,tz,actor.yaw,actor.halfWidth+0.05,actor.halfLength,bus.x,bus.z,bus.yaw,bus.halfWidth,bus.halfLength)>0){clearDecay=false;break}
+            }
+          }
+          if(clearDecay)actor.dodge=candDodge
+        }
+      }
+      // Pre-select exit lane 32m before junction & maintain committed junction state
+      if(!person&&!reverse){
+        if(actor.junctionCommitted!==undefined){
+          const curGrp=track.junctionGroup??track.to
+          if(!track.isJunctionInternal&&(!track.signalControlled||curGrp!==actor.junctionCommitted)){
+            actor.junctionCommitted=undefined
+          }
+        }
+        if(actor.plannedExitFrom!==track.id&&track.length-actor.dist<=32){
+          actor.plannedExit=this.selectExitTrack(actor,track)
+          actor.plannedExitFrom=track.id
+        }
+      }
+      const actorInJunction=!person&&this.isActorInJunction(actor)
+      const actorTurning=!person&&Boolean(actor.plannedExit&&actor.plannedExit.dx*track.dx+actor.plannedExit.dz*track.dz<0.88&&track.length-actor.dist<18)
+      const protectedView=!person&&this.isProtectedInView(actor,camera,visible)
+      const priorityClearing=!person&&actor.unstickPriorityUntil!==undefined&&this.time<actor.unstickPriorityUntil
+      if(actor.unstickPriorityUntil!==undefined&&this.time>=actor.unstickPriorityUntil)actor.unstickPriorityUntil=undefined
+      if(actor.unstickBackUntil!==undefined&&this.time>=actor.unstickBackUntil)actor.unstickBackUntil=undefined
+
+      let headOnDodgeDir:0|1|-1=0
       let minX:number,maxX:number,minZ:number,maxZ:number
       if(person){
         minX=actor.x-4.2;maxX=actor.x+4.2;minZ=actor.z-4.2;maxZ=actor.z+4.2
       }else{
-        const lookAhead=actor.speed>3?14:7
+        const lookAhead=actor.kind==='car'?36:20
         const endX=actor.x+dirX*lookAhead,endZ=actor.z+dirZ*lookAhead
-        minX=(actor.x<endX?actor.x:endX)-2.5;maxX=(actor.x>endX?actor.x:endX)+2.5
-        minZ=(actor.z<endZ?actor.z:endZ)-2.5;maxZ=(actor.z>endZ?actor.z:endZ)+2.5
+        minX=(actor.x<endX?actor.x:endX)-5.5;maxX=(actor.x>endX?actor.x:endX)+5.5
+        minZ=(actor.z<endZ?actor.z:endZ)-5.5;maxZ=(actor.z>endZ?actor.z:endZ)+5.5
       }
       const left=Math.floor(minX/16),right=Math.floor(maxX/16),top=Math.floor(minZ/16),bottom=Math.floor(maxZ/16)
       const hasRedLightViol=!person&&actorHasViolation(actor,'red_light_run')
@@ -3610,7 +4275,7 @@ export class Traffic {
         if(!bin)continue
         for(let index=0;index<bin.length;index++){
         const other=bin[index]
-        if(other===actor||(actor.overtake&&other===actor.overtake.blocker)||other.x<minX||other.x>maxX||other.z<minZ||other.z>maxZ||Math.abs(other.y-actor.y)>2)continue
+        if(other===actor||(actor.overtake&&other===actor.overtake.blocker)||other.x<minX||other.x>maxX||other.z<minZ||other.z>maxZ||Math.abs(other.y-actor.y)>2.2)continue
         const dx=other.x-actor.x,dz=other.z-actor.z
         const ahead=dx*dirX+dz*dirZ,lateral=Math.abs(dx*dirZ-dz*dirX)
         if(person){
@@ -3636,71 +4301,370 @@ export class Traffic {
           }
           const distanceSq=dx*dx+dz*dz
           const otherNpcVeh='kind' in other&&other.kind!=='person'
-          if(track.painted&&otherNpcVeh&&other.speed<=.25){
-            // Stopped vehicle behind stop line must not freeze a pedestrian already clearing a green crosswalk.
-            if(ahead>-.3&&ahead<2.2&&lateral<other.halfWidth+.65){
-              advance=0;actor.waitingFor=other;break nearby
+          if(otherNpcVeh&&other.speed<=.35){
+            // Pedestrians walk freely past stopped vehicles unless their next step enters the stopped vehicle's physical OBB!
+            if(ahead>-.2&&ahead<2.0){
+              const stepPx=actor.x+track.dx*0.42-track.dz*actor.dodge
+              const stepPz=actor.z+track.dz*0.42+track.dx*actor.dodge
+              if(this.obbDepth(stepPx,stepPz,track.yaw,0.26,0.26,other.x,other.z,other.yaw,other.halfWidth,other.halfLength)>0){
+                advance=0;actor.waitingFor=other;break nearby
+              }
             }
             continue
           }
           if(distanceSq<1.44){actor.down=2;advance=0;if('kind' in other)actor.waitingFor=other;break nearby}
           if(distanceSq<16){
+            if(otherNpcVeh){
+              const oVx=Math.sin(other.yaw),oVz=Math.cos(other.yaw)
+              // Only pause when pedestrian is ahead of a moving vehicle, never behind its tail!
+              if((-dx*oVx-dz*oVz)<-0.4||ahead<-0.4)continue
+            }
             advance=0;if('kind' in other)actor.waitingFor=other;break nearby
           }
         }else{
           const otherIsNpc='kind' in other
-          // Pedestrians waiting at the curb for a red/yellow crossing signal do not block moving carriageway traffic.
-          if(otherIsNpc&&other.kind==='person'&&other.waitingForSignal&&!other.track.painted)continue
+          if(otherIsNpc&&other.kind==='person'){
+            if(!other.track.painted&&(other.waitingForSignal||other.waitingAtGate||other.arrived||(other.speed<0.05&&other.encroachmentKind!=='pedestrian_jaywalk')))continue
+            // Yield smoothly to pedestrians on crosswalk or directly in carriageway
+            const pedLat=actor.halfWidth+0.65
+            if(ahead>0&&ahead<18&&lateral<pedLat){
+              const net=Math.max(0,ahead-actor.halfLength-1.2)
+              const pedLimit=net<=0.1?0:Math.min(net,Math.sqrt(2*3.4*net)*dt)
+              advance=Math.min(advance,pedLimit)
+              if(advance<1e-6)actor.waitingFor=other
+              if(!advance)break nearby
+            }
+            continue
+          }
           const otherIsCar=otherIsNpc&&other.kind==='car'
-          if(hasRedLightViol&&otherIsCar&&ahead>0&&ahead<4.2&&lateral<2.5){
+          const oHW=otherIsNpc?other.halfWidth:((other as Blocker).halfWidth??0.85)
+          const oHL=otherIsNpc?other.halfLength:((other as Blocker).halfLength??2.0)
+          const oYaw=otherIsNpc?other.yaw:((other as Blocker).yaw??track.yaw)
+          const oUx=otherIsNpc?(other.wrongWay?-other.track.dx:other.track.dx):Math.sin(oYaw)
+          const oUz=otherIsNpc?(other.wrongWay?-other.track.dz:other.track.dz):Math.cos(oYaw)
+          const oSpd=otherIsNpc?other.speed:0
+          const align=oUx*dirX+oUz*dirZ
+          const absC=Math.abs(align),absS=Math.sqrt(Math.max(0,1-absC*absC))
+          const oHalfAlong=oHL*absC+oHW*absS
+          const oHalfSide=oHW*absC+oHL*absS
+
+          if(hasRedLightViol&&ahead>-2&&ahead<22&&(lateral<actor.halfWidth+oHalfSide+2.5||(oSpd>1&&Math.abs(align)<0.75))){
             crossTrafficBlocked=true
           }
-          const oppositeScooters=actor.kind==='scooter'&&otherIsNpc&&other.kind==='scooter'&&Boolean(other.wrongWay)!==reverse
-          const minLat=oppositeScooters?.42:(actor.kind==='scooter'||(otherIsNpc&&other.kind==='scooter'))?(actor.kind==='car'||otherIsCar?1.25:.95):1.8
-          let ghostActive=actor.ghostPassUntil!==undefined&&this.time<actor.ghostPassUntil
-          if(ahead>0&&lateral<minLat&&!ghostActive){
-            const headOn=otherIsNpc&&other.kind!=='person'&&(
-              Boolean(other.wrongWay)!==reverse||
-              ((other.wrongWay?-other.track.dx:other.track.dx)*dirX+(other.wrongWay?-other.track.dz:other.track.dz)*dirZ)<-0.2
-            )
-            const headOnStuck=headOn&&actor.waitingSince!==undefined&&this.time-actor.waitingSince>=2.5
-            const encroachYield=otherIsNpc&&actor.laneCompliant===false&&actor.waitingSince!==undefined&&this.time-actor.waitingSince>=3.0&&
-              (headOn||!this.signal.has(track.to)||this.phase(track)==='green')
-            if(headOnStuck||encroachYield){
-              actor.ghostPassUntil=Math.max(actor.ghostPassUntil??0,this.time+2.4)
-              actor.waitingFor=undefined
-              actor.waitingSince=undefined
-              ghostActive=true
+
+          let ghostActive=!protectedView&&actor.ghostPassUntil!==undefined&&this.time<actor.ghostPassUntil
+          const oppositeScooters=!this.cityFlowEnabled&&actor.kind==='scooter'&&otherIsNpc&&other.kind==='scooter'&&align<-0.5
+          const latCorridor=oppositeScooters
+            ?0.42
+            :align<-0.5
+              ?(actor.halfWidth+oHalfSide+0.08)
+              :(actor.halfWidth+oHalfSide+(actor.kind==='scooter'&&otherIsNpc&&other.kind==='scooter'?0.16:0.28))
+
+          if(!ghostActive&&align<-0.6){
+            // Head-on encounter: in cityFlow steer AWAY physically; outside cityFlow preserve legacy ghostPassUntil fallback
+            if(ahead>-1.5&&ahead<22&&lateral<(oppositeScooters?0.42:actor.halfWidth+oHalfSide+0.25)){
+              if(this.cityFlowEnabled){
+                const sSide=dz*dirX-dx*dirZ // >0 means other is to our right in travel frame
+                const awayInTravel:1|-1=Math.abs(sSide)<=0.25?1:(sSide>0?-1:1)
+                // Convert travel-frame right (+1)/left (-1) to track-frame `dodge` (track right is +1; when reverse, travel right is track -1)
+                headOnDodgeDir=reverse?(-awayInTravel as 1|-1):awayInTravel
+                if(!protectedView&&otherIsNpc&&actor.waitingSince!==undefined&&this.time-actor.waitingSince>=4.0){
+                  actor.ghostPassUntil=Math.max(actor.ghostPassUntil??0,this.time+2.4)
+                  actor.waitingFor=undefined;actor.waitingSince=undefined;ghostActive=true
+                }
+              }else if(otherIsNpc&&actor.waitingSince!==undefined&&this.time-actor.waitingSince>=1.1){
+                actor.ghostPassUntil=Math.max(actor.ghostPassUntil??0,this.time+2.4)
+                actor.waitingFor=undefined;actor.waitingSince=undefined;ghostActive=true
+              }
             }
           }
-          if(!ghostActive&&ahead>0&&lateral<minLat){
-            const stopGap=other===this.standing?Math.min(WAIT_GAP,Math.max(5,ahead)):actor.kind==='scooter'&&!otherIsCar?2.8:5
-            // Standing in a queue: follow when the one in front has really moved off, not at every centimetre.
-            const queued=actor.speed<.05&&other===previousBlocker&&otherIsNpc&&other.speed<.3
-            const margin=queued&&ahead-stopGap<QUEUE_RESTART_GAP?0:Math.max(0,ahead-stopGap)
-            let limit=margin
-            if(margin>0&&ahead<=14){
-              let leaderSpeed=0
-              if(otherIsNpc&&other.kind!=='person'){
-                const oDirX=other.wrongWay?-other.track.dx:other.track.dx
-                const oDirZ=other.wrongWay?-other.track.dz:other.track.dz
-                const align=oDirX*dirX+oDirZ*dirZ
-                if(align>=0.2)leaderSpeed=other.speed*align
+          if(!this.cityFlowEnabled&&!ghostActive&&otherIsNpc&&actor.laneCompliant===false&&ahead>0&&lateral<latCorridor&&actor.waitingSince!==undefined&&this.time-actor.waitingSince>=3.0&&(align<-0.2||!this.signal.has(track.to)||this.phase(track)==='green')){
+            actor.ghostPassUntil=Math.max(actor.ghostPassUntil??0,this.time+2.4)
+            actor.waitingFor=undefined;actor.waitingSince=undefined;ghostActive=true
+          }
+
+          if(!ghostActive&&ahead>0){
+            if(align>=0.25&&lateral<latCorridor){
+              // Same-direction car-following by exact kinematics sqrt(v_lead^2 + 2*a*margin)
+              const minNetClear=other===this.standing
+                ?Math.max(1.5,WAIT_GAP-actor.halfLength-oHalfAlong)
+                :(actor.kind==='scooter'&&!otherIsCar&&otherIsNpc?0.95:(this.cityFlowEnabled?1.35:0.85))
+              const stopGap=Math.max(actor.kind==='scooter'&&!otherIsCar&&otherIsNpc?2.8:5.0,actor.halfLength+oHalfAlong+minNetClear)
+              const queued=actor.speed<.05&&other===previousBlocker&&otherIsNpc&&oSpd<.3
+              const margin=queued&&ahead-stopGap<.2?0:Math.max(0,ahead-stopGap)
+              let limit=margin
+              if(margin>0&&ahead<=36){
+                const brakeA=this.cityFlowEnabled?3.4:4.8
+                const vLead=Math.max(0,oSpd*align)
+                const smoothLimit=Math.sqrt(vLead*vLead+2*brakeA*margin)*dt
+                if(smoothLimit<limit)limit=smoothLimit
               }
-              const smoothLimit=(leaderSpeed+Math.sqrt(8*margin))*dt
-              if(smoothLimit<limit)limit=smoothLimit
+              advance=Math.min(advance,limit)
+              if(advance<1e-6&&otherIsNpc)actor.waitingFor=other
+              if(!advance)break nearby
+            }else if(align<0.25){
+              // Crossing / turning / shared-lane head-on conflict check (OBB + TTC + Right-of-Way priority)
+              const signedSide=dz*dirX-dx*dirZ
+              const vOtherLat=(oUz*dirX-oUx*dirZ)*oSpd
+              const vOtherAlong=(oUx*dirX+oUz*dirZ)*oSpd
+              const closingLat=signedSide>0?-vOtherLat:vOtherLat
+              let conflictAlong=-1
+              if(lateral<latCorridor){
+                if(align<-0.6&&headOnDodgeDir!==0&&ahead>actor.halfLength+oHalfAlong+1.2){
+                  advance=Math.min(advance,1.4*dt)
+                }else{
+                  conflictAlong=ahead
+                }
+              }else if(align>=-0.6&&oSpd>0.4&&closingLat>0.38&&lateral<latCorridor+9.5){
+                const tEnter=(lateral-latCorridor)/closingLat
+                if(tEnter<=2.8){
+                  const cAlong=ahead+vOtherAlong*tEnter
+                  const myReach=Math.max(4.5,actor.speed*(tEnter+1.4))
+                  if(cAlong>-0.2&&cAlong<=myReach+actor.halfLength+oHalfAlong){
+                    conflictAlong=cAlong
+                  }
+                }
+              }
+              if(conflictAlong>=0){
+                const otherInJct=otherIsNpc&&this.isActorInJunction(other)
+                const otherTurning=otherIsNpc&&Boolean(other.plannedExit&&other.plannedExit.dx*other.track.dx+other.plannedExit.dz*other.track.dz<0.88)
+                const otherAheadOfMe=-(dx*oUx+dz*oUz)
+                let mustYield=false
+                if(!otherIsNpc){
+                  mustYield=true
+                }else if(priorityClearing&&!(other.unstickPriorityUntil!==undefined&&this.time<other.unstickPriorityUntil)){
+                  mustYield=lateral<latCorridor&&conflictAlong-actor.halfLength-oHalfAlong<0.35
+                }else if(track.isJunctionInternal&&!other.track.isJunctionInternal){
+                  mustYield=lateral<latCorridor&&conflictAlong-actor.halfLength-oHalfAlong<0.25
+                }else if(!track.isJunctionInternal&&other.track.isJunctionInternal){
+                  mustYield=true
+                }else if(!actorInJunction&&otherInJct){
+                  mustYield=true
+                }else if(actorInJunction&&!otherInJct){
+                  mustYield=lateral<latCorridor&&conflictAlong-actor.halfLength-oHalfAlong<0.3
+                }else if(reverse||actor.laneCompliant===false||hasRedLightViol){
+                  mustYield=true
+                }else if(actorTurning&&!otherTurning){
+                  mustYield=true
+                }else if(!actorTurning&&otherTurning){
+                  mustYield=lateral<latCorridor&&conflictAlong-actor.halfLength-oHalfAlong<0.35
+                }else if(conflictAlong>otherAheadOfMe+0.35){
+                  mustYield=true
+                }else if(Math.abs(conflictAlong-otherAheadOfMe)<=0.35&&ensureActorId(actor)>ensureActorId(other)){
+                  mustYield=true
+                }
+
+                if(mustYield){
+                  const net=Math.max(0,conflictAlong-actor.halfLength-oHalfAlong-0.85)
+                  const yieldLimit=net<=0.08?0:Math.min(net,Math.sqrt(2*3.4*net)*dt)
+                  advance=Math.min(advance,yieldLimit)
+                  if(advance<1e-6&&otherIsNpc){
+                    actor.waitingFor=other
+                    if(!this.dutyConfig.active&&reverse&&(this.cityFlowEnabled?(align<-0.4||actor.dist<6):(other.kind==='car'&&actor.dist<6))&&actor.waitingSince!==undefined&&this.time-actor.waitingSince>=0.6){
+                      if(!this.stepPoseBlocked(actor,track,track.dx,track.dz,false,0,0,0,0,0.01)){
+                        actor.wrongWay=false
+                        actor.yaw=track.yaw
+                        actor.plannedExit=undefined
+                        actor.plannedExitFrom=undefined
+                      }
+                    }
+                  }
+                  if(!advance)break nearby
+                }
+              }
             }
-            advance=Math.min(advance,limit)
-            if(advance<1e-6&&otherIsNpc)actor.waitingFor=other
-            if(!advance)break nearby
           }
         }
         }
       }
+
+      // Check all active buses (cruising, approaching, traffic_wait, signal_wait, dwelling) via exact OBB + TTC!
+      if(!person&&this.stepBuses.length>0){
+        for(let b=0;b<this.stepBuses.length;b++){
+          const bus=this.stepBuses[b]
+          if(actor.overtake&&actor.overtake.blocker===bus)continue
+          if(Math.abs(bus.y-actor.y)>2.8)continue
+          const dx=bus.x-actor.x,dz=bus.z-actor.z
+          if(dx*dx+dz*dz>40*40)continue
+          const ahead=dx*dirX+dz*dirZ
+          const signedSide=dz*dirX-dx*dirZ
+          const lateral=Math.abs(signedSide)
+          const bUx=bus.ux??Math.sin(bus.yaw),bUz=bus.uz??Math.cos(bus.yaw)
+          const bSpd=bus.speed??0
+          const align=bUx*dirX+bUz*dirZ
+          const absC=Math.abs(align),absS=Math.sqrt(Math.max(0,1-absC*absC))
+          const bHalfAlong=bus.halfLength*absC+bus.halfWidth*absS
+          const bHalfSide=bus.halfWidth*absC+bus.halfLength*absS
+          // Separate-lane oncoming traffic vs Bus uses tight 5cm hull margin so 2.2m undivided roads never deadlock
+          const busCorridor=actor.halfWidth+bHalfSide+(align<-0.5?0.05:0.18)
+
+          if(hasRedLightViol&&ahead>-2&&ahead<24&&lateral<busCorridor+3.0){
+            crossTrafficBlocked=true
+          }
+          // Both cars and scooters yield gently away from a close/oncoming bus hull toward their own outer curb!
+          const maxBusDodge=actor.kind==='scooter'?2.0:0.85
+          if(ahead>-18.0&&ahead<bHalfAlong+14.0&&lateral<actor.halfWidth+bHalfSide+0.38){
+            const pushInTravel=signedSide>=0?-1:1
+            const pushInTrack=reverse?-pushInTravel:pushInTravel
+            const candDodge=Math.max(-maxBusDodge,Math.min(maxBusDodge,actor.dodge+pushInTrack*2.2*dt))
+            const candOff=track.offset+candDodge+vehEncroachLat+(reverse?WRONG_WAY_LATERAL_OFFSET:0)
+            const tx=track.start.x+track.dx*actor.dist-track.dz*candOff
+            const tz=track.start.z+track.dz*actor.dist+track.dx*candOff
+            let clearSide=true
+            const tc=Math.floor(tx/16),tr=Math.floor(tz/16)
+            chkLat:for(let ec=tc-1;ec<=tc+1;ec++)for(let er=tr-1;er<=tr+1;er++){
+              const bin=obstacles.get(ec*65536+er)
+              if(!bin)continue
+              for(let k=0;k<bin.length;k++){
+                const o=bin[k]
+                if(o===actor||!('kind' in o)||o.kind==='person'||o.leaving||o.knock)continue
+                if(this.obbDepth(tx,tz,actor.yaw,actor.halfWidth+0.05,actor.halfLength,o.x,o.z,o.yaw,o.halfWidth,o.halfLength)>0){
+                  clearSide=false;break chkLat
+                }
+              }
+            }
+            const curBusDepth=this.obbDepth(actor.x,actor.z,actor.yaw,actor.halfWidth+0.04,actor.halfLength,bus.x,bus.z,bus.yaw,bus.halfWidth,bus.halfLength)
+            const newBusDepth=this.obbDepth(tx,tz,actor.yaw,actor.halfWidth+0.04,actor.halfLength,bus.x,bus.z,bus.yaw,bus.halfWidth,bus.halfLength)
+            if(clearSide&&(newBusDepth===0||newBusDepth<curBusDepth-1e-4)){
+              sideways+=candDodge-actor.dodge
+              actor.dodge=candDodge
+            }
+          }
+          if(ahead<=-0.4||advance<=0)continue
+
+          let conflictAlong=-1
+          if(lateral<busCorridor){
+            conflictAlong=ahead
+          }else if(bSpd>0.3&&lateral<busCorridor+11.0){
+            const vLat=(bUz*dirX-bUx*dirZ)*bSpd
+            const vAlong=(bUx*dirX+bUz*dirZ)*bSpd
+            const closingLat=signedSide>0?-vLat:vLat
+            if(closingLat>0.28){
+              const tEnter=(lateral-busCorridor)/closingLat
+              if(tEnter<=3.4){
+                const cAlong=ahead+vAlong*tEnter
+                if(cAlong>-0.4&&cAlong<=Math.max(6.0,actor.speed*(tEnter+1.8))+actor.halfLength+bHalfAlong){
+                  conflictAlong=cAlong
+                }
+              }
+            }
+          }
+          if(conflictAlong>=0){
+            const stopClear=align>=0.3?2.0:1.3
+            const net=Math.max(0,conflictAlong-actor.halfLength-bHalfAlong-stopClear)
+            const busLeadSpd=align>=0.3?Math.max(0,bSpd*align):0
+            const busLimit=net<=0.08?0:Math.min(net,Math.sqrt(busLeadSpd*busLeadSpd+2*3.4*net)*dt)
+            if(busLimit<1e-6){
+              actor.waitingForBus=true
+              // A wrong-way scooter confronting an oncoming bus yields by ending its wrong-way ride if OBB-clear after 1.2s
+              if(!this.dutyConfig.active&&reverse&&align<-0.3&&actor.waitingSince!==undefined&&this.time-actor.waitingSince>=1.2){
+                if(!this.stepPoseBlocked(actor,track,track.dx,track.dz,false,0,0,0,0,0.02)){
+                  actor.wrongWay=false
+                  actor.yaw=track.yaw
+                  actor.plannedExit=undefined
+                  actor.plannedExitFrom=undefined
+                }
+              }
+            }
+            advance=Math.min(advance,busLimit)
+            if(advance<1e-6)break
+          }
+        }
+      }
+
+      // Apply physical away-from-oncoming steering during head-on encounters (even while stopped nose-to-nose so both separate!)
+      if(!person&&headOnDodgeDir!==0&&!passing){
+        const targetDodge=headOnDodgeDir*1.15
+        const stepLat=2.0*dt
+        const diff=targetDodge-actor.dodge
+        const moveLat=Math.max(-stepLat,Math.min(stepLat,diff))
+        const candDodge=actor.dodge+moveLat
+        const candOff=track.offset+candDodge+vehEncroachLat+(reverse?WRONG_WAY_LATERAL_OFFSET:0)
+        const tx=track.start.x+track.dx*actor.dist-track.dz*candOff
+        const tz=track.start.z+track.dz*actor.dist+track.dx*candOff
+        let clearLat=true
+        const tc=Math.floor(tx/16),tr=Math.floor(tz/16)
+        chkHo:for(let ec=tc-1;ec<=tc+1;ec++)for(let er=tr-1;er<=tr+1;er++){
+          const bin=obstacles.get(ec*65536+er)
+          if(!bin)continue
+          for(let k=0;k<bin.length;k++){
+            const o=bin[k]
+            if(o===actor||!('kind' in o)||o.kind==='person'||o.leaving||o.knock)continue
+            if(this.obbDepth(tx,tz,actor.yaw,actor.halfWidth+0.04,actor.halfLength,o.x,o.z,o.yaw,o.halfWidth,o.halfLength)>0){
+              clearLat=false;break chkHo
+            }
+          }
+        }
+        if(clearLat){
+          for(let b=0;b<this.stepBuses.length;b++){
+            const bus=this.stepBuses[b]
+            if(Math.abs(bus.y-actor.y)>2.8)continue
+            if(this.obbDepth(tx,tz,actor.yaw,actor.halfWidth+0.05,actor.halfLength,bus.x,bus.z,bus.yaw,bus.halfWidth,bus.halfLength)>0){clearLat=false;break}
+          }
+        }
+        if(clearLat){
+          actor.dodge=candDodge
+          sideways+=moveLat
+        }
+      }
+
+      // Smooth braking before un-passed roadside parked solid when adjacent lane is busy
+      if(!person&&!passing&&pendingParkStopDist<Infinity){
+        const gap=Math.max(0,pendingParkStopDist-actor.dist-actor.halfLength-2.6)
+        const parkLim=gap<=0.08?0:Math.min(gap,Math.sqrt(2*3.3*gap)*dt)
+        if(parkLim<advance)advance=parkLim
+      }
+
+      // Preview up to 2 hops downstream along `plannedExit` (within 32m) AND merging sibling approaches (zero closure allocs)
+      if(!person&&!reverse&&advance>0&&actor.plannedExit&&track.length-actor.dist<32){
+        const rem1=track.length-actor.dist
+        const hop1=actor.plannedExit
+        advance=this.inspectDownstreamCorridor(actor,hop1,rem1,dt,advance)
+        if(rem1+hop1.length<32&&advance>0){
+          const outs2=this.exits.get(hop1.to)
+          if(outs2){
+            let hop2:Track|undefined,bestDot=0.75
+            for(let k=0;k<outs2.length;k++){
+              const c=outs2[k]
+              if(c.walk||c.kind!==hop1.kind||c.to===hop1.from)continue
+              const d=c.dx*hop1.dx+c.dz*hop1.dz
+              if(d>bestDot){bestDot=d;hop2=c}
+            }
+            if(hop2)advance=this.inspectDownstreamCorridor(actor,hop2,rem1+hop1.length,dt,advance)
+          }
+        }
+
+        if(rem1<22&&advance>0){
+          const siblings=this.entries.get(track.to)
+          if(siblings&&siblings.length>1){
+            const mc=Math.floor(track.end.x/16),mr=Math.floor(track.end.z/16)
+            for(let ec=mc-1;ec<=mc+1;ec++)for(let er=mr-1;er<=mr+1;er++){
+              const bin=this.obstacles.get(ec*65536+er)
+              if(!bin)continue
+              for(let i=0;i<bin.length;i++){
+                const other=bin[i]
+                if(other===actor||!('kind' in other)||other.kind==='person'||other.leaving||other.track===track)continue
+                if(other.track.to!==track.to)continue
+                if(other.plannedExit&&other.plannedExit!==hop1&&Math.abs(other.plannedExit.offset-hop1.offset)>2.0)continue
+                const otherRem=other.track.length-other.dist
+                if(otherRem<rem1-0.4||(Math.abs(otherRem-rem1)<=0.4&&ensureActorId(other)<ensureActorId(actor))){
+                  const gap=Math.max(0,rem1-actor.halfLength-2.0)
+                  const vMerge=Math.max(0,other.speed*0.5)
+                  const lim=gap<=0.1?0:Math.min(gap,Math.sqrt(vMerge*vMerge+2*3.3*gap)*dt)
+                  if(lim<advance){
+                    advance=lim
+                    if(lim<1e-6)actor.waitingFor=other
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
       if(person){
         const curbBias=actor.encroachmentKind==='pedestrian_jaywalk'&&track.outwardSign?-track.outwardSign*WALK_OFFSET*.65:0
         let target=keepRight?WALK_OFFSET:passLeft?-WALK_OFFSET:curbBias
-        // If dodging toward the carriageway side is clamped out, shift outward onto the safe sidewalk side instead.
         if(room&&target!==0){
           const spacing=Math.min(2*WALK_OFFSET,safeMaxDodge-safeMinDodge)
           const leftLane=Math.max(safeMinDodge,Math.min(-spacing/2,safeMaxDodge-spacing))
@@ -3713,39 +4677,88 @@ export class Traffic {
         actor.dodge+=(goal-actor.dodge)*(1-Math.exp(-dt*(goal?3.5:1.2)))
         if(room)actor.dodge=Math.max(safeMinDodge,Math.min(safeMaxDodge,actor.dodge))
       }
-      if(!person&&!reverse&&this.junctions.has(track.to)&&track.length-actor.dist<9){
-        const queue=this.queues.get(track.to)??[]
-        if(!queue.includes(actor)){
-          const follower=queue.findIndex(waiting=>waiting.track===track&&waiting.dist<actor.dist)
-          if(follower<0)queue.push(actor);else queue.splice(follower,0,actor)
-        }
-        this.queues.set(track.to,queue)
-        let occupied=this.occupiedJunctions.get(track.to)
-        if(occupied===actor){
-          occupied=undefined
-          for(let i=0;i<this.actors.length;i++){
-            const other=this.actors[i]
-            if(other!==actor&&other.kind!=='person'&&other.track.from===track.to&&other.dist<6){occupied=other;break}
+
+      // Unsignalized junction queue + front-bumper stop line + Don't Block the Box
+      if(!person&&!reverse&&this.junctions.has(track.to)&&track.length-actor.dist<22){
+        const uStopLine=track.stopLineDist??Math.max(0,track.length-1.0)
+        const frontDistToStop=uStopLine-(actor.dist+actor.halfLength)
+        if(frontDistToStop>-0.2&&frontDistToStop<5.5){
+          const queue=this.queues.get(track.to)??[]
+          if(!queue.includes(actor)){
+            const follower=queue.findIndex(waiting=>waiting.track===track&&waiting.dist<actor.dist)
+            if(follower<0)queue.push(actor);else queue.splice(follower,0,actor)
+          }
+          this.queues.set(track.to,queue)
+          let occupied=this.occupiedJunctions.get(track.to)
+          if(occupied===actor){
+            occupied=undefined
+            for(let i=0;i<this.actors.length;i++){
+              const other=this.actors[i]
+              if(other!==actor&&other.kind!=='person'&&!other.wrongWay&&other.track.from===track.to&&other.dist<6){occupied=other;break}
+            }
+          }
+          const exitBlocker=this.findExitQueueBlocker(actor,actor.plannedExit)
+          if(occupied||queue[0]!==actor||exitBlocker){
+            const gap=Math.max(0,frontDistToStop-0.35)
+            const limit=gap<=0.06?0:Math.min(gap,Math.sqrt(2*3.4*gap)*dt)
+            if(limit<1e-6)actor.waitingFor=exitBlocker??occupied??queue[0]
+            advance=Math.min(advance,limit)
           }
         }
-        if(occupied||queue[0]!==actor){
-          const gap=Math.max(0,track.length-actor.dist-3)
-          if(gap<1e-6)actor.waitingFor=occupied??queue[0]
-          advance=Math.min(advance,gap)
-        }
       }
-      const sigPhase=!person&&!reverse&&this.signal.has(track.to)?this.phase(track):'green'
-      const distToLine=Math.max(0,track.length-actor.dist)
+
+      // Signalized junction: unified group entry only, real front-bumper stop line, committed clearance, yellow dilemma zone, Don't Block the Box
+      const sigTrack=!person&&!reverse
+        ?(track.signalControlled?track:track.downstreamSignalTrack)
+        :undefined
+      const sigPhase=sigTrack?this.phase(sigTrack):'green'
+      const distToLine=sigTrack
+        ?(sigTrack===track
+          ?(sigTrack.stopLineDist??Math.max(0,sigTrack.length-4))-(actor.dist+actor.halfLength)
+          :(track.length-actor.dist)+(sigTrack.stopLineDist??Math.max(0,sigTrack.length-4))-actor.halfLength)
+        :Math.max(0,track.length-actor.dist)
       const hasRedLight=actorHasViolation(actor,'red_light_run')
-      const runningRed=actor.kind==='scooter'&&!reverse&&hasRedLight&&!actor.cited&&this.signal.has(track.to)&&sigPhase==='red'&&!crossTrafficBlocked
-      if(!person&&!reverse&&sigPhase!=='green'){
-        if(runningRed){
-          if(distToLine<=6)actor.redLightActive=true
-        }else{
-          const gap=Math.max(0,track.length-actor.dist-1)
-          const limit=gap<=22?Math.min(gap,Math.sqrt(7*gap)*dt):gap
-          if(advance>gap)this.stopped++
-          advance=Math.min(advance,limit)
+      const runningRed=actor.kind==='scooter'&&!reverse&&hasRedLight&&!actor.cited&&Boolean(sigTrack)&&sigPhase==='red'&&!crossTrafficBlocked
+
+      let mustHoldAtStopLine=false
+      if(sigTrack&&!person&&!reverse){
+        const grpId=sigTrack.junctionGroup??sigTrack.to
+        if(sigTrack===track&&distToLine<-0.05){
+          // Already crossed stop line -> committed to clear junction without stopping on yellow/red!
+          actor.junctionCommitted=grpId
+        }
+        if(actor.junctionCommitted!==grpId){
+          let exitBlocker:Actor|undefined
+          if(sigPhase==='red'){
+            if(runningRed){
+              if(distToLine<=6)actor.redLightActive=true
+            }else{
+              mustHoldAtStopLine=true
+            }
+          }else if(sigPhase==='yellow'){
+            // Physical yellow dilemma zone (decel <= 3.8 m/s²): stop if achievable, else commit and clear during yellow + 2s all-red!
+            const minStopDist=(actor.speed*actor.speed)/(2*3.8)+0.35
+            if(sigTrack===track&&distToLine<minStopDist&&actor.speed>1.8){
+              actor.junctionCommitted=grpId
+            }else{
+              mustHoldAtStopLine=true
+            }
+          }else if(sigPhase==='green'&&sigTrack===track&&distToLine<=28){
+            // Step 5 Don't Block the Box: hold behind stop line on green when exit is full and car can comfortably stop behind line
+            const minBoxStopDist=(actor.speed*actor.speed)/(2*3.8)+0.25
+            if(distToLine>=minBoxStopDist||actor.speed<=2.2){
+              exitBlocker=this.findExitQueueBlocker(actor,actor.plannedExit)
+              if(exitBlocker)mustHoldAtStopLine=true
+            }
+          }
+
+          if(mustHoldAtStopLine&&distToLine<=34){
+            const gap=Math.max(0,distToLine-0.35)
+            const limit=gap<=0.06?0:Math.min(gap,Math.sqrt(2*3.4*gap)*dt)
+            if(advance>gap&&sigPhase!=='green')this.stopped++
+            if(limit<1e-6&&exitBlocker)actor.waitingFor=exitBlocker
+            advance=Math.min(advance,limit)
+          }
         }
       }
       if(hasRedLight){
@@ -3777,11 +4790,136 @@ export class Traffic {
           }
         }
       }
+      // Physical low-speed backing unstick (only when space behind is clear, zero clipping)
+      if(!person&&!reverse&&advance<1e-5&&actor.unstickBackUntil!==undefined&&this.time<actor.unstickBackUntil&&actor.dist>2.5){
+        let clearBehind=true
+        const backDist=0.75*dt
+        const bx=actor.x-dirX*1.2,bz=actor.z-dirZ*1.2
+        const bc=Math.floor(bx/16),br=Math.floor(bz/16)
+        outerBack:for(let ec=bc-1;ec<=bc+1;ec++)for(let er=br-1;er<=br+1;er++){
+          const bin=obstacles.get(ec*65536+er)
+          if(!bin)continue
+          for(let k=0;k<bin.length;k++){
+            const o=bin[k]
+            if(o===actor||!('kind' in o)||o.kind==='person')continue
+            const odx=o.x-actor.x,odz=o.z-actor.z
+            const behind=-(odx*dirX+odz*dirZ)
+            const lat=Math.abs(odx*dirZ-odz*dirX)
+            if(behind>0&&behind<actor.halfLength+o.halfLength+1.5&&lat<actor.halfWidth+o.halfWidth+0.4){
+              clearBehind=false;break outerBack
+            }
+          }
+        }
+        if(clearBehind)advance=-backDist
+        else actor.unstickBackUntil=undefined
+      }
+
       const prevWaitingSince=actor.waitingSince
-      if(advance>=dt*.05)actor.waitingSince=undefined
+      if(Math.abs(advance)>=dt*.05)actor.waitingSince=undefined
       else actor.waitingSince??=this.time
       if(actor.backing&&narrow?.back)advance=-Math.min(.6*dt,narrow.back)
-      actor.speed=Math.abs(advance)/dt
+
+      // Step 1: Smooth comfortable deceleration floor (<= 4.45 m/s² for cars in cityFlow) while preserving G3 (depth <= 0.16m < 0.20m)
+      let usedSmoothCushion=false
+      const prevLongSpeed=actor.speed
+      if(!person&&this.cityFlowEnabled&&actor.kind==='car'&&advance>=0&&!officer){
+        const minSmoothAdv=Math.max(0,actor.speed-4.45*dt)*dt
+        if(advance<minSmoothAdv){
+          const candDist=actor.dist+(reverse?-minSmoothAdv:minSmoothAdv)
+          const crossesRed=Boolean(
+            sigTrack===track&&
+            actor.junctionCommitted===undefined&&
+            (sigPhase!=='green'||mustHoldAtStopLine)&&
+            candDist+actor.halfLength>track.stopLineDist-0.08
+          )
+          if(!crossesRed){
+            const pullingOver=actor.dutyState==='pulled_over'
+            const encroachLat=pullingOver?0:(actor.encroachOffset??0)
+            let checkTrack=track
+            let projDist=candDist
+            let crossing=false
+            if(!reverse&&candDist>=track.length){
+              if(actor.plannedExitFrom!==track.id){
+                actor.plannedExit=this.selectExitTrack(actor,track)
+                actor.plannedExitFrom=track.id
+              }
+              if(actor.plannedExit){
+                checkTrack=actor.plannedExit
+                projDist=candDist-track.length
+                crossing=true
+              }
+            }
+            const off=checkTrack.offset+actor.dodge+encroachLat+(reverse?WRONG_WAY_LATERAL_OFFSET:0)
+            const cx=checkTrack.start.x+checkTrack.dx*projDist-checkTrack.dz*off
+            const cz=checkTrack.start.z+checkTrack.dz*projDist+checkTrack.dx*off
+            const cyaw=this.computeStepYaw(checkTrack,dirX,dirZ,reverse,minSmoothAdv,sideways,crossing)
+            let hitsPhys=false
+            if(nearStatic(cx,cz)){
+              const probePt=this.staticProbePt
+              probePt.x=cx;probePt.y=actor.y;probePt.z=cz
+              if(resolveContact(probePt,probePt.y,cyaw,actor.halfWidth,actor.halfLength,staticSolids))hitsPhys=true
+            }
+            if(!hitsPhys){
+              if(!this.stepPoseBlocked(actor,track,dirX,dirZ,reverse,encroachLat,sideways,minSmoothAdv,sideways,0.16)){
+                advance=minSmoothAdv
+                usedSmoothCushion=true
+              }else{
+                const swStep=2.2*dt
+                for(let sgn=1;sgn>=-1;sgn-=2){
+                  const trySw=sideways+sgn*swStep
+                  if(Math.abs(actor.dodge+sgn*swStep)<=1.1&&!this.stepPoseBlocked(actor,track,dirX,dirZ,reverse,encroachLat,sideways,minSmoothAdv,trySw,0.16)){
+                    actor.dodge+=sgn*swStep
+                    sideways=trySw
+                    advance=minSmoothAdv
+                    usedSmoothCushion=true
+                    break
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Step 2: Post-step hard 2D OBB anti-overlap guard (including backing `advance < 0` & exact post-swerve yaw -> G3 = 0)
+      if(!person&&!(!this.cityFlowEnabled&&this.dutyConfig.active&&actor.kind==='scooter')&&(advance!==0||sideways!==0)&&!(actor.ghostPassUntil!==undefined&&this.time<actor.ghostPassUntil)){
+        const guardMaxDepth=usedSmoothCushion?0.16:0.03
+        const pullingOver=actor.dutyState==='pulled_over'
+        const encroachLat=pullingOver?0:(actor.encroachOffset??0)
+        const origSw=sideways
+        let blocked=this.stepPoseBlocked(actor,track,dirX,dirZ,reverse,encroachLat,origSw,advance,sideways,guardMaxDepth)
+        if(blocked&&sideways!==0){
+          // First drop lateral swerve yaw (`31°` nose swing) so straight advance can proceed without clipping neighbors!
+          actor.dodge-=sideways
+          sideways=0
+          blocked=this.stepPoseBlocked(actor,track,dirX,dirZ,reverse,encroachLat,0,advance,0,guardMaxDepth)
+        }
+        if(blocked&&advance>0){
+          const blocker=this.guardBlocker
+          if(advance<=0.025||this.stepPoseBlocked(actor,track,dirX,dirZ,reverse,encroachLat,sideways,0.005,sideways,guardMaxDepth)){
+            advance=0
+          }else{
+            let lo=0.005,hi=advance
+            for(let it=0;it<3;it++){
+              const mid=(lo+hi)*0.5
+              if(this.stepPoseBlocked(actor,track,dirX,dirZ,reverse,encroachLat,sideways,mid,sideways,guardMaxDepth))hi=mid
+              else lo=mid
+            }
+            advance=lo
+          }
+          if(blocker)actor.waitingFor=blocker
+          if(advance<1e-5)actor.waitingSince=prevWaitingSince??this.time
+        }else if(blocked&&advance<0){
+          advance=0
+          actor.unstickBackUntil=undefined
+          actor.waitingSince=prevWaitingSince??this.time
+        }
+      }
+
+      const rawSpeed=Math.abs(advance)/dt
+      actor.speed=(!person&&this.cityFlowEnabled&&actor.kind==='car'&&advance>=0&&!officer)
+        ?Math.max(rawSpeed,prevLongSpeed-4.45*dt)
+        :rawSpeed
       if(reverse)actor.dist-=advance
       else actor.dist+=advance
       if(!person&&advance>0){
@@ -3818,13 +4956,14 @@ export class Traffic {
           }
         }
         if(nearStatic(nextX,nextZ)){
-          const next={x:nextX,y:actor.y,z:nextZ}
+          const next=this.staticProbePt
+          next.x=nextX;next.y=actor.y;next.z=nextZ
           const yaw=reverse?Math.atan2(-track.dx,-track.dz):track.yaw
           if(resolveContact(next,next.y,yaw,actor.halfWidth,actor.halfLength,staticSolids)){
             actor.speed=0
             actor.dist+=reverse?advance:-advance
             actor.waitingSince=prevWaitingSince??this.time
-            if(!this.dutyConfig.hiddenLifecycle&&!visible?.(actor)&&this.time-actor.waitingSince>=8){
+            if(!this.dutyConfig.hiddenLifecycle&&!this.isProtectedInView(actor,camera,visible)&&!visible?.(actor)&&this.time-actor.waitingSince>=8){
               actor.leaving=true
             }
             return
@@ -3854,7 +4993,7 @@ export class Traffic {
         else actor.dist=0
       }else if(reverse&&actor.dist<=0){
         const incoming=(this.entries.get(track.from)??[]).filter(prev=>
-          !prev.walk&&prev.kind==='nonmotor'&&this.usable(prev)&&prev.from!==track.to&&
+          !prev.walk&&!prev.isJunctionInternal&&prev.kind==='nonmotor'&&this.usable(prev)&&prev.from!==track.to&&
           !this.hasParkingHitInRange(prev,prev.length-12,Infinity))
         if(!incoming.length){
           actor.dist=0
@@ -3866,54 +5005,108 @@ export class Traffic {
             actor.recycleSpeed=Math.max(5.2,actor.speed||6)
             return
           }
+          if(this.cityFlowEnabled&&this.isProtectedInView(actor,camera,visible)){
+            actor.pendingRecycle=true
+            actor.recycleHeadingX=-track.dx
+            actor.recycleHeadingZ=-track.dz
+            actor.recycleSpeed=Math.max(4.5,actor.speed||5)
+            return
+          }
           actor.speed=0;actor.leaving=!visible?.(actor);return
         }
         const sameStreetIn=track.street?incoming.filter(prev=>prev.street===track.street):incoming
         const inBase=sameStreetIn.length?sameStreetIn:incoming
         const straight=inBase.filter(prev=>prev.dx*track.dx+prev.dz*track.dz>.7)
         const pool=straight.length?straight:inBase
-        actor.track=pool[Math.floor(this.random()*pool.length)]
-        actor.dist=actor.track.length
-        this.transitions++
-      }else if(!reverse&&actor.dist>=track.length){
-        const exits=this.exits.get(track.to)
-        const choices=this.exitChoices;choices.length=0
-        let bestTier=99
-        if(exits&&exits.length){
-          const street=track.street,isCar=actor.kind==='car',dutyOnly=Boolean(this.dutyConfig.dutyOnly)
-          for(let i=0;i<exits.length;i++){
-            const next=exits[i]
-            if(next.walk||next.to===track.from||next.inQuietZone)continue
-            let tier:number
-            if(isCar){
-              if(next.kind==='nonmotor')continue
-              tier=!street||next.street===street?0:1
-            }else{
-              if(dutyOnly?next.kind!=='nonmotor':(next.kind!=='nonmotor'&&next.kind!=='motor'))continue
-              const same=!street||next.street===street
-              if(next.kind==='nonmotor'&&!next.virtual)tier=same?0:1
-              else if(next.kind==='nonmotor')tier=same?2:3
-              else tier=same?4:5
+        const candPrev=pool[Math.floor(this.random()*pool.length)]
+        // Guard reverse node transition against OBB overlap with vehicles near candPrev.end!
+        const revOff=candPrev.offset+actor.dodge+WRONG_WAY_LATERAL_OFFSET
+        const rx=candPrev.start.x+candPrev.dx*candPrev.length-candPrev.dz*revOff
+        const rz=candPrev.start.z+candPrev.dz*candPrev.length+candPrev.dx*revOff
+        const ryaw=Math.atan2(-candPrev.dx,-candPrev.dz)
+        let revBlocked=false
+        const rc=Math.floor(rx/16),rr=Math.floor(rz/16)
+        chkRev:for(let ec=rc-1;ec<=rc+1;ec++)for(let er=rr-1;er<=rr+1;er++){
+          const bin=obstacles.get(ec*65536+er)
+          if(!bin)continue
+          for(let k=0;k<bin.length;k++){
+            const o=bin[k]
+            if(o===actor||!('kind' in o)||o.kind==='person'||o.leaving||o.knock||Math.abs(o.y-actor.y)>2.2)continue
+            if(this.obbDepth(rx,rz,ryaw,actor.halfWidth+0.05,actor.halfLength+0.2,o.x,o.z,o.yaw,o.halfWidth,o.halfLength)>0){
+              revBlocked=true;actor.waitingFor=o;break chkRev
             }
-            if(tier>bestTier)continue
-            if(!this.usable(next)||this.hasParkingHitInRange(next,-Infinity,12))continue
-            if(tier<bestTier){bestTier=tier;choices.length=0}
-            choices.push(next)
           }
         }
-        if(!choices.length){
-          actor.dist=track.length
-          this.position(actor)
-          if(this.dutyConfig.hiddenLifecycle){
+        if(revBlocked){
+          // Wrong-way scooter blocked at junction entry: U-turn back into compliant forward flow if OBB-clear, else hold!
+          const fwdOff=track.offset+actor.dodge
+          const fx=track.start.x+track.dx*0.15-track.dz*fwdOff
+          const fz=track.start.z+track.dz*0.15+track.dx*fwdOff
+          let uTurnBlocked=false
+          const fc=Math.floor(fx/16),fr=Math.floor(fz/16)
+          chkUt:for(let ec=fc-1;ec<=fc+1;ec++)for(let er=fr-1;er<=fr+1;er++){
+            const bin=obstacles.get(ec*65536+er)
+            if(!bin)continue
+            for(let k=0;k<bin.length;k++){
+              const o=bin[k]
+              if(o===actor||!('kind' in o)||o.kind==='person'||o.leaving||o.knock||Math.abs(o.y-actor.y)>2.2)continue
+              if(this.obbDepth(fx,fz,track.yaw,actor.halfWidth+0.04,actor.halfLength+0.08,o.x,o.z,o.yaw,o.halfWidth,o.halfLength)>0){
+                uTurnBlocked=true;break chkUt
+              }
+            }
+          }
+          if(!uTurnBlocked){
+            actor.wrongWay=false
+            actor.dist=0.15
+            actor.speed=0
+            actor.yaw=track.yaw
+            actor.plannedExit=undefined
+            actor.plannedExitFrom=undefined
+          }else{
+            actor.dist=0
+            actor.speed=0
+            actor.waitingSince=prevWaitingSince??this.time
+          }
+        }else{
+          actor.track=candPrev
+          actor.dist=candPrev.length
+          this.transitions++
+        }
+      }else if(!reverse&&actor.dist>=track.length){
+        let chosen:Track|undefined=
+          actor.plannedExitFrom===track.id&&actor.plannedExit&&this.usable(actor.plannedExit)&&!this.hasParkingHitInRange(actor.plannedExit,-Infinity,12)
+            ?actor.plannedExit
+            :this.selectExitTrack(actor,track)
+        actor.plannedExit=undefined
+        actor.plannedExitFrom=undefined
+        if(!chosen){
+          // In protected view at a dead-end, U-turn onto reverse motor lane if available, else coast out of view smoothly
+          const uTurn=(this.exits.get(track.to)??[]).find(next=>!next.walk&&next.kind===track.kind&&!next.inQuietZone&&this.usable(next))
+          if(uTurn&&this.isProtectedInView(actor,camera,visible)){
+            chosen=uTurn
+          }else if(this.cityFlowEnabled&&this.isProtectedInView(actor,camera,visible)){
+            // Tile/cul-de-sac sink edge: let vehicle roll forward out of view instead of freezing forever at 0 m/s
             actor.pendingRecycle=true
             actor.recycleHeadingX=track.dx
             actor.recycleHeadingZ=track.dz
-            actor.recycleSpeed=Math.max(5.5,actor.speed||7)
+            actor.recycleSpeed=Math.max(4.5,actor.speed||6)
+            return
+          }else{
+            actor.dist=track.length
+            this.position(actor)
+            if(this.dutyConfig.hiddenLifecycle){
+              actor.pendingRecycle=true
+              actor.recycleHeadingX=track.dx
+              actor.recycleHeadingZ=track.dz
+              actor.recycleSpeed=Math.max(5.5,actor.speed||7)
+              return
+            }
+            actor.speed=0
+            if(!this.isProtectedInView(actor,camera,visible)&&!visible?.(actor))actor.leaving=true
             return
           }
-          actor.speed=0;actor.leaving=!visible?.(actor);return
         }
-        if(this.signal.has(track.to)){
+        if(track.signalControlled){
           this.crossed++
           if(!runningRed)this.onCross?.(track,this.time)
           if(runningRed){
@@ -3921,27 +5114,26 @@ export class Traffic {
             actor.redLightTrailDist=0
           }
         }
-        const straight=this.exitStraight;straight.length=0
-        for(let i=0;i<choices.length;i++){
-          const next=choices[i]
-          if(next.dx*track.dx+next.dz*track.dz>.88)straight.push(next)
+        const prevTrack=track
+        if(!prevTrack.isJunctionInternal&&chosen.isJunctionInternal){
+          actor.junctionEntryTrack=prevTrack
+        }else if(!chosen.isJunctionInternal){
+          actor.junctionEntryTrack=undefined
         }
-        if(straight.length&&this.random()<.85){
-          let best=straight[0],bestDiff=Math.abs(best.offset-track.offset)
-          for(let i=1;i<straight.length;i++){
-            const cand=straight[i],diff=Math.abs(cand.offset-track.offset)
-            if(diff<bestDiff){best=cand;bestDiff=diff}
-          }
-          actor.track=best
-        }else{
-          actor.track=choices[Math.floor(this.random()*choices.length)]
+        actor.track=chosen
+        actor.dist=Math.max(0,actor.dist-prevTrack.length)
+        this.transitions++
+        // Clear junctionCommitted once exiting out of the signal group
+        if(actor.junctionCommitted!==undefined&&!chosen.isJunctionInternal&&chosen.junctionGroup!==actor.junctionCommitted){
+          actor.junctionCommitted=undefined
         }
-        actor.dist=0;this.transitions++
         // Mid-swerve: the next lane may sit further aside, the vehicle must not jump with it.
-        if(actor.overtake)actor.dodge=Math.max(-4.2,Math.min(4.2,actor.dodge+track.offset-actor.track.offset))
+        if(actor.overtake)actor.dodge=Math.max(-4.2,Math.min(4.2,actor.dodge+prevTrack.offset-actor.track.offset))
         if(!this.occupiedJunctions.has(actor.track.from))this.occupiedJunctions.set(actor.track.from,actor)
       }
       this.position(actor)
+      const nextBinKey=Math.floor(actor.x/16)*65536+Math.floor(actor.z/16)
+      if(nextBinKey!==prevBinKey)this.insertObstacle(actor)
       // Point the nose where it is going while it swerves.
       if(sideways&&advance>1e-4&&actor.track===track)actor.yaw=Math.atan2(dirX*advance-track.dz*Math.max(-.6*advance,Math.min(.6*advance,sideways)),dirZ*advance+track.dx*Math.max(-.6*advance,Math.min(.6*advance,sideways)))
       if(person&&actor.waitingForSignal&&waitingSignalYaw!==undefined)actor.yaw=waitingSignalYaw

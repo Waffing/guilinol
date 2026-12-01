@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {gunzipSync} from 'node:zlib'
 import {Traffic} from '../web/src/traffic/sim.ts'
+import {DEFAULT_ALL_RED_SEC} from '../web/src/traffic/signals.ts'
 import {pickups,resolveContact,useTrafficSolids} from '../web/src/traffic/contact.ts'
 import {isPointInQuietZone} from '../web/src/game/quiet-zones.ts'
 
@@ -29,7 +30,8 @@ for(const members of groups.values()){
   const lanes=graph.lanes.filter(lane=>ids.has(lane.to))
   const served=new Set()
   for(const signal of members){assert.deepEqual(signal.phases,members[0].phases);assert.equal(signal.offset,members[0].offset)}
-  const period=members[0].phases.reduce((sum,phase)=>sum+phase.green+phase.yellow,0)
+  const allRed=members[0].phases.length>1?DEFAULT_ALL_RED_SEC:0
+  const period=members[0].phases.reduce((sum,phase)=>sum+phase.green+phase.yellow+(phase.allRed??allRed),0)
   for(let time=0;time<period;time+=.25){
     const directions=[]
     for(const lane of lanes)if(sim.green(lane,time)){
@@ -44,12 +46,14 @@ assert.equal(conflicts.size,0,`simultaneous crossing greens (junction, time): ${
 let red=0,quiet=0,scooters=0,motorFrames=0,people=0
 sim.onCross=(lane,time)=>{
   const {phases,offset}=signals.get(lane.to)
-  const period=phases.reduce((sum,phase)=>sum+phase.green+phase.yellow,0)
+  const allRed=phases.length>1?DEFAULT_ALL_RED_SEC:0
+  const period=phases.reduce((sum,phase)=>sum+phase.green+phase.yellow+(phase.allRed??allRed),0)
   const stamp=(time+offset)%period
   let start=0
   if(!phases.some(phase=>{
-    const allowed=stamp>=start&&stamp<start+phase.green&&phase.lanes.includes(lane.id)
-    start+=phase.green+phase.yellow
+    const clearance=phase.yellow+(phase.allRed??allRed)
+    const allowed=stamp>=start&&stamp<start+phase.green+clearance&&phase.lanes.includes(lane.id)
+    start+=phase.green+clearance
     return allowed
   }))red++
 }

@@ -162,7 +162,53 @@ function buildRightmostMotorGraph(g) {
     list.push(e)
   }
 
-  return { nodes, signalsByNode, rightEdge, out }
+  // Build expanded node sets for each logical signal group (includes <=55m internal connector paths)
+  const groupNodes = new Map()
+  for (const s of g.signals) {
+    let set = groupNodes.get(s.group)
+    if (!set) {
+      set = new Set()
+      groupNodes.set(s.group, set)
+    }
+    set.add(s.node)
+  }
+  const expandedGroupNodes = new Map()
+  for (const [grp, coreNodes] of groupNodes) {
+    const exp = new Set(coreNodes)
+    for (const startNode of coreNodes) {
+      const stack = [{ u: startNode, d: 0, pathNodes: [startNode] }]
+      while (stack.length > 0) {
+        const { u, d, pathNodes } = stack.pop()
+        if (pathNodes.length > 4) continue
+        for (const edge of out.get(u) || []) {
+          if (d + edge.len > 55) continue
+          if (coreNodes.has(edge.to) && edge.to !== startNode) {
+            for (const pn of pathNodes) exp.add(pn)
+          } else if (!pathNodes.includes(edge.to)) {
+            stack.push({ u: edge.to, d: d + edge.len, pathNodes: [...pathNodes, edge.to] })
+          }
+        }
+      }
+    }
+    expandedGroupNodes.set(grp, exp)
+  }
+
+  const motorByPair = new Map()
+  const motorIncident = new Map()
+  for (const l of g.lanes) {
+    if (l.kind !== 'motor') continue
+    const k = `${l.from}:${l.to}`
+    let arr = motorByPair.get(k)
+    if (!arr) { arr = []; motorByPair.set(k, arr) }
+    arr.push(l)
+    for (const nid of [l.from, l.to]) {
+      let inc = motorIncident.get(nid)
+      if (!inc) { inc = []; motorIncident.set(nid, inc) }
+      inc.push(l)
+    }
+  }
+
+  return { nodes, signalsByNode, expandedGroupNodes, motorByPair, motorIncident, rightEdge, out }
 }
 
 function nearestRightLane(stop, rightEdge) {
@@ -314,7 +360,7 @@ function round2(v) {
 }
 
 function bakeRoute(spec, stops, graph) {
-  const { rightEdge, out, signalsByNode } = graph
+  const { rightEdge, out, signalsByNode, expandedGroupNodes, motorByPair, motorIncident, nodes } = graph
   const matchedStops = spec.stops.map(s => {
     const stop = stops[s.stopId]
     if (!stop) throw new Error(`Missing stopId ${s.stopId}`)
@@ -404,15 +450,45 @@ function bakeRoute(spec, stops, graph) {
     }
     edgeLenArr[i] = Math.max(0.1, accumS - edgeStartS[i])
 
-    // Record intersection signal if destination node has traffic lights.
+    // Record intersection signal ONLY on external entry into a logical signal group (never on internal junction connectors).
     if (signalsByNode.has(e.to)) {
-      const nodeS = accumS
-      rawSignals.push({
-        node: e.to,
-        laneId: e.id,
-        s: nodeS,
-        stopLineS: Math.max(0, nodeS - 6.5),
-      })
+      const sigSpec = signalsByNode.get(e.to)
+      const grp = sigSpec.group
+      const expSet = expandedGroupNodes.get(grp)
+      const prevSig = rawSignals.length > 0 ? rawSignals[rawSignals.length - 1] : null
+      const isInternal =
+        Boolean(expSet && expSet.has(e.from)) ||
+        Boolean(prevSig && prevSig.group === grp && accumS - prevSig.s < 65)
+      if (!isInternal) {
+        const phaseLanes = new Set(sigSpec.phases.flatMap(p => p.lanes))
+        let matchedLaneId = e.id
+        if (!phaseLanes.has(matchedLaneId)) {
+          const siblings = motorByPair.get(`${e.from}:${e.to}`) || []
+          const found = siblings.find(s => phaseLanes.has(s.id))
+          if (found) matchedLaneId = found.id
+        }
+        let crossHalfW = 2.5
+        for (const inc of motorIncident.get(e.to) || []) {
+          const a = nodes.get(inc.from), b = nodes.get(inc.to)
+          if (!a || !b) continue
+          const il = Math.hypot(b.x - a.x, b.z - a.z) || 1
+          const iux = (b.x - a.x) / il, iuz = (b.z - a.z) / il
+          const sin = Math.abs(e.ux * iuz - e.uz * iux)
+          if (sin > 0.45) {
+            crossHalfW = Math.max(crossHalfW, Math.abs(inc.offset || 0) + (inc.width || 3) * 0.5)
+          }
+        }
+        const stopSetback = Math.min(10.5, Math.max(5.5, crossHalfW + 3.2))
+        const nodeS = accumS
+        rawSignals.push({
+          node: e.to,
+          group: grp,
+          fromNode: e.from,
+          laneId: matchedLaneId,
+          s: nodeS,
+          stopSetback,
+        })
+      }
     }
   }
 
@@ -544,14 +620,20 @@ function bakeRoute(spec, stops, graph) {
     }
   })
 
-  // Re-project signals accurately onto final polyline as well.
+  // Re-project signals accurately onto final polyline as well (including loop-closure same-group dedup).
   const signals = []
   for (const sig of rawSignals) {
     const sWrapped = wrapS(sig.s)
-    const stopLineWrapped = wrapS(sig.stopLineS)
-    if (signals.some(prev => Math.abs(prev.s - sWrapped) < 15 && prev.node === sig.node)) continue
+    const stopLineWrapped = wrapS(sig.s - sig.stopSetback)
+    if (signals.some(prev => {
+      let cyc = Math.abs(prev.s - sWrapped)
+      if (cyc > totalLength * 0.5) cyc = totalLength - cyc
+      return (prev.node === sig.node && cyc < 15) || (prev.group === sig.group && cyc < 65)
+    })) continue
     signals.push({
       node: sig.node,
+      group: sig.group,
+      fromNode: sig.fromNode,
       laneId: sig.laneId,
       s: round2(sWrapped),
       stopLineS: round2(stopLineWrapped),

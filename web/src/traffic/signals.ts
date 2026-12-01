@@ -9,15 +9,18 @@
 // The module is pure TypeScript with no three.js or DOM dependency, so node tests import it directly.
 
 export type SignalColor = 'green' | 'yellow' | 'red'
-export type SignalPhaseSpec = {lanes: number[], green: number, yellow: number}
+export type SignalPhaseSpec = {lanes: number[], green: number, yellow: number, allRed?: number}
 export type SignalSpec = {node: number, group: number, offset: number, phases: SignalPhaseSpec[]}
+
+/** Default all-red clearance interval (seconds) between conflicting signal phases. */
+export const DEFAULT_ALL_RED_SEC = 2
 
 /** Which phase a signal node is serving, and for how long. */
 export type SignalState = {
-  /** Index into `spec.phases` of the phase that currently has right of way. */
+  /** Index into `spec.phases` of the phase that currently has right of way (or is in its clearance). */
   phase: number
-  /** Colour shown to the lanes of that phase; every other lane at the node is red. */
-  color: 'green' | 'yellow'
+  /** Colour shown to the lanes of that phase; `'red'` during all-red clearance; every other lane is red. */
+  color: SignalColor
   /** Seconds until `color` changes. */
   remaining: number
   /** Full cycle length in seconds. */
@@ -29,20 +32,27 @@ type Compiled = {
   cycle: number
   /** Cumulative phase end times within one cycle, seconds. */
   ends: number[]
+  /** Per-phase all-red duration, seconds. */
+  allReds: number[]
   /** laneId -> bitmask of phase indexes that serve it. */
   lanes: Map<number, number>
 }
 
 function compile(spec: SignalSpec): Compiled {
   const ends: number[] = []
+  const allReds: number[] = []
   const lanes = new Map<number, number>()
+  const defaultAllRed = spec.phases.length > 1 ? DEFAULT_ALL_RED_SEC : 0
   let cycle = 0
   spec.phases.forEach((phase, index) => {
-    cycle += phase.green + phase.yellow
+    const allRed = Math.max(0, phase.allRed ?? defaultAllRed)
+    const span = phase.green + phase.yellow + (phase.green + phase.yellow > 0 ? allRed : 0)
+    allReds.push(phase.green + phase.yellow > 0 ? allRed : 0)
+    cycle += span
     ends.push(cycle)
     for (const lane of phase.lanes) lanes.set(lane, (lanes.get(lane) ?? 0) | (1 << index))
   })
-  return {spec, cycle, ends, lanes}
+  return {spec, cycle, ends, allReds, lanes}
 }
 
 /** Fixed-time signal programme for a set of nodes. Lookups allocate nothing. */
@@ -90,7 +100,7 @@ export class SignalPlan {
   state(node: number, time: number, out: SignalState = this.scratch): SignalState | null {
     const compiled = this.nodes.get(node)
     if (!compiled) return null
-    const {spec, cycle, ends} = compiled
+    const {spec, cycle, ends, allReds} = compiled
     // Not `((t % c) + c) % c`: adding `c` rounds away the last ulp just before a boundary.
     let local = (time + spec.offset) % cycle
     if (local < 0) local += cycle
@@ -103,9 +113,12 @@ export class SignalPlan {
     if (into < phase.green) {
       out.color = 'green'
       out.remaining = phase.green - into
-    } else {
+    } else if (into < phase.green + phase.yellow) {
       out.color = 'yellow'
       out.remaining = phase.green + phase.yellow - into
+    } else {
+      out.color = 'red'
+      out.remaining = phase.green + phase.yellow + allReds[index] - into
     }
     return out
   }

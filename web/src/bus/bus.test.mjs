@@ -15,7 +15,7 @@ import {
 import { chargeBusFareWithWallet } from './payment.ts'
 import { createBusGroundPose, updateBusGrounding } from './grounding.ts'
 import { createBusAnnouncer, resolveStopAudioSlug } from './announcer.ts'
-import { BUS_FARE_YUAN } from './types.ts'
+import { BUS_FARE_YUAN, BUS_HALF_LENGTH_M } from './types.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const dataset = JSON.parse(fs.readFileSync(path.join(__dirname, 'routes-data.json'), 'utf8'))
@@ -29,7 +29,17 @@ test('baked dataset has Route 2 and Route 11 with <= 0.30m stop alignment and cl
   for (const route of dataset.routes) {
     assert.ok(route.totalLength > 5000, `route ${route.id} should be > 5km`)
     assert.ok(route.stops.length >= 8, `route ${route.id} should have >= 8 stops`)
-    assert.ok(route.signals.length >= 10, `route ${route.id} should keep intersection signals`)
+    assert.ok(route.signals.length >= 7, `route ${route.id} should keep external intersection entry signals`)
+    // Verify no consecutive internal signals from the same signal group remain within 65m
+    for (let i = 0; i < route.signals.length; i++) {
+      const a = route.signals[i]
+      const b = route.signals[(i + 1) % route.signals.length]
+      if (a.group !== undefined && a.group === b.group) {
+        let cyc = Math.abs(b.s - a.s)
+        if (cyc > route.totalLength * 0.5) cyc = route.totalLength - cyc
+        assert.ok(cyc >= 65, `route ${route.id} retains internal signal pair at group ${a.group} (${cyc.toFixed(1)}m)`)
+      }
+    }
     for (const st of route.stops) {
       assert.ok(
         (st.longErrM ?? 0) <= 0.3,
@@ -116,10 +126,11 @@ test('bus obeys red traffic signal at stop line and yields to ahead obstacle wit
   const fleet = createRouteFleet(poly, 0)
   const bus = fleet[0]
 
-  // Place bus 35m before traffic signal stop line
-  bus.s = poly.wrap(sig.stopLineS - 35)
+  // Place bus so its front bumper starts 35m before traffic signal stop line
+  bus.s = poly.wrap(sig.stopLineS - BUS_HALF_LENGTH_M - 35)
   bus.speed = 9.0
   bus.atStopIndex = -1
+  bus.committedSignalNode = -1
   bus.nextStopIndex = poly.nextStopIndex(bus.s, 0.5)
   poly.sample(bus.s, bus.pose)
 
@@ -128,11 +139,17 @@ test('bus obeys red traffic signal at stop line and yields to ahead obstacle wit
     signalColor: (node, laneId) => (node === sig.node && laneId === sig.laneId ? (red ? 'red' : 'green') : 'green'),
   }
 
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 140; i++) {
     stepRouteFleet([bus], 0.1, i * 0.1, env)
   }
   assert.ok(bus.speed < 0.1, `bus must halt at red light, speed=${bus.speed}`)
   assert.equal(bus.motion, 'signal_wait')
+  const frontS = poly.wrap(bus.s + BUS_HALF_LENGTH_M)
+  const frontBehindLineM = poly.signedDist(frontS, sig.stopLineS)
+  assert.ok(
+    frontBehindLineM >= 0 && frontBehindLineM <= 3.0,
+    `bus front bumper must stop cleanly behind stopLineS: behind=${frontBehindLineM.toFixed(2)}m`,
+  )
 
   // Switch light green -> bus accelerates cleanly
   red = false
