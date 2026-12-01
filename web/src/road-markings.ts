@@ -1226,6 +1226,8 @@ interface CrossSectionSample {
   auxRight: [number, number] | null
   auxLeft: [number, number] | null
   hasMedianLeft: boolean
+  /** Left edge follows a paired carriageway that converges into the same node (IDOK-729). */
+  merging?: boolean
 }
 
 const CLS_MAX_W: Record<string, number> = {
@@ -1378,6 +1380,7 @@ function sampleEdgeProfile(
   cycleGrid: SpatialTriGrid,
   obstacleGrid: SpatialTriGrid,
   decor: readonly number[][],
+  mergeNodes: ReadonlySet<number> = new Set(),
 ): CrossSectionSample[] {
   // Restrict sampling window to the segment inside [-8, TILE_SIZE+8] so edges straddling tile seams get dense local samples
   let sMin = 0, sMax = e.len
@@ -1442,6 +1445,7 @@ function sampleEdgeProfile(
     }
 
     // 2) Split merged k0 across opposing carriageways sitting inside the same road polygon
+    let merging = false
     if (e.forwardOnly) {
       for (let ni = 0; ni < parallelOpposing.length; ni++) {
         const o = parallelOpposing[ni]
@@ -1449,7 +1453,15 @@ function sampleEdgeProfile(
         if (sProj < -1 || sProj > o.len + 1) continue
         const ox = o.ax + o.ux * sProj, oz = o.az + o.uz * sProj
         const tO = (ox - px) * e.rx + (oz - pz) * e.rz
-        if (tO < -1.8 && tO > tL - 1.5) {
+        // IDOK-729: a paired carriageway that meets `e` at a node keeps splitting the shared surface right up to
+        // that node, narrowing the yellow pair to the double centre line of the two-way road that continues there.
+        const converging = (o.u === e.v && mergeNodes.has(e.v)) || (o.v === e.u && mergeNodes.has(e.u))
+        if (converging && tO < 1 && tO > tL - 1.5) {
+          const gap = Math.min(0, tO)
+          tL = Math.max(tL, 0.5 * gap + 0.30 - MERGE_NARROW_M * (1 - Math.min(1, -gap / MERGE_BLEND_M)))
+          hasMedianLeft = true
+          merging = true
+        } else if (tO < -1.8 && tO > tL - 1.5) {
           tL = Math.max(tL, 0.5 * tO + 0.30)
           hasMedianLeft = true
         }
@@ -1513,7 +1525,7 @@ function sampleEdgeProfile(
         }
       }
     }
-    rawSamples.push({ s, tL, tR, w: tR - tL, cycleRight, cycleLeft, auxRight, auxLeft, hasMedianLeft })
+    rawSamples.push({ s, tL, tR, w: tR - tL, cycleRight, cycleLeft, auxRight, auxLeft, hasMedianLeft, merging })
   }
 
   // Filter out stations flared across intersections and lock nominal [nomTL, nomTR] so lines never bend diagonally
@@ -1527,7 +1539,8 @@ function sampleEdgeProfile(
   if (e.clsRank <= 2 && q25W > 7.5) return []
 
   const clean = valid.filter(st => st.w <= q25W + 1.8)
-  const baseSet = clean.length ? clean : valid
+  const steady = clean.filter(st => !st.merging)
+  const baseSet = steady.length >= 2 ? steady : clean.length ? clean : valid
   const tLs = baseSet.map(st => st.tL).sort((a, b) => a - b)
   const tRs = baseSet.map(st => st.tR).sort((a, b) => a - b)
   let nomTL = tLs[tLs.length >> 1]
@@ -1542,7 +1555,7 @@ function sampleEdgeProfile(
   // Clamp outward intersection-mouth flares (>0.22m beyond nominal) while never pushing a curb edge outward past the real raw k0 edge
   for (let i = 0; i < rawSamples.length; i++) {
     const st = rawSamples[i]
-    if (st.tL < nomTL - 0.22 || st.tL > nomTL + 0.65) st.tL = nomTL
+    if (st.tL < nomTL - 0.22 || (st.tL > nomTL + 0.65 && !st.merging)) st.tL = nomTL
     if (st.tR > nomTR + 0.22 || st.tR < nomTR - 0.65) st.tR = nomTR
     st.w = Math.max(2.0, st.tR - st.tL)
   }
@@ -1693,6 +1706,44 @@ function buildFallbackMarkings(
     emitter.drapePolygon(ring, 'road', PAINT_WHITE)
   }
   return decor10.length > 0
+}
+
+/** IDOK-729: how far before a carriageway merge node the yellow pair narrows into the double centre line. */
+const MERGE_BLEND_M = 3.6, MERGE_NARROW_M = 0.43
+/** Baked zebras this close to a carriageway merge node were synthesized for a junction that does not exist. */
+const MERGE_ZEBRA_CLEAR_M = 18
+/**
+ * Merge nodes checked against OSM: no crossing or signal node within 35 m, so every baked zebra within
+ * MERGE_ZEBRA_CLEAR_M of them is synthetic. Node 2642072497 is itself a crossing and is not listed.
+ */
+const PHANTOM_ZEBRA_MERGES = new Set([2535550240, 1426428615, 1426428632, 2303787939, 2643390942, 2653862489, 2705893919, 2710787384, 9495148353])
+
+/**
+ * Nodes where a dual carriageway becomes one two-way road: exactly one two-way edge, one one-way edge in and one
+ * out, the one-way pair leaving on the same side and the two-way road on the other. They are not junctions, so
+ * at listed nodes the bake's synthetic crosswalks have no OSM crossing behind them.
+ */
+function carriagewayMerges(edges: readonly GraphEdge[], nodeMap: Map<number, Pt>, signalNodes: Set<number>): {nodes: Set<number>; phantomZebras: Pt[]} {
+  const incident = new Map<number, GraphEdge[]>()
+  for (const e of edges) for (const n of [e.u, e.v]) {
+    let list = incident.get(n)
+    if (!list) { list = []; incident.set(n, list) }
+    list.push(e)
+  }
+  const signals = [...signalNodes].map(n => nodeMap.get(n)).filter((p): p is Pt => !!p)
+  const nodes = new Set<number>(), phantomZebras: Pt[] = []
+  for (const [n, list] of incident) {
+    if (list.length !== 3) continue
+    const twoWay = list.filter(e => e.isTwoWay), into = list.filter(e => e.forwardOnly && e.v === n), outOf = list.filter(e => e.forwardOnly && e.u === n)
+    if (twoWay.length !== 1 || into.length !== 1 || outOf.length !== 1) continue
+    const away = (e: GraphEdge): Pt => e.u === n ? [e.ux, e.uz] : [-e.ux, -e.uz]
+    const a = away(into[0]), b = away(outOf[0]), t = away(twoWay[0])
+    if (a[0] * b[0] + a[1] * b[1] < 0.8 || t[0] * (a[0] + b[0]) / 2 + t[1] * (a[1] + b[1]) / 2 > -0.7) continue
+    nodes.add(n)
+    const pt = nodeMap.get(n)!
+    if (PHANTOM_ZEBRA_MERGES.has(n) && !signals.some(q => hypot2(q[0] - pt[0], q[1] - pt[1]) < 20)) phantomZebras.push(pt)
+  }
+  return {nodes, phantomZebras}
 }
 
 const CROSSWALK_SOLID_M = 25 // no lane changes on the approach to / just past a mid-block crosswalk
@@ -1860,7 +1911,9 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
   }
 
   const { nodeMap, edges, allOutByNode, allInByNode, signalNodes, signalGroupByNode } = buildGraphEdges(origin, roadGraph)
+  const merges = carriagewayMerges(edges, nodeMap, signalNodes)
   const legacyClusters = extractLegacyCrosswalks(legacyKind2, origin, shouldSuppressCrosswalk)
+    .filter(cl => !merges.phantomZebras.some(m => hypot2(cl.cx - m[0], cl.cz - m[1]) < MERGE_ZEBRA_CLEAR_M))
   const junctionCores = buildJunctionCores(origin, roadGraph, nodeMap, allInByNode, allOutByNode, signalNodes, legacyClusters)
   const openings: MappedOpening[] = ALIGNED_CROSSINGS
     .filter(c => c.tile[0] === origin[0] && c.tile[1] === origin[1])
@@ -1973,7 +2026,7 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
     )
     if (inCore) {
       if (e.forwardOnly && e.clsRank >= 4 && !coreHasRightArm(e, inCore, e.len * 0.5)) {
-        const coreProf = sampleEdgeProfile(e, edges, roadGrid, cycleGrid, obstacleGrid, decor)
+        const coreProf = sampleEdgeProfile(e, edges, roadGrid, cycleGrid, obstacleGrid, decor, merges.nodes)
         if (coreProf.length >= 2) {
           const wNom = medianWidth(coreProf)
           const rInset = wNom >= 3.6 ? 0.60 : 0.30
@@ -2003,7 +2056,7 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
     // Skip tiny corner service slip chords next to intersections (prevents stray corner dashes at Qixing etc.)
     if (e.clsRank <= 1 && e.len < 22 && junctionCores.some(c => hypot2(midX - c.cx, midZ - c.cz) < c.r + 50)) continue
 
-    const profile = sampleEdgeProfile(e, edges, roadGrid, cycleGrid, obstacleGrid, decor)
+    const profile = sampleEdgeProfile(e, edges, roadGrid, cycleGrid, obstacleGrid, decor, merges.nodes)
     if (profile.length < 2) continue
     const nomW = medianWidth(profile)
     if (nomW < 3.4) continue
