@@ -782,7 +782,7 @@ export function createTable3D(): Table3D | null {
 
   // ── 灯光 ──
   scene.add(new THREE.HemisphereLight(0x33405e, 0x1a0f08, .55))
-  const spot = new THREE.SpotLight(0xffb36b, SPOT, 0, .9, .62, 2)
+  const spot = own(new THREE.SpotLight(0xffb36b, SPOT, 0, .9, .62, 2))
   spot.position.copy(LANTERN).y -= 1.4
   spot.castShadow = tier.shadow > 0
   spot.shadow.mapSize.set(tier.shadow || 1024, tier.shadow || 1024)
@@ -1222,8 +1222,10 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   let roundId = ''
   let primed = false
   let lastPlayKey = ''
-  /** 各座位副露组数，用来认出刚成形的吃碰杠（状态对象会被原地改，不能拿上一份比）。 */
-  let lastMelds: number[] = []
+  /** 各座位每组副露的张数，用来认出刚成形的吃碰杠和补杠（状态对象会被原地改，不能拿上一份比）。 */
+  let lastMelds: number[][] = []
+  /** 上一次 update 时是否已有结算；同理不能读 prev.s.result。 */
+  let hadResult = false
   let width = 0, height = 0
   let lastState: {s: GameState; me: number; hideBottom: boolean} | null = null
   let disposed = false
@@ -1253,9 +1255,10 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   }
 
   /** 座位本地坐标 → 桌面：x 向右、z 朝向这个座位的人。 */
-  function at(angle: number, x: number, y: number, z: number, tilt: 'flat' | 'stand' | 'lean', spin = 0, scale = 1): Pose {
+  /** tilt：flat 面朝上、down 面朝下（扣着的牌露背）、stand 立着、lean 斜靠。 */
+  function at(angle: number, x: number, y: number, z: number, tilt: 'flat' | 'down' | 'stand' | 'lean', spin = 0, scale = 1): Pose {
     const pos = new THREE.Vector3(x, y, z).applyAxisAngle(Y, angle)
-    const pitch = tilt === 'flat' ? -Math.PI / 2 : tilt === 'lean' ? .85 : 0
+    const pitch = tilt === 'flat' ? -Math.PI / 2 : tilt === 'down' ? Math.PI / 2 : tilt === 'lean' ? .85 : 0
     const quat = new THREE.Quaternion().setFromAxisAngle(Y, angle + spin)
       .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch))
     return {pos, quat, scale}
@@ -1291,7 +1294,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
           out.push(show
             ? {id: card.id, card, pose: at(angle, x, flat + (s.game === 'mahjong' ? 0 : k * .012), HALF - 1.3, 'flat'), birth: back,
                 delay: 380 + k * 48 + rel(i) * 140, fx: i === winner ? 'win' : undefined}
-            : {id: `back-${i}-${k}`, card: null, pose: back, birth: at(0, 0, 1, 0, 'flat'), delay: roundId === s.roundId ? 0 : k * 26 + i * 40})
+            : {id: `back-${i}-${k}`, card: null, pose: back, birth: at(0, 0, 1, 0, 'down'), delay: roundId === s.roundId ? 0 : k * 26 + i * 40})
           x += gap
         })
       }
@@ -1304,7 +1307,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
         const hidden = m.label.startsWith('暗杠')
         m.cards.forEach((card, j) => {
           const faceDown = hidden && (j === 0 || j === 3)
-          const pose = at(angle, mx + (j + .5) * (w * scale + .02), flat * scale, own || s.game === 'mahjong' ? HALF - 1.3 : HALF - 4.6, 'flat', 0, scale)
+          const pose = at(angle, mx + (j + .5) * (w * scale + .02), flat * scale, own || s.game === 'mahjong' ? HALF - 1.3 : HALF - 4.6, faceDown ? 'down' : 'flat', 0, scale)
           out.push({id: card.id, card: faceDown ? null : card, pose, birth: seatHome(i), fx: 'meld'})
         })
         mx += spans[k]
@@ -1339,7 +1342,8 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       const pend = (s.data as {pending?: {at: number; card: CardView} | null}).pending
       list.forEach((card, k) => {
         const row = Math.floor(k / 9)
-        const from = pend?.card.id === card.id ? pend.at : s.turn
+        // 没人要的牌已离开 pending、轮次也交给了下家，出牌的是上一家。
+        const from = pend?.card.id === card.id ? pend.at : (s.turn - 1 + count) % count
         // 字牌是纸牌：打出去时在空中转半圈再拍到桌上。
         out.push({id: card.id, card, pose: at(0, (k % 9 - 4) * 1.15, flat, -4 + row * 2.75, 'flat', 0, 1.08), birth: at(angleOf(from), 0, h / 2 + .6, HALF - 2, 'stand', Math.PI), fx: rel(from) === 0 ? 'slam' : 'land'})
       })
@@ -1351,7 +1355,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     return (s.data as {lastPlay?: {seat: number; combo: {type?: string; cards: CardView[]}} | null}).lastPlay ?? null
   }
 
-  function paintHub(s: GameState, me: number): void {
+  function paintHub(s: GameState, me: number, acting: number): void {
     hub.visible = s.game === 'mahjong'
     if (!hub.visible) return
     const g = hubG, S = 512, c = S / 2
@@ -1368,7 +1372,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     g.textAlign = 'center'
     g.textBaseline = 'middle'
     for (let i = 0; i < 4; i++) {
-      const on = !s.result && s.turn === (me + i) % 4
+      const on = acting === (me + i) % 4
       g.save()
       g.translate(c, c)
       g.rotate(-i * Math.PI / 2)
@@ -1453,7 +1457,9 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       if (sp.pos[i + 1] < ground && sp.vel[i + 1] < 0) { sp.pos[i + 1] = ground; sp.vel[i + 1] *= -.3; sp.vel[i] *= .6; sp.vel[i + 2] *= .6 }
       const t = sp.life[k] / sp.max[k]
       const twinkle = .7 + .3 * Math.sin(k * 12.9 + sp.life[k] * 30)
-      sp.col.set([sp.tint[i], sp.tint[i + 1], sp.tint[i + 2], Math.min(1, (1 - t) * 8) * Math.sqrt(t) * twinkle], k * 4)
+      const c = k * 4
+      sp.col[c] = sp.tint[i]; sp.col[c + 1] = sp.tint[i + 1]; sp.col[c + 2] = sp.tint[i + 2]
+      sp.col[c + 3] = Math.min(1, (1 - t) * 8) * Math.sqrt(t) * twinkle
       sp.size[k] = sp.size0[k] * (.4 + .6 * t)
     }
     spAlive = alive
@@ -1494,7 +1500,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
 
   function land(piece: Piece): void {
     const p = piece.mesh.position
-    if (piece.fx !== 'land') piece.punch = 1
+    if (piece.fx !== 'land' && !calm) piece.punch = 1
     if (piece.fx === 'meld') {
       emit({at: p, n: 14, speed: [2.5, 6], el: [.5, 1.4], color: [3.2, 2, .7], life: [.5, 1.1], size: [.12, .22], gravity: 7, drag: 1.4, jitter: .6})
       ring(p, 2.2, 600, 0xffc46a, .7)
@@ -1607,8 +1613,9 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     }
     shake = keep
     const moved = baseEl - before
-    view.el += moved; aim.el += moved
-    if (intro) intro.from.el += moved
+    const keepIn = (el: number): number => THREE.MathUtils.clamp(el, .14, 1.38)
+    view.el = keepIn(view.el + moved); aim.el = keepIn(aim.el + moved)
+    if (intro) intro.from.el = keepIn(intro.from.el + moved)
   }
 
   function resetView(): void {
@@ -1680,6 +1687,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   canvas.addEventListener('pointermove', onMove)
   canvas.addEventListener('pointerup', onUp)
   canvas.addEventListener('pointercancel', onUp)
+  canvas.addEventListener('lostpointercapture', onUp)
   canvas.addEventListener('pointerleave', onLeave)
   canvas.addEventListener('wheel', onWheel, {passive: false})
   canvas.addEventListener('dblclick', onDouble)
@@ -1736,6 +1744,13 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       composer?.setPixelRatio(ratio)
       composer?.setSize(width, height)
     }
+    // 降到不带辉光的档就把后期链整条释放，省下两张半精度渲染目标。
+    if (!tier.bloom && composer) {
+      for (const pass of passes) pass.dispose()
+      passes.length = 0
+      composer.dispose()
+      composer = null
+    }
     spot.castShadow = tier.shadow > 0
     if (tier.shadow && spot.shadow.mapSize.x !== tier.shadow) {
       spot.shadow.mapSize.set(tier.shadow, tier.shadow)
@@ -1746,14 +1761,16 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     sizeUniforms()
   }
 
-  let frames = 0, spent = 0, warm = 0
+  /** 掉帧检测：按「实际间隔 / 目标间隔」累计，怠速降帧和刚醒的那一帧不会被当成卡顿。 */
+  let frames = 0, spent = 0, warm = 0, lastFps = 0
   function watch(gap: number, fps: number): void {
     if (locked || lazy || gap > 250) return
+    if (fps !== lastFps) { lastFps = fps; return }
     if (warm < 45) { warm++; return }
     frames++
-    spent += gap
+    spent += gap * fps / 1000
     if (frames < 100) return
-    const slow = spent / frames > 1000 / fps * 1.45
+    const slow = spent / frames > 1.45
     frames = spent = 0
     if (slow && tierAt < TIERS.length - 1) { warm = 0; setTier(tierAt + 1) }
   }
@@ -1818,6 +1835,8 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     par.x += (par.tx - par.x) * pk
     par.y += (par.ty - par.y) * pk
     if (Math.abs(par.tx - par.x) + Math.abs(par.ty - par.y) > .002) moving = true
+    // 减少动态效果：特效照放，镜头不晃不推。
+    if (calm) shake = punch = 0
     if (shake) { shake *= Math.exp(-dt * 6); if (shake < .004) shake = 0; else moving = true }
     if (punch) { punch *= Math.exp(-dt * 5); if (punch < .004) punch = 0; else moving = true }
     placeCamera(view.az - par.x * .045, view.el + par.y * .028, fitDist * view.zoom * (1 - punch * .045))
@@ -1888,17 +1907,27 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     if (onScreen) kick()
   })
   seen.observe(canvas)
-  const onVisible = (): void => { if (!document.hidden) kick() }
+  // 切后台时手指/鼠标可能抬起却收不到 pointerup，回来别卡在拖拽态。
+  const onVisible = (): void => {
+    if (!document.hidden) { kick(); return }
+    pointers.clear()
+    pinch = 0
+    canvas.style.cursor = 'grab'
+  }
   document.addEventListener('visibilitychange', onVisible)
 
   function update(s: GameState, me: number, hideBottom: boolean): void {
-    const prev = lastState
     lastState = {s, me, hideBottom}
     const now = performance.now()
     const fresh = game !== s.game || roundId !== s.roundId
     if (game !== s.game || seatCount !== s.seats.length) dress(s.game, s.seats.length)
     if (fresh) {
       for (const id of [...pieces.keys()]) drop(id)
+      // 上一局排队的金光、鞭炮和镜头震动不带进新局。
+      later.length = streams.length = 0
+      shake = punch = 0
+      lastMelds = []
+      hadResult = false
       game = s.game
       if (primed) resetView()
     }
@@ -1975,15 +2004,16 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     }
     lastPlayKey = playKey
     s.seats.forEach((seat, i) => {
-      const m = seat.melds.at(-1)
-      if (!live || !m || seat.melds.length <= (lastMelds[i] ?? 0)) return
+      const before = lastMelds[i] ?? []
+      const m = seat.melds.find((g, k) => g.cards.length !== (before[k] ?? 0))
+      if (!live || !m) return
       const spots = m.cards.flatMap(c => wants.get(c.id)?.pose.pos ?? [])
       if (!spots.length) return
       const where = spots.reduce((a, b) => a.add(b), new THREE.Vector3()).divideScalar(spots.length).setY(.5)
       later.push({at: now + 440, run: () => meldBurst(where, m.cards.length >= 4, i === me)})
     })
-    lastMelds = s.seats.map(seat => seat.melds.length)
-    if (live && s.result && !prev?.s.result) {
+    lastMelds = s.seats.map(seat => seat.melds.map(g => g.cards.length))
+    if (live && s.result && !hadResult) {
       const mine = s.result.deltas?.[me] ?? s.result.delta
       const winner = (s.data as {winner?: number}).winner ?? -1
       if (winner >= 0) {
@@ -1993,8 +2023,9 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       }
       later.push({at: now + 260, run: () => { if (mine > 0) celebrate(); else if (mine < 0) sigh() }})
     }
+    hadResult = !!s.result
 
-    paintHub(s, me)
+    paintHub(s, me, acting)
     if (!primed && !lazy) {
       intro = {start: 0, ms: introShown ? 1400 : 3600, from: introShown ? {az: -.14, el: aim.el - .2, zoom: 1.08} : {az: -.62, el: .15, zoom: 1.18}}
       introShown = true
@@ -2050,6 +2081,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       canvas.removeEventListener('pointermove', onMove)
       canvas.removeEventListener('pointerup', onUp)
       canvas.removeEventListener('pointercancel', onUp)
+      canvas.removeEventListener('lostpointercapture', onUp)
       canvas.removeEventListener('pointerleave', onLeave)
       canvas.removeEventListener('wheel', onWheel)
       canvas.removeEventListener('dblclick', onDouble)

@@ -150,7 +150,9 @@ export function faceCanvas(game: CardGameId, c: CardView, scale = 1): HTMLCanvas
   const [w, h] = FACE_SIZE[game]
   canvas = document.createElement('canvas')
   canvas.width = w * scale; canvas.height = h * scale
-  const g = canvas.getContext('2d')!
+  const g = canvas.getContext('2d')
+  // 手机画布内存吃紧时拿不到 2D 上下文：给张空白牌、不进缓存，下次再试。
+  if (!g) return canvas
   g.scale(scale, scale)
   g.fillStyle = '#fdf9ec'
   g.fillRect(0, 0, w, h)
@@ -166,7 +168,9 @@ export function backCanvas(game: CardGameId, scale = 1): HTMLCanvasElement {
   const [w, h] = FACE_SIZE[game]
   canvas = document.createElement('canvas')
   canvas.width = w * scale; canvas.height = h * scale
-  const g = canvas.getContext('2d')!
+  const g = canvas.getContext('2d')
+  // 手机画布内存吃紧时拿不到 2D 上下文：给张空白牌、不进缓存，下次再试。
+  if (!g) return canvas
   g.scale(scale, scale)
   g.fillStyle = game === 'doudizhu' ? '#24508a' : game === 'zipai' ? '#9c2f27' : '#1f7a5c'
   g.fillRect(0, 0, w, h)

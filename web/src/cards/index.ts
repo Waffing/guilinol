@@ -114,7 +114,7 @@ function ensureRoot(): void {
       <header class="cd-head">
         <button class="cd-backward" data-act="back" aria-label="返回" hidden>‹</button>
         <div class="cd-brand"><span class="cd-seal">牌</span><div><h2></h2><p></p></div></div>
-        <div class="cd-meta" role="status" aria-label="局况"></div>
+        <div class="cd-meta" aria-label="局况"></div>
         <button class="cd-rank" data-act="board">排行榜</button>
         <button class="cd-close" data-act="close" aria-label="关闭牌局">×</button>
       </header>

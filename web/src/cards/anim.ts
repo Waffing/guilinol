@@ -7,7 +7,8 @@ import type {GameState} from './types'
 
 interface Shot {
   roundId: string
-  turn: number
+  /** 此刻该谁拿主意：抢牌阶段是被问的那家，不是 s.turn。结束后为 -1。 */
+  acting: number
   over: boolean
   melds: string[][]
   hands: number[]
@@ -27,7 +28,11 @@ const POP = 'cubic-bezier(.3, 1.5, .5, 1)'
 export const DEAL_SECONDS = 1.1
 
 let last: Shot | null = null
-let countUp = 0
+/** 正在滚的数字（合计和金额会同时滚），离桌时一起停。 */
+const countUps = new Set<number>()
+const stopCounts = (): void => { for (const id of countUps) cancelAnimationFrame(id); countUps.clear() }
+/** 胡牌后延时放的鞭炮；离桌或开新局时撤掉。 */
+let confettiTimer = 0
 
 const reduced = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches
 const all = (host: ParentNode, sel: string): HTMLElement[] => Array.from(host.querySelectorAll<HTMLElement>(sel))
@@ -36,7 +41,8 @@ const seen = (rect: DOMRect | undefined): rect is DOMRect => !!rect && rect.widt
 
 function shot(host: HTMLElement, s: GameState): Shot {
   return {
-    roundId: s.roundId, turn: s.turn, over: !!s.result,
+    roundId: s.roundId, over: !!s.result,
+    acting: s.result ? -1 : s.phase === 'claim' ? (s.data as {claimSeat?: number}).claimSeat ?? -1 : s.turn,
     melds: s.seats.map(seat => seat.melds.map(m => m.label)),
     hands: s.seats.map(seat => seat.hand.length),
     scores: s.seats.map(seat => seat.score),
@@ -57,8 +63,14 @@ export function beforeRender(host: HTMLElement): void {
 
 export function forgetTable(): void {
   last = null
-  document.querySelector('.cd-shout')?.remove()
-  cancelAnimationFrame(countUp)
+  clearFx(document)
+  stopCounts()
+}
+
+/** 挂在面板上的大特效（朱砂印、金光、鞭炮）不跟着整桌重绘走，离桌和开新局要手动清。 */
+function clearFx(scope: ParentNode): void {
+  clearTimeout(confettiTimer)
+  scope.querySelectorAll('.cd-shout, .cd-burst, .cd-confetti').forEach(node => node.remove())
 }
 
 /** 先一次量完再动，免得边量边改、每张牌都重新排版一遍。 */
@@ -219,15 +231,18 @@ function tiltAt(x: number, y: number, target: Element | null): void {
   tiltCard.style.setProperty('--mx', `${(u * 100).toFixed(0)}%`)
   tiltCard.style.setProperty('--my', `${(v * 100).toFixed(0)}%`)
 }
+let tiltFrame = 0
 function bindTilt(host: HTMLElement): void {
   if (tilted.has(host)) return
   tilted.add(host)
+  // 高回报率鼠标一帧能来好几次 move：合到一帧量一次，免得反复强制排版。
   host.addEventListener('pointermove', e => {
     if (e.pointerType !== 'mouse' || reduced()) return
     pointer = {x: e.clientX, y: e.clientY}
-    tiltAt(e.clientX, e.clientY, e.target as Element | null)
+    const target = e.target as Element | null
+    if (!tiltFrame) tiltFrame = requestAnimationFrame(() => { tiltFrame = 0; if (pointer) tiltAt(pointer.x, pointer.y, target) })
   })
-  host.addEventListener('pointerleave', () => { pointer = null; untilt() })
+  host.addEventListener('pointerleave', () => { pointer = null; cancelAnimationFrame(tiltFrame); tiltFrame = 0; untilt() })
 }
 /** 整桌重绘后，鼠标还停在某张牌上就接着倾斜，不等下一次移动。 */
 function retilt(): void {
@@ -248,13 +263,15 @@ function count(node: HTMLElement, delay: number, ms: number): void {
   const at = (k: number): string => final.slice(0, match.index) + Math.round(target * (1 - (1 - k) ** 3)) + final.slice(match.index + match[0].length)
   text.data = at(0)
   const start = performance.now() + delay
+  let id = 0
   const step = (now: number): void => {
+    countUps.delete(id)
     if (!node.isConnected) return
     const k = Math.min(1, Math.max(0, (now - start) / ms))
     text.data = k >= 1 ? final : at(k)
-    if (k < 1) countUp = requestAnimationFrame(step)
+    if (k < 1) countUps.add(id = requestAnimationFrame(step))
   }
-  countUp = requestAnimationFrame(step)
+  countUps.add(id = requestAnimationFrame(step))
 }
 
 /** 结算：遮罩淡入、标题砸下、番种一枚枚盖章、合计和金额滚动、赢了撒铜钱。wait 留给先播的「胡」字。 */
@@ -275,7 +292,7 @@ function result(host: HTMLElement, wait = 0): void {
     ], {duration: 360, delay: wait + 380 + i * 150, easing: OUT, fill: 'backwards'})
   })
   const settled = wait + 380 + chips.length * 150
-  cancelAnimationFrame(countUp)
+  stopCounts()
   const total = box.querySelector<HTMLElement>('.cd-chip.total')
   if (total) count(total, settled - 150, 520)
   const money = box.querySelector<HTMLElement>('strong')
@@ -349,6 +366,7 @@ export function afterRender(host: HTMLElement, s: GameState): void {
   }
 
   if (!prev || prev.roundId !== s.roundId) {
+    if (prev) clearFx(host.parentElement ?? host)
     if (s.result) return
     if (last.acts.split('|')[2]) tray(host)
     const from = centre()
@@ -390,16 +408,17 @@ export function afterRender(host: HTMLElement, s: GameState): void {
     if (seat.score !== prev.scores[i]) pop(node.querySelector('.cd-seat-score'), 1.15)
     const before = prev.melds[i] ?? []
     if (seat.melds.length > before.length || seat.melds.some((m, k) => m.label !== before[k])) {
-      const label = seat.melds.at(-1)?.label ?? ''
+      // 补杠是原地把旧的碰改成杠，要取变了的那组，不是最后一组。
+      const label = (seat.melds.find((m, k) => m.label !== before[k]) ?? seat.melds.at(-1))?.label ?? ''
       const word = [...'杠碰吃'].find(ch => label.includes(ch))
       pop(node.querySelector(`.cd-seat-melds em[data-kind$="${word ?? ''}"]`) ?? node.querySelector('.cd-seat-melds em:last-of-type'), 1.4)
       if (word) shout(host, word, word === '杠' ? 'gang' : 'meld')
       if (word === '杠') burst(host, .55)
     }
   })
-  if (s.turn !== prev.turn && !s.result) {
-    pop(seats[s.turn]?.querySelector('.cd-seat-name'), 1.18)
-    if (String(s.turn) === host.querySelector<HTMLElement>('.cd-table')?.dataset.mySeat) sweep(host)
+  if (last.acting !== prev.acting && last.acting >= 0) {
+    pop(seats[last.acting]?.querySelector('.cd-seat-name'), 1.18)
+    if (String(last.acting) === host.querySelector<HTMLElement>('.cd-table')?.dataset.mySeat) sweep(host)
   }
   if (!s.result && last.acts !== prev.acts && last.acts.split('|')[2]) tray(host)
   const prompt = host.querySelector<HTMLElement>('.cd-prompt span')
@@ -421,7 +440,9 @@ export function afterRender(host: HTMLElement, s: GameState): void {
     // 先砸「胡」，桌上翻牌、金光冲起，再亮结算。
     shout(host, word, 'hu')
     burst(host, 1)
-    setTimeout(() => { if (host.isConnected) confetti(host, won) }, 260)
+    const round = s.roundId
+    clearTimeout(confettiTimer)
+    confettiTimer = window.setTimeout(() => { if (last?.roundId === round && host.querySelector('.cd-result')) confetti(host, won) }, 260)
     if (won) {
       hand.forEach((node, i) => {
         node.animate([{translate: '0 0'}, {translate: '0 -22px', offset: .4}, {translate: '0 0'}], {duration: 520, delay: 200 + i * 45, easing: OUT})
