@@ -1,6 +1,6 @@
-/** 新手教学（桂林字牌、桂柳麻将）：一步一页，带动手练习；对错和油数都由真正的规则引擎判定，和实际牌局一致。 */
+/** 新手教学（桂林字牌、桂柳麻将）：一步一页，带动手练习；对错、倍数和油数都由真正的规则引擎判定，和实际牌局一致。 */
 import {faceHtml} from './faces'
-import {mahjongFan, mahjongFans, mahjongWaits} from './rules/mahjong'
+import {MJ_CAP, mahjongFans, mahjongTimes, mahjongWaits} from './rules/mahjong'
 import {zipaiIsGroup, zipaiOil, zipaiWaits} from './rules/zipai'
 import type {CardGameId} from './save-block'
 import type {CardView, MeldView} from './types'
@@ -115,19 +115,20 @@ function mahjongSteps(): Step[] {
   const winFans = mahjongFans(win.flat(), []) ?? []
   const three = tiles('123m 456p 789s 111z 55z')
   const pure = tiles('111m 234m 456m 789m 99m')
-  const pureFan = mahjongFan(pure, [])
+  const pureFans = mahjongFans(pure, []) ?? []
+  const pureFan = mahjongTimes(pure, [])
   // 碰出去的牌也算进门类：手里只有万、筒，碰了一组条子，三门齐了。
   const wan = tiles('123m 456m 789m 55p')
   const pengTiles = tiles('777s')
   const peng: MeldView = {label: '碰 7条 7条 7条', cards: pengTiles}
-  // 暗杠不破门清；杠完补牌自摸，加自摸和杠上开花。
+  // 暗杠不破门清；杠完补牌自摸，门清再乘杠上开花。
   const hidden: MeldView = {label: '暗杠 2筒 2筒 2筒 2筒', cards: tiles('2222p')}
   const kongFans = mahjongFans(wan, [hidden], undefined, true, false, true) ?? []
-  const kongFan = kongFans.reduce((sum, f) => sum + f.fan, 0)
-  // 付钱：一份 = 番数 × 底注；点炮的人一家付两份，自摸三家各付一份（见 rules/mahjong.ts 的 settle）。
-  const demoFan = 4
+  const kongFan = mahjongTimes(wan, [hidden], undefined, true, false, true)
+  // 付钱：一份 = 封顶后倍数 × (1 + 鱼) × 底注；点炮放铳者一家付一份，自摸三家各付一份。
   const demoStake = 10
-  const share = demoFan * demoStake
+  const demoFish = 1
+  const share = kongFan * (1 + demoFish) * demoStake
   const ready = tiles('123m 456m 78m 222p 55p')
   const spare = tiles('4z')[0]
   const waits = mahjongWaits(ready, []).map(c => c.label)
@@ -152,35 +153,39 @@ function mahjongSteps(): Step[] {
     },
     {
       title: '怎么算胡',
-      text: ['14 张分成四句加一对就能胡。吃碰杠亮出来的也算一句，杠也只算一句。', '也可以是七个不一样的对子（七对）：不能吃碰杠，四张一样的不能算两对。', '本桌还要缺一门：万、筒、条三门不能都有，字牌不算。'],
+      text: ['14 张分成四句加一对就能胡。吃碰杠亮出来的也算一句，杠也只算一句。', '也可以是七对：不能吃碰杠，14 张全成对子就行；含四张一样的算豪华七对。', '本桌还要缺一门：万、筒、条三门不能都有，字牌不算。'],
       groups: win.map((g, i) => ({cards: g, note: i === 4 ? '一对' : '一句'})),
     },
     {
       title: '练一练：缺一门',
       text: ['这手四句一对都凑齐了，能胡吗？'],
       groups: [{cards: three, note: '万、筒、条各有一句'}],
-      choice: {options: ['能胡', '不能胡'], answer: mahjongFan(three, []) < 0 ? 1 : 0, ok: '对，三门都有，没缺门，不能胡。打牌时要早点决定不要哪一门。', no: '三门都有，没缺门，不能胡。'},
+      choice: {options: ['能胡', '不能胡'], answer: mahjongTimes(three, []) < 0 ? 1 : 0, ok: '对，三门都有，没缺门，不能胡。打牌时要早点决定不要哪一门。', no: '三门都有，没缺门，不能胡。'},
     },
     {
       title: '练一练：碰出去的也算',
       text: ['亮出来的吃碰杠，和手里的牌一起数门类。手里只有万和筒，但碰出去一组条，能胡吗？'],
       groups: [{cards: wan, note: '手里 11 张，只有万、筒'}, {cards: pengTiles, note: '碰出去的'}],
-      choice: {options: ['能胡', '不能胡'], answer: mahjongFan(wan, [peng]) < 0 ? 1 : 0, ok: '对，碰出去的条也算，三门齐了，不能胡。', no: '碰出去的牌也算，万、筒、条三门都有了。'},
+      choice: {options: ['能胡', '不能胡'], answer: mahjongTimes(wan, [peng]) < 0 ? 1 : 0, ok: '对，碰出去的条也算，三门齐了，不能胡。', no: '碰出去的牌也算，万、筒、条三门都有了。'},
     },
     {
-      title: '番数：牌型',
-      text: ['胡了就有平胡 1 番，再按牌型往上加：碰碰胡 +2，七对 +4，清一色 +4，混一色 +2，字一色 +4。番数是加起来的。', '清一色是全在一门里，没有字牌；一门加字牌是混一色；全是字牌是字一色。', `前面那手胡牌是：${winFans.map(f => `${f.name} ${f.fan}`).join('、')}。`],
-      groups: [{cards: pure, note: '没吃没碰，别人点炮，这手几番？'}],
-      choice: {options: [`${pureFan - 4} 番`, `${pureFan} 番`, `${pureFan + 2} 番`], answer: 1, ok: `对，平胡 1 + 清一色 4 + 门清 1，一共 ${pureFan} 番。`, no: '全是万字，算清一色；没吃没碰，还有门清。'},
-    },
-    {
-      title: '番数：再加 1 番',
-      text: ['门清：没吃、没碰、没明杠，点炮胡也算；暗杠不破门清。', '自摸：自己摸到的牌胡了。', '海底：牌墙摸空的那一轮胡牌，自摸点炮都算。', '杠上开花：杠完补摸的那张，正好自摸胡。四样各加 1 番。'],
-      groups: [{cards: wan, note: '手里 11 张'}, {cards: hidden.cards, note: '暗杠 2筒，杠完补牌自摸胡'}],
+      title: '倍数：牌型',
+      text: ['没大牌也没门清时，平胡算 1 倍；有牌型或场面加成时层层相乘，不再另计平胡。', '碰碰胡、混一色、全求人（吃碰明杠满四副单吊点炮）各 ×2；清一色、七对各 ×4；豪华七对、字一色各 ×8，双豪华七对 ×16。', `前面那手没吃没碰胡牌是：${winFans.map(f => `${f.name} ×${f.times}`).join('、')}。`],
+      groups: [{cards: pure, note: '没吃没碰，别人点炮，这手几倍？'}],
       choice: {
-        options: [`${kongFan - 1} 番`, `${kongFan} 番`, `${kongFan + 1} 番`], answer: 1,
-        ok: `对，${kongFans.map(f => `${f.name} ${f.fan}`).join(' + ')}，一共 ${kongFan} 番。`,
-        no: '暗杠不破门清；杠完自摸还有杠上开花。数数：平胡、门清、自摸、杠上开花。',
+        options: [`${pureFan / 2} 倍`, `${pureFan} 倍`, `${pureFan * 2} 倍`], answer: 1,
+        ok: `对，${pureFans.map(f => `${f.name} ×${f.times}`).join(' × ')} = ${pureFan} 倍。`,
+        no: '全是万字算清一色，没吃没碰还要再乘门清。',
+      },
+    },
+    {
+      title: '场面翻倍与钓鱼',
+      text: [`门清（没吃、没碰、没明杠，暗杠不破，七对不重计）、杠上开花（杠后补牌自摸）、海底（牌墙最后一张自摸或点炮），每样继续 ×2；连乘最高 ${MJ_CAP} 倍封顶。`, '胡牌后再从牌墙翻最多 2 张钓鱼：1、5、9（万筒条）和东风、红中各算 1 条鱼，每条鱼再加 1 倍（封顶后乘 1 + 鱼数）！'],
+      groups: [{cards: wan, note: '手里 11 张'}, {cards: hidden.cards, note: '暗杠 2筒，杠完补牌自摸胡（钓鱼前）'}],
+      choice: {
+        options: [`${kongFan / 2} 倍`, `${kongFan} 倍`, `${kongFan * 2} 倍`], answer: 1,
+        ok: `对，${kongFans.map(f => `${f.name} ×${f.times}`).join(' × ')} = ${kongFan} 倍（自摸不另加倍，改成三家各付）。`,
+        no: '暗杠不破门清，杠完补牌自摸再乘杠上开花；自摸本身不加倍。',
       },
     },
     {
@@ -190,7 +195,7 @@ function mahjongSteps(): Step[] {
     },
     {
       title: '杠',
-      text: ['别人打出的牌，你手里有三张一样的，可以杠（明杠）。手里摸齐四张，自己杠（暗杠）。', '碰过的牌，又摸到第四张，补上去也是杠（补杠）。', '杠完要从牌墙补摸一张。牌墙摸完最后一张后，不能再杠。杠不另外收钱，也不会被抢杠。', '你之前碰了一组 5筒，这时又摸到一张 5筒，能杠吗？'],
+      text: ['别人打出的牌，你手里有三张一样的，可以杠（明杠）。手里摸齐四张，自己杠（暗杠）。', '碰过的牌，又摸到第四张，补上去也是杠（补杠）。', '杠完要从牌墙补摸一张，最后一张后不能再杠，不做抢杠；开杠另收每杠 1 底注（明杠放杠者付、补杠原放碰者付、暗杠三家各付，荒庄作废）。', '你之前碰了一组 5筒，这时又摸到一张 5筒，能杠吗？'],
       choice: {options: ['能杠', '不能杠'], answer: 0, ok: '对，碰过的牌再摸到第四张，可以补杠。', no: '碰过的牌再摸到第四张，可以补杠。'},
     },
     {
@@ -200,8 +205,12 @@ function mahjongSteps(): Step[] {
     },
     {
       title: '怎么付钱',
-      text: ['一份钱 = 番数 × 底注，最少按 1 番算。', '自摸：另外三家各付一份，你一次收三份。', '点炮：只有放炮的那一家付，一个人付两份，另外两家不用付。', '庄家闲家一样，不翻倍，不封顶。', `底注 ¥${demoStake}，别人点炮，你胡了 ${demoFan} 番，放炮的人付多少？`],
-      choice: {options: [`¥${share}`, `¥${share * 2}`, `¥${share * 3}`], answer: 1, ok: `对，一份 ${demoFan} × ${demoStake} = ${share}，点炮的人付两份，一共 ¥${share * 2}。`, no: '先算一份：番数 × 底注。点炮的人一个人付两份。'},
+      text: ['一份钱 = 封顶后倍数 ×（1 + 鱼数）× 底注；开杠另收每杠 1 底注（鱼不跟杠，荒庄作废）。', '点炮：只有放炮的那一家付一份，另外两家不用付。', '自摸：另外三家各付一份，你一次收三份。', `底注 ¥${demoStake}，别人点炮你胡了 ${kongFan} 倍，钓鱼中 ${demoFish} 条，放炮的人付多少？`],
+      choice: {
+        options: [`¥${kongFan * demoStake}`, `¥${share}`, `¥${share * 2}`], answer: 1,
+        ok: `对，${kongFan} 倍 ×（1 + ${demoFish} 鱼）× 底注 ¥${demoStake} = ¥${share}，点炮只有放炮这一家付一份。`,
+        no: '一份 = 倍数 ×（1 + 鱼数）× 底注；点炮只由放炮者一家付一份。',
+      },
     },
     {
       title: '练一练：听牌',
@@ -214,7 +223,11 @@ function mahjongSteps(): Step[] {
     },
     {
       title: '可以开打了',
-      text: ['庄家起手 14 张，先打一张；之后每轮先摸一张，再打一张：点一下选牌，再点同一张打出。', '拿不准就点「提示」，会帮你挑一张，还会先打最少的那门。', '牌摸完没人胡就是荒庄，不输不赢。'],
+      text: [
+        `记住一句话：本桌胡牌须缺一门；平胡 1 倍，大牌与门清、杠花层层相乘（${MJ_CAP} 倍封顶），胡后再翻 2 张『一五九东中』钓鱼加倍，点炮一家赔、自摸三家给！`,
+        '庄家起手 14 张，先打一张；之后每轮先摸一张，再打一张：点一下选牌，再点同一张打出。',
+        '拿不准就点「提示」，会帮你挑一张，还会先打最少的那门；牌摸完没人胡就是荒庄，不输不赢，杠分也作废。',
+      ],
     },
   ]
 }

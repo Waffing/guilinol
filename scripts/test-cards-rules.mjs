@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {makeRng} from '../web/src/cards/deck.ts'
 import {bestOil, zipai, zipaiAdvice, zipaiIsGroup, zipaiOil, zipaiWaits} from '../web/src/cards/rules/zipai.ts'
-import {mahjong, mahjongAdvice, mahjongFan, mahjongFans, mahjongWaits} from '../web/src/cards/rules/mahjong.ts'
+import {MJ_CAP, mahjong, mahjongAdvice, mahjongFans, mahjongShape, mahjongTimes, mahjongWaits} from '../web/src/cards/rules/mahjong.ts'
 import {emptyCards, mergeCards, readCards, recordRound} from '../web/src/cards/save-block.ts'
 import {beats, doudizhu, doudizhuOptions, doudizhuSuggest, identify} from '../web/src/cards/rules/doudizhu.ts'
 
@@ -29,14 +29,14 @@ test('桂柳麻将：缺一门、平和与七对', () => {
   const tile = (suit, n, i = 0) => mk(`${suit}${n}-${i}`, `${n}${suit}`, n, suit)
   const ping = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => tile('m', n))
     .concat([1, 2, 3].map(n => tile('p', n)), [tile('z', 1), tile('z', 1)])
-  assert.ok(mahjongFan(ping, []) >= 1)
+  assert.equal(mahjongTimes(ping, []), 2)
   const pairs = [1, 2, 3].flatMap(n => [1, 2].map(i => tile('m', n, i)))
     .concat([1, 2, 3].flatMap(n => [1, 2].map(i => tile('p', n, i))))
     .concat([1, 2].map(i => tile('z', 1, i)))
-  assert.ok(mahjongFan(pairs, []) >= 4)
+  assert.equal(mahjongTimes(pairs, []), 4)
   const threeSuits = [1, 2, 3].flatMap(n => ['m', 'p', 's'].map(suit => tile(suit, n)))
     .concat([tile('z', 1), tile('z', 2), tile('z', 3), tile('z', 4), tile('z', 5)])
-  assert.equal(mahjongFan(threeSuits, []), -1)
+  assert.equal(mahjongTimes(threeSuits, []), -1)
 })
 
 test('斗地主：牌型识别与比较', () => {
@@ -114,24 +114,160 @@ test('桂柳麻将：杠后能胡、重复顺子能胡、吃牌不算碰碰胡',
   assert.deepEqual(mahjongWaits([...row('m', 1, 2, 3, 4, 5, 6, 7, 8), ...row('p', 2, 2, 2, 5, 5)], []).map(c => c.label), ['3万', '6万', '9万'])
 })
 
-test('桂柳麻将：点炮只有放铳的人付，自摸三家付', () => {
+test('桂柳麻将：翻倍番型、七对系列、门清、全求人与 16 倍封顶', () => {
+  const names = (...args) => mahjongFans(...args)?.map(v => v.name)
+  // 七对 ×4、豪华七对 ×8、双豪华七对 ×16（均不重计门清与碰碰胡）
+  const qiDui = [...row('m', 1, 1, 2, 2, 3, 3), ...row('p', 4, 4, 5, 5, 6, 6), ...row('z', 1, 1)]
+  assert.deepEqual(mahjongFans(qiDui, []), [{name: '七对', times: 4}])
+  assert.equal(mahjongTimes(qiDui, []), 4)
+
+  const haoQi = [...row('m', 1, 1, 1, 1, 2, 2, 3, 3), ...row('p', 4, 4, 5, 5, 6, 6)]
+  assert.deepEqual(mahjongFans(haoQi, []), [{name: '豪华七对', times: 8}])
+  assert.equal(mahjongTimes(haoQi, []), 8)
+
+  const shuangHaoQi = [...row('m', 1, 1, 1, 1, 2, 2, 2, 2, 3, 3), ...row('p', 4, 4, 5, 5)]
+  assert.deepEqual(mahjongFans(shuangHaoQi, []), [{name: '双豪华七对', times: 16}])
+  assert.equal(mahjongTimes(shuangHaoQi, []), 16)
+
+  // 清一色七对 = 4 × 4 = 16；字一色七对 = 8 × 4 → 封顶 16
+  const qingQi = row('m', 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7)
+  assert.equal(mahjongTimes(qingQi, []), 16)
+  const ziQi = row('z', 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7)
+  assert.equal(mahjongTimes(ziQi, []), MJ_CAP)
+
+  // 门清 ×2：暗杠不破、碰破；平胡只在无其他项时出现
+  const anGang = {label: '暗杠 2筒 2筒 2筒 2筒', cards: row('p', 2, 2, 2, 2)}
+  const peng = {label: '碰 2筒 2筒 2筒', cards: row('p', 2, 2, 2)}
+  const hand11 = [...row('m', 1, 2, 3, 4, 5, 6, 7, 8, 9), ...row('z', 1, 1)]
+  assert.deepEqual(names(hand11, [anGang]), ['门清'])
+  assert.equal(mahjongTimes(hand11, [anGang]), 2)
+  assert.deepEqual(names(hand11, [peng]), ['平胡'])
+  assert.equal(mahjongTimes(hand11, [peng]), 1)
+
+  // 全求人 ×2：4 副吃/碰/明杠单吊点炮才算，自摸或含暗杠不算
+  const melds4 = [
+    {label: '吃 1万 2万 3万', cards: row('m', 1, 2, 3)},
+    {label: '碰 2筒 2筒 2筒', cards: row('p', 2, 2, 2)},
+    {label: '碰 3筒 3筒 3筒', cards: row('p', 3, 3, 3)},
+    {label: '杠 4筒 4筒 4筒 4筒', cards: row('p', 4, 4, 4, 4)},
+  ]
+  assert.deepEqual(names([tile('z', 1, 'a')], melds4, tile('z', 1, 'b'), false), ['全求人'])
+  assert.equal(mahjongTimes([tile('z', 1, 'a')], melds4, tile('z', 1, 'b'), false), 2)
+  assert.deepEqual(names([tile('z', 1, 'a'), tile('z', 1, 'b')], melds4, undefined, true), ['平胡'])
+  assert.equal(mahjongTimes([tile('z', 1, 'a')], melds4, tile('z', 1, 'b'), true), 1)
+  assert.deepEqual(names([tile('z', 1, 'a')], [...melds4.slice(0, 3), anGang], tile('z', 1, 'b'), false), ['平胡'])
+
+  // 缺一门 -1，但 mahjongShape 识别出牌型已齐
+  const threeSuitsWin = [...row('m', 1, 2, 3), ...row('p', 4, 5, 6), ...row('s', 7, 8, 9), ...row('z', 1, 1, 1, 5, 5)]
+  assert.equal(mahjongShape(threeSuitsWin, []), true)
+  assert.equal(mahjongTimes(threeSuitsWin, []), -1)
+})
+
+test('桂柳麻将：点炮只有放铳的人付一份，自摸三家付且自摸不加倍', () => {
   const s = mahjong.newGame(10, makeRng(3), 'pay')
   s.seats[0].hand = [...row('m', 1, 2, 3, 4, 5, 6, 7, 8, 9), ...row('p', 2, 2, 2), tile('z', 1, 'a')]
   s.seats[1].hand = [tile('z', 1, 'b'), ...row('s', 1, 4, 7, 9)]
   s.seats[2].hand = s.seats[3].hand = []
+  s.pool = [mk('f1', '2万', 2, 'm'), mk('f2', '西', 3, 'z'), mk('r', '8万', 8, 'm')]
   s.turn = 1
   s.seats[1].human = true
   s.selection = [0]
   mahjong.action(s, 'discard', 1)
   assert.equal(s.phase, 'claim')
   mahjong.action(s, 'huClaim', 0)
-  assert.equal(s.result.deltas[0], -s.result.deltas[1])
-  assert.deepEqual(s.result.deltas.slice(2), [0, 0])
+  assert.deepEqual(s.result.deltas, [20, -20, 0, 0])
+
   const z = mahjong.newGame(10, makeRng(3), 'self')
   z.seats[0].hand = [...row('m', 1, 2, 3, 4, 5, 6, 7, 8, 9), ...row('p', 2, 2, 2), tile('z', 1, 'a'), tile('z', 1, 'b')]
+  z.pool = [mk('f1', '2万', 2, 'm'), mk('f2', '西', 3, 'z'), mk('r', '8万', 8, 'm')]
   mahjong.action(z, 'hu', 0)
-  assert.equal(z.result.deltas.reduce((a, b) => a + b, 0), 0)
-  assert.ok(z.result.deltas.slice(1).every(v => v < 0))
+  assert.deepEqual(z.result.deltas, [60, -20, -20, -20])
+})
+
+test('桂柳麻将：规格 6.4 三个标准算例、荒庄杠分作废与三门齐提示', () => {
+  const table = id => mahjong.newGame(10, makeRng(1), id, {
+    seatNames: ['A', 'B', 'C', 'D'],
+    humans: [true, true, true, true],
+  })
+
+  // 算例 1：闲家 B 非门清点炮平胡 C，翻二万、西风（0 鱼）→ B+10 C-10
+  const c1 = table('spec-6.4-1')
+  c1.seats[1].melds = [{label: '吃 1万 2万 3万', cards: row('m', 1, 2, 3)}]
+  c1.seats[1].hand = [...row('m', 4, 5, 6, 7, 8, 9), ...row('p', 2, 2, 2), tile('p', 5, 'a')]
+  c1.seats[2].hand = [tile('p', 5, 'b'), tile('s', 9, 's9')]
+  c1.seats[0].hand = c1.seats[3].hand = []
+  c1.pool = [mk('f1', '2万', 2, 'm'), mk('f2', '西', 3, 'z'), mk('r', '8万', 8, 'm')]
+  c1.turn = 2
+  c1.selection = [0]
+  mahjong.action(c1, 'discard', 2)
+  mahjong.action(c1, 'huClaim', 1)
+  assert.deepEqual(c1.result.deltas, [0, 10, -10, 0])
+
+  // 算例 1 变体：B 门清 + 中 1 鱼 → C 付 2 × 2 × 10 = 40
+  const c1b = table('spec-6.4-1b')
+  c1b.seats[1].hand = [...row('m', 1, 2, 3, 4, 5, 6, 7, 8, 9), ...row('p', 2, 2, 2), tile('p', 5, 'a')]
+  c1b.seats[2].hand = [tile('p', 5, 'b'), tile('s', 9, 's9')]
+  c1b.seats[0].hand = c1b.seats[3].hand = []
+  c1b.pool = [mk('f1', '1万', 1, 'm'), mk('f2', '西', 3, 'z'), mk('r', '8万', 8, 'm')]
+  c1b.turn = 2
+  c1b.selection = [0]
+  mahjong.action(c1b, 'discard', 2)
+  mahjong.action(c1b, 'huClaim', 1)
+  assert.deepEqual(c1b.result.deltas, [0, 40, -40, 0])
+
+  // 算例 2：庄家 A 自摸清一色七对 + 1 鱼（五条）→ 三家各 -320，A +960
+  const c2 = table('spec-6.4-2')
+  c2.seats[0].hand = row('m', 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7)
+  c2.pool = [mk('f1', '5条', 5, 's'), mk('f2', '西', 3, 'z'), mk('r', '8万', 8, 'm')]
+  mahjong.action(c2, 'hu', 0)
+  assert.deepEqual(c2.result.deltas, [960, -320, -320, -320])
+
+  // 算例 3：B 先碰 A 的 2筒，再补杠 2筒，补牌自摸碰碰胡 + 杠上花，翻一筒、红中（2 鱼）→ A-130 B+370 C-120 D-120
+  const c3 = table('spec-6.4-3')
+  c3.seats[0].hand = [mk('p2a', '2筒', 2, 'p'), ...row('m', 2, 5, 8)]
+  c3.seats[1].hand = [
+    mk('p2b', '2筒', 2, 'p'), mk('p2c', '2筒', 2, 'p'), mk('p2d', '2筒', 2, 'p'),
+    ...row('m', 1, 1, 1, 3, 3, 3, 5, 5, 5), mk('z1a', '东', 1, 'z'),
+  ]
+  c3.seats[2].hand = [tile('s', 2, 'c')]
+  c3.seats[3].hand = [tile('s', 8, 'd')]
+  c3.pool = [mk('z1b', '东', 1, 'z'), mk('f1', '1筒', 1, 'p'), mk('f2', '中', 5, 'z'), mk('r', '8万', 8, 'm')]
+  c3.turn = 0
+  c3.selection = [0]
+  mahjong.action(c3, 'discard', 0)
+  mahjong.action(c3, 'peng', 1)
+  mahjong.action(c3, 'selfgang:p2', 1)
+  mahjong.action(c3, 'hu', 1)
+  assert.deepEqual(c3.result.deltas, [-130, 370, -120, -120])
+
+  // 荒庄杠分作废：开杠后摸完牌墙无人胡，deltas 全 0
+  const drawGame = mahjong.newGame(10, makeRng(9), 'draw-kong')
+  drawGame.seats[0].hand = [...row('m', 1, 1, 1, 1), ...row('p', 1, 2, 3, 4, 5, 6, 7, 8), ...row('z', 1, 2)]
+  drawGame.seats[1].hand = row('s', 1, 4, 7)
+  drawGame.seats[2].hand = row('s', 2, 5, 8)
+  drawGame.seats[3].hand = row('s', 3, 6, 9)
+  drawGame.pool = [tile('z', 3, 'last')]
+  mahjong.action(drawGame, 'selfgang:m1', 0)
+  assert.equal(drawGame.data.kongs.length, 1)
+  drawGame.selection = [0]
+  mahjong.action(drawGame, 'discard', 0)
+  assert.equal(drawGame.phase, 'over')
+  assert.equal(drawGame.result.title, '荒庄')
+  assert.deepEqual(drawGame.result.deltas, [0, 0, 0, 0])
+  assert.deepEqual(drawGame.seats.map(v => v.score), [0, 0, 0, 0])
+
+  // 三门齐被缺一门挡住时：点炮记日志，摸牌改 prompt
+  const hint = mahjong.newGame(10, makeRng(4), 'three-suit-hint')
+  hint.seats[0].hand = [...row('m', 1, 2, 3), ...row('p', 4, 5, 6), ...row('s', 7, 8, 9), ...row('z', 1, 1, 1), mk('z5a', '中', 5, 'z')]
+  hint.seats[1].hand = hint.seats[2].hand = []
+  hint.seats[3].hand = [mk('z5b', '中', 5, 'z'), mk('m9', '9万', 9, 'm')]
+  hint.seats[3].human = true
+  hint.pool = [mk('z5c', '中', 5, 'z'), mk('r', '8万', 8, 'm')]
+  hint.turn = 3
+  hint.selection = [0]
+  mahjong.action(hint, 'discard', 3)
+  assert.ok(hint.log.some(line => line.includes('差缺一门：中 本可以胡')))
+  assert.equal(hint.prompt, '牌型齐了，但万筒条三门都有——缺一门才能胡')
 })
 
 test('桂柳麻将：暗杠补牌，牌河按家分开', () => {
