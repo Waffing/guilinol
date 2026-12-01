@@ -50,6 +50,7 @@ let table3dFailed = false
 let stageSize: ResizeObserver | null = null
 let pendingInvite: RoomInvite | null = null
 let returnFocus: HTMLElement | null = null
+let inviteNote: HTMLElement | null = null
 /** 常驻播报区：牌桌整块重画，提示语改变时只在这里念一次。 */
 let liveBox: HTMLElement | null = null
 let net: {send: (packet: object) => void; self: () => {uid: number; id: string; name: string}; peers: () => {uid: number; name: string}[]} | null = null
@@ -122,17 +123,27 @@ function ensureRoot(): void {
   inviteBox.className = 'cd-invite'
   inviteBox.setAttribute('role', 'region')
   inviteBox.setAttribute('aria-label', '牌局邀请')
-  inviteBox.setAttribute('aria-live', 'polite')
   inviteBox.hidden = true
-  document.body.append(inviteBox)
+  // 邀请卡显隐时同帧塞内容，读屏常漏念；播报交给一直在场的节点。
+  inviteNote = document.createElement('p')
+  inviteNote.className = 'cd-live'
+  inviteNote.setAttribute('aria-live', 'assertive')
+  document.body.append(inviteBox, inviteNote)
   inviteBox.addEventListener('click', onInviteClick)
   root.addEventListener('click', onClick)
   startWatchdog()
   window.addEventListener('keydown', event => {
-    if (event.key === 'Tab' && root && !root.hidden) { trapFocus(event); return }
+    if (event.defaultPrevented || event.isComposing) return
+    const open = !!root && !root.hidden
+    if (event.key === 'Tab' && open) { trapFocus(event); return }
     if (event.code !== 'Escape') return
-    if (inviteBox && !inviteBox.hidden) { event.preventDefault(); respondInvite(false); return }
-    if (root && !root.hidden) { event.preventDefault(); closeCards() }
+    // 面板收着时，邀请卡只在自己有焦点时接 Escape，不抢走路界面和聊天框的 Escape。
+    const invite = !!inviteBox && !inviteBox.hidden && (open || inviteBox.contains(document.activeElement))
+    if (!invite && !open) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (invite) respondInvite(false)
+    else closeCards()
   }, true)
 }
 
@@ -532,11 +543,19 @@ function dropTable3D(): void {
 function renderInvite(): void {
   if (pendingInvite && !inviteBox) ensureRoot()
   if (!inviteBox) return
-  // 邀请卡挂在面板外；弹出时放开模态，读屏才找得到它。
-  root?.querySelector('.cards-panel')?.setAttribute('aria-modal', pendingInvite ? 'false' : 'true')
-  if (!pendingInvite) { inviteBox.hidden = true; inviteBox.innerHTML = ''; return }
+  if (!pendingInvite) {
+    const hadFocus = inviteBox.contains(document.activeElement)
+    inviteBox.hidden = true
+    inviteBox.innerHTML = ''
+    if (inviteNote) inviteNote.textContent = ''
+    // 焦点在邀请卡上时卡没了，落回面板，别掉到模态外的 body。
+    if (hadFocus && root && !root.hidden) root.querySelector<HTMLElement>('.cd-close')?.focus({preventScroll: true})
+    return
+  }
   const invite = pendingInvite
+  const fresh = inviteBox.hidden
   inviteBox.hidden = false
+  if (fresh && inviteNote) inviteNote.textContent = `${invite.name} 邀请你打${GAMES[invite.game].name}，按 Tab 到邀请卡接受或拒绝`
   inviteBox.innerHTML = `
     <div class="cd-invite-card" role="alertdialog" aria-label="牌局邀请">
       <span class="cd-intro-kicker">牌局邀请</span>
@@ -553,8 +572,21 @@ function render(): void {
   paintFrame ||= requestAnimationFrame(() => { paintFrame = 0; paint() })
 }
 
+/** 整块重画会把焦点丢回 body、跳出模态面板：按原按钮找回，找不到就落到面板里第一个能点的地方。 */
+function keepFocus(was: HTMLElement | null): void {
+  if (!root || !body || !was) return
+  const now = document.activeElement
+  if (now instanceof HTMLElement && root.contains(now) && now.getClientRects().length) return
+  const {act, id, index} = was.dataset
+  const same = act ? body.querySelector<HTMLElement>(`[data-act="${CSS.escape(act)}"]${id ? `[data-id="${CSS.escape(id)}"]` : ''}${index ? `[data-index="${CSS.escape(index)}"]` : ''}`) : null
+  const next = same ?? body.querySelector<HTMLElement>('button:not(:disabled), [href], [tabindex="0"]') ?? root.querySelector<HTMLElement>('.cd-close')
+  next?.focus({preventScroll: true})
+}
+
 function paint(): void {
   if (!root || !body || root.hidden) return
+  const active = document.activeElement
+  const was = active instanceof HTMLElement && root.contains(active) ? active : null
   if (isRoomActive() || state) { page = gameId; tutorialOpen = false; boardOpen = false }
   root.querySelector('.cd-rank')?.classList.toggle('on', boardOpen)
   root.dataset.game = page
@@ -593,6 +625,7 @@ function paint(): void {
   const view = state ? 'table' : room ? `room:${room.id}` : boardOpen ? 'board' : tutorialOpen ? 'tutorial' : `lobby:${page}`
   if (view !== shownView && !state && !boardOpen && !tutorialOpen) enterView(body)
   shownView = view
+  keepFocus(was)
 }
 
 function settleWith(delta: number, win: boolean, roundId: string, game: CardGameId): void {
