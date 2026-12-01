@@ -4,7 +4,7 @@ import {cardsTransaction} from '../game/commerce'
 import {getActiveSaveSnapshot} from '../game/save'
 import {makeRng} from './deck'
 import {beijingDay, CARD_GAME_IDS, DAILY_WIN_BONUS, recordRound, type CardGameId} from './save-block'
-import {renderBoard, resetBoard, setBoard} from './board'
+import {boardGame, renderBoard, resetBoard, setBoard} from './board'
 import {createTable3D, type Table3D} from './table3d'
 import {faceHtml, fontsReady} from './faces'
 import {inviteText} from './chat-invite'
@@ -140,6 +140,15 @@ function ensureRoot(): void {
     if (from instanceof HTMLElement && !inviteBox?.contains(from) && !root?.contains(from)) inviteReturn = from
   })
   root.addEventListener('click', onClick)
+  // 房间号填到一半被别的刷新打断时照旧；回车直接加入。
+  root.addEventListener('input', event => {
+    const input = event.target
+    if (input instanceof HTMLInputElement && input.matches('.cd-room-input')) roomCode = input.value
+  })
+  root.addEventListener('keydown', event => {
+    const input = event.target
+    if (event.key === 'Enter' && !event.isComposing && input instanceof HTMLInputElement && input.matches('.cd-room-input')) { event.preventDefault(); joinTyped() }
+  })
   startWatchdog()
   window.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing) return
@@ -152,6 +161,9 @@ function ensureRoot(): void {
     event.preventDefault()
     event.stopPropagation()
     if (invite) respondInvite(false)
+    // Escape 先收起邀请签、规则抽屉，再关面板。
+    else if (seatPop >= 0) { seatPop = -1; render() }
+    else if (rulesOpen) { rulesOpen = false; render() }
     else closeCards()
   }, true)
 }
@@ -174,21 +186,55 @@ function trapFocus(event: KeyboardEvent): void {
 
 function onClick(event: Event): void {
   const el = (event.target as Element | null)?.closest<HTMLElement>('[data-act]')
-  if (!el || !root || root.hidden) return
+  if (!root || root.hidden) return
+  // 邀请签展开时，点签外任何地方都先收起它。
+  const inPop = !!(event.target as Element | null)?.closest('.cd-slot-pop')
+  if (seatPop >= 0 && !inPop && el?.dataset.act !== 'seat-invite') { seatPop = -1; render() }
+  if (!el) return
   const act = el.dataset.act
   if (act === 'close') { closeCards(); return }
   if (act === 'page') {
     const next = el.dataset.id as CardGameId
-    if (GAMES[next]) { gameId = page = next; render() }
+    if (GAMES[next]) { gameId = page = next; rulesOpen = false; seatPop = -1; render() }
+    return
+  }
+  if (act === 'rules') {
+    rulesOpen = !rulesOpen
+    fresh = rulesOpen ? 'rules' : ''
+    render()
+    return
+  }
+  if (act === 'seat-invite') {
+    const index = Number(el.dataset.index)
+    seatPop = seatPop === index ? -1 : index
+    fresh = seatPop >= 0 ? 'pop' : ''
+    render()
+    return
+  }
+  if (act === 'copy-room') {
+    const id = currentRoom()?.id
+    if (!id) return
+    const failed = (): void => toast('复制没成功，长按房间号手动复制')
+    if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(id).then(() => toast('房间号已复制，发给好友就能加入'), failed)
+    else failed()
+    return
+  }
+  if (act === 'board-play') {
+    const id = boardGame()
+    boardOpen = false
+    if (id !== 'all') gameId = page = id
+    else page = 'hall'
+    render()
     return
   }
   if (act === 'back') {
+    if (rulesOpen) { rulesOpen = false; render(); return }
     if (boardOpen) { boardOpen = false; render(); return }
     if (tutorialOpen) { tutorialOpen = false; render(); return }
     if (isRoomActive()) { toast('先离开房间再返回'); return }
     if (state && state.phase !== 'over') { toast('这局还没打完，点 × 可以先收起牌桌'); return }
     if (state) state = null
-    else page = 'hall'
+    else { page = 'hall'; rulesOpen = false }
     render()
     return
   }
@@ -211,21 +257,27 @@ function onClick(event: Event): void {
   if (act === 'tutorial') { tutorialOpen = true; render(); return }
   if (act === 'hint') { hint(); return }
   if (act === 'create-room') { createRoom(gameId, stake); return }
-  if (act === 'join-room') {
-    const value = (root.querySelector('.cd-room-input') as HTMLInputElement | null)?.value ?? ''
-    joinRoom(value, gameId, stake)
-    return
-  }
+  if (act === 'join-room') { joinTyped(); return }
   if (act === 'invite') {
     const uid = Number(el.dataset.uid)
     const name = el.dataset.name ?? '玩家'
-    if (uid) inviteUid(uid, name)
+    // 还没开房就点了空位邀请：先替他开好房，再发邀请。
+    if (!uid || !currentRoom() && !createRoom(gameId, stake)) return
+    inviteUid(uid, name)
+    invited.set(uid, Date.now() + 30000)
+    setTimeout(render, 30100)
+    render()
     return
   }
   if (act === 'ready') { toggleReady(); return }
-  if (act === 'post-invite') { void postInvite(); return }
+  if (act === 'post-invite') {
+    if (!currentRoom() && !createRoom(gameId, stake)) return
+    void postInvite()
+    return
+  }
   if (act === 'start-room') { startRoom(); return }
   if (act === 'leave-room') {
+    seatPop = -1
     if (isRoomActive()) leaveRoom()
     else { state = null; render() }
     return
@@ -249,67 +301,140 @@ function onClick(event: Event): void {
   if (act === 'action' && el.dataset.id) dispatch(el.dataset.id)
 }
 
-function renderLobby(): string {
-  const rec = getActiveSaveSnapshot().cards.games[gameId]
-  const g = GAMES[gameId]
-  const bonusDone = getActiveSaveSnapshot().cards.bonusDay >= beijingDay(Date.now())
-  const peers = net?.peers().filter(p => p.uid && p.name).slice(0, 8) ?? []
+function joinTyped(): void {
+  const input = root?.querySelector<HTMLInputElement>('.cd-room-input')
+  roomCode = input?.value.trim() ?? roomCode
+  joinRoom(roomCode, gameId, stake)
+}
+
+/** 准备台：规则抽屉开没开、哪个空位的邀请签展开着、房间号填到一半——整块重画后照旧。 */
+let rulesOpen = false
+let seatPop = -1
+let roomCode = ''
+/** 刚展开的抽屉或邀请签：只在展开那一下播进场，别的重画不重播。 */
+let fresh: '' | 'rules' | 'pop' = ''
+/** 刚邀请过的人：30 秒内不重复邀请。 */
+const invited = new Map<number, number>()
+let invitedRoom = ''
+const LOBBY_AI = ['阿秀', '老表', '阿婆']
+
+interface Slot {name: string; human: boolean; me: boolean; host: boolean; ready: boolean}
+
+/** 座位按自己坐南、逆时针排：下家在右、对家在上、上家在左，和 3D 牌桌一致。 */
+const placesOf = (count: number): string[] => count === 4 ? ['bottom', 'right', 'top', 'left'] : ['bottom', 'right', 'left']
+
+function invitePop(room: RoomView | null): string {
+  const online = !!net?.self().uid
+  const seated = new Set(room?.seats.map(s => s.uid) ?? [])
+  const now = Date.now()
+  const peers = net?.peers().filter(p => p.uid && p.name && !seated.has(p.uid)).slice(0, 6) ?? []
+  const cooling = now < postedUntil
+  const list = !online
+    ? '<span class="cd-pop-none">登录并联机后才能邀请</span>'
+    : peers.length
+      ? peers.map(p => {
+        const sent = (invited.get(p.uid) ?? 0) > now
+        return `<button class="cd-pop-peer" data-act="invite" data-uid="${p.uid}" data-name="${escape(p.name)}"${sent ? ' disabled' : ''}><b>${escape(p.name)}</b><span>${sent ? '已邀请' : '邀请'}</span></button>`
+      }).join('')
+      : '<span class="cd-pop-none">附近还没有其他玩家</span>'
   return `
-    <div class="cd-lobby">
-      <section class="cd-intro">
-        <span class="cd-intro-kicker">${escape(g.subtitle)}</span>
-        <h3>${escape(g.name)}</h3>
-        <ul>${g.rules.map(r => `<li>${escape(r)}</li>`).join('')}</ul>
-        ${hasTutorial(gameId) ? `<button class="cd-learn${tutorialDone(gameId) ? '' : ' fresh'}" data-act="tutorial">${tutorialDone(gameId) ? '再看一遍教学' : '第一次玩？先看教学'}</button>` : ''}
-      </section>
-      <section class="cd-setup">
-        <h4>开局设置</h4>
-        <div class="cd-stakes">${STAKES.map(v => `<button class="cd-stake${v === stake ? ' on' : ''}" data-act="stake" data-value="${v}">¥${v}</button>`).join('')}</div>
-        <p class="cd-balance">钱包 ¥${getActiveSaveSnapshot().money.toLocaleString('zh-CN')} · 本局底注 ¥${stake} · 赢了按倍数入账，输了按倍数扣</p>
-        <button class="cd-start" data-act="start">单机开一桌</button>
-        <p class="cd-bonus${bonusDone ? ' done' : ''}">${bonusDone ? '今日首胜奖励已领取' : `今日首胜额外奖励 ¥${DAILY_WIN_BONUS}`}</p>
-        <div class="cd-record"><span>${rec.plays} 局</span><span>${rec.wins} 胜</span><span>最好 ¥${rec.best}</span></div>
-      </section>
-      <section class="cd-net">
-        <h4>联机开桌</h4>
-        <p class="cd-net-hint">开房后把房间号发给好友；也可以直接邀请附近玩家。房主出牌、电脑代打空位。</p>
-        <div class="cd-net-row">
-          <button class="cd-net-btn" data-act="create-room">创建房间</button>
-          <input class="cd-room-input" type="text" maxlength="64" placeholder="输入房间号" aria-label="房间号">
-          <button class="cd-net-btn cd-ghost" data-act="join-room">加入</button>
-        </div>
-        <div class="cd-peers">
-          <span>附近玩家</span>
-          ${peers.length ? peers.map(p => `<button class="cd-peer" data-act="invite" data-uid="${p.uid}" data-name="${escape(p.name)}">${escape(p.name)} · 邀请</button>`).join('') : '<em>附近还没有其他玩家</em>'}
-        </div>
-      </section>
+    <div class="cd-slot-pop${fresh === 'pop' ? ' enter' : ''}" role="group" aria-label="邀请入座">
+      ${list}
+      ${online ? `<button class="cd-pop-chat" data-act="post-invite"${cooling ? ' disabled' : ''}>${cooling ? '已发到世界聊天' : '发到世界聊天'}</button>` : ''}
     </div>`
 }
 
-function renderRoom(room: RoomView): string {
-  const host = isRoomHost()
-  const seats = room.seats.map((s, i) => `
-    <div class="cd-room-seat${s.me ? ' me' : ''}${uidIsHost(room, s.uid) ? ' host' : ''}">
-      <b>${escape(s.name || `空位 ${i + 1}`)}</b>
-      <span>${s.human ? s.ready ? '已准备' : '未准备' : '电脑代打'}</span>
-      ${uidIsHost(room, s.uid) ? '<em>房主</em>' : ''}
-    </div>`).join('')
+function slotHtml(game: CardGameId, slot: Slot, index: number, place: string, invitable: boolean, room: RoomView | null): string {
+  const tag = game === 'mahjong' ? '东南西北'[index] : index === 0 && game !== 'doudizhu' ? '庄' : slot.me ? '我' : slot.human ? [...slot.name][0] ?? '' : ''
+  const kind = slot.me ? 'me' : slot.human ? 'human' : 'ai'
+  const state = slot.me && !room
+    ? `钱包 ¥${getActiveSaveSnapshot().money.toLocaleString('zh-CN')}`
+    : slot.human
+      ? room?.stage === 'waiting' ? slot.ready ? '已准备' : '未准备' : ''
+      : '电脑代打'
+  const open = invitable && seatPop === index
   return `
-    <div class="cd-room">
-      <div class="cd-room-head">
-        <span class="cd-intro-kicker">联机房间</span>
-        <h3>${escape(GAMES[room.game].name)} · 底注 ¥${room.stake}</h3>
-        <p>房间号 <code>${escape(room.id)}</code> · 房主 ${escape(room.seats.find(s => s.uid === room.hostUid)?.name ?? '')}</p>
-      </div>
-      <div class="cd-room-seats">${seats}</div>
-      <div class="cd-room-actions">
-        ${room.mySeat >= 0 ? `<button class="cd-net-btn" data-act="ready">${room.seats[room.mySeat]?.ready ? '取消准备' : '准备'}</button>` : '<em>正在等待房主安排座位…</em>'}
-        ${host ? '<button class="cd-net-btn cd-primary" data-act="start-room">开始牌局</button>' : ''}
-        <button class="cd-net-btn cd-ghost" data-act="leave-room">离开房间</button>
-      </div>
-      ${room.stage === 'waiting' && room.seats.some(s => !s.human) ? `<button class="cd-net-btn cd-chat-post" data-act="post-invite"${Date.now() < postedUntil ? ' disabled' : ''}>${Date.now() < postedUntil ? '已发到世界聊天' : '邀请到世界聊天'}</button>` : ''}
-      <p class="cd-net-hint">${host ? '所有真人都准备好后即可开局；空位由电脑代打。' : '准备后等待房主开局。'}</p>
+    <div class="cd-slot cd-slot-${place}" data-seat="${index}" data-kind="${kind}"${slot.human && room ? ` data-ready="${slot.ready}"` : ''}>
+      <span class="cd-slot-tag">${escape(tag)}</span>
+      <b class="cd-slot-name">${slot.me ? '你' : escape(slot.name)}${slot.host ? '<em>房主</em>' : ''}</b>
+      <small class="cd-slot-state">${state}</small>
+      ${invitable ? `<button class="cd-slot-invite" data-act="seat-invite" data-index="${index}" aria-expanded="${open}" aria-label="邀请玩家顶替${escape(slot.name)}">邀请</button>` : ''}
+      ${open ? invitePop(room) : ''}
     </div>`
+}
+
+/** 开桌台：桌子居中，座位围桌常驻——空位就是电脑代打，点「邀请」就地拉附近玩家或发世界聊天。 */
+function renderDesk(room: RoomView | null): string {
+  const game = room?.game ?? gameId
+  const g = GAMES[game]
+  const rec = getActiveSaveSnapshot().cards.games[game]
+  const count = room ? room.seats.length : game === 'mahjong' ? 4 : 3
+  const me = room ? Math.max(0, room.mySeat) : 0
+  const places = placesOf(count)
+  // 刚点加入、房主还没回座位时不能邀请：房号可能根本不存在。
+  const waiting = !room || room.stage === 'waiting' && room.mySeat >= 0
+  const slots: Slot[] = room
+    ? room.seats.map(s => ({name: s.name, human: s.human, me: s.me, host: uidIsHost(room, s.uid), ready: s.ready}))
+    : Array.from({length: count}, (_, i) => ({name: i ? LOBBY_AI[i % LOBBY_AI.length] : '', human: !i, me: !i, host: false, ready: true}))
+  const seats = slots.map((slot, i) => slotHtml(game, slot, i, places[(i - me + count) % count], waiting && !slot.human, room)).join('')
+  const tutorial = !room && hasTutorial(game)
+  return `
+    <div class="cd-prep">
+      <nav class="cd-prep-bar" aria-label="${escape(g.name)}">
+        ${tutorial ? `<button class="cd-learn${tutorialDone(game) ? '' : ' fresh'}" data-act="tutorial">${tutorialDone(game) ? '教学' : '先看教学'}</button>` : ''}
+        <button class="cd-rules-btn" data-act="rules" aria-expanded="${rulesOpen}" aria-controls="cd-rules">规则</button>
+        ${rec.plays ? `<span class="cd-record">${rec.plays} 局 · ${rec.wins} 胜 · 最好 ¥${rec.best.toLocaleString('zh-CN')}</span>` : ''}
+      </nav>
+      <div class="cd-desk cd-desk-${game}" data-mode="${room ? 'room' : 'lobby'}" data-seats="${count}">
+        ${seats}
+        <div class="cd-core">${room ? roomCore(room) : lobbyCore()}</div>
+      </div>
+      <aside class="cd-rules${fresh === 'rules' ? ' enter' : ''}" id="cd-rules" aria-label="${escape(g.name)}规则"${rulesOpen ? '' : ' hidden'}>
+        <header><b>${escape(g.subtitle)}</b><button class="cd-rules-x" data-act="rules" aria-label="收起规则">×</button></header>
+        <ol>${g.rules.map(r => `<li>${escape(r)}</li>`).join('')}</ol>
+        ${tutorial ? '<button class="cd-learn" data-act="tutorial">一步步看教学</button>' : ''}
+      </aside>
+    </div>`
+}
+
+function lobbyCore(): string {
+  const money = getActiveSaveSnapshot().money
+  const bonusDone = getActiveSaveSnapshot().cards.bonusDay >= beijingDay(Date.now())
+  return `
+    <div class="cd-stakes" role="group" aria-label="底注">
+      <span class="cd-core-label" aria-hidden="true">底注</span>
+      ${STAKES.map(v => `<button class="cd-stake${v === stake ? ' on' : ''}${money < v ? ' poor' : ''}" data-act="stake" data-id="${v}" data-value="${v}" aria-pressed="${v === stake}">¥${v}</button>`).join('')}
+    </div>
+    <div class="cd-go">
+      <button class="cd-start" data-act="start">单机开桌</button>
+      <button class="cd-open" data-act="create-room">开房间</button>
+    </div>
+    <p class="cd-bonus${bonusDone ? ' done' : ''}">${bonusDone ? '今日首胜奖励已领' : `今日首胜再得 ¥${DAILY_WIN_BONUS}`}</p>
+    <div class="cd-join">
+      <input class="cd-room-input" type="text" maxlength="64" placeholder="有房间号？" aria-label="房间号" value="${escape(roomCode)}">
+      <button class="cd-join-btn" data-act="join-room">加入</button>
+    </div>`
+}
+
+function roomCore(room: RoomView): string {
+  const host = isRoomHost()
+  const mine = room.mySeat >= 0 ? room.seats[room.mySeat] : null
+  const waitingFor = room.seats.filter(s => s.human && !s.ready).length
+  const status = !mine
+    ? '正在入座…'
+    : host
+      ? waitingFor ? `等 ${waitingFor} 人准备` : '都准备好了'
+      : mine.ready ? '等房主开局' : '准备好就点「准备」'
+  const ready = mine && !host ? `<button class="${!host && !mine.ready ? 'cd-start' : 'cd-open'}" data-act="ready">${mine.ready ? '取消准备' : '准备'}</button>` : ''
+  return `
+    <button class="cd-code" data-act="copy-room" aria-label="复制房间号 ${escape(room.id)}"><small>房号</small><code>${escape(room.id)}</code></button>
+    <span class="cd-room-stake">底注 ¥${room.stake}</span>
+    <p class="cd-core-state" data-waiting="${waitingFor}">${status}</p>
+    <div class="cd-go">
+      ${host ? `<button class="cd-start" data-act="start-room"${waitingFor ? ' aria-disabled="true"' : ''}>开始牌局</button>` : ''}
+      ${ready}
+    </div>
+    <button class="cd-leave" data-act="leave-room">离开房间</button>`
 }
 
 /** 把房间发到世界聊天，别人在聊天里点卡片就能直接加入；30 秒内不重复发。 */
@@ -673,12 +798,24 @@ function keepFocus(was: HTMLElement | null): void {
   if (!root || !body || !was) return
   const now = document.activeElement
   if (now instanceof HTMLElement && root.contains(now) && now.getClientRects().length) return
-  const {act, id, index} = was.dataset
+  if (was instanceof HTMLInputElement && was.classList.contains('cd-room-input')) {
+    const input = body.querySelector<HTMLInputElement>('.cd-room-input')
+    if (input && input.getClientRects().length) {
+      input.focus({preventScroll: true})
+      const at = was.selectionStart ?? input.value.length
+      input.setSelectionRange(at, was.selectionEnd ?? at)
+      return
+    }
+  }
+  const {act, id, index, uid} = was.dataset
   // 原按钮重画后可能置灰或藏起来：只认还能点、看得见的。
   const usable = (sel: string): HTMLElement | undefined => Array.from(body!.querySelectorAll<HTMLElement>(sel))
     .find(el => !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0)
-  const same = act ? usable(`[data-act="${CSS.escape(act)}"]${id ? `[data-id="${CSS.escape(id)}"]` : ''}${index ? `[data-index="${CSS.escape(index)}"]` : ''}`) : undefined
-  const next = same ?? usable('button, [href], [tabindex="0"]') ?? root.querySelector<HTMLElement>('.cd-close')
+  const same = act ? usable(`[data-act="${CSS.escape(act)}"]${id ? `[data-id="${CSS.escape(id)}"]` : ''}${index ? `[data-index="${CSS.escape(index)}"]` : ''}${uid ? `[data-uid="${CSS.escape(uid)}"]` : ''}`) : undefined
+  // 邀请签收起后，焦点回到那个座位的「邀请」。
+  const seat = was.closest<HTMLElement>('[data-seat]')?.dataset.seat
+  const home = seat ? usable(`[data-seat="${CSS.escape(seat)}"] button`) : undefined
+  const next = same ?? home ?? usable('button, [href], [tabindex="0"]') ?? root.querySelector<HTMLElement>('.cd-close')
   next?.focus({preventScroll: true})
 }
 
@@ -686,7 +823,12 @@ function paint(): void {
   if (!root || !body || root.hidden) return
   const active = document.activeElement
   const was = active instanceof HTMLElement && root.contains(active) ? active : null
+  const room = currentRoom()
+  // 接别的牌种的邀请、输入别桌房号时，顶栏跟着房间走。
+  if (room) gameId = room.game
+  else if (state) gameId = state.game
   if (isRoomActive() || state) { page = gameId; tutorialOpen = false; boardOpen = false }
+  if (state || boardOpen || tutorialOpen || page === 'hall' && !room) { rulesOpen = false; seatPop = -1 }
   root.querySelector('.cd-rank')?.classList.toggle('on', boardOpen)
   root.dataset.game = page
   root.classList.toggle('playing', !!state)
@@ -697,7 +839,6 @@ function paint(): void {
   const meta = root.querySelector<HTMLElement>('.cd-meta')!
   const notes = state ? tableNotes(state, mySeat()) : ''
   if (meta.innerHTML !== notes) meta.innerHTML = notes
-  const room = currentRoom()
   root.dataset.view = state
     ? 'table'
     : room
@@ -719,7 +860,7 @@ function paint(): void {
     body.innerHTML = renderTable()
     mountTable()
     afterRender(body, state)
-  } else body.innerHTML = room ? renderRoom(room) : page === 'hall' ? renderHall() : renderLobby()
+  } else body.innerHTML = page === 'hall' && !room ? renderHall() : renderDesk(room)
   const said = state ? body.querySelector('.cd-prompt span')?.textContent ?? '' : ''
   if (liveBox && liveBox.textContent !== said) liveBox.textContent = said
   if (!state) { forgetTable(); dropTable3D() }
@@ -727,6 +868,7 @@ function paint(): void {
   const view = state ? 'table' : room ? `room:${room.id}` : boardOpen ? 'board' : tutorialOpen ? 'tutorial' : `lobby:${page}`
   if (view !== shownView && !state && !boardOpen && !tutorialOpen) enterView(body)
   shownView = view
+  fresh = ''
   keepFocus(was)
 }
 
@@ -773,7 +915,7 @@ function tick(dt: number): void {
 
 export function openCards(next?: CardGameId): void {
   ensureRoot()
-  if (next && GAMES[next]) { gameId = page = next; state = null; boardOpen = tutorialOpen = false }
+  if (next && GAMES[next]) { gameId = page = next; state = null; boardOpen = tutorialOpen = rulesOpen = false; seatPop = -1 }
   if (!root || !body) return
   if (root.hidden) returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
   document.body.dataset.cardsOpen = '1'
@@ -790,6 +932,9 @@ export function closeCards(): void {
   if (!root || root.hidden) return
   root.classList.remove('show')
   root.hidden = true
+  rulesOpen = false
+  seatPop = -1
+  roomCode = ''
   dropTable3D()
   forgetTable()
   shownView = ''
@@ -912,7 +1057,12 @@ function wireRoom(): void {
     self: () => net?.self() ?? {uid: 0, id: '', name: '你'},
     peers: () => net?.peers() ?? [],
     toast,
-    onRoom: () => render(),
+    onRoom: () => {
+      const r = currentRoom()
+      if ((r?.id ?? '') !== invitedRoom) { invitedRoom = r?.id ?? ''; invited.clear() }
+      if (r && r.mySeat >= 0) roomCode = ''
+      render()
+    },
     onInvite: invite => { pendingInvite = invite; renderInvite(); toast(`${invite.name} 邀请你打牌`) },
     getState: () => state,
     setState: next => { state = next; aiTimer = 0.55 },
