@@ -495,7 +495,7 @@ function suitNote(s: GameState, me: number): string {
   const all = [...s.seats[me].hand, ...s.seats[me].melds.flatMap(m => m.cards)]
   const parts = ([['m', '万'], ['p', '筒'], ['s', '条']] as const).map(([suit, name]) => ({name, n: all.filter(c => c.suit === suit).length}))
   const missing = parts.find(v => !v.n)
-  return missing ? `已缺${missing.name}` : `还没缺门：${parts.map(v => v.name + v.n).join(' ')}`
+  return missing ? `已缺${missing.name}` : `三门齐·胡不了：${parts.map(v => v.name + v.n).join(' ')}`
 }
 
 /** 斗地主每家刚说的话：不叫 / 叫地主 / 不要。 */
@@ -624,14 +624,16 @@ function refreshPick(): boolean {
 }
 
 
-/** 结算明细拆成一枚枚印：番种、油数、倍数逐个盖下；合计那枚标 total，动画里滚数字。 */
+/** 结算明细拆成一枚枚印：牌型倍数、钓鱼、油数逐个盖下；合计那枚标 total，动画里滚数字。 */
 function resultChips(game: CardGameId, detail: string): string {
   return detail.split(/ · |，/).filter(Boolean).map(part => {
-    const total = /^共 \d+ 番$|^\d+ (倍|油)/.test(part)
-    // 「平胡 2」拆成番名 + 番数；「27 油（15 油起胡）」把括号里的门槛收成小注。
-    const fan = game === 'mahjong' && !total ? /^(\S+) (\d+)$/.exec(part) : null
+    const total = /^共 \d+ (番|倍)|^\d+ (倍|油)/.test(part)
+    // 「清一色 ×4」「钓鱼 ×2（五条 西）」拆成名 + 倍数小注；「共 16 倍（封顶）」「27 油（15 油起胡）」把括号收成小注。
+    const fan = game === 'mahjong' && !total ? /^(\S+) ×(\d+)(?:（(.+)）)?$/.exec(part) : null
     const note = fan ? null : /^(.+?)（(.+)）$/.exec(part)
-    const [main, sub] = fan ? [fan[1], `${fan[2]} 番`] : note ? [note[1], note[2]] : [part, '']
+    const [main, sub] = fan
+      ? [fan[1], `×${fan[2]}${fan[3] ? ` ${fan[3]}` : ''}`]
+      : note ? [note[1], note[2]] : [part, '']
     return `<span class="cd-chip${total ? ' total' : ''}">${escape(main)}${sub ? `<i>${escape(sub)}</i>` : ''}</span>`
   }).join('')
 }
