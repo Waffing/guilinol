@@ -83,6 +83,11 @@ export interface StartTestRideResult {
 
 const ROADSIDE_BATTERY_KEY = 'glol.ebike.batteries.v1'
 const MAX_PERSISTED_BATTERIES = 50
+// IDOK-717: the operator swaps the battery of a shared e-bike that has stood drained for this long.
+const SHARED_BATTERY_SWAP_MS = 20 * 60 * 1000
+// A shared e-bike below this cannot be unlocked (no fee is taken); the hail never delivers one below SHARED_HAIL_MIN_BATTERY.
+const SHARED_UNLOCK_MIN_BATTERY = 5
+const SHARED_HAIL_MIN_BATTERY = 30
 const bikeCoordKey = (x: number, z: number) => `${Math.round(x * 10)},${Math.round(z * 10)}`
 const isVerifySilentMode = () =>
   typeof location !== 'undefined' && (() => {
@@ -181,21 +186,38 @@ export async function vehicles(
   )
   const worldVersion = computeWorldVehiclesVersion(buffer, data.bikes.length)
   const persistedBatteries = new Map<string, number>()
+  const persistedBatteryAt = new Map<string, number>()
+  /** Last stored battery of a roadside bike, or undefined once its battery has been swapped (IDOK-717). */
+  function restoredBattery(spawnKey: string): number | undefined {
+    const b = persistedBatteries.get(spawnKey)
+    if (b === undefined) return undefined
+    if (Date.now() - (persistedBatteryAt.get(spawnKey) ?? Date.now()) < SHARED_BATTERY_SWAP_MS) return b
+    persistedBatteries.delete(spawnKey)
+    persistedBatteryAt.delete(spawnKey)
+    return undefined
+  }
   function loadPersistedBatteries() {
     persistedBatteries.clear()
+    persistedBatteryAt.clear()
     if (isVerifySilentMode() || typeof localStorage === 'undefined') return
     try {
       const raw = localStorage.getItem(ROADSIDE_BATTERY_KEY)
       if (!raw) return
-      const parsed = JSON.parse(raw) as {worldVersion?: string; entries?: Array<{k?: string; b?: number}>}
+      const parsed = JSON.parse(raw) as {worldVersion?: string; entries?: Array<{k?: string; b?: number; t?: number}>}
       if (parsed.worldVersion !== worldVersion || !Array.isArray(parsed.entries)) {
         localStorage.removeItem(ROADSIDE_BATTERY_KEY)
         return
       }
+      const now = Date.now()
       for (const item of parsed.entries.slice(-MAX_PERSISTED_BATTERIES)) {
         if (item && typeof item.k === 'string' && typeof item.b === 'number' && Number.isFinite(item.b)) {
           const b = T.MathUtils.clamp(Math.round(item.b * 10) / 10, 0, 100)
-          if (b < 99.95) persistedBatteries.set(item.k, b)
+          // Entries written before IDOK-717 carry no time: start their swap clock now.
+          const t = typeof item.t === 'number' && Number.isFinite(item.t) ? Math.min(item.t, now) : now
+          if (b < 99.95 && now - t < SHARED_BATTERY_SWAP_MS) {
+            persistedBatteries.set(item.k, b)
+            persistedBatteryAt.set(item.k, t)
+          }
         }
       }
     } catch {}
@@ -207,7 +229,7 @@ export async function vehicles(
     try {
       const entries = Array.from(persistedBatteries.entries())
         .slice(-MAX_PERSISTED_BATTERIES)
-        .map(([k, b]) => ({k, b: Math.round(b * 10) / 10}))
+        .map(([k, b]) => ({k, b: Math.round(b * 10) / 10, t: persistedBatteryAt.get(k) ?? Date.now()}))
       localStorage.setItem(ROADSIDE_BATTERY_KEY, JSON.stringify({worldVersion, entries}))
     } catch {}
   }
@@ -217,12 +239,15 @@ export async function vehicles(
     const prev = persistedBatteries.get(spawnKey)
     if (!immediate && ((b < 99.95 && prev === b) || (b >= 99.95 && prev === undefined))) return
     persistedBatteries.delete(spawnKey)
+    persistedBatteryAt.delete(spawnKey)
     if (b < 99.95) {
       persistedBatteries.set(spawnKey, b)
+      persistedBatteryAt.set(spawnKey, Date.now())
       while (persistedBatteries.size > MAX_PERSISTED_BATTERIES) {
         const oldest = persistedBatteries.keys().next().value
         if (oldest === undefined) break
         persistedBatteries.delete(oldest)
+        persistedBatteryAt.delete(oldest)
       }
     }
     if (immediate || performance.now() - lastBatteryFlushAt >= 800) {
@@ -293,6 +318,29 @@ export async function vehicles(
       sessionKey: prev.sessionKey,
       soloEnabled: isSoloActive(),
     })
+  }
+
+  /** Battery a roadside shared e-bike would be mounted with (same order as mountBikeMesh). */
+  function sharedBatteryOf(record: T.Object3D): number {
+    const coordKey = (record.userData.coordKey as string | undefined) ?? bikeCoordKey(record.position.x, record.position.z)
+    const spawnKey = (record.userData.spawnCoordKey as string | undefined) ?? coordKey
+    return (
+      bikeStates.get(record)?.batteryPct ??
+      bikeCoordStates.get(coordKey)?.batteryPct ??
+      (record.userData.battery as number | undefined) ??
+      restoredBattery(spawnKey) ??
+      100
+    )
+  }
+  /** Operator battery swap: the bike is full again everywhere its battery is remembered (IDOK-717). */
+  function swapSharedBattery(mesh: T.Object3D) {
+    const coordKey = mesh.userData.coordKey as string | undefined
+    const state = bikeStates.get(mesh)
+    if (state) bikeStates.set(mesh, {...state, batteryPct: 100})
+    const coordState = coordKey ? bikeCoordStates.get(coordKey) : undefined
+    if (coordKey && coordState) bikeCoordStates.set(coordKey, {...coordState, batteryPct: 100})
+    mesh.userData.battery = 100
+    persistRoadsideBattery((mesh.userData.spawnCoordKey as string | undefined) ?? coordKey, 100, true)
   }
 
   const parkedCells = new WeakMap<T.Group, ParkedBatches>()
@@ -380,20 +428,20 @@ export async function vehicles(
     mesh.position.set(x, y, z)
     mesh.rotation.order = 'YXZ'
     mesh.rotation.set(0, angle, KICKSTAND_REST_ROLL_RAD, 'YXZ')
-    const restoredBattery = persistedBatteries.get(spawnCoordKey) ?? 100
+    const startBattery = restoredBattery(spawnCoordKey) ?? 100
     mesh.userData.paint = paint
     mesh.userData.shared = isShared
     mesh.userData.vehicleType = vehicleType
     mesh.userData.ebikeTier = vehicleType
     mesh.userData.ownership = 'shared' as VehicleOwnership
-    mesh.userData.battery = restoredBattery
+    mesh.userData.battery = startBattery
     mesh.userData.durability = 100
     mesh.userData.coordKey = spawnCoordKey
     mesh.userData.spawnCoordKey = spawnCoordKey
     const state: BikeInstanceState = {
       vehicleType,
       ownership: 'shared',
-      batteryPct: restoredBattery,
+      batteryPct: startBattery,
       durabilityPct: 100,
       mods: null,
     }
@@ -968,6 +1016,14 @@ export async function vehicles(
     let wasAlreadyUnlocked = false
     if (preRideKind === 'bike' && preOwnership === 'shared') {
       wasAlreadyUnlocked = isTargetSharedUnlocked(target)
+      // IDOK-717: never take ¥2 for a drained shared e-bike; point the player to another bike or the hail instead.
+      if (!wasAlreadyUnlocked && sharedBatteryOf(target) < SHARED_UNLOCK_MIN_BATTERY) {
+        const text = isSoloActive()
+          ? '这辆共享电动车没电了，未扣费。换一辆，或召唤一辆有电的车'
+          : '这辆共享电动车没电了，换一辆或召唤一辆有电的车'
+        window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text, ms: 2600}}))
+        return false
+      }
       unlockBikeId = (target.userData.spawnCoordKey as string | undefined) ?? prevKey
       if (wasAlreadyUnlocked && activeUnlockedShared) {
         unlockSessionKey = activeUnlockedShared.sessionKey
@@ -1014,7 +1070,7 @@ export async function vehicles(
     const modelId = liveOwned?.modelId ?? saved?.modelId ?? (targetMesh.userData.modelId as PersonalEbikeModelId | undefined)
     const spawnCoordKey = (targetMesh.userData.spawnCoordKey as string | undefined) ?? prevKey
     targetMesh.userData.spawnCoordKey = spawnCoordKey
-    const savedBat = liveOwned?.batteryPct ?? saved?.batteryPct ?? (targetMesh.userData.battery as number | undefined) ?? (ownership === 'shared' ? persistedBatteries.get(spawnCoordKey) : undefined) ?? 100
+    const savedBat = liveOwned?.batteryPct ?? saved?.batteryPct ?? (targetMesh.userData.battery as number | undefined) ?? (ownership === 'shared' ? restoredBattery(spawnCoordKey) : undefined) ?? 100
     const savedDur = liveOwned?.durabilityPct ?? saved?.durabilityPct ?? (targetMesh.userData.durability as number | undefined) ?? 100
     const mods = vehicleType === 'shared' ? null : (liveOwned?.upgrades ?? saved?.mods ?? null)
     if (liveOwned) {
@@ -1106,7 +1162,7 @@ export async function vehicles(
       const spawnKey = bikeCoordKey(candidate.x, candidate.z)
       mesh.userData.coordKey = spawnKey
       mesh.userData.spawnCoordKey = spawnKey
-      const restored = persistedBatteries.get(spawnKey)
+      const restored = restoredBattery(spawnKey)
       if (restored !== undefined) mesh.userData.battery = restored
       if (!mountBikeMesh(mesh)) {
         env.stream.batches.returnBike(candidate.id)
@@ -1467,14 +1523,21 @@ export async function vehicles(
     if (!active || car || bike || route >= 0 || freeBoats?.active || env?.isFootAnimBusy?.() || isPointInQuietZone(playerPos.x,playerPos.z)) return false
     const spot = summonSpot(playerPos,playerYaw)
     if (!spot) return false
+    // IDOK-717: dispatch the nearest bike with a usable battery; the one just ridden flat is usually the nearest.
     let closest: T.Object3D | undefined, best = Infinity
+    let charged: T.Object3D | undefined, bestCharged = Infinity
     for (const cell of visibleCells) for (const record of cell.children) {
       if (record.name !== 'bike' || (!isSoloActive() && !record.userData.shared) || !record.userData.parkedModel || record.userData.downed || record.userData.damaged || record.userData.ownership !== 'shared') continue
       const distance = Math.hypot(record.position.x-playerPos.x,record.position.z-playerPos.z)
       if (distance<best) { best=distance; closest=record }
+      if (distance<bestCharged && sharedBatteryOf(record) >= SHARED_HAIL_MIN_BATTERY) { bestCharged=distance; charged=record }
     }
-    if (!closest) return false
-    const unit=takeRecord(closest)
+    const pick = charged ?? closest
+    if (!pick) return false
+    const lowBattery = sharedBatteryOf(pick) < SHARED_HAIL_MIN_BATTERY
+    const unit=takeRecord(pick)
+    // Only drained bikes in range: the operator swaps the battery before delivering it.
+    if (lowBattery) swapSharedBattery(unit)
     const nextType = resolveEffectiveRoadsideType((unit.userData.paint as number | undefined) ?? 0, 'shared', undefined, unit.userData.vehicleType)
     unit.userData.vehicleType = nextType
     unit.userData.ebikeTier = nextType
@@ -1933,7 +1996,7 @@ export async function vehicles(
           const [x, y, z, , paint] = row
           const vehicleType = resolveEffectiveRoadsideType(paint, 'shared', undefined, shared ? 'shared' : undefined)
           out.push({x, y, z, paint, vehicleType, tier: vehicleType, ownership: 'shared',
-            batteryPct: persistedBatteries.get(spawnKey ?? bikeCoordKey(x, z)) ?? 100})
+            batteryPct: restoredBattery(spawnKey ?? bikeCoordKey(x, z)) ?? 100})
         }
         for (const child of cell.group?.children ?? []) {
           if (child.name !== 'bike') continue
