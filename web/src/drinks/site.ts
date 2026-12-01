@@ -127,18 +127,18 @@ export const DRINKS_SITE_CANDIDATES: Readonly<Record<DrinksSiteId, DrinksSiteCan
     id: 'wangcheng_mall',
     label: '王城商厦 · 转角裙房',
     address: '桂林市秀峰区解放东路11号王城商厦西北转角裙房',
-    lon: 110.2940844,
-    lat: 25.2806401,
+    lon: 110.2941336,
+    lat: 25.2806028,
     centroidLon: 110.2942305,
     centroidLat: 25.2803115,
-    bearingDeg: 12.6,
-    fallbackGroundY: 155.8,
+    bearingDeg: 13.4,
+    fallbackGroundY: 157.3,
     osmRef: 'way/264901525',
     photoRefs: [
       'docs/refs/rock/walk-shizijie-wangcheng/06_IMG_1395.jpg',
       'docs/refs/rock/walk-shizijie-wangcheng/09_IMG_1398.jpg',
     ],
-    source: 'docs/layout/dongxi-layout.md:108 & docs/layout/zhengyang.geojson (OSM way/264901525, 12.6°)',
+    source: 'docs/layout/dongxi-layout.md:108 & pipeline/data/layout/zhengyang.geojson (OSM way/264901525 1F NW recess flush embed, 13.4°)',
     confidence: '高',
   }),
 }
@@ -204,16 +204,15 @@ export interface DrinksMountPolicyInput {
 }
 
 /**
- * Opt-in gate: kept dormant by default in both Vite DEV and production builds unless `?drinks`
- * is explicitly present in the URL query string (`?drinks`, `?drinks=1`, `?drinks=true`, etc.).
- * Passing `?drinks=0` / `false` / `off` / `no` explicitly disables mounting.
+ * Mainline mount policy (IDOK-732): mounted by default in both Vite DEV and production builds
+ * without requiring `?drinks=1`. Passing `?drinks=0` / `false` / `off` / `no` explicitly disables mounting.
  */
 export function shouldMountDrinksShop(input: DrinksMountPolicyInput = {}): boolean {
   const rawSearch = input?.search ?? ''
   const query = rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch
   const params = new URLSearchParams(query)
   const flag = params.get('drinks')
-  if (flag === null) return false
+  if (flag === null) return true
   const norm = flag.trim().toLowerCase()
   if (norm === '0' || norm === 'false' || norm === 'off' || norm === 'no') return false
   if (norm === '' || norm === '1' || norm === 'true' || norm === 'on' || norm === 'yes') return true

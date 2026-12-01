@@ -237,6 +237,8 @@ def road_profiles(section, ways, widths):
             local["maxTrafficOffset"] = road["maxTrafficOffset"]
         if road.get("stackedRoad"):
             local["stackedRoad"] = True
+        if road.get("retainCutBanks"):
+            local["retainCutBanks"] = True
         if "width" in road:
             local["profileWidth"] = road["width"]
         if wid in widths:
@@ -250,7 +252,8 @@ def road_profiles(section, ways, widths):
             profile = samples([(s - start, y) for s, y in knots], transition=1.0)
         if np.max(abs(np.diff(profile[:, 1]) / np.diff(profile[:, 0]))) > road.get("maximumGrade", .05) + 1e-6:
             raise ValueError(f"Excessive road grade on {wid}")
-        result[wid] = local, LineString(coords), profile
+        key = (wid, local["nodes"][0]) if wid in result else wid
+        result[key] = local, LineString(coords), profile
     return result
 
 
@@ -291,6 +294,11 @@ def adjust_prior_roads(name, profiles, sections):
                 raise ValueError(f"Invalid replacement chainage on {wid}")
             replacement = rounded_profile(knots, start)
             replacement[:, 0] += start
+            if segment.get("followNativeCeiling"):
+                # Include both sets of knots so the ceiling holds between samples as well.
+                at = np.union1d(replacement[:, 0], native[(native[:, 0] > start) & (native[:, 0] < end), 0])
+                h = np.minimum(np.interp(at, *replacement.T), np.interp(at, *native.T))
+                replacement = np.column_stack((at, h))
             before = native[native[:, 0] < start - .00001]
             after = native[native[:, 0] > end + .00001]
             profile = np.vstack((before, replacement, after))

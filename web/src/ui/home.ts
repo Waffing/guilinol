@@ -1,24 +1,30 @@
 import {getPlayMode, lastPlayMode, type PlayMode} from '../game/play-mode'
 import {openGuide} from './guide'
-import {mpEnabled, mpExplicitlyDisabled, setMpEnabled} from './mp-pref'
+import {mpEnabled, mpExplicitlyDisabled} from './mp-pref'
 import {onMpOnline, startLive} from './live'
 import './home.css'
 import {spots} from '../play/spots'
 import {SOURCE_URL} from './source'
 import {initial, onUser, openAccount} from './account'
 import {lastViewSavedAt, requestRestore} from '../lastview'
+import {safeStore} from '../lib/compat'
+import type {Cover, CoverTier} from './cover'
 
 // 主界面（title screen）. Shown on every plain visit before the 3D city loads; the menu button in game brings it back.
 // It owns no engine state: it calls `play()` and the entry module decides whether that boots or resumes the city.
-// Backdrops are real in-game shots, regenerated with scripts/home-shots.mjs.
+// IDOK-386: a fresh visit gets a live 3D night scene (ui/cover, its own chunk) behind the menu; the first in-game shot
+// is its poster until the first frame. The slideshow stays as the fallback (no WebGL, context lost, ?nocover) and as
+// the backdrop of the in-game menu, which never builds the scene. Backdrops: scripts/home-shots.mjs.
 const slides:[file:string,caption:string][] = [
   ['elephant','象鼻山 · 黄昏'],['pagodas','日月双塔 · 入夜'],['lijiang','漓江 · 清晨'],['duxiu','独秀峰 · 靖江王城'],
 ]
 const SLIDE_MS = 7000
 
-export interface Home {open(resume:boolean):void; close():void; idle():void; readonly shown:boolean}
+export interface Home {open(resume:boolean):void; close():void; idle():void; readonly shown:boolean
+  /** Resolves once the entry dive (started by a mode card) has played far enough for the loader to cover it. */
+  launch():Promise<void>}
 
-export function home(play:(mode:PlayMode)=>void):Home {
+export function home(play:(mode:PlayMode,online?:boolean)=>void):Home {
   const root = document.createElement('section')
   root.className = 'home'; root.setAttribute('aria-label','网上桂林 · 主界面')
   const stamps = (()=>{try{return (JSON.parse(localStorage.getItem('glol.stamps')??'[]') as unknown[]).length}catch{return 0}})()
@@ -30,47 +36,51 @@ export function home(play:(mode:PlayMode)=>void):Home {
   </header>
   <div class="home-main">
     <div class="home-title">
-      <span class="home-seal" aria-hidden="true"><img src="./brand/emblem.webp" width="371" height="144" alt=""></span>
-      <h1>网上桂林</h1>
-      <p class="home-tag">一座按真实地图搭起来的 3D 桂林。<br>同城联机逛街骑车赚钱，也能飞上天看山水。</p>
-      <p class="home-meta"><span>同城实时联机</span><span>登录就能玩</span><span>电脑 · 手机都行</span></p>
+      <h1><span class="home-h1-net">网上</span><span class="home-h1-city"><span class="home-h1-text">桂林</span><span class="home-seal" aria-hidden="true"><img src="./brand/emblem-clear.webp" width="363" height="136" alt=""></span><i class="home-wordmark" aria-hidden="true"></i></span></h1>
     </div>
-    <div class="home-modes" role="list">
-      <button type="button" class="home-mode home-mode--mp" role="listitem" data-umami-event="home-mp">
-        <span class="home-mode-seal" aria-hidden="true">联</span>
-        <span class="home-mode-text"><b>联机模式<em class="home-mp-badge">推荐</em><i class="home-mp-live" hidden></i></b><span>同城玩家一起逛街骑车、接单送米粉、钓鱼换装，实时看到彼此外形和昵称。</span>
-          <small class="home-wallet"></small></span>
-        <span class="home-go home-go--mp">进入联机</span>
-      </button>
-      <button type="button" class="home-mode home-mode--tour" role="listitem" data-umami-event="home-tour">
-        <span class="home-mode-seal" aria-hidden="true">游</span>
-        <span class="home-mode-text"><b>游览模式</b><span>自由飞行看山水，走遍 ${spots.length} 处名胜集印章。</span>
-          <small class="home-progress"></small></span>
-        <span class="home-go home-go--tour">开始游览</span>
-      </button>
-      <div class="home-resume-row" role="listitem" hidden>
-        <button type="button" class="home-resume" data-umami-event="home-resume">
-          <i aria-hidden="true"></i><span>回到上次离开的地方</span><small class="home-resume-ago"></small>
+    <div class="home-modes" role="list" aria-label="选择模式">
+      <div class="home-row home-row--mp" role="listitem">
+        <button type="button" class="home-mode home-mode--mp" data-umami-event="home-mp">
+          <span class="home-mode-seal ui-seal" aria-hidden="true"></span>
+          <span class="home-mode-text"><b>联机模式<i class="home-mp-live ui-num" hidden></i></b><span>同城玩家一起逛街接单</span>
+            <small class="home-wallet ui-num"></small></span>
+          <span class="home-go home-go--mp">进入联机</span>
         </button>
       </div>
-      <button type="button" class="home-mode home-mode--solo" role="listitem" data-umami-event="home-solo">
-        <span class="home-mode-seal" aria-hidden="true">街</span>
-        <span class="home-mode-text"><b>单人模式</b><span>离线独自逛街接单，保留完整进度与存档。</span></span>
-        <span class="home-go home-go--solo">进入</span>
-      </button>
+      <div class="home-row home-row--tour" role="listitem">
+        <button type="button" class="home-mode home-mode--tour" data-umami-event="home-tour">
+          <span class="home-mode-seal ui-seal ui-seal--ink" aria-hidden="true"></span>
+          <span class="home-mode-text"><b>游览模式</b><span>飞遍 ${spots.length} 处名胜集印章</span>
+            <small class="home-progress ui-num"></small></span>
+          <span class="home-go home-go--tour">开始游览</span>
+        </button>
+        <div class="home-resume-row" hidden>
+          <button type="button" class="home-resume ui-link" data-umami-event="home-resume">
+            <i aria-hidden="true"></i><span>回到上次离开的地方</span><small class="home-resume-ago"></small>
+          </button>
+        </div>
+      </div>
+      <div class="home-row home-row--solo" role="listitem">
+        <button type="button" class="home-mode home-mode--solo" data-umami-event="home-solo">
+          <span class="home-mode-seal ui-seal ui-seal--ink" aria-hidden="true"></span>
+          <span class="home-mode-text"><b>单人模式</b><span>离线逛街，进度照存</span></span>
+          <span class="home-go home-go--solo">进入</span>
+        </button>
+      </div>
     </div>
-    <nav class="home-links">
+    <nav class="home-links" id="home-links" aria-label="更多">
       <button type="button" class="ui-btn ui-btn--ghost" data-act="guide" data-umami-event="home-guide">玩法说明</button>
       <button type="button" class="ui-btn ui-btn--ghost" data-act="about" data-umami-event="home-about">关于游戏</button>
       <button type="button" class="ui-btn ui-btn--ghost" data-act="qq" data-umami-event="home-qq">QQ 群</button>
-      <a class="ui-btn ui-btn--ghost" href="${SOURCE_URL}" target="_blank" rel="noopener" data-umami-event="home-source-link">源代码 ↗</a>
+      <a class="ui-btn ui-btn--ghost" href="${SOURCE_URL}" target="_blank" rel="noopener" data-umami-event="home-source-link">源代码<span aria-hidden="true"> ↗</span></a>
     </nav>
+    <button type="button" class="ui-btn ui-btn--ghost home-more" aria-expanded="false" aria-controls="home-links">更多</button>
   </div>
   <button type="button" class="home-douyin" data-umami-event="home-douyin" aria-label="抖音官方号 ${DOUYIN_NAME}，点开看二维码">
     <img class="home-douyin-code" src="./icons/douyin-code.webp" width="560" height="560" decoding="async" loading="lazy" alt="">
-    <span class="home-douyin-text"><img class="home-douyin-mark" src="./icons/douyin-mark.webp" width="284" height="120" alt=""><b>${DOUYIN_NAME}</b><small>官方号 · 扫码关注</small></span>
+    <span class="home-douyin-text"><img class="home-douyin-mark" src="./icons/douyin-mark.webp" width="284" height="120" alt=""><b>${DOUYIN_NAME}</b></span>
   </button>
-  <div class="home-foot"><span class="home-caption" aria-live="off"></span><span class="home-credit">受 <a href="https://nanningol.com" target="_blank" rel="noopener" data-umami-event="home-thanks-nanning">网上南宁</a> 启发 · 地图数据 © OpenStreetMap 贡献者 <span class="home-ver">· v${__APP_VERSION__}</span></span></div>`
+  <div class="home-foot"><span class="home-caption" aria-live="off"></span><span class="home-credit">受 <a href="https://nanningol.com" target="_blank" rel="noopener" data-umami-event="home-thanks-nanning">网上南宁</a> 启发 · 地图 © OpenStreetMap 贡献者 <span class="home-ver">· v${__APP_VERSION__}</span></span></div>`
   const progress = root.querySelector('.home-progress')!
   progress.textContent = stamps ? `已集 ${Math.min(stamps,spots.length)} / ${spots.length} 枚印章` : ''
   const go = root.querySelector<HTMLElement>('.home-go--tour')!, tour = root.querySelector<HTMLButtonElement>('.home-mode--tour')!
@@ -83,21 +93,27 @@ export function home(play:(mode:PlayMode)=>void):Home {
     if(busyCard) return
     const pill = card.querySelector<HTMLElement>('.home-go'); busyCard = card; busyLabel = pill?.textContent ?? ''
     card.setAttribute('aria-busy','true'); root.dataset.busy = ''
+    // The live cover answers the press: the hero turns to the river and the camera dives past his shoulder (~1.5 s, holds wait),
+    // the login check runs meanwhile and entry.ts awaits launch() before the loader fades in.
+    if(cover && !reduce && root.dataset.cover==='live'){
+      diveAt = performance.now(); cover.dive(); clearTimeout(swoop); swoop = window.setTimeout(()=>{swoop = 0; syncHolds()},1500)
+    }
+    hold('busy',true)
     if(pill) pill.innerHTML = `<i class="home-spin" aria-hidden="true"></i><span>${label}</span>`
     run()
   }
   const idle = ()=>{
     if(!busyCard) return
     const pill = busyCard.querySelector<HTMLElement>('.home-go'); if(pill) pill.textContent = busyLabel
-    busyCard.removeAttribute('aria-busy'); delete root.dataset.busy; busyCard = undefined
+    busyCard.removeAttribute('aria-busy'); delete root.dataset.busy; busyCard = undefined; hold('busy',false)
   }
   const pending = (button:HTMLElement, task:()=>Promise<unknown>)=>{
     if(button.hasAttribute('aria-busy')) return
     const timer = setTimeout(()=>button.setAttribute('aria-busy','true'),120)
     void task().finally(()=>{clearTimeout(timer); button.removeAttribute('aria-busy')})
   }
-  solo.onclick = ()=>press(solo,'正在进入',()=>{setMpEnabled(false,true); play('solo')})
-  tour.onclick = ()=>press(tour,'正在进入',()=>{setMpEnabled(false); play('tour')})
+  solo.onclick = ()=>press(solo,'正在进入',()=>play('solo',false))
+  tour.onclick = ()=>press(tour,'正在进入',()=>play('tour',false))
   // IDOK-105: a slim strip under the tour card, shown only when a usable last view is stored.
   // 开始游览 still opens on a random frame; this is the opt-in way back.
   const resumeRow = root.querySelector<HTMLElement>('.home-resume-row')!, resumeAgo = root.querySelector('.home-resume-ago')!
@@ -107,11 +123,16 @@ export function home(play:(mode:PlayMode)=>void):Home {
   about.onclick = ()=>pending(about,()=>import('./about').then(m=>m.openAbout()))
   root.querySelector<HTMLButtonElement>('[data-act=qq]')!.onclick = ()=>qqGroup()
   root.querySelector<HTMLButtonElement>('.home-douyin')!.onclick = ()=>douyin()
+  // 手机收起（IDOK-468）：竖屏 / 横屏手机默认只留模式名和动作，次要说明、底部链接、署名点「更多」才出现。
+  // 状态只有一份：按钮的 aria-expanded，CSS 用 :has() 读它；桌面上按钮不显示、内容始终展开。
+  const more = root.querySelector<HTMLButtonElement>('.home-more')!
+  more.onclick = ()=>{const open = more.getAttribute('aria-expanded')!=='true'
+    more.setAttribute('aria-expanded',String(open)); more.textContent = open?'收起':'更多'}
   // IDOK-192 联机模式：街头玩法 + 同城联机。单人/游览会把联机关掉，walk 那边当场连上或断开。
   const mp = root.querySelector<HTMLButtonElement>('.home-mode--mp')!, mpGo = root.querySelector('.home-go--mp')!
   const mpLive = root.querySelector<HTMLElement>('.home-mp-live')!
   startLive()
-  mp.onclick = ()=>press(mp,'正在连接',()=>{setMpEnabled(true); play('solo')})
+  mp.onclick = ()=>press(mp,'正在连接',()=>play('solo',true))
   onMpOnline(value=>{mpLive.hidden = !value; if(value) mpLive.textContent = String(value)})
   const account = root.querySelector<HTMLButtonElement>('.home-account')!
   account.onclick = ()=>pending(account,openAccount)
@@ -127,6 +148,57 @@ export function home(play:(mode:PlayMode)=>void):Home {
   const step = ()=>{const next = (index+1)%images.length; if(!images[next].complete||!images[next].naturalWidth) return
     images[index].classList.remove('on'); images[next].classList.add('on'); index = next; caption.textContent = slides[index][1]}
   const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches
+  const startSlides = ()=>{if(!reduce&&!timer&&!cover) timer = window.setInterval(step,SLIDE_MS)}
+
+  // Live cover. Lifecycle: open(false) loads it, busy / creator pause it, close() pauses at once and frees every GPU
+  // resource and the canvas once the fade-out ends. data-cover on .home tells tests and agents where it is:
+  // loading → live, or off (fallback slideshow).
+  const params = new URLSearchParams(location.search)
+  const bg = root.querySelector<HTMLElement>('.home-bg')!, main = root.querySelector<HTMLElement>('.home-main')!
+  const modes = root.querySelector<HTMLElement>('.home-modes')!
+  const title = root.querySelector<HTMLElement>('.home-title')!
+  const UI = 'button,a,input,select,textarea,label,dialog,[role=dialog],.about-mask,.home-top'
+  const narrow = matchMedia('(max-width:760px)'), short = matchMedia('(max-height:520px) and (orientation:landscape)')
+  let cover:Cover|undefined, coverWanted = false, coverOff = params.has('nocover')
+  const holds = new Set<string>()
+  let swoop = 0, diveAt = -1
+  const syncHolds = ()=>{if(holds.size) cover?.pause(); else cover?.resume()}
+  function hold(reason:string, on:boolean){
+    if(on) holds.add(reason); else holds.delete(reason)
+    if(!swoop) syncHolds()
+  }
+  // The menu covers the left column (desktop), the title + thumb zone at the bottom (portrait phone: the title sits right
+  // above the modes) or the left column (landscape phone, same side as desktop); the scene frames the hero and landmarks in
+  // the rest.
+  const safe = ()=>narrow.matches
+    ? {left:0, right:0, bottom:Math.max(0, innerHeight - title.getBoundingClientRect().top + 8)}
+    : short.matches
+      ? {left:Math.max(0, modes.getBoundingClientRect().right + 8), right:0, bottom:0}
+      : {left:Math.max(0, main.getBoundingClientRect().right - 40), right:0, bottom:0}
+  const resafe = ()=>{cover?.setSafeArea(safe())}
+  new ResizeObserver(resafe).observe(main)
+  // Rotating may not resize .home-main, so a media-query flip recomputes too.
+  narrow.addEventListener('change', resafe); short.addEventListener('change', resafe)
+  const dropCover = (off:boolean)=>{
+    cover?.dispose(); cover = undefined; coverOff ||= off
+    root.classList.remove('live'); root.dataset.cover = 'off'; caption.textContent = slides[index][1]
+    if(shown) startSlides()
+  }
+  const loadCover = ()=>{
+    if(cover||coverOff||!coverWanted) return
+    root.dataset.cover = 'loading'
+    import('./cover').then(m=>{
+      if(cover||!coverWanted) return
+      const tier = params.get('covertier') as CoverTier|null
+      cover = m.mountCover(bg,{reduced:reduce, surface:root, ignore:t=>!!t.closest(UI), safe:safe(), tier:tier??undefined,
+        onReady(){root.classList.add('live'); root.dataset.cover = 'live'; clearInterval(timer); timer = 0; caption.textContent = ''},
+        onHover(name){caption.textContent = name ?? ''},
+        onLost(){dropCover(true)}})
+      if(holds.size) cover.pause()
+      if(params.has('coverstats')) (window as Window & {glolCover?:Cover}).glolCover = cover
+    }).catch(()=>dropCover(true))
+  }
+  addEventListener('glol:creator',event=>hold('creator',!!(event as CustomEvent<{open?:boolean}>).detail?.open))
 
   let shown = false, currentResume = false
   const focusTarget = (resume:boolean) => {
@@ -143,6 +215,10 @@ export function home(play:(mode:PlayMode)=>void):Home {
   const api:Home = {
     get shown(){return shown},
     idle,
+    launch(){
+      const wait = diveAt < 0 ? 0 : diveAt + 800 - performance.now(); diveAt = -1
+      return new Promise(done=>setTimeout(done, Math.max(0, wait)))
+    },
     open(resume){
       idle()
       shown = true; currentResume = resume; root.hidden = false; root.classList.toggle('resume',resume)
@@ -160,15 +236,19 @@ export function home(play:(mode:PlayMode)=>void):Home {
       wallet.textContent = hasProgress && money!==null ? `钱包 ¥${money.toLocaleString('zh-CN')}` : ''
       go.textContent = inTour ? '继续游览' : '开始游览'
       // IDOK-105: only on a fresh entry (not the mid-game 继续游览 menu) and only with a usable record.
-      const saved = resume ? null : lastViewSavedAt()
+      const saved = resume ? null : lastViewSavedAt(safeStore)
       resumeRow.hidden = saved===null; if(saved!==null) resumeAgo.textContent = ago(saved)
       requestAnimationFrame(()=>{root.classList.add('show'); focusTarget(resume).focus({preventScroll:true})})
-      if(!reduce&&!timer) timer = window.setInterval(step,SLIDE_MS)
+      coverWanted = !resume
+      hold('closed',false)
+      if(resume) dropCover(false); else loadCover()
+      startSlides()
       document.body.dataset.home = ''
     },
     close(){
-      shown = false; root.classList.remove('show'); clearInterval(timer); timer = 0; delete document.body.dataset.home
-      setTimeout(()=>{if(!shown) root.hidden = true},450)
+      shown = false; coverWanted = false; root.classList.remove('show'); clearInterval(timer); timer = 0; delete document.body.dataset.home
+      hold('closed',true)
+      setTimeout(()=>{if(!shown){root.hidden = true; if(cover) dropCover(false)}},450)
     },
   }
   return api
@@ -200,7 +280,7 @@ function codeCard(card:CodeCard) {
       <div class="qq-body">
         <img class="qq-code" src="${card.img}" width="${card.w}" height="${card.h}" decoding="async" alt="${card.alt}">
         <p class="qq-note">${card.note}</p>
-        <div class="qq-row"><b class="qq-num">${card.num}</b><button type="button" class="ui-btn ui-btn--ghost qq-copy">${card.copyLabel}</button></div>
+        <div class="qq-row"><b class="qq-num">${card.num}</b><button type="button" class="ui-btn ui-btn--line qq-copy">${card.copyLabel}</button></div>
       </div>
     </div>`
     const close = () => { m.hidden = true }

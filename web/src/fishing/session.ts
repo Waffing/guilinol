@@ -1,18 +1,20 @@
 import * as THREE from 'three'
+import {safeSetPointerCapture} from '../lib/dom-guards'
 import {hotbarSlot,selectSlot} from '../ui/hotbar'
-import {prefs} from '../ui/prefs'
 import {getActiveSaveSnapshot} from '../game/save'
 import {FishingEngine,type Catch} from './engine'
-import {chargePower,resolveCast,type Point,nearestFishingShore,nearby,species,tabs,waters,xpThresholds,type Method} from './config'
+import {castRules,chargePower,resolveCast,type Point,nearestFishingShore,nearby,species,tabs,waters,xpThresholds,type Method} from './config'
 import {buy,certification,collect,consume,inventory,journal,refundFullCast,removeCatch,shop} from './inventory'
 import {bait} from './bait'
 import {fishThumb} from './fish-model'
 import {reportCatch} from './report'
 import {createRod,createWaterFx} from './fx'
+import {airFishPose} from '../game/air-fish'
+import {isModalOrOverlayOpen} from '../walk/input-guard'
 import './fishing.css'
 
-type Host={canUse:()=>boolean,position:()=>Point,heading:()=>number,onLand:(x:number,z:number)=>boolean,waterAt:(x:number,z:number)=>number|null,face:(angle:number)=>void,
-  teleport:(x:number,z:number,angle:number)=>Promise<boolean>,hand:()=>THREE.Object3D|undefined,scene:THREE.Scene,camera:THREE.PerspectiveCamera}
+type Host={canUse:()=>boolean,position:()=>Point,heading:()=>number,onLand:(x:number,z:number)=>boolean,ashore:()=>boolean,waterAt:(x:number,z:number)=>number|null,face:(angle:number)=>void,
+  teleport:(x:number,z:number,angle:number)=>Promise<boolean>,hand:()=>THREE.Object3D|undefined,scene:THREE.Scene}
 const textFocus=()=>document.activeElement?.matches('input,textarea,select,[contenteditable=true]')
 const terminal=['equip','land','snap','escape','miss','junk','empty-hook']
 const gradeClass=(grade:string)=>grade==='legendary'?'g-l':grade==='high'?'g-r':grade==='junk'?'g-j':'g-c'
@@ -67,11 +69,11 @@ export function createFishing(host:Host,verify:boolean){
   // 竿子从右手斜向前上方伸出（比旧版更长更粗、竿头能弯）
   const tipLocal=new THREE.Vector3(0,2.1,0)
   const rodKit=createRod(tipLocal),rod=rodKit.root,tip=rodKit.tip,reel=rodKit.reel;rod.name='fishing-grip'
-  const fx=createWaterFx(host.scene),targetVec=new THREE.Vector3(),endVec=new THREE.Vector3()
+  // 竿、线、浮标、水面效果统一挂进 view：商店/弹窗挂起时整体隐藏，避免只剩鱼线浮标悬在空中（IDOK-533）
+  const view=new THREE.Group();view.name='fishing-view';view.add(rod)
+  const fx=createWaterFx(view),targetVec=new THREE.Vector3(),endVec=new THREE.Vector3()
   let flying=false,fightSurge=false,castFrom:{x:number,z:number}|undefined
-  const rodDir=new THREE.Vector3(),UP=new THREE.Vector3(0,1,0),camGoal=new THREE.Vector3(),camLook=new THREE.Vector3(),camFwd=new THREE.Vector3()
-  let camBlend=0
-  const firstPerson=()=>prefs().view==='first'
+  const rodDir=new THREE.Vector3(),UP=new THREE.Vector3(0,1,0)
   function visual(name:string,detail:unknown){
     const d=(detail??{}) as {side?:number,size?:string,surge?:boolean}
     if(name==='fight'){const was=fightSurge;fightSurge=!!d.surge;if(fightSurge&&!was&&target)fx.surge(endVec)}
@@ -87,8 +89,8 @@ export function createFishing(host:Host,verify:boolean){
     else if(name==='state'&&['equip','snap','escape','miss','empty-hook','idle'].includes(String(detail)))fx.clear()
   }
   const SEG=20,coords=new THREE.BufferAttribute(new Float32Array(SEG*3),3),geometry=new THREE.BufferGeometry().setAttribute('position',coords)
-  const line=new THREE.Line(geometry,new THREE.LineBasicMaterial({color:0xe8e4d6,transparent:true,opacity:.75}));line.name='fishing-line';line.frustumCulled=false;line.visible=false;host.scene.add(line)
-  const float=makeFloat();host.scene.add(float)
+  const line=new THREE.Line(geometry,new THREE.LineBasicMaterial({color:0xe8e4d6,transparent:true,opacity:.75}));line.name='fishing-line';line.frustumCulled=false;line.visible=false;view.add(line)
+  const float=makeFloat();view.add(float)
   const tipWorld=new THREE.Vector3(),mid=new THREE.Vector3();let method:Method='路亚',origin:ReturnType<typeof nearby>,previous:'hand'|'camera'='hand',clock=0,tab='鱼饵'
 
   function options(){
@@ -101,8 +103,13 @@ export function createFishing(host:Host,verify:boolean){
     where.textContent=water?`${water.name} · ${zoneName[water.zone]} · ${rank.rank} Lv ${rank.level}`:''
   }
   let bankCache:{x:number,z:number,angle:number,water:ReturnType<typeof nearby>}|undefined
+  // 无人机把玩家吊在河面上空时，「钓者」就是飞机：位置/朝向都借 air-fish pose，
+  // 岸上判定（onLand/ashore）跳过，鱼竿仍挂在玩家右手（玩家本体被吊在机腹下）。
+  const air = () => airFishPose()
+  function fisherPos():Point {const a=air();return a?{x:a.x,y:a.y,z:a.z}:host.position()}
+  function fisherHeading():number {const a=air();return a?(bankCache?.angle??a.heading):host.heading()}
   function spot(){
-    const pos=host.position();if(!host.onLand(pos.x,pos.z))return undefined
+    const pos=fisherPos();if(!air()&&!host.onLand(pos.x,pos.z)&&!host.ashore())return undefined
     if(bankCache&&bankCache.x===pos.x&&bankCache.z===pos.z&&bankCache.water)return bankCache.water
     const water=nearby(pos.x,pos.z);if(!water)return undefined
     const {shore}=nearestFishingShore(pos.x,pos.z),aim=Math.atan2(shore.target[0]-pos.x,shore.target[2]-pos.z)
@@ -111,12 +118,13 @@ export function createFishing(host:Host,verify:boolean){
       if(resolveCast(pos,angle,1,host.waterAt)){bankCache={x:pos.x,z:pos.z,angle,water};return water}
     }
   }
-  function active(){return hotbarSlot()==='fishing'&&host.canUse()}
-  function toggle(){if(hotbarSlot()==='fishing'){selectSlot(previous);return}if(!host.canUse()||!spot())return
+  function active(){const a=air();return hotbarSlot()==='fishing'&&(a?.active?true:host.canUse())}
+  function toggle(){if(hotbarSlot()==='fishing'){selectSlot(previous);return}
+    const a=air();if((!a?.active&&!host.canUse())||!spot())return
     const methods=spot()!.methods;if(!methods.includes(method))method=methods[0];q<HTMLButtonElement>('[data-method]').classList.toggle('single',methods.length===1)
-    host.face(bankCache!.angle)
-    previous=hotbarSlot()==='camera'?'camera':'hand';selectSlot('fishing');host.scene.add(rod);ui.hidden=false;document.body.dataset.fishing='on';engine.equip();options()}
-  window.addEventListener('fishing:cancel',()=>{resetInput();rod.removeFromParent();float.visible=line.visible=false;fx.clear();flying=false;chargeBox.hidden=true;fightBox.hidden=true;ui.hidden=true;closeDrawer();delete document.body.dataset.fishing;origin=undefined;engine.cancel()})
+    if(a||!bankCache)host.face(bankCache?.angle??fisherHeading())
+    previous=hotbarSlot()==='camera'?'camera':'hand';selectSlot('fishing');host.scene.add(view);ui.hidden=false;document.body.dataset.fishing='on';engine.equip();options()}
+  window.addEventListener('fishing:cancel',()=>{resetInput();away=0;suspended=false;view.visible=true;view.removeFromParent();float.visible=line.visible=false;fx.clear();flying=false;chargeBox.hidden=true;fightBox.hidden=true;ui.hidden=true;closeDrawer();delete document.body.dataset.fishing;origin=undefined;engine.cancel()})
 
   function stageChanged(stage:string){
     ui.dataset.stage=stage
@@ -148,7 +156,7 @@ export function createFishing(host:Host,verify:boolean){
 
   function cast(power:number){const water=spot();if(!active()||!water||!terminal.includes(engine.stage))return false
     if(!water.methods.includes(method))return false
-    const pos=host.position(),landing=resolveCast({x:pos.x,y:pos.y,z:pos.z},host.heading(),power,host.waterAt)
+    const pos=fisherPos(),landing=resolveCast(pos,fisherHeading(),power,host.waterAt)
     if(!landing){signal('cast-blocked',{reason:'no-open-water'});toast('抛到岸上了 · 未消耗饵','dim');return false}
     const id=baitSelect.value,key=crypto.randomUUID(),debit=consume(id,key);if(!debit.ok){toast(debit.code==='BAG_FULL'?'渔利背包已满 · 先去出售或丢弃':debit.code==='NO_BAIT'?'这款饵用完了 · 去渔利补货':debit.code,'dim');return false}
     receipt={key,baitId:id}
@@ -233,7 +241,12 @@ export function createFishing(host:Host,verify:boolean){
     if(el.hasAttribute('data-close'))selectSlot(previous)
     if(el.hasAttribute('data-method')&&terminal.includes(engine.stage)&&(spot()?.methods.length??0)>1){method=method==='路亚'?'台钓':'路亚';options();stageChanged(engine.stage)}
     if(el.hasAttribute('data-menu')){if(drawer.hidden)openDrawer();else closeDrawer()}})
-  function resetInput(){owner=null;chargeStart=null;engine.reel=false}
+  function resetInput(){owner=null;chargeStart=null;engine.reel=false;chargeBox.hidden=true;refreshActionText()}
+  /** 只刷按钮文字，不复用 stageChanged：那条路径会重复弹「脱钩了」等提示 */
+  function refreshActionText(){
+    const stage=ui.dataset.stage??'',lure=method==='路亚',k=coarse()?'':'空格 · '
+    action.textContent=terminal.includes(stage)?k+'按住蓄力':stage==='fight'?k+'按住收线':stage==='hit'?k+'提竿！':lure?k+'收线':k+'提竿'
+  }
   function press(id:string){if(owner!==null)return;owner=id
     if(terminal.includes(engine.stage)){chargeStart=performance.now();signal('charge',{power:0})}else engine.press()}
   function release(id:string,cancel=false){if(id!==owner)return;const start=chargeStart;resetInput()
@@ -242,14 +255,48 @@ export function createFishing(host:Host,verify:boolean){
     if(!active()||!drawer.hidden||event.button!==0)return
     const el=event.target as HTMLElement
     if(el!==action&&!(el.tagName==='CANVAS'&&event.pointerType==='mouse'))return
-    event.preventDefault();event.stopImmediatePropagation();el.setPointerCapture(event.pointerId);press(String(event.pointerId))
+    if(el!==action&&document.pointerLockElement!==el)return
+    event.preventDefault();event.stopImmediatePropagation();if(el===action)safeSetPointerCapture(el,event.pointerId);press(String(event.pointerId))
   },true)
   for(const type of ['pointerup','pointercancel','lostpointercapture'] as const)window.addEventListener(type,event=>release(String(event.pointerId),type!=='pointerup'),true)
-  function key(event:KeyboardEvent){if(event.code!=='Space'||!active()||textFocus()||!drawer.hidden)return
-    event.stopImmediatePropagation();event.preventDefault();if(event.type==='keyup')release('space');else if(!event.repeat)press('space')}
+  function key(event:KeyboardEvent){
+    if(event.code!=='Space')return
+    if(event.type==='keyup'){
+      // 松键必须释放：商店/弹窗/失焦期间原来会吞掉 keyup，关店后自己收线或卡在蓄力（IDOK-533）
+      if(owner!=='space')return
+      if(!active()||textFocus()||!drawer.hidden||isModalOrOverlayOpen(document)){release('space',true);return}
+      event.stopImmediatePropagation();event.preventDefault();release('space');return
+    }
+    if(!active()||textFocus()||!drawer.hidden||isModalOrOverlayOpen(document))return
+    event.stopImmediatePropagation();event.preventDefault();if(!event.repeat)press('space')}
   window.addEventListener('keydown',key,true);window.addEventListener('keyup',key,true);window.addEventListener('blur',resetInput)
 
-  function tick(dt:number){if(hotbarSlot()!=='fishing')return;if(!active()||!spot()){selectSlot(previous);return}
+  let suspended=false
+  /** 商店等全屏层打开时挂起：藏 HUD 与整个 view，清输入；不 cancel engine，保留抛竿进度与饵数 */
+  function suspend(){
+    if(suspended||document.body.dataset.fishing!=='on')return
+    suspended=true
+    resetInput()
+    closeDrawer()
+    ui.hidden=true
+    view.visible=false
+  }
+  /** 关店恢复显示；挂起期间已收竿（dataset 被删）则不再冒出来 */
+  function resume(){
+    if(!suspended)return
+    suspended=false
+    if(document.body.dataset.fishing!=='on')return
+    ui.hidden=false
+    view.visible=true
+  }
+
+  let away=0,recheck=0
+  function tick(dt:number){if(hotbarSlot()!=='fishing')return;if(!active()){selectSlot(previous);return}
+    // 岸沿走一步、起跳、图块切换都可能让钓区判定断一瞬；连续离开 leaveSeconds 才收竿。
+    if(away>0){away+=dt;if((recheck-=dt)<=0){recheck=.2;if(spot())away=0}}
+    else if(!spot()){away=dt;recheck=.2}
+    if(away>=castRules.leaveSeconds&&spot())away=0
+    if(away>=castRules.leaveSeconds){selectSlot(previous);window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'离水边太远，已收竿',ms:2400}}));return}
     if(chargeStart!==null){const power=chargePower((performance.now()-chargeStart)/1000);signal('charge',{power})
       chargeBox.hidden=false;chargeBox.classList.toggle('full',power>=.95);chargeFill.style.transform=`scaleX(${power.toFixed(3)})`;chargeText.textContent=`${Math.round(6+24*power)} m`;action.textContent='松开抛竿'}
     else if(!chargeBox.hidden)chargeBox.hidden=true
@@ -259,12 +306,12 @@ export function createFishing(host:Host,verify:boolean){
     rodKit.tick(dt)
     // 鱼竿挂在右手位置，朝人物前方斜向上（角力时压低指向鱼线）
     const hand=host.hand();if(hand){hand.updateWorldMatrix(true,false);hand.getWorldPosition(rod.position)}
-    const a=host.heading(),fwd=rodDir.set(Math.sin(a),0,Math.cos(a)),lift=st==='fight'?.45:chargeStart!==null?1.6:.85
+    const a=fisherHeading(),fwd=rodDir.set(Math.sin(a),0,Math.cos(a)),lift=st==='fight'?.45:chargeStart!==null?1.6:.85
     fwd.y=lift;fwd.normalize();rod.quaternion.setFromUnitVectors(UP,fwd)
     clock+=dt;engine.tick(dt);line.visible=!!origin&&!terminal.includes(engine.stage);float.visible=line.visible&&method==='台钓'
     if(engine.reel)rodKit.spin(dt)
     if(line.visible&&origin&&target){
-      tip.getWorldPosition(tipWorld);const fight=engine.stage==='fight',pos=host.position()
+      tip.getWorldPosition(tipWorld);const fight=engine.stage==='fight',pos=fisherPos()
       const fl=flying?fx.flying():undefined
       if(fl)endVec.copy(fl)
       else{endVec.set(target.x,target.y,target.z);if(fight){const dx=target.x-pos.x,dz=target.z-pos.z,len=Math.hypot(dx,dz)||1,k=Math.min(1,Math.max(.08,engine.distance/len))
@@ -279,24 +326,29 @@ export function createFishing(host:Host,verify:boolean){
       if(method==='台钓'){
         const bite=engine.stage==='hit',bob=bite?-.09-.03*Math.sin(clock*18):Math.sin(clock*2.2)*.012+(engine.stage==='wait'&&Math.sin(clock*7.3)>.96?-.02:0)
         float.visible=!flying;float.position.set(x,y+.02+bob,z);float.rotation.z=Math.sin(clock*1.7)*.06}
-      // 等鱼 / 咬钩 / 角力时镜头拉到人和落点之间，能看清鱼影、涟漪和水花
-      if(!flying&&['wait','retrieve','approach','nibble','hit','fight'].includes(st)){
-        const p=host.position(),k=method==='台钓'?.55:.5
-        camGoal.set(p.x+(x-p.x)*k,y+5.5,p.z+(z-p.z)*k)
-        // 行走相机每帧都会把镜头放回角色身后，所以这里按自己的混合度在「跟随位」和「看水位」之间插值，
-        // 不能拿上一帧的镜头去 lerp（那会每帧来回跳，看起来像人在抽搐）；第一人称不接管镜头。
-        if(!firstPerson()){camBlend=Math.min(1,camBlend+dt*1.6);const e=camBlend*camBlend*(3-2*camBlend)
-          camLook.copy(host.camera.position).addScaledVector(camFwd.set(0,0,-1).applyQuaternion(host.camera.quaternion),10)
-          host.camera.position.lerp(camGoal,e);camLook.lerp(endVec,e);host.camera.lookAt(camLook)}}
-      else camBlend=Math.max(0,camBlend-dt*2)}
-      else camBlend=0
-    // 抛竿后走开超过 1.5 m：自动收线（不把人钉在原地）
-    if(castFrom&&!terminal.includes(engine.stage)){const p=host.position();if(Math.hypot(p.x-castFrom.x,p.z-castFrom.z)>1.5){const lost=engine.stage==='fight';castFrom=undefined;fx.clear();flying=false;line.visible=float.visible=false;origin=undefined;engine.cancel();engine.equip();toast(lost?'走开了 · 鱼跑了':'走动了 · 已收线','dim')}}
+    }
+    // 抛竿后走开超过 roam（4 m）：自动收线（不把人钉在原地）
+    // 空中垂钓时飞机悬停也会有轻微晃动，把「走开收线」的阈值放宽到 40 m。
+    if(castFrom&&!terminal.includes(engine.stage)){const p=fisherPos();if(Math.hypot(p.x-castFrom.x,p.z-castFrom.z)>(air()?castRules.roam*10:castRules.roam)){const lost=engine.stage==='fight';castFrom=undefined;fx.clear();flying=false;line.visible=float.visible=false;origin=undefined;engine.cancel();engine.equip();toast(lost?'走开了 · 鱼跑了':'走动了 · 已收线','dim')}}
     if(engine.stage==='fight'){
       ffFill.style.transform=`scaleX(${engine.tension.toFixed(3)})`;ffMark.style.left=`${(engine.tension*100).toFixed(1)}%`
       fightBox.classList.toggle('red',engine.tension>=.85);fightBox.classList.toggle('slack',engine.tension<=.1);fightBox.classList.toggle('surge',fightSurge)
       ffDist.textContent=`距岸 ${Math.max(0,engine.distance).toFixed(1)} m`;ffStam.textContent=`鱼体力 ${Math.round(engine.stamina*100)}%`
       hint.textContent=fightSurge?'鱼在冲，松开放线':engine.tension>=.85?'拉力太大，快松线':engine.tension<=.1?`线太松，按住${coarse()?'':'空格'}收线`:`按住${coarse()?'':'空格'}收线，松开放线`}
+  }
+  /** 无人机「空中垂钓」专用开竿：进 RC 前若还留着一局地面钓鱼，先清掉再以飞机为钓位重开。
+      走独立事件而不是 fishing:slot，避免 hotbar 已经停在 fishing 时被当成「收竿」。 */
+  function toggleAir(){
+    if(!air()?.active)return false
+    const water=spot();if(!water)return false
+    if(document.body.dataset.fishing==='on')window.dispatchEvent(new Event('fishing:cancel'))
+    const methods=water.methods;if(!methods.includes(method))method=methods[0]
+    q<HTMLButtonElement>('[data-method]').classList.toggle('single',methods.length===1)
+    previous=hotbarSlot()==='camera'?'camera':'hand'
+    if(hotbarSlot()!=='fishing')selectSlot('fishing')
+    suspended=false;view.visible=true;host.scene.add(view);ui.hidden=false;document.body.dataset.fishing='on'
+    engine.equip();options()
+    return true
   }
   const teleportToSpot=async(id:string,index=0)=>{const bank=waters.find(row=>row.id===id)?.banks[index];return !!bank&&await host.teleport(bank.x,bank.z,bank.yaw)}
   Object.assign(window,{fishing:{waters,journal,profile:certification,inspect,state:()=>({stage:engine.stage,phase:chargeStart!==null?'charge':engine.stage,distance:engine.distance,stamina:engine.stamina,direction:engine.direction,tension:engine.tension,method,spot:spot()?.id,inventory:structuredClone(inventory())}),
@@ -307,5 +359,5 @@ export function createFishing(host:Host,verify:boolean){
     receipt=undefined
     selectSlot('hand')
   }
-  return {toggle,tick,teleportToSpot,interruptCast}
+  return {toggle,toggleAir,tick,teleportToSpot,interruptCast,suspend,resume}
 }

@@ -55,8 +55,8 @@ function splashTexture(){
 }
 
 /** 水面效果：飞饵弧线、落水 / 试探涟漪、鱼影靠近与逃走、咬钩水花。 */
-export function createWaterFx(scene:THREE.Scene){
-  const group=new THREE.Group();group.name='fishing-fx';scene.add(group)
+export function createWaterFx(parent:THREE.Object3D){
+  const group=new THREE.Group();group.name='fishing-fx';parent.add(group)
   // 飞饵（路亚饵 / 台钓铅坠）
   const lure=new THREE.Mesh(new THREE.SphereGeometry(.09,12,10),new THREE.MeshStandardMaterial({color:0xd8b04a,metalness:.6,roughness:.3,emissive:0x2a1c05}))
   lure.visible=false;group.add(lure)

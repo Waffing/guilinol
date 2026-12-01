@@ -1,0 +1,56 @@
+/* 拇指键刻线小像（IDOK-468，和封面三枚肖形印同一路数）：手机上的字键「跃 / 蹲 / 远近 / 叫车 / 翘头·手刹·爬起 / ±挡 / 压弯 / 拳 / 表情」
+   不再把字当图形，各换一枚桂林物件刻线小像——跃鲤、压低的斗笠蓑衣、近实远虚两座峰、共享电驴、翘头电驴 / (P) / 蓑笠翁起身、双箭头、燕掠弯道、正面拳、折扇。
+   字仍留在按钮里（font-size:0），读屏念 aria-label / 原字，测试照旧按 class 找键。
+   图是 thumb-*.svg 遮罩（24 网格，黑=亮部，生成器不入库），颜色跟 currentColor：常态纸色，选中态翻成纸底墨像。
+   「扶」（救援）保留字：只在救人时出现，字比图快。
+   只管默认 HUD：街头皮肤 body[data-hud=street]（docs/style.md 第二期，禁衬线和印）不动。 */
+body:not([data-hud=street]) .walk-ui :is(.btn-jump,.btn-crouch,.btn-view,.btn-fpv,.btn-hail,.btn-wheelie,.btn-gear-up,.btn-gear-down,.btn-tuck),
+body:not([data-hud=street]) :is(.emote-toggle,.cb-btn-punch){font-size:0;letter-spacing:0}
+body:not([data-hud=street]) .walk-ui :is(.btn-jump,.btn-crouch,.btn-view,.btn-fpv,.btn-hail,.btn-wheelie,.btn-gear-up,.btn-gear-down,.btn-tuck)::before,
+body:not([data-hud=street]) :is(.emote-toggle,.cb-btn-punch)::before,
+.thumb-ico{content:"";background:currentColor;-webkit-mask:var(--glyph) center/contain no-repeat;mask:var(--glyph) center/contain no-repeat}
+body:not([data-hud=street]) .walk-ui :is(.btn-jump,.btn-crouch,.btn-view,.btn-fpv,.btn-hail,.btn-wheelie,.btn-gear-up,.btn-gear-down,.btn-tuck)::before,
+body:not([data-hud=street]) :is(.emote-toggle,.cb-btn-punch)::before{position:absolute;inset:0;margin:auto;width:var(--g,56%);height:var(--g,56%);pointer-events:none}
+
+.walk-ui .btn-jump,.thumb-ico--jump{--glyph:url("./thumb-jump.svg");--g:54%}
+.walk-ui .btn-crouch,.thumb-ico--crouch{--glyph:url("./thumb-crouch.svg")}
+.walk-ui .btn-view,.thumb-ico--view{--glyph:url("./thumb-view.svg");--g:60%}
+.walk-ui .btn-fpv,.thumb-ico--fpv{--glyph:url("./thumb-fpv.svg");--g:48%}
+.walk-ui .btn-hail,.thumb-ico--hail{--glyph:url("./thumb-hail.svg");--g:56%}
+.walk-ui .btn-wheelie{--glyph:url("./thumb-wheelie.svg");--g:54%}
+/* A 槽一键多义：开车时是手刹，摔车后是爬起（walk.ts 改字，body 上已有 data-ride / data-ride-crash），禁翘头时淡下去 */
+body[data-ride=car] .walk-ui .btn-wheelie{--glyph:url("./thumb-brake.svg");--g:58%}
+body[data-ride-crash="1"]:not([data-ride=car]) .walk-ui .btn-wheelie{--glyph:url("./thumb-getup.svg");--g:56%}
+body:not([data-hud=street]) .walk-ui .btn-wheelie[data-locked="1"]::before{opacity:.4}
+.walk-ui .btn-gear-up{--glyph:url("./thumb-gear-up.svg");--g:52%}
+.walk-ui .btn-gear-down{--glyph:url("./thumb-gear-down.svg");--g:52%}
+.walk-ui .btn-tuck{--glyph:url("./thumb-tuck.svg");--g:60%}
+.cb-btn-punch{--glyph:url("./thumb-punch.svg");--g:58%}
+.emote-toggle,.thumb-ico--emote{--glyph:url("./thumb-emote.svg");--g:54%}
+
+/* 表情键原来是带字的药丸；字收起后改成和别的拇指键一样的圆（随 --f-d 缩放） */
+body:not([data-hud=street]) .emote-toggle{width:calc(var(--f-d,42px)*var(--k,1)*var(--ctl-emote-s,1));height:calc(var(--f-d,42px)*var(--k,1)*var(--ctl-emote-s,1));padding:0;border-radius:50%;box-sizing:border-box}
+
+/* 圆印框（IDOK-542 → IDOK-636）：每枚拇指键内衬一道细圆框（离边 3px），外沿套 seal-round.svg 残边遮罩，框线随印边咬出几处崩口，像一方旧圆印。
+   只叠在 ::after 上：键的底色仍是 hud.css 的 var(--ui-glass)、字体仍是 Noto Serif SC（walk-quick 逐键量这两项），盒子不动。 */
+body:not([data-hud=street]) .walk-ui :is(.btn-jump,.btn-crouch,.btn-view,.btn-fpv,.btn-hail,.btn-wheelie,.btn-gear-up,.btn-gear-down,.btn-tuck)::after,
+body:not([data-hud=street]) :is(.emote-toggle,.cb-btn-punch)::after{content:"";position:absolute;inset:3px;border-radius:50%;pointer-events:none;
+  box-shadow:inset 0 0 0 1px var(--ui-line-hover);
+  -webkit-mask:var(--ui-mask-round) center/100% 100% no-repeat;mask:var(--ui-mask-round) center/100% 100% no-repeat}
+/* IDOK-636 主动作视觉层级：跳跃键位于右手黄金 C 位，内框略明朗饱满；叫车移至次要外围槽，退为克制的浅青玉辅色，不再抢占主视觉焦点 */
+body:not([data-hud=street]) .walk-ui .btn-jump{border-color:color-mix(in srgb,var(--ui-paper) 54%,transparent);color:var(--ui-paper-hi,var(--ui-paper))}
+body:not([data-hud=street]) .walk-ui .btn-jump::after{box-shadow:inset 0 0 0 1.4px color-mix(in srgb,var(--ui-paper) 64%,transparent)}
+body:not([data-hud=street]) .walk-ui .btn-hail{border-color:var(--ui-line-strong);box-shadow:none;color:color-mix(in srgb,var(--ui-jade-300) 78%,var(--ui-paper))}
+body:not([data-hud=street]) .walk-ui .btn-hail::after{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-jade-300) 42%,transparent)}
+/* 第一视角切换按钮（IDOK-636）：微向上偏移刻线小像，底部落一枚清晰可读的 3P / 1P 印签 */
+body:not([data-hud=street]) .walk-ui .btn-fpv::before{transform:translateY(-13%)}
+.walk-ui .btn-fpv .fpv-tag{position:absolute;left:50%;bottom:5.5px;transform:translateX(-50%);pointer-events:none;
+  font:700 calc(8.5px*var(--k,1))/1 var(--ui-num);letter-spacing:.03em;color:currentColor;opacity:.9;white-space:nowrap}
+body:not([data-hud=street]) .walk-ui .btn-fpv.on .fpv-tag{color:var(--ui-seal);opacity:1}
+
+/* 选中态（蹲着 / 拉远 / 第一人称 / 翘头 / 压弯）：纸底墨像，不再用朱色——朱只给主操作；圆印框随纸底换成墨线 */
+body:not([data-hud=street]) .walk-ui :is(.btn-crouch,.btn-view,.btn-fpv,.btn-wheelie,.btn-tuck).on{background:var(--ui-paper);border-color:var(--ui-paper);color:var(--ui-ink);box-shadow:none}
+body:not([data-hud=street]) .walk-ui :is(.btn-crouch,.btn-view,.btn-fpv,.btn-wheelie,.btn-tuck).on::after{box-shadow:inset 0 0 0 1px var(--ui-paper-line-strong)}
+
+/* 指南里的同款小像：跟着文字走，1.5em 见方 */
+.thumb-ico{display:inline-block;width:1.5em;height:1.5em;margin-right:.25em;vertical-align:-.36em}

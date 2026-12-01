@@ -1,205 +1,887 @@
-/* 反馈面板 · 青绿山水：深青玻璃底、宣纸色文字、朱砂只用于定位针和主按钮。 */
-/* colours come from theme.css (山水印); these locals only alias them */
-dialog.fb-panel{--paper:var(--ui-paper);--paper-dim:var(--ui-paper-dim);--line:var(--ui-glass-line-soft);--jade:var(--ui-jade-300);--seal:var(--ui-seal);--seal-hi:var(--ui-seal-hi);
-  padding:0;margin:auto;width:min(40rem,calc(100% - 20px));max-height:min(88dvh,860px);display:flex;flex-direction:column;overflow:hidden;
-  opacity:0;transform:translateY(10px) scale(.985);transition:opacity .22s ease,transform .26s cubic-bezier(.2,.8,.2,1)}
-dialog.fb-panel.fb-open{opacity:1;transform:none}
-dialog.fb-panel::backdrop{background:rgba(16,24,24,.42);backdrop-filter:var(--ui-blur-mask)}
-.fb-panel header{position:static;flex:none;display:flex;align-items:center;gap:12px;padding:14px 16px 12px;border-bottom:1px solid var(--line)}
-.fb-panel header h2{flex:none}
-.fb-tabs{display:flex;gap:4px;margin-right:auto;padding:3px;border-radius:12px;background:rgba(244,239,226,.06)}
-.fb-tab{font:inherit;font-size:13px;color:var(--paper-dim);background:none;border:0;border-radius:9px;padding:5px 12px;cursor:pointer;letter-spacing:.06em;transition:background .15s,color .15s}
-.fb-tab:hover{color:var(--paper)}
-.fb-tab[aria-pressed=true]{background:rgba(244,239,226,.14);color:var(--paper)}
-.fb-body{flex:1;overflow:auto;overscroll-behavior:contain;padding:4px 16px 16px;scroll-behavior:smooth}
-.fb-note{flex:none;margin:0;padding:0 16px;font-size:13px;color:var(--jade);min-height:0;transition:padding .15s}
-.fb-note:not(:empty){padding:9px 16px;border-top:1px solid var(--line)}
-.fb-note--error{color:#f0b9a6}
+/* 反馈面板 · 山水印体系（IDOK-600）：墨青纸框 + 宣纸签与输入 + 每屏唯一一枚朱砂主动作。
+   硬约束：一页显示 + 零布局波动。
+   - 外框宽高全由这里定死，不随内容撑高；无位移动画（只做透明度淡入），getBoundingClientRect 首帧即终态；
+   - 页眉 / 提示槽 / 列表工具条 / 分页槽 / 详情头部 / 操作条全部定高，.fb-body 只换内容；
+   - 列表每页条数由 TS 按 .fb-list-stage 高度 ÷ --fb-row 算出，整行放下，不靠裁切；
+   - 截图与照片全是固定 16:10 比例盒 + 深墨青底，图片解码前后 0px 跳变。
+   几何预算（桌面 960×620：外框 640×570.4）：边框 14×2 → 542.4；页眉 48 + 提示槽 26 → .fb-body 468.4（内容 454.4）。 */
+dialog.fb-panel{
+  --fb-head-h:48px;   /* 页眉（含底线） */
+  --fb-note-h:26px;   /* 提示槽：空的时候也占着 */
+  --fb-bar-h:34px;    /* 列表工具条 / 分页条 / 详情头部 / 详情操作条 */
+  --fb-ctl:30px;      /* 条内小控件高 */
+  --fb-row:61px;      /* 列表一行 = 60px 卡 + 1px 发丝线。TS 读它算每页条数，必须是 px 字面量 */
+  --fb-shot-w:208px;  /* 详情概览截图宽，16:10 → 130px 高 */
+  --fb-cue-h:16px;    /* 详情界行小签槽高（骨架 / 真详情同值）：上借 8px 间距、下压 4px，桌面只比旧发丝线多占 3px */
+  box-sizing:border-box;
+  width:min(40rem,calc(100% - 24px));
+  height:min(92vh,650px);
+  height:min(92dvh,650px);
+  max-width:none;
+  max-height:none;
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+  opacity:0;
+  transition:opacity .18s var(--ui-ease)
+}
+dialog.fb-panel.fb-open{opacity:1}
+/* display:flex 会盖掉 UA 的 dialog:not([open]){display:none}；未打开（首帧截图前 / 取景中）时不占位、不挡点击 */
+dialog.fb-panel:not([open]){display:none}
+
+/* —— 页眉：标题吃剩余宽度，标签贴右、位置不随标题字数变 —— */
+dialog.fb-panel>header{
+  flex:none;
+  box-sizing:border-box;
+  height:var(--fb-head-h);
+  display:flex;
+  align-items:center;
+  gap:10px;
+  padding:0 2px 8px 8px;
+  border-bottom:1px solid var(--ui-line)
+}
+.fb-panel>header h2{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fb-tabs{
+  flex:none;
+  display:inline-flex;
+  gap:2px;
+  padding:2px;
+  border-radius:var(--ui-r-ctl);
+  background:var(--ui-fill);
+  border:1px solid var(--ui-line)
+}
+.fb-tabs--off{visibility:hidden}
+.fb-tab{
+  font:500 var(--ui-fs-xs)/1 var(--ui-serif);
+  letter-spacing:.08em;
+  color:var(--ui-text-2);
+  background:none;
+  border:0;
+  border-radius:calc(var(--ui-r-ctl) - 1px);
+  padding:6px 11px;
+  cursor:pointer;
+  transition:background var(--ui-fast),color var(--ui-fast)
+}
+.fb-tab:hover{color:var(--ui-text)}
+.fb-tab[aria-pressed=true]{background:var(--ui-paper);color:var(--ui-ink);font-weight:600}
+.fb-tab:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:1px}
+
+/* —— 正文：唯一会换内容的区域；滚动条槽常驻，宽度不抖 —— */
+.fb-body{
+  flex:1 1 auto;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-gutter:stable;
+  padding:10px 4px 4px 8px;
+  scrollbar-width:thin;
+  scrollbar-color:var(--ui-line-strong) transparent
+}
+.fb-body>*{flex:1 0 auto}
+.fb-body>.fb-listview,.fb-body>.fb-detail{flex:1 1 0;min-height:0}
+
+/* —— 提示槽：定高单行，出现 / 清空都不挤 .fb-body —— */
+.fb-note{
+  flex:none;
+  box-sizing:border-box;
+  height:var(--fb-note-h);
+  margin:0;
+  padding:0 10px 0 8px;
+  font:400 var(--ui-fs-xs)/var(--fb-note-h) var(--ui-serif);
+  letter-spacing:var(--ui-track-body);
+  color:var(--ui-ok);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis
+}
+.fb-note:not(:empty)::before{
+  content:"";
+  display:inline-block;
+  width:5px;
+  height:5px;
+  margin:0 7px 1px 0;
+  border-radius:var(--ui-r-pill);
+  background:currentColor;
+  vertical-align:middle
+}
+.fb-note--error{color:var(--ui-error)}
 .fb-busy .fb-body{cursor:progress}
-.fb-busy .fb-submit .fb-btn--primary{opacity:.7;pointer-events:none}
+.fb-busy .fb-submit .fb-btn--primary{opacity:.68;pointer-events:none}
 
-/* 分步表单 */
-.fb-form{display:grid;gap:4px}
-.fb-step{border:0;padding:14px 0 12px;margin:0;display:grid;gap:10px;border-bottom:1px solid var(--line)}
-.fb-step[inert]{opacity:.55}
-.fb-step h3{margin:0;font-size:15px;font-weight:500;letter-spacing:.12em;display:flex;align-items:center;gap:8px}
-.fb-step h3 i{font-style:normal;font-size:12px;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--paper-dim);color:var(--paper-dim);letter-spacing:0}
-.fb-step-hint{margin:-4px 0 0;font-size:13px;color:var(--paper-dim);line-height:1.6}
-.fb-rule{font-size:13px;line-height:1.65;color:var(--paper-dim);padding:8px 12px;border-left:3px solid var(--seal);background:rgba(169,80,60,.1);border-radius:0 10px 10px 0}
-.fb-rule b{color:var(--paper);font-weight:600}
-.fb-field{display:grid;gap:6px;font-size:13px;color:var(--paper-dim)}
-.fb-field small{font-size:12px;opacity:.85}
-.fb-field[hidden]{display:none}
-.fb-panel input:not([type=radio]):not([type=file]),.fb-panel textarea,.fb-panel select{box-sizing:border-box;width:100%;font:inherit;font-size:16px;color:#1c2c2a;background:#f4efe2;border:1px solid transparent;border-radius:var(--ui-r-sm);padding:9px 11px;transition:border-color .15s,box-shadow .15s}
-.fb-panel textarea{resize:vertical;min-height:2.6em;line-height:1.55}
-.fb-panel input:focus,.fb-panel textarea:focus,.fb-panel select:focus{outline:none;border-color:var(--jade);box-shadow:0 0 0 3px rgba(143,193,181,.28)}
-.fb-panel ::placeholder{color:#8a8f86}
+/* —— 骨架：静态色块（不做呼吸 / 扫光），只有转圈是动的 —— */
+.fb-skel-bar{display:block;flex:none;max-width:100%;height:10px;border-radius:var(--ui-r-xs);background:var(--ui-fill-2)}
+.fb-skel-btn{height:var(--fb-ctl);border-radius:var(--ui-r-ctl);background:var(--ui-fill)}
+.fb-skel-pill{height:22px;background:var(--ui-fill)}
+.fb-view-frame>.ui-spin,.fb-shot>.ui-spin{position:absolute;left:50%;top:50%;margin:-7px 0 0 -7px;color:var(--ui-text-3)}
+.fb-skel-tools{display:flex;gap:6px}
+.fb-skel-loc{flex:none;box-sizing:border-box;height:34px;border-radius:var(--ui-r-sm);background:var(--ui-fill);border:1px solid var(--ui-line)}
+.fb-skel-chip{height:30px;border-radius:var(--ui-r-ctl);background:none;box-shadow:inset 0 0 0 1px var(--ui-line)}
+.fb-skel-input{display:block;box-sizing:border-box;height:36px;border-radius:var(--ui-r-sm);background:var(--ui-paper-dim);opacity:.16}
+.fb-skel-area{flex:1 1 auto;min-height:56px;height:auto}
+.fb-field>.fb-skel-bar{height:8px;margin:5px 0}
+.fb-skel-count{display:inline-flex;align-items:center;gap:8px;font-size:var(--ui-fs-xs);color:var(--ui-text-3)}
+.fb-skel-send{height:40px;background:var(--ui-fill-2)}
 
-/* 单点 / 沿路 */
-.fb-seg{display:inline-flex;justify-self:start;padding:3px;border-radius:12px;background:rgba(244,239,226,.06);border:1px solid var(--line)}
-.fb-seg button{font:inherit;font-size:13px;color:var(--paper-dim);background:none;border:0;border-radius:9px;padding:6px 14px;cursor:pointer;letter-spacing:.06em;transition:background .15s,color .15s}
-.fb-seg button[aria-checked=true]{background:var(--paper);color:#1c2c2a}
+/* —— 一页表单：描述框吃掉剩余高度，提交条贴底 —— */
+.fb-form{display:flex;flex-direction:column;gap:10px}
 
-/* 地图 */
-.fb-map{position:relative;height:260px;border-radius:14px;overflow:hidden;background:#efe8d8;border:1px solid var(--line);box-shadow:inset 0 0 0 1px rgba(0,0,0,.05)}
-.fb-map canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
-.fb-map--drag canvas{cursor:grabbing}
-.fb-map--loading{display:grid;place-items:center}
-.fb-map--loading .fb-map-hint{position:static;background:none;color:#5d655f}
-.fb-map-tools{position:absolute;right:8px;top:8px;display:grid;gap:4px}
-.fb-map-tools button{width:32px;height:32px;border-radius:9px;border:1px solid rgba(42,48,44,.18);background:rgba(252,250,243,.94);color:#2a302c;font:16px/1 system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 6px rgba(42,48,44,.12)}
-.fb-map-tools button:hover{background:#fff}
-.fb-map-hint{position:absolute;left:8px;bottom:8px;margin:0;padding:3px 8px;border-radius:8px;font-size:11.5px;color:#4a524c;background:rgba(252,250,243,.86);pointer-events:none}
-.fb-addr{margin:-2px 0 0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;font-size:13px}
-.fb-addr b{font-weight:500;color:var(--paper)}
-.fb-addr span{font:12px ui-monospace,SFMono-Regular,monospace;color:var(--paper-dim)}
+/* 默认截图预览卡 */
+.fb-media{
+  flex:none;
+  display:grid;
+  grid-template-columns:152px minmax(0,1fr);
+  gap:12px;
+  align-items:center;
+  padding:9px 10px;
+  border-radius:var(--ui-r-md);
+  background:var(--ui-fill);
+  border:1px solid var(--ui-line);
+  transition:border-color var(--ui-fast),background var(--ui-fast)
+}
+.fb-media--over{border-color:var(--ui-jade-300);background:color-mix(in srgb,var(--ui-jade-300) 12%,transparent)}
+.fb-media--custom,.fb-media--empty{grid-template-columns:minmax(0,1fr)}
+.fb-media--empty .fb-media-main{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px 12px;
+  flex-wrap:wrap
+}
+.fb-view-frame{
+  position:relative;
+  box-sizing:border-box;
+  width:152px;
+  aspect-ratio:16/10;
+  margin:0;
+  border-radius:var(--ui-r-sm);
+  overflow:hidden;
+  border:1px solid var(--ui-line-strong);
+  background:var(--ui-ink-950)
+}
+.fb-view-shot{display:block;width:100%;height:100%;object-fit:cover}
+.fb-view-cross{
+  position:absolute;
+  top:50%;
+  left:50%;
+  transform:translate(-50%,-50%);
+  pointer-events:none;
+  font:400 var(--ui-fs-lg)/1 var(--ui-sans);
+  color:var(--ui-paper);
+  text-shadow:0 0 2px var(--ui-ink-950),0 0 5px var(--ui-ink-950)
+}
+.fb-media-main{display:grid;gap:7px;min-width:0}
+.fb-media-head{display:flex;align-items:baseline;gap:4px 8px;flex-wrap:wrap;min-width:0}
+.fb-media-title{font-size:var(--ui-fs-sm);font-weight:600;letter-spacing:.06em;color:var(--ui-text)}
+.fb-media-meta{font-size:var(--ui-fs-xs);color:var(--ui-text-3)}
+.fb-media-actions{display:flex;flex-wrap:wrap;gap:6px}
+.fb-mini-btn{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  box-sizing:border-box;
+  min-height:var(--fb-ctl);
+  padding:0 11px;
+  border-radius:var(--ui-r-ctl);
+  border:1px solid var(--ui-line-strong);
+  background:var(--ui-surface-2);
+  color:var(--ui-text);
+  font:500 var(--ui-fs-xs)/1 var(--ui-serif);
+  letter-spacing:.06em;
+  white-space:nowrap;
+  cursor:pointer;
+  transition:background var(--ui-fast),border-color var(--ui-fast),transform var(--ui-fast)
+}
+.fb-mini-btn:hover{background:var(--ui-fill-2);border-color:var(--ui-line-hover)}
+.fb-mini-btn:active{transform:scale(var(--ui-press))}
+.fb-mini-btn:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:1px}
+.fb-mini-btn--quiet{background:none;border-color:var(--ui-line);color:var(--ui-text-2)}
+.fb-mini-btn--quiet:hover{color:var(--ui-text);background:var(--ui-fill)}
+.fb-mini-btn:disabled{cursor:default;color:var(--ui-disabled);background:none;border-color:var(--ui-line);transform:none}
 
-/* 类型 */
-.fb-chips{display:flex;flex-wrap:wrap;gap:6px}
-.fb-chip{position:relative;cursor:pointer}
-.fb-chip input{position:absolute;opacity:0;pointer-events:none}
-.fb-chip span{display:block;font-size:13px;padding:6px 12px;border-radius:999px;border:1px solid var(--line);color:var(--paper-dim);transition:all .15s}
-.fb-chip:hover span{border-color:var(--paper-dim);color:var(--paper)}
-.fb-chip input:checked+span{background:var(--paper);border-color:var(--paper);color:#1c2c2a}
-.fb-chip input:focus-visible+span{box-shadow:0 0 0 3px rgba(143,193,181,.4)}
-
-/* 照片 */
-.fb-drop{position:relative;display:grid;gap:4px;justify-items:center;text-align:center;padding:22px 14px;border:1.5px dashed rgba(244,239,226,.36);border-radius:14px;cursor:pointer;transition:background .15s,border-color .15s,padding .2s}
-.fb-drop:hover,.fb-drop--over{background:rgba(143,193,181,.1);border-color:var(--jade)}
-.fb-drop input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
-.fb-drop b{font-weight:500;font-size:14px;letter-spacing:.06em}
-.fb-drop span{font-size:12px;color:var(--paper-dim)}
-.fb-drop--compact{padding:10px 14px}
-.fb-drop--compact span{display:none}
-.fb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:8px}
-.fb-photo{position:relative;display:grid;align-content:start;gap:4px;min-width:0;padding:4px;border-radius:12px;background:rgba(244,239,226,.06);border:1px solid var(--line);animation:fb-pop .22s ease}
-.fb-photo img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;display:block;background:rgba(0,0,0,.2)}
-.fb-photo select{font-size:12px;padding:4px 6px;border-radius:7px}
+/* 自选照片缩略条（固定 16:10 比例盒，不撑高页面） */
+.fb-media-picker{min-width:0;max-width:100%}
+.fb-media-picker:empty{display:none}
+.fb-form--legacy .fb-media{grid-template-columns:152px minmax(0,1fr)}
+.fb-form--legacy .fb-media--empty{grid-template-columns:minmax(0,1fr)}
+.fb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px}
+.fb-grid--compact:empty{display:none}
+.fb-grid--compact{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(78px,1fr));
+  gap:6px;
+  padding-top:2px
+}
+.fb-grid--compact .fb-photo{width:auto}
+.fb-photo{
+  position:relative;
+  display:grid;
+  align-content:start;
+  gap:3px;
+  min-width:0;
+  padding:3px;
+  border-radius:var(--ui-r-sm);
+  background:var(--ui-surface-2);
+  border:1px solid var(--ui-line)
+}
+.fb-photo img{display:block;width:100%;height:auto;aspect-ratio:16/10;object-fit:cover;border-radius:var(--ui-r-xs);background:var(--ui-ink-950)}
+.fb-photo select{
+  box-sizing:border-box;
+  width:100%;
+  height:20px;
+  font:inherit;
+  font-size:var(--ui-fs-xs);
+  color:var(--ui-ink);
+  background:var(--ui-paper);
+  border:0;
+  border-radius:var(--ui-r-xs);
+  padding:0 4px
+}
 .fb-photo--done select{opacity:.6}
-.fb-progress{appearance:none;width:100%;height:3px;border:0;border-radius:2px;background:rgba(244,239,226,.12);overflow:hidden}
-.fb-progress::-webkit-progress-bar{background:transparent}
-.fb-progress::-webkit-progress-value{background:var(--jade);transition:width .2s}
-.fb-progress::-moz-progress-bar{background:var(--jade)}
-.fb-photo-note{font-size:11px;color:var(--paper-dim);min-height:1.3em}
-.fb-photo--done .fb-progress,.fb-photo--done .fb-photo-note:empty{display:none}
-.fb-photo--error{border-color:rgba(240,185,166,.6)}
-.fb-photo--error .fb-photo-note{color:#f0b9a6}
-.fb-remove{position:absolute;top:8px;right:8px;width:24px;height:24px;border-radius:50%;border:0;background:rgba(28,44,42,.78);color:var(--paper);font:15px/1 system-ui,sans-serif;cursor:pointer;opacity:.85}
-.fb-remove:hover{opacity:1;background:var(--seal)}
+.fb-photo-note{font-size:var(--ui-fs-xs);color:var(--ui-text-2);line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fb-photo-note:empty{display:none}
+.fb-photo--error{border-color:var(--ui-error)}
+.fb-photo--error .fb-photo-note{color:var(--ui-error)}
+.fb-remove{
+  position:absolute;
+  top:5px;
+  right:5px;
+  width:20px;
+  height:20px;
+  padding:0;
+  border-radius:var(--ui-r-xs);
+  border:0;
+  background:color-mix(in srgb,var(--ui-ink-950) 82%,transparent);
+  color:var(--ui-paper);
+  font:var(--ui-fs-sm)/1 var(--ui-sans);
+  cursor:pointer
+}
+.fb-remove:hover{background:var(--ui-ink-950);color:var(--ui-error)}
 .fb-grid--view .fb-photo{padding:3px}
 a.fb-photo{color:inherit}
-@keyframes fb-pop{from{opacity:0;transform:scale(.94)}}
 
-/* 提交条 */
-.fb-submit{position:sticky;bottom:-16px;margin:0 -16px -16px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:space-between;gap:12px;background:linear-gradient(rgba(28,44,42,0),rgba(28,44,42,.96) 30%);}
-.fb-count{font-size:13px;color:var(--jade)}
-.fb-count--empty{color:var(--paper-dim)}
-.fb-btn{font:inherit;font-size:14px;letter-spacing:.1em;color:var(--paper);background:rgba(244,239,226,.08);border:1px solid var(--ui-glass-line);border-radius:var(--ui-r-pill);padding:8px 16px;cursor:pointer;transition:background .15s,transform .1s}
-.fb-btn:hover{background:rgba(244,239,226,.16)}
-.fb-btn:active{transform:translateY(1px)}
-.fb-btn--primary{background:var(--seal);border-color:var(--seal);padding:10px 22px}
-.fb-btn--primary:hover{background:var(--seal-hi)}
-.fb-btn--quiet{background:none;border-color:transparent;color:var(--paper-dim)}
-.fb-actions{display:flex;flex-wrap:wrap;gap:8px;padding-top:14px}
-
-/* 列表与详情 */
-.fb-empty{display:grid;gap:14px;justify-items:start;padding:18px 0;font-size:14px;line-height:1.7;color:var(--paper-dim)}
-.fb-empty p{margin:0}
-.fb-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
-.fb-card{width:100%;text-align:left;font:inherit;color:var(--paper);display:grid;gap:4px;padding:12px 14px;border-radius:12px;background:rgba(244,239,226,.06);border:1px solid var(--line);cursor:pointer;transition:background .15s,border-color .15s}
-.fb-card:hover{background:rgba(244,239,226,.11);border-color:rgba(244,239,226,.3)}
-.fb-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.fb-card b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fb-card small{font-size:12px;color:var(--paper-dim)}
-.fb-pill{flex:none;font-size:12px;padding:2px 9px;border-radius:999px;border:1px solid currentColor;color:var(--paper-dim);letter-spacing:.04em}
-.fb-pill.fb-status--submitted,.fb-pill.fb-status--queued{color:#d9cfa8}
-.fb-pill.fb-status--modelling,.fb-pill.fb-status--reviewing{color:var(--jade)}
-.fb-pill.fb-status--live{color:#1c2c2a;background:var(--jade);border-color:var(--jade)}
-.fb-pill.fb-status--need_info{color:#f0b9a6}
-.fb-pill.fb-status--rejected,.fb-pill.fb-status--duplicate{color:rgba(244,239,226,.5)}
-.fb-detail-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0 4px}
-.fb-detail-head h3{margin:0;font-size:17px;font-weight:500;letter-spacing:.06em}
-.fb-facts{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:8px 0 12px;font-size:13.5px;line-height:1.6}
-.fb-facts dt{color:var(--paper-dim)}
-.fb-facts dd{margin:0;white-space:pre-wrap;word-break:break-word}
-.fb-section-title{margin:16px 0 8px;font-size:14px;font-weight:500;letter-spacing:.12em}
-.fb-timeline{list-style:none;margin:0;padding:0 0 0 18px;position:relative}
-.fb-timeline::before{content:"";position:absolute;left:5px;top:6px;bottom:6px;width:1px;background:var(--line)}
-.fb-timeline li{position:relative;padding:0 0 14px;display:grid;gap:2px;font-size:13px}
-.fb-timeline li::before{content:"";position:absolute;left:-17px;top:5px;width:9px;height:9px;border-radius:50%;background:#1c2c2a;border:1.5px solid var(--paper-dim)}
-.fb-timeline li:first-child::before{background:var(--jade);border-color:var(--jade);box-shadow:0 0 0 4px rgba(143,193,181,.2)}
-.fb-timeline li.fb-status--live:first-child::before{background:var(--seal);border-color:var(--seal);box-shadow:0 0 0 4px rgba(169,80,60,.22)}
-.fb-timeline b{font-weight:500}
-.fb-timeline time{font-size:12px;color:var(--paper-dim)}
-.fb-timeline p{margin:2px 0 0;color:var(--paper-dim);line-height:1.6;white-space:pre-wrap}
-.fb-timeline a{font-size:12px;color:var(--jade)}
-
-@media (max-width:560px){
-  dialog.fb-panel{width:100%;max-width:100%;max-height:94dvh;margin:auto 0 0;border-radius:18px 18px 0 0;transform:translateY(24px)}
-  .fb-panel header{flex-wrap:wrap;padding:12px 14px 10px}
-  .fb-tabs{order:3;margin:0;width:100%}
-  .fb-tab{flex:1}
-  .fb-panel header .about-close{margin-left:auto}
-  .fb-body{padding:2px 14px 14px}
-  .fb-submit{margin:0 -14px -14px;padding-inline:14px}
-  .fb-map{height:220px}
-  .fb-grid{grid-template-columns:repeat(3,1fr)}
+/* 旧草稿/补充专用上传区 */
+.fb-drop{
+  position:relative;
+  display:grid;
+  gap:3px;
+  justify-items:center;
+  text-align:center;
+  padding:14px 12px;
+  border:1px dashed var(--ui-line-strong);
+  border-radius:var(--ui-r-md);
+  cursor:pointer;
+  transition:background var(--ui-fast),border-color var(--ui-fast)
 }
-@media (prefers-reduced-motion:reduce){dialog.fb-panel,.fb-photo{transition:none;animation:none}}
-.fb-view-shot{display:block;max-width:100%;max-height:28vh}
-.fb-view-frame{position:relative;width:fit-content;margin:0}
-.fb-view-cross{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);pointer-events:none}
-.fb-aim-bar{position:fixed;bottom:0;left:50%;transform:translateX(-50%);z-index:100}
+.fb-drop:hover,.fb-drop--over{background:color-mix(in srgb,var(--ui-jade-300) 10%,transparent);border-color:var(--ui-jade-300)}
+.fb-drop input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.fb-drop b{font-weight:500;font-size:var(--ui-fs-sm);letter-spacing:.06em}
+.fb-drop span{font-size:var(--ui-fs-xs);color:var(--ui-text-3)}
+.fb-drop--compact{padding:8px 12px}
+.fb-drop--compact span{display:none}
+.fb-pick-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:8px}
+.fb-shoot{
+  display:grid;
+  grid-template-columns:auto 1fr;
+  align-items:center;
+  column-gap:8px;
+  text-align:left;
+  padding:10px 12px;
+  border-radius:var(--ui-r-md);
+  cursor:pointer;
+  font:inherit;
+  color:var(--ui-text);
+  background:var(--ui-fill);
+  border:1px solid var(--ui-line-strong)
+}
+.fb-shoot svg{grid-row:span 2;color:var(--ui-jade-300);width:24px;height:24px}
+.fb-shoot b{font-weight:500;font-size:var(--ui-fs-sm)}
+.fb-shoot span{font-size:var(--ui-fs-xs);color:var(--ui-text-3)}
 
-/* —— 视角预览（sg claude 视觉） —— */
-.fb-view{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:6px 12px}
-.fb-view h4{grid-column:1/-1;margin:0;font-size:13px;font-weight:500;color:var(--paper-dim);letter-spacing:.08em}
-.fb-view-frame{grid-column:1/-1;width:100%;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#0e1716}
-.fb-view-shot{display:block;width:100%;max-height:240px;object-fit:cover}
-.fb-view-cross{font:300 26px/1 system-ui,sans-serif;color:var(--seal);text-shadow:0 0 3px #f4efe2,0 0 6px rgba(244,239,226,.8)}
-.fb-view>p{margin:0;font:12px/1.5 ui-monospace,SFMono-Regular,monospace;color:var(--paper-dim)}
-.fb-view>.fb-btn{font-size:13px;padding:6px 12px}
-/* 取景条 */
-.fb-aim-bar{bottom:calc(18px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:10px;padding:10px 12px 10px 18px;max-width:calc(100% - 24px);border-radius:16px;background:rgba(28,44,42,.86);color:#f4efe2;border:1px solid rgba(244,239,226,.28);box-shadow:0 12px 36px rgba(12,20,20,.32);font-size:14px;letter-spacing:.04em;animation:fb-rise .25s cubic-bezier(.2,.8,.2,1)}
-.fb-aim-bar button{font:inherit;font-size:14px;letter-spacing:.1em;color:#f4efe2;border-radius:11px;padding:7px 16px;cursor:pointer;border:1px solid rgba(244,239,226,.28);background:rgba(244,239,226,.08)}
-.fb-aim-bar button:first-of-type{background:#a9503c;border-color:#a9503c}
-.fb-aim-bar button:disabled{opacity:.6;cursor:progress}
-@keyframes fb-rise{from{opacity:0;transform:translate(-50%,12px)}}
-@media (max-width:560px){.fb-aim-bar{flex-wrap:wrap;justify-content:flex-end;font-size:13px}}
-/* 对话 */
-.fb-pill.fb-status--approved{color:#1c2c2a;background:#d9cfa8;border-color:#d9cfa8}
-.fb-chat li.fb-msg{padding-bottom:12px}
-.fb-chat li.fb-msg::before{width:7px;height:7px;left:-16px;top:7px;background:var(--paper-dim);border:0;box-shadow:none}
-.fb-msg-meta{display:flex;gap:8px;align-items:baseline;font-size:12px;color:var(--paper-dim)}
-.fb-msg-meta b{font-weight:500;color:var(--paper)}
-.fb-chat .fb-msg-body{margin:4px 0 0;padding:8px 12px;border-radius:4px 12px 12px 12px;background:rgba(244,239,226,.09);color:var(--paper);line-height:1.6;white-space:pre-wrap;word-break:break-word;width:fit-content;max-width:100%}
-.fb-msg--agent .fb-msg-body{background:rgba(143,193,181,.16);border:1px solid rgba(143,193,181,.28)}
-.fb-msg--admin .fb-msg-body{background:rgba(217,207,168,.14);border:1px solid rgba(217,207,168,.3)}
+/* 自动位置条 */
+.fb-loc{
+  flex:none;
+  box-sizing:border-box;
+  min-height:34px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px 12px;
+  padding:6px 10px;
+  border-radius:var(--ui-r-sm);
+  background:var(--ui-fill);
+  border:1px solid var(--ui-line)
+}
+.fb-loc-main{display:flex;align-items:center;gap:8px;min-width:0}
+.fb-loc-tag{
+  flex:none;
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  font-size:var(--ui-fs-xs);
+  letter-spacing:.08em;
+  color:var(--ui-text-3)
+}
+.fb-loc-tag::before{
+  content:"";
+  width:6px;
+  height:6px;
+  border-radius:var(--ui-r-pill);
+  background:var(--ui-jade-300)
+}
+.fb-loc-name{
+  font-size:var(--ui-fs-sm);
+  font-weight:500;
+  color:var(--ui-text);
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap
+}
+.fb-loc-coords{flex:none;font-size:var(--ui-fs-xs);color:var(--ui-text-3);white-space:nowrap}
+
+.fb-loc--off .fb-loc-tag::before{background:none;box-shadow:inset 0 0 0 1px var(--ui-text-3)}
+.fb-loc--off .fb-loc-name{color:var(--ui-text-2);font-weight:400}
+/* 「附带位置」开关：bug 类才出现 */
+.fb-place{
+  flex:none;
+  position:relative;
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  min-height:22px;
+  font-size:var(--ui-fs-xs);
+  letter-spacing:.04em;
+  color:var(--ui-text-2);
+  white-space:nowrap;
+  cursor:pointer
+}
+.fb-place[hidden]{display:none}
+.fb-place::before{content:"";position:absolute;inset:-9px -6px}
+.fb-panel .fb-place input[type=checkbox]{
+  appearance:none;
+  position:relative;
+  flex:none;
+  box-sizing:border-box;
+  width:32px;
+  min-height:0;
+  height:18px;
+  margin:0;
+  padding:0;
+  border:1px solid var(--ui-line-strong);
+  border-radius:var(--ui-r-pill);
+  background:var(--ui-ink-950);
+  cursor:pointer;
+  transition:background var(--ui-fast),border-color var(--ui-fast)
+}
+.fb-place input[type=checkbox]::after{
+  content:"";
+  position:absolute;
+  top:2px;
+  left:2px;
+  width:12px;
+  height:12px;
+  border-radius:var(--ui-r-pill);
+  background:var(--ui-text-2);
+  transition:transform var(--ui-fast),background var(--ui-fast)
+}
+.fb-panel .fb-place input[type=checkbox]:checked{background:var(--ui-jade-300);border-color:var(--ui-jade-300)}
+.fb-place input[type=checkbox]:checked::after{transform:translateX(14px);background:var(--ui-ink-950)}
+
+/* 类型与输入 */
+.fb-what{flex:1 1 auto;display:flex;flex-direction:column;gap:9px}
+.fb-chips{flex:none;display:flex;flex-wrap:wrap;gap:6px}
+.fb-chip{position:relative;cursor:pointer}
+.fb-chip input{position:absolute;opacity:0;pointer-events:none}
+.fb-chip span{
+  display:inline-flex;
+  align-items:center;
+  box-sizing:border-box;
+  min-height:30px;
+  font-size:var(--ui-fs-xs);
+  letter-spacing:.04em;
+  padding:0 10px;
+  border-radius:var(--ui-r-ctl);
+  border:1px solid var(--ui-line-strong);
+  color:var(--ui-text-2);
+  transition:background var(--ui-fast),color var(--ui-fast),border-color var(--ui-fast)
+}
+.fb-chip:hover span{border-color:var(--ui-line-hover);color:var(--ui-text)}
+.fb-chip input:checked+span{background:var(--ui-paper);border-color:var(--ui-paper);color:var(--ui-ink);font-weight:600}
+.fb-chip input:focus-visible+span{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:1px}
+
+.fb-fields{flex:1 1 auto;display:flex;flex-direction:column;gap:8px}
+.fb-field{display:grid;gap:4px;font-size:var(--ui-fs-xs);line-height:1.5;letter-spacing:.06em;color:var(--ui-text-2)}
+.fb-field--grow{flex:1 1 auto;display:flex;flex-direction:column}
+.fb-field--grow textarea{flex:1 1 auto;min-height:56px}
+.fb-field[hidden],.fb-appeal-reasons[hidden]{display:none}
+.fb-appeal-reasons{flex:none;display:flex;flex-wrap:wrap;gap:6px}
+.fb-reason-chip{
+  display:inline-flex;align-items:center;min-height:30px;padding:0 10px;
+  font:400 var(--ui-fs-xs)/1 var(--ui-serif);letter-spacing:.04em;color:var(--ui-text-2);
+  background:var(--ui-fill);border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-ctl);
+  cursor:pointer;transition:background var(--ui-fast),color var(--ui-fast),border-color var(--ui-fast)
+}
+.fb-reason-chip:hover{background:var(--ui-fill-2);border-color:var(--ui-line-hover);color:var(--ui-text)}
+.fb-reason-chip:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:1px}
+.fb-panel input:not([type=radio]):not([type=file]):not([type=checkbox]),
+.fb-panel textarea{
+  box-sizing:border-box;
+  width:100%;
+  font:var(--ui-fs-sm)/1.45 var(--ui-serif);
+  color:var(--ui-ink);
+  background:var(--ui-paper);
+  border:1px solid transparent;
+  border-radius:var(--ui-r-sm);
+  padding:8px 10px;
+  transition:border-color var(--ui-fast),background var(--ui-fast)
+}
+.fb-panel input:not([type=radio]):not([type=file]):not([type=checkbox]){min-height:36px}
+.fb-panel textarea{resize:none;min-height:52px}
+.fb-panel input:focus,.fb-panel textarea:focus{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:1px;border-color:var(--ui-ink-soft)}
+.fb-panel ::placeholder{color:var(--ui-ink-3)}
+
+/* 提交条：贴底 */
+.fb-submit{
+  flex:none;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  margin-top:auto;
+  padding-top:10px;
+  border-top:1px solid var(--ui-line)
+}
+.fb-count{min-width:0;font-size:var(--ui-fs-xs);line-height:1.45;color:var(--ui-ok)}
+.fb-count--empty{color:var(--ui-text-2)}
+
+/* —— 按钮：默认线框次按钮；--primary 朱砂（每屏一枚）；--quiet 无框 —— */
+.fb-btn{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  box-sizing:border-box;
+  min-height:var(--fb-ctl);
+  padding:0 14px;
+  font:500 var(--ui-fs-sm)/1 var(--ui-serif);
+  letter-spacing:var(--ui-track);
+  white-space:nowrap;
+  color:var(--ui-text);
+  background:none;
+  border:1px solid var(--ui-line-strong);
+  border-radius:var(--ui-r-ctl);
+  cursor:pointer;
+  transition:background var(--ui-fast),border-color var(--ui-fast),color var(--ui-fast),transform var(--ui-fast)
+}
+.fb-btn:hover{background:var(--ui-fill);border-color:var(--ui-line-hover)}
+.fb-btn:active{transform:scale(var(--ui-press));transition-duration:var(--ui-press-t);transition-timing-function:var(--ui-ease-press)}
+.fb-btn:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:2px}
+.fb-btn--primary{color:var(--ui-paper);background:var(--ui-seal);border-color:var(--ui-seal);font-weight:600}
+.fb-btn--primary:hover{background:var(--ui-seal-hi);border-color:var(--ui-seal-hi)}
+.fb-btn--primary:active{background:var(--ui-seal);transform:scale(var(--ui-press-seal))}
+.fb-btn--quiet{color:var(--ui-text-2);border-color:transparent}
+.fb-btn--quiet:hover{color:var(--ui-text);background:var(--ui-fill);border-color:transparent}
+.fb-btn:disabled{cursor:default;color:var(--ui-disabled);background:none;border-color:var(--ui-line);transform:none}
+.fb-submit .fb-btn--primary{min-height:40px;padding:0 22px}
+
+/* —— 空态 / 出错 —— */
+.fb-empty{
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  justify-content:center;
+  gap:12px;
+  box-sizing:border-box;
+  padding:12px 10px;
+  font-size:var(--ui-fs-sm);
+  line-height:var(--ui-lh);
+  color:var(--ui-text-2)
+}
+.fb-empty p{margin:0;max-width:30em}
+/* 提交后详情没拉到的回执：朱砂「重试查看详情」（本屏唯一一枚）+ 线框「返回列表」，左对齐同排，点区 ≥ 40px（触屏 42） */
+.fb-empty-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:2px}
+.fb-empty-actions .fb-btn{min-height:max(40px,var(--fb-ctl));padding:0 18px}
+
+/* —— 状态印签：墨线小签 + 状态色小点；状态色只上点和短字，不铺底 —— */
+.fb-pill{
+  flex:none;
+  display:inline-block;
+  box-sizing:border-box;
+  height:22px;
+  max-width:62%;
+  padding:0 7px;
+  font:500 var(--ui-fs-xs)/20px var(--ui-serif);
+  letter-spacing:.04em;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  color:var(--ui-text-2);
+  border:1px solid var(--ui-line-strong);
+  border-radius:var(--ui-r-xs)
+}
+.fb-pill::before{
+  content:"";
+  display:inline-block;
+  width:6px;
+  height:6px;
+  margin:0 5px 1px 0;
+  vertical-align:middle;
+  border-radius:var(--ui-r-pill);
+  background:var(--fb-tone,var(--ui-text-3))
+}
+.fb-pill.fb-status--submitted,.fb-pill.fb-status--approved,.fb-pill.fb-status--queued,
+.fb-pill.fb-status--modelling,.fb-pill.fb-status--reviewing{--fb-tone:var(--ui-warn)}
+.fb-pill.fb-status--need_info{--fb-tone:var(--ui-error);color:var(--ui-error)}
+.fb-pill.fb-status--live,.fb-pill.fb-status--resolved,.fb-pill.fb-status--unbanned{--fb-tone:var(--ui-ok);color:var(--ui-ok)}
+.fb-pill.fb-status--rejected,.fb-pill.fb-status--duplicate,.fb-pill.fb-status--upheld{--fb-tone:var(--ui-text-3);color:var(--ui-text-3)}
+.fb-pill.fb-status--draft::before{background:none;box-shadow:inset 0 0 0 1px var(--ui-text-3)}
+
+/* —— 我的反馈：工具条 / 列表舞台 / 分页槽，三段定高 —— */
+.fb-listview{display:flex;flex-direction:column;gap:6px}
+.fb-list-bar{flex:none;box-sizing:border-box;height:var(--fb-bar-h);display:flex;align-items:center;gap:8px;min-width:0}
+.fb-filters{display:flex;align-items:center;gap:2px;min-width:0}
+.fb-filter{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  box-sizing:border-box;
+  height:var(--fb-ctl);
+  padding:0 9px;
+  font:500 var(--ui-fs-xs)/1 var(--ui-serif);
+  letter-spacing:.08em;
+  white-space:nowrap;
+  color:var(--ui-text-2);
+  background:none;
+  border:0;
+  border-radius:var(--ui-r-xs);
+  cursor:pointer;
+  transition:background var(--ui-fast),color var(--ui-fast)
+}
+.fb-filter:hover:not(:disabled){color:var(--ui-text);background:var(--ui-fill)}
+.fb-filter[aria-pressed=true]{color:var(--ui-ink);background:var(--ui-paper);font-weight:600}
+.fb-filter:disabled{cursor:default}
+.fb-filter:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:1px}
+.fb-filter-n{min-width:1.1em;text-align:center;font-size:var(--ui-fs-xs);font-weight:500;color:var(--ui-text-3)}
+.fb-filter[aria-pressed=true] .fb-filter-n{color:var(--ui-ink-3)}
+.fb-list-hint{margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--ui-fs-xs);letter-spacing:var(--ui-track-body);color:var(--ui-text-3)}
+.fb-list-refresh{flex:none;margin-left:auto}
+.fb-list-hint+.fb-list-refresh{margin-left:0}
+.fb-list-stage{
+  flex:1 1 0;
+  min-height:calc(var(--fb-row) * 2);
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  scrollbar-gutter:stable;
+  scrollbar-width:thin;
+  scrollbar-color:var(--ui-line-strong) transparent;
+  border-block:1px solid var(--ui-line)
+}
+.fb-list,.fb-skel-list{list-style:none;margin:0;padding:0}
+.fb-list>li+li,.fb-skel-list>li+li{border-top:1px solid var(--ui-line)}
+.fb-card{
+  box-sizing:border-box;
+  display:grid;
+  grid-template-rows:22px 16px;
+  align-content:center;
+  row-gap:5px;
+  width:100%;
+  height:calc(var(--fb-row) - 1px);
+  margin:0;
+  padding:0 10px;
+  text-align:left;
+  font:inherit;
+  color:var(--ui-text);
+  background:none;
+  border:0;
+  border-radius:var(--ui-r-sm);
+  cursor:pointer;
+  transition:background var(--ui-fast)
+}
+.fb-card:hover{background:var(--ui-fill)}
+.fb-card:active{background:var(--ui-fill-2)}
+.fb-card:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:-2px}
+.fb-card-head{display:flex;align-items:center;gap:10px;min-width:0}
+.fb-card-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 var(--ui-fs-sm)/22px var(--ui-serif);letter-spacing:var(--ui-track-body)}
+.fb-card-sub{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--ui-fs-xs);line-height:16px;letter-spacing:var(--ui-track-body);color:var(--ui-text-3)}
+.fb-list-none{margin:0;padding:18px 10px;font-size:var(--ui-fs-sm);color:var(--ui-text-3)}
+.fb-list-stage>.fb-empty{min-height:100%}
+.fb-skel-row{
+  box-sizing:border-box;
+  display:grid;
+  grid-template-rows:22px 16px;
+  align-content:center;
+  row-gap:5px;
+  height:calc(var(--fb-row) - 1px);
+  padding:0 10px
+}
+.fb-skel-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.fb-skel-head>.fb-skel-bar:first-child{height:12px}
+.fb-skel-sub{align-self:center;height:8px}
+.fb-pager{
+  flex:none;
+  box-sizing:border-box;
+  height:var(--fb-bar-h);
+  display:grid;
+  grid-template-columns:1fr auto 1fr;
+  align-items:center;
+  gap:8px
+}
+.fb-page-btn{
+  justify-self:start;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  box-sizing:border-box;
+  height:var(--fb-ctl);
+  padding:0 12px;
+  font:500 var(--ui-fs-sm)/1 var(--ui-serif);
+  letter-spacing:.08em;
+  white-space:nowrap;
+  color:var(--ui-text);
+  background:none;
+  border:1px solid var(--ui-line-strong);
+  border-radius:var(--ui-r-ctl);
+  cursor:pointer;
+  transition:background var(--ui-fast),border-color var(--ui-fast),color var(--ui-fast)
+}
+.fb-page-btn:last-child{justify-self:end}
+.fb-page-btn:hover:not(:disabled){background:var(--ui-fill);border-color:var(--ui-line-hover)}
+.fb-page-btn:disabled{cursor:default;color:var(--ui-disabled);border-color:var(--ui-line)}
+.fb-page-btn:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:1px}
+.fb-page-info{display:inline-flex;align-items:center;gap:6px;font-size:var(--ui-fs-xs);color:var(--ui-text-2);white-space:nowrap}
+
+/* —— 反馈详情：定高头部 / 16:10 概览卡 / 内部滚动的进度对话 / 底部回复与操作 —— */
+.fb-detail{display:flex;flex-direction:column;gap:8px}
+.fb-detail-head{flex:none;box-sizing:border-box;height:var(--fb-bar-h);display:flex;align-items:center;gap:10px;min-width:0}
+.fb-back{
+  flex:none;
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  box-sizing:border-box;
+  height:var(--fb-ctl);
+  padding:0 12px 0 11px;
+  font:500 var(--ui-fs-sm)/1 var(--ui-serif);
+  letter-spacing:.06em;
+  white-space:nowrap;
+  color:var(--ui-text-2);
+  background:none;
+  border:1px solid var(--ui-line-strong);
+  border-radius:var(--ui-r-ctl);
+  cursor:pointer;
+  transition:background var(--ui-fast),border-color var(--ui-fast),color var(--ui-fast)
+}
+.fb-back::before{content:"";flex:none;width:5px;height:5px;border-left:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateX(1px) rotate(45deg)}
+.fb-back:hover{color:var(--ui-text);background:var(--ui-fill);border-color:var(--ui-line-hover)}
+.fb-back:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:1px}
+.fb-detail-title{flex:1 1 auto;min-width:0;margin:0;font:600 var(--ui-fs-md)/1.25 var(--ui-serif);letter-spacing:.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fb-detail-title>.fb-skel-bar{height:12px}
+.fb-detail-head .fb-pill{max-width:46%}
+
+.fb-overview{
+  flex:none;
+  display:grid;
+  grid-template-columns:var(--fb-shot-w) minmax(0,1fr);
+  align-items:start;
+  gap:12px;
+  margin-bottom:8px;
+  padding:8px;
+  border-radius:var(--ui-r-md);
+  background:var(--ui-fill)
+}
+.fb-shot{
+  position:relative;
+  box-sizing:border-box;
+  width:100%;
+  aspect-ratio:16/10;
+  margin:0;
+  overflow:hidden;
+  border-radius:var(--ui-r-sm);
+  border:1px solid var(--ui-line);
+  background:var(--ui-ink-950)
+}
+.fb-shot-link{display:block;width:100%;height:100%}
+.fb-shot--none{display:grid;place-items:center}
+.fb-shot-none{font-size:var(--ui-fs-xs);letter-spacing:.12em;color:var(--ui-text-3)}
+.fb-facts{
+  box-sizing:border-box;
+  min-width:0;
+  margin:0;
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr);
+  align-content:start;
+  gap:4px 12px;
+  font-size:var(--ui-fs-sm);
+  line-height:1.5
+}
+.fb-facts dt{font-size:var(--ui-fs-xs);line-height:21px;letter-spacing:.06em;color:var(--ui-text-3)}
+.fb-facts dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.fb-skel-facts{display:grid;align-content:start;gap:12px;padding-top:6px;min-width:0}
+.fb-skel-fact{display:flex;align-items:center;gap:12px;min-width:0}
+
+/* 进度对话区：外框高度由 .fb-detail 的 flex 定死，这里只改内容区，不影响 CLS。
+   - padding-bottom 14px：滚到底时末条气泡 / 照片墙离下沿留一口气，圆角不再被切平；
+   - 下沿不再铺固定深度的渐隐带。TS 逐块量出「正被下沿截断的那一块」，只给它从第一条被切的行起到下沿
+     铺 --fb-cut 深的 mask，尾端透明度 --fb-cut-a；完整露出的气泡与整行文字始终 100% 不透明。
+     下沿正好落在两块之间时 --fb-cut 为 0，没有任何渐隐。mask 只改透明度，不铺颜色、不改几何；
+   - 「下方还有」的明示交给 dock 上沿界行里的小签（.fb-feed-cue），不压进度区一像素。 */
+.fb-detail-feed{
+  --fb-cut:0px;
+  --fb-cut-a:1;
+  flex:1 1 0;
+  min-height:96px;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  scrollbar-gutter:stable;
+  scrollbar-width:thin;
+  scrollbar-color:var(--ui-line-strong) transparent;
+  padding:2px 4px 14px 0;
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - var(--fb-cut)),rgb(0 0 0/var(--fb-cut-a)));
+  mask-image:linear-gradient(to bottom,#000 calc(100% - var(--fb-cut)),rgb(0 0 0/var(--fb-cut-a)))
+}
+.fb-detail-feed:focus{outline:none}
+.fb-feed-photos{margin:14px 0 4px}
+.fb-section-title{margin:0 0 8px;font:600 var(--ui-fs-xs)/1.4 var(--ui-serif);letter-spacing:.14em;color:var(--ui-text-3)}
+.fb-skel-feed{display:grid;gap:14px;padding:6px 0 0 18px}
+.fb-skel-bubble{height:30px;border-radius:var(--ui-r-sm);background:var(--ui-fill)}
+
+.fb-timeline{list-style:none;margin:0;padding:0 0 0 18px;position:relative}
+.fb-timeline::before{content:"";position:absolute;left:5px;top:6px;bottom:6px;width:1px;background:var(--ui-line)}
+.fb-timeline li{
+  position:relative;
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr);
+  align-items:baseline;
+  column-gap:10px;
+  row-gap:2px;
+  padding:0 0 12px;
+  font-size:var(--ui-fs-sm);
+  line-height:1.5
+}
+.fb-timeline li:last-child{padding-bottom:4px}
+.fb-timeline li::before{content:"";position:absolute;left:-17px;top:6px;box-sizing:border-box;width:9px;height:9px;border-radius:var(--ui-r-pill);background:var(--ui-surface);border:1.5px solid var(--ui-text-3)}
+.fb-timeline li.fb-now::before{background:var(--ui-ok);border-color:var(--ui-ok)}
+.fb-timeline li.fb-now.fb-status--need_info::before{background:var(--ui-error);border-color:var(--ui-error)}
+.fb-timeline b{font-weight:500}
+.fb-timeline time{font-size:var(--ui-fs-xs);color:var(--ui-text-3)}
+.fb-timeline p{grid-column:1/-1;margin:2px 0 0;color:var(--ui-text-2);line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.fb-timeline a{grid-column:1/-1;justify-self:start;font-size:var(--ui-fs-xs);color:var(--ui-jade-300)}
+
+/* 对话：协调人青玉细边、管理员赭石细边、我的回复靠右（只一道线，不铺状态色） */
+.fb-timeline li.fb-msg{grid-template-columns:minmax(0,1fr);padding-bottom:10px}
+.fb-chat li.fb-msg::before{width:7px;height:7px;left:-16px;top:7px;background:var(--ui-text-3);border:0}
+.fb-msg-meta{display:flex;gap:8px;align-items:baseline;font-size:var(--ui-fs-xs);color:var(--ui-text-3)}
+.fb-msg-meta b{font-weight:500;color:var(--ui-text)}
+.fb-chat .fb-msg-body{box-sizing:border-box;width:fit-content;max-width:100%;margin:4px 0 0;padding:7px 10px;border-radius:var(--ui-r-sm);background:var(--ui-fill);color:var(--ui-text);line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.fb-msg--agent .fb-msg-body{box-shadow:inset 2px 0 0 var(--ui-jade-300)}
+.fb-msg--admin .fb-msg-body{box-shadow:inset 2px 0 0 var(--ui-ochre)}
 .fb-msg--user{justify-items:end;text-align:right}
 .fb-msg--user .fb-msg-meta{justify-content:flex-end}
-.fb-msg--user .fb-msg-body{margin-left:auto;border-radius:12px 4px 12px 12px;background:rgba(244,239,226,.16);text-align:left}
-.fb-compose{display:grid;gap:8px;margin-top:6px;padding:10px;border-radius:14px;background:rgba(244,239,226,.05);border:1px solid var(--line)}
-.fb-compose textarea{min-height:3.2em}
-.fb-compose-tools{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.fb-compose-attach{position:relative;font-size:13px;color:var(--paper-dim);cursor:pointer;padding:5px 10px;border-radius:9px;border:1px dashed rgba(244,239,226,.3)}
-.fb-compose-attach:hover{color:var(--paper);border-color:var(--paper-dim)}
-.fb-compose-attach input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
-.fb-compose .fb-btn{background:var(--seal);border-color:var(--seal);padding:7px 18px}
-/* —— IDOK-205 反馈专属拍照（sg claude 视觉） —— */
-.fb-pick-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:8px}
-.fb-pick-row .fb-drop{align-content:center}
-.fb-shoot{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:10px;text-align:left;padding:12px 14px;border-radius:14px;cursor:pointer;
-  font:inherit;color:var(--paper);background:rgba(143,193,181,.14);border:1px solid rgba(143,193,181,.5);transition:background .15s,border-color .15s,transform .15s}
-.fb-shoot:hover{background:rgba(143,193,181,.24);border-color:var(--jade)}
-.fb-shoot:active{transform:scale(.98)}
-.fb-shoot svg{grid-row:span 2;color:var(--jade);width:28px;height:28px}
-.fb-shoot b{font-weight:500;font-size:14px;letter-spacing:.1em}
-.fb-shoot span{font-size:12px;color:var(--paper-dim)}
-.fb-pick-row:has(.fb-drop--compact) .fb-shoot{padding:9px 14px}
-.fb-pick-row:has(.fb-drop--compact) .fb-shoot span{display:none}
-.fb-pick-row:has(.fb-drop--compact) .fb-shoot svg{grid-row:auto;width:22px;height:22px}
-@media (max-width:480px){.fb-pick-row{grid-template-columns:1fr}}
+.fb-msg--user .fb-msg-body{margin-left:auto;background:var(--ui-fill-2);text-align:left}
 
+.fb-detail-dock{flex:none;display:grid;gap:8px}
+/* 界行：进度区与回复区之间那道发丝线，画在 .fb-feed-cue 正中（桌面恰在 .fb-detail-dock 上沿，与旧 border-top 同位）。
+   - 槽高 --fb-cue-h 定值，骨架与真详情同一节点结构 → 小签在不在、文案长短，dock 上沿与回复框都 0px 位移；
+   - margin-top:-8px 只借 .fb-detail 的行间距，槽顶恰好贴着进度区下沿，绝不压进可视区；
+   - 下方还有内容时，线正中让出一枚墨青纸小签「下方还有 N 条对话 · M 张照片 ⌄」：灰字 + 青玉小折角，非朱砂、
+     无渐变、无模糊；只做透明度淡入淡出，点它翻到下一块，滚到底自动退场。 */
+.fb-feed-cue{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;height:var(--fb-cue-h);margin:-8px 0 -4px}
+.fb-feed-cue::before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:var(--ui-line)}
+.fb-feed-cue-btn{
+  position:relative;
+  -webkit-appearance:none;
+  appearance:none;
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  box-sizing:border-box;
+  max-width:calc(100% - 32px);
+  height:100%;
+  min-height:0;
+  margin:0;
+  padding:0 12px;
+  border:0;
+  border-radius:0;
+  background:var(--ui-surface);
+  color:var(--ui-text-2);
+  font:500 var(--ui-fs-xs)/1 var(--ui-serif);
+  letter-spacing:.08em;
+  white-space:nowrap;
+  cursor:pointer;
+  opacity:0;
+  visibility:hidden;
+  transition:opacity var(--ui-fast) var(--ui-ease),visibility 0s linear var(--ui-fast),color var(--ui-fast) var(--ui-ease)
+}
+.fb-feed-cue-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.fb-feed-cue-btn::after{content:"";flex:none;width:5px;height:5px;margin-top:-3px;border-right:1.5px solid var(--ui-jade-300);border-bottom:1.5px solid var(--ui-jade-300);transform:rotate(45deg)}
+.fb-feed-cue--on .fb-feed-cue-btn{opacity:1;visibility:visible;transition-delay:0s}
+.fb-feed-cue-btn:hover{color:var(--ui-text)}
+.fb-feed-cue-btn:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:-1px}
+.fb-compose{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:stretch}
+.fb-panel .fb-compose textarea{align-self:stretch;height:auto;min-height:60px}
+.fb-compose-tools{display:flex;flex-direction:column;justify-content:space-between;gap:6px}
+.fb-compose-tools>*{width:100%}
+.fb-compose-attach{
+  position:relative;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  box-sizing:border-box;
+  height:24px;
+  padding:0 10px;
+  font-size:var(--ui-fs-xs);
+  letter-spacing:.06em;
+  white-space:nowrap;
+  color:var(--ui-text-2);
+  border:1px dashed var(--ui-line-strong);
+  border-radius:var(--ui-r-ctl);
+  cursor:pointer
+}
+.fb-compose-attach:hover{color:var(--ui-text);border-color:var(--ui-line-hover)}
+.fb-compose-attach input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.fb-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;height:var(--fb-bar-h);min-width:0}
+.fb-actions .fb-act-refresh{margin-right:auto}
+/* 骨架回复框 = 真回复框行高：桌面 60（textarea min-height 60 / 附照片 24 + 6 + 发送 30）、手机 64、触屏 90 */
+.fb-skel-compose{height:60px;border-radius:var(--ui-r-sm);background:var(--ui-fill)}
+.fb-skel-actions{display:flex;align-items:center;justify-content:space-between;height:var(--fb-bar-h)}
+
+/* 取景条 */
+.fb-aim-bar{
+  position:fixed;
+  left:50%;
+  bottom:calc(18px + env(safe-area-inset-bottom));
+  transform:translateX(-50%);
+  z-index:100;
+  display:flex;
+  align-items:center;
+  gap:10px;
+  padding:9px 12px 9px 16px;
+  max-width:calc(100% - 24px);
+  border-radius:var(--ui-r-lg);
+  background:var(--ui-surface-float);
+  color:var(--ui-paper);
+  border:1px solid var(--ui-line-strong);
+  box-shadow:var(--ui-shadow-2);
+  font-size:var(--ui-fs-sm);
+  letter-spacing:.04em;
+  animation:fb-rise var(--ui-slow) var(--ui-ease)
+}
+.fb-aim-bar button{
+  font:inherit;
+  font-size:var(--ui-fs-sm);
+  letter-spacing:.1em;
+  color:var(--ui-paper);
+  border-radius:var(--ui-r-ctl);
+  padding:7px 14px;
+  cursor:pointer;
+  border:1px solid var(--ui-line-strong);
+  background:var(--ui-fill)
+}
+.fb-aim-bar button:first-of-type{background:var(--ui-seal);border-color:var(--ui-seal)}
+.fb-aim-bar button:disabled{opacity:.6;cursor:progress}
+@keyframes fb-rise{from{opacity:0;transform:translate(-50%,10px)}}
+
+/* IDOK-205 专属全屏相机 */
 .fb-cam{position:fixed;inset:0;z-index:120;background:#0b1211;color:#f4efe2;font-family:var(--ui-serif);opacity:0;transition:opacity .2s ease;touch-action:none;user-select:none;-webkit-user-select:none}
 .fb-cam--open{opacity:1}
 .fb-cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#0b1211}
@@ -208,16 +890,16 @@ a.fb-photo{color:inherit}
   padding:calc(14px + env(safe-area-inset-top)) 18px 28px;background:linear-gradient(rgba(11,18,17,.72),rgba(11,18,17,0))}
 .fb-cam-top b{font-weight:500;font-size:16px;letter-spacing:.16em}
 .fb-cam-top span{font-size:12.5px;color:rgba(244,239,226,.75);letter-spacing:.04em}
-.fb-cam-keep{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:rgba(244,239,226,.85);padding:4px 10px;border-radius:999px;background:rgba(244,239,226,.1);border:1px solid rgba(244,239,226,.22);cursor:pointer}
+.fb-cam-keep{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:rgba(244,239,226,.85);padding:4px 10px;border-radius:var(--ui-r-ctl);background:rgba(244,239,226,.1);border:1px solid rgba(244,239,226,.22);cursor:pointer}
 .fb-cam-keep input{accent-color:#a9503c;margin:0;width:14px;height:14px}
 .fb-cam-status{position:absolute;inset:0;display:grid;place-items:center;margin:0;padding:0 32px;text-align:center;font-size:14px;letter-spacing:.08em;color:rgba(244,239,226,.8);pointer-events:none}
 .fb-cam-status:empty{display:none}
 .fb-cam-bar{position:absolute;left:0;right:0;bottom:0;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;
   padding:34px 24px calc(22px + env(safe-area-inset-bottom));background:linear-gradient(rgba(11,18,17,0),rgba(11,18,17,.72))}
-.fb-cam-side{justify-self:start;font:inherit;font-size:14px;letter-spacing:.12em;color:#f4efe2;padding:9px 18px;border-radius:999px;cursor:pointer;
+.fb-cam-side{justify-self:start;font:inherit;font-size:14px;letter-spacing:.12em;color:#f4efe2;padding:9px 18px;border-radius:var(--ui-r-ctl);cursor:pointer;
   background:rgba(22,37,34,.62);border:1px solid rgba(244,239,226,.28)}
 .fb-cam-side:last-child{justify-self:end}
-.fb-cam-shutter{width:74px;height:74px;border-radius:50%;padding:0;cursor:pointer;background:#a9503c;border:5px solid #f4efe2;
+.fb-cam-shutter{width:74px;height:74px;border-radius:var(--ui-r-pill);padding:0;cursor:pointer;background:#a9503c;border:5px solid #f4efe2;
   box-shadow:0 0 0 2px rgba(169,80,60,.6),0 10px 28px rgba(0,0,0,.4);transition:transform .12s,background .15s}
 .fb-cam-shutter:hover{background:#bd5e48}
 .fb-cam-shutter:active{transform:scale(.92)}
@@ -225,3 +907,135 @@ a.fb-photo{color:inherit}
 .fb-cam-flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
 .fb-cam-flash.go{animation:fb-cam-flash .32s ease-out}
 @keyframes fb-cam-flash{from{opacity:.85}to{opacity:0}}
+
+/* —— 手机竖屏（430×932 / 390×844）：外框 740px 高，全框一屏内收拢；概览卡改上下排 —— */
+@media (max-width:560px){
+  dialog.fb-panel{width:calc(100% - 16px);height:min(92vh,740px);height:min(92dvh,740px)}
+  .fb-panel>header{padding:0 0 8px 6px;gap:8px}
+  .fb-tab{padding:6px 9px}
+  .fb-body{padding:10px 4px 4px 6px}
+  .fb-form{gap:8px}
+  .fb-media{grid-template-columns:116px minmax(0,1fr);gap:9px;padding:8px}
+  .fb-media--custom,.fb-media--empty{grid-template-columns:minmax(0,1fr)}
+  .fb-view-frame{width:116px}
+  .fb-grid--compact{grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:5px}
+  .fb-grid--compact .fb-photo{padding:4px;gap:4px}
+  .fb-grid--compact .fb-photo select{height:22px;padding:0 4px;font-size:11px;letter-spacing:0}
+  .fb-remove{width:20px;height:20px;top:4px;right:4px}
+  .fb-remove::before{content:"";position:absolute;inset:-6px}
+  .fb-mini-btn{min-height:36px;padding:0 10px}
+  .fb-loc{flex-wrap:wrap;gap:3px 8px;padding:7px 9px}
+  .fb-loc-main{width:100%}
+  .fb-chips{gap:5px}
+  .fb-chip span{min-height:36px;padding:0 9px}
+  .fb-skel-chip{height:36px}
+  .fb-skel-loc{height:54px}
+  .fb-fields{gap:7px}
+  .fb-panel input:not([type=radio]):not([type=file]):not([type=checkbox]),.fb-panel textarea{font-size:var(--ui-fs-md)}
+  .fb-panel textarea,.fb-field--grow textarea{min-height:46px}
+  .fb-submit{padding-top:8px}
+  .fb-submit .fb-btn--primary{min-height:42px;padding:0 20px}
+  .fb-aim-bar{flex-wrap:wrap;justify-content:flex-end;font-size:var(--ui-fs-xs)}
+  .fb-pick-row{grid-template-columns:1fr}
+  /* 390 宽时正文只剩 ~346px：筛选签均布留出呼吸间距 + 刷新固定在右，一行放下 */
+  .fb-list-hint{display:none}
+  .fb-list-bar{gap:8px}
+  .fb-filters{flex:1 1 auto;justify-content:space-between;gap:4px}
+  .fb-filter{gap:3px;padding:0 7px;letter-spacing:.02em}
+  .fb-filter-n{min-width:1em}
+  .fb-list-refresh{min-height:var(--fb-ctl);padding:0 9px}
+  /* 手机详情头部拆两行定高：返回+状态签固定在首行，完整标题两行展示不挤压 */
+  .fb-detail-head{
+    height:calc(var(--fb-ctl) + 46px);
+    display:grid;
+    grid-template-columns:auto minmax(0,1fr);
+    grid-template-rows:var(--fb-ctl) 40px;
+    align-items:center;
+    gap:6px 10px
+  }
+  .fb-detail-head .fb-back{grid-row:1;grid-column:1;justify-self:start}
+  .fb-detail-head .fb-pill,.fb-detail-head .fb-skel-pill{grid-row:1;grid-column:2;justify-self:end;max-width:100%}
+  .fb-detail-head .fb-detail-title{
+    grid-row:2;
+    grid-column:1/-1;
+    align-self:start;
+    line-height:20px;
+    white-space:normal;
+    display:-webkit-box;
+    -webkit-box-orient:vertical;
+    -webkit-line-clamp:2
+  }
+  /* 手机概览：116px 固定 16:10 缩略图在左 + 自适应不裁切的完整要点在右，放进 .fb-detail-feed 内通栏顺滑滚动 */
+  .fb-overview{grid-template-columns:116px minmax(0,1fr);align-items:start;gap:10px;padding:8px}
+  .fb-facts{font-size:var(--ui-fs-xs);gap:3px 8px}
+  .fb-facts dt{line-height:18px}
+  .fb-skel-facts{gap:8px;padding-top:2px}
+  /* 手机字号 16px：rows=2 的 textarea 自然高 2×23.2+18 = 64.4px，带小数会让分隔线发虚并与骨架差 0.4px；行高钉 23px → 整 64px */
+  .fb-panel .fb-compose textarea{line-height:23px}
+  .fb-skel-compose{height:64px}
+  .fb-empty-actions{align-self:stretch}
+  .fb-empty-actions .fb-btn{flex:1 1 0;min-width:0;padding:0 12px}
+  /* 操作条等分列：最多 4 枚（刷新 / 删除草稿 / 飞过去 / 继续上传），每枚 ≥ 76px，字号收到 xs 保证一行 */
+  .fb-actions{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+  .fb-actions .fb-btn{display:block;min-width:0;height:var(--fb-ctl);padding:0 6px;font-size:var(--ui-fs-xs);line-height:calc(var(--fb-ctl) - 2px);letter-spacing:.04em;text-align:center;overflow:hidden;text-overflow:ellipsis}
+  .fb-actions .fb-act-refresh{margin-right:0}
+}
+/* 触屏：可点区 ≥ 42px，条高随之放大（仍是定值，TS 按 --fb-row 重新算每页条数） */
+@media (pointer:coarse) and (not (any-pointer:fine)){
+  dialog.fb-panel{--fb-head-h:56px;--fb-bar-h:44px;--fb-ctl:42px;--fb-row:65px;--fb-cue-h:24px}
+  .fb-mini-btn{min-height:36px}
+  .fb-chip span{min-height:36px}
+  .fb-compose-attach{height:42px}
+  .fb-panel .fb-compose textarea{min-height:90px}
+  /* 与真回复框同高（textarea 90 = 附照片 42 + 6 + 发送 42），骨架换真详情时 dock 上沿分隔线不跳 */
+  .fb-skel-compose{height:90px}
+}
+/* 手机横屏（844×390 / 740×360）：类型一行在上，截图 + 位置在左、标题 + 描述在右，提交条贴底，一屏放下不用滚动（IDOK-663） */
+@media (max-height:480px) and (min-width:561px){
+  dialog.fb-panel{
+    --fb-head-h:40px;
+    --fb-note-h:20px;
+    width:min(54rem,calc(100% - 16px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)));
+    height:calc(100vh - 8px);
+    height:calc(100dvh - 8px);
+    padding:8px 12px
+  }
+  dialog.fb-panel>header{padding:0 2px 4px 8px}
+  .fb-body{padding:7px 4px 2px 8px}
+  .fb-body>.fb-form--onepage{
+    display:grid;
+    grid-template:"kinds kinds" auto "media fields" auto "place fields" auto ". fields" minmax(0,1fr) "submit submit" auto / minmax(0,.82fr) minmax(0,1fr);
+    gap:7px 12px
+  }
+  .fb-form--onepage>.fb-what{display:contents}
+  .fb-form--onepage .fb-chips{grid-area:kinds;flex-wrap:nowrap;gap:5px;overflow-x:auto;scrollbar-width:none}
+  .fb-form--onepage .fb-chip{flex:none}
+  .fb-form--onepage .fb-chip span{min-height:34px;padding:0 9px}
+  .fb-form--onepage .fb-media{grid-area:media;grid-template-columns:96px minmax(0,1fr);gap:9px;padding:7px 8px}
+  .fb-form--onepage .fb-media--custom,.fb-form--onepage .fb-media--empty{grid-template-columns:minmax(0,1fr)}
+  .fb-form--onepage .fb-view-frame{width:96px}
+  .fb-form--onepage .fb-media-main{gap:6px}
+  .fb-form--onepage .fb-media-meta{display:none}
+  .fb-form--onepage .fb-mini-btn{min-height:34px;padding:0 9px}
+  .fb-form--onepage .fb-media-picker{max-height:92px;overflow:auto}
+  .fb-form--onepage>.fb-loc,.fb-form--onepage>.fb-skel-loc{grid-area:place}
+  .fb-form--onepage .fb-loc-coords{display:none}
+  .fb-form--onepage .fb-fields{grid-area:fields;min-height:0;gap:6px}
+  .fb-form--onepage .fb-field{grid-template-columns:auto minmax(0,1fr);align-items:center;gap:3px 8px}
+  .fb-form--onepage .fb-field--grow textarea{min-height:60px}
+  .fb-form--onepage .fb-field--grow{align-items:stretch}
+  .fb-form--onepage .fb-submit{grid-area:submit;padding-top:6px}
+  .fb-form--onepage .fb-submit .fb-btn--primary,.fb-form--onepage .fb-skel-send{min-height:36px;height:36px}
+  /* 详情：进度对话在左，回复与操作在右，对话区拿满整列高 */
+  .fb-body>.fb-detail{display:grid;grid-template:"head head" auto "feed dock" minmax(0,1fr) / minmax(0,1.5fr) minmax(0,1fr);gap:7px 14px}
+  .fb-detail>.fb-detail-head{grid-area:head}
+  .fb-detail>.fb-detail-feed{grid-area:feed;min-height:0}
+  .fb-detail>.fb-detail-dock{grid-area:dock;min-height:0;align-content:end;gap:6px}
+  .fb-detail .fb-overview{--fb-shot-w:128px}
+  .fb-detail .fb-feed-cue{margin:0}
+  .fb-detail .fb-feed-cue::before{display:none}
+  .fb-detail .fb-actions .fb-btn{padding:0 10px}
+  .fb-detail .fb-compose-tools>*{padding-left:10px;padding-right:10px}
+  .fb-panel input:not([type=radio]):not([type=file]):not([type=checkbox]),.fb-panel textarea{font-size:var(--ui-fs-md)}
+}
+@media (prefers-reduced-motion:reduce){dialog.fb-panel,.fb-feed-cue-btn{transition:none}}

@@ -165,7 +165,7 @@ def build(bbox, output, palette, workers=4):
     width,depth = map(int,end-start)
     raster_bounds = box(*start,*end)
     bounds = play_region.geometry if play_region else raster_bounds
-    layout = Layout()
+    layout = Layout(bounds)
     reference = None if play_region else city_water_window(city,layout,start,end)
     layers = ground_features(bounds,layout.school_grounds)
     mountain_trees = []
@@ -416,6 +416,9 @@ def build(bbox, output, palette, workers=4):
         for poly in features:
             mask, corner = stencil(poly,left,top,1)
             texture.paste(palette[layer],corner,mask)
+    if pavement is not None and not pavement.is_empty:
+        from airport_pavement import bake_airport
+        bake_airport(texture,left,top,bounds,stencil,palette)
     for campus in layout.allow_unmapped_court:
         if not bounds.covers(campus) or any(campus.covers(field.representative_point())
                 for layer in ('schoolTrack','schoolCourt') for field in layers[layer]):
@@ -609,6 +612,12 @@ def build(bbox, output, palette, workers=4):
     print('Terrain SHA-256:', digest.hexdigest())
     if play_region:
         manifest['region'] = play_region.manifest()
+        from airport_props import write_props
+        props = write_props(output,bounds,ground_mesh_at)
+        if props: manifest['airportProps'] = props
+        from airport_pavement import write_markings
+        markings=write_markings(output,bounds,ground_mesh_at)
+        if markings: manifest['airportMarkings']=markings
     from station_site import mark_station_tiles
     mark_station_tiles(chunks)
     manifest['landmarks'] = landmarks
@@ -623,6 +632,9 @@ def build(bbox, output, palette, workers=4):
         restore_protected_tiles(output,chunks,landmarks)
         from yulong_passage import open_passage
         open_passage(output, chunks)
+        from peak_sites import set_back_peaks, trim as trim_peaks
+        trim_peaks(output, manifest)
+        set_back_peaks(output, manifest)
         from railway_platforms import bake as bake_platforms
         bake_platforms(output, manifest, play_region.geometry)
     from service_streets import bake_walks
@@ -632,7 +644,7 @@ def build(bbox, output, palette, workers=4):
     bake_traffic(output, manifest, roads)
     from npc_network import install as install_npc
     from npc_sidewalks import audit as audit_npc
-    install_npc(output, audit_npc(output, manifest))
+    install_npc(output, audit_npc(output, manifest), manifest)
     (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
     if play_region:
         from railways import bake_world as bake_railways
@@ -656,6 +668,8 @@ def build(bbox, output, palette, workers=4):
         bake_rail_earthworks(output, manifest)
         (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
     manifest['damPassageVersion'] = 1
+    from shizijie_underpass import bake_cycleway
+    bake_cycleway(output, manifest)
     (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
     subprocess.run(['node',Path(__file__).resolve().parents[1]/'scripts/bake-dams.mjs',output],check=True)
     if play_region:

@@ -1,5 +1,7 @@
 import * as T from 'three'
+import {characterLight} from './character-light'
 import {hairColors, skinTones, type Avatar} from '../../../lib/avatar'
+import {IRIS_COLORS, LIP_COLORS, sculptWeights} from '../../../lib/face-sculpt'
 
 export type CreatorExpression = 'neutral' | 'serious' | 'smile' | 'remind' | 'thumbs_up'
 
@@ -81,6 +83,12 @@ function frontOfFace(geometry: T.BufferGeometry) {
   }
 }
 
+/** Cheek positions (mirrored), strongest first. */
+const FRECKLES = [
+  [0.024, 0.043], [0.034, 0.038], [0.043, 0.043], [0.029, 0.033], [0.039, 0.031],
+  [0.018, 0.037], [0.049, 0.036], [0.034, 0.045], [0.024, 0.028],
+] as const
+
 interface ExpressionBufferData {
   readonly positions: Float32Array
   readonly colors: Float32Array
@@ -102,6 +110,28 @@ function buildExpressionBuffers(
   const positions: number[] = [],
     colors: number[] = [],
     indices: number[] = []
+  // IDOK-712: every factor is 1 and every offset 0 on an untouched template face.
+  const w = sculptWeights(a.sculpt)
+  const eyeX = 0.034 + 0.006 * w.eyeGap,
+    eyeY = 0.065 + 0.005 * w.eyeY,
+    eyeScale = 1 + 0.24 * w.eyeSize,
+    eyeWide = eyeScale * (1 + 0.26 * w.eyeLength),
+    eyeTall = eyeScale * (1 + 0.26 * w.eyeOpen),
+    lidLift = 0.005 * eyeTall,
+    eyeSlope = 0.36 * w.eyeTilt
+  const browX = 0.018 + 0.005 * w.browGap,
+    browLen = 0.041 * (1 + 0.18 * w.browLength),
+    browThick = 1 + 0.55 * w.browThick,
+    browArch = 0.007 * w.browArch,
+    browTilt = 0.011 * w.browTilt,
+    // a big eye moved up pushes the brow instead of running into it
+    browY = Math.max(0.082 + 0.007 * w.browY, eyeY + lidLift + 0.0085 + Math.max(0, w.eyeTilt) * 0.004)
+  const mouthY = 0.002 + 0.007 * w.mouthY,
+    mouthWide = 1 + 0.3 * w.mouthWidth,
+    lipTall = 1 + 0.5 * w.lipFull,
+    mouthCorner = 0.0055 * w.mouthCorner,
+    noseY = 0.03 + 0.008 * w.noseY,
+    noseWide = 1 + 0.4 * w.noseWidth
   // Taper each contour to its corners and curve the surface around the cheeks.
   function ribbon(color: T.ColorRepresentation, point: (t: number, v: number) => [number, number, number]) {
     const pigment = new T.Color(color)
@@ -116,31 +146,56 @@ function buildExpressionBuffers(
       }
   }
 
+  // A small light-coloured glint on the upper outer iris: same mesh/draw, makes the eyes read as alive.
+  // Squinting expressions shrink it with the eye so it never spills past the lids.
+  function catchlight(side: number, centerY: number, halfWidth: number, eyeH: number) {
+    const size = Math.min(1, eyeH / 0.012)
+    ribbon('#f6efe4', (t, v) => [
+      side * (eyeX - halfWidth * 0.22 + (2 * t - 1) * 0.0021 * size),
+      centerY + eyeH * 0.16 + (v - 0.5) * 0.0036 * size * Math.sin(Math.PI * t),
+      0.0021,
+    ])
+  }
+
+  /** Coloured lower iris: an untouched (black) eye adds nothing. */
+  function iris(side: number, centerY: number, halfWidth: number, eyeH: number) {
+    if (!w.iris) return
+    ribbon(IRIS_COLORS[w.iris], (t, v) => {
+      const angle = Math.PI * t
+      return [
+        side * (eyeX - halfWidth * 0.66 * Math.cos(angle)),
+        centerY - eyeH * 0.08 + (v - 0.5) * eyeH * 0.68 * Math.sin(angle),
+        0.00195,
+      ]
+    })
+  }
+
   for (const side of [-1, 1]) {
-    const eyeY = 0.065,
-      baseHalfWidth = a.eyes === 3 ? 0.009 : 0.0075 + 0.001 * a.eyes,
-      baseEyeH = a.eyes === 3 ? 0.0165 : 0.011 + 0.001 * a.eyes
+    const baseHalfWidth = (a.eyes === 3 ? 0.009 : 0.0075 + 0.001 * a.eyes) * eyeWide,
+      baseEyeH = (a.eyes === 3 ? 0.0165 : 0.011 + 0.001 * a.eyes) * eyeTall
 
     if (expr === 'neutral') {
       ribbon('#302622', (t, v) => {
         const angle = Math.PI * t
         return [
-          side * (0.034 - baseHalfWidth * Math.cos(angle)),
-          eyeY + (v - 0.5) * baseEyeH * Math.sin(angle),
+          side * (eyeX - baseHalfWidth * Math.cos(angle)),
+          eyeY + (v - 0.5) * baseEyeH * Math.sin(angle) - eyeSlope * baseHalfWidth * Math.cos(angle),
           0.0018,
         ]
       })
+      iris(side, eyeY, baseHalfWidth, baseEyeH)
+      catchlight(side, eyeY, baseHalfWidth, baseEyeH)
       ribbon('#4a352b', (t, v) => [
-        side * (0.034 + (2 * t - 1) * (baseHalfWidth + 0.002)),
-        eyeY + 0.005 + (0.003 + 0.0016 * v) * Math.sin(Math.PI * t),
+        side * (eyeX + (2 * t - 1) * (baseHalfWidth + 0.002)),
+        eyeY + lidLift + (0.003 + 0.0016 * v) * Math.sin(Math.PI * t) + eyeSlope * (2 * t - 1) * baseHalfWidth,
         0.0015,
       ])
       ribbon(new T.Color(hairColors[a.hairColor]), (t, v) => [
-        side * (0.018 + 0.041 * t),
-        0.082 +
-          [0.001, 0.01, 0.003, 0.001][a.brows] * Math.sin(Math.PI * t) +
-          [0, -0.002, -0.012, 0.007][a.brows] * t +
-          [0.003, 0.004, 0.005, 0.0062][a.brows] * v * Math.sin(Math.PI * t) ** (a.brows === 3 ? 0.2 : 0.4),
+        side * (browX + browLen * t),
+        browY +
+          ([0.001, 0.01, 0.003, 0.001][a.brows] + browArch) * Math.sin(Math.PI * t) +
+          ([0, -0.002, -0.012, 0.007][a.brows] + browTilt) * t +
+          [0.003, 0.004, 0.005, 0.0062][a.brows] * browThick * v * Math.sin(Math.PI * t) ** (a.brows === 3 ? 0.2 : 0.4),
         0.0016,
       ])
     } else {
@@ -159,11 +214,13 @@ function buildExpressionBuffers(
         const angle = Math.PI * t
         const s = Math.sin(angle)
         return [
-          side * (0.034 - halfWidth * Math.cos(angle)),
-          eyeY + eyeYShift + eyeCurveLift * s + (v - 0.5) * eyeH * s,
+          side * (eyeX - halfWidth * Math.cos(angle)),
+          eyeY + eyeYShift + eyeCurveLift * s + (v - 0.5) * eyeH * s - eyeSlope * halfWidth * Math.cos(angle),
           0.0018,
         ]
       })
+      iris(side, eyeY + eyeYShift + eyeCurveLift, halfWidth, eyeH)
+      catchlight(side, eyeY + eyeYShift + eyeCurveLift, halfWidth, eyeH)
 
       const lidYShift =
         expr === 'thumbs_up' ? 0.0036 : expr === 'remind' ? 0.0030 : expr === 'smile' ? 0.0018 : -0.0022
@@ -172,14 +229,14 @@ function buildExpressionBuffers(
       const lidMedialTilt = expr === 'serious' ? -0.0018 * (1 - 0.5) : 0
 
       ribbon('#4a352b', (t, v) => [
-        side * (0.034 + (2 * t - 1) * (halfWidth + 0.002)),
-        eyeY + 0.005 + lidYShift + (expr === 'serious' ? -0.0020 * (1 - t) : lidMedialTilt) + (lidArch + 0.0016 * v) * Math.sin(Math.PI * t),
+        side * (eyeX + (2 * t - 1) * (halfWidth + 0.002)),
+        eyeY + lidLift + lidYShift + (expr === 'serious' ? -0.0020 * (1 - t) : lidMedialTilt) + (lidArch + 0.0016 * v) * Math.sin(Math.PI * t) + eyeSlope * (2 * t - 1) * halfWidth,
         0.0015,
       ])
 
-      const browBaseArch = [0.001, 0.01, 0.003, 0.001][a.brows]
-      const browBaseTilt = [0, -0.002, -0.012, 0.007][a.brows]
-      const browBaseThick = [0.003, 0.004, 0.005, 0.0062][a.brows]
+      const browBaseArch = [0.001, 0.01, 0.003, 0.001][a.brows] + browArch
+      const browBaseTilt = [0, -0.002, -0.012, 0.007][a.brows] + browTilt
+      const browBaseThick = [0.003, 0.004, 0.005, 0.0062][a.brows] * browThick
       const browThickScale = expr === 'serious' ? 1.22 : expr === 'thumbs_up' ? 1.08 : 1.0
 
       ribbon(new T.Color(hairColors[a.hairColor]), (t, v) => {
@@ -197,8 +254,8 @@ function buildExpressionBuffers(
           exprOffset = -0.0018 + 0.0042 * sinT
         }
         return [
-          side * (0.018 + 0.041 * t),
-          0.082 +
+          side * (browX + browLen * t),
+          browY +
             exprOffset +
             browBaseArch * sinT +
             browBaseTilt * t +
@@ -210,18 +267,18 @@ function buildExpressionBuffers(
   }
 
   ribbon(new T.Color(skinTones[a.skin]).lerp(new T.Color('#885d49'), 0.45), (t, v) => [
-    (t - 0.5) * 0.019,
-    0.03 + 0.005 * (1 - t) * v,
+    (t - 0.5) * 0.019 * noseWide,
+    noseY + 0.005 * (1 - t) * v,
     0.0014,
   ])
 
-  const baseLip = new T.Color(skinTones[a.skin]).lerp(new T.Color('#994e48'), 0.52)
+  const baseLip = new T.Color(skinTones[a.skin]).lerp(new T.Color(LIP_COLORS[w.lip]), w.lip ? 0.78 : 0.52)
   if (expr === 'neutral') {
     ribbon(baseLip, (t, v) => {
       const arc = Math.sin(Math.PI * t)
       return [
-        (0.5 - t) * 0.041,
-        0.002 + 0.0015 * (2 * t - 1) ** 2 + arc * (v - 0.5) * (0.009 + 0.002 * Math.sin(2 * Math.PI * t) ** 2),
+        (0.5 - t) * 0.041 * mouthWide,
+        mouthY + (0.0015 + mouthCorner) * (2 * t - 1) ** 2 + arc * (v - 0.5) * lipTall * (0.009 + 0.002 * Math.sin(2 * Math.PI * t) ** 2),
         0.0018,
       ]
     })
@@ -244,14 +301,38 @@ function buildExpressionBuffers(
       const arc = Math.sin(Math.PI * t)
       const u = 2 * t - 1
       return [
-        (0.5 - t) * width,
-        0.002 +
+        (0.5 - t) * width * mouthWide,
+        mouthY +
           yShift +
-          cornerCurve * u * u +
-          arc * (v - 0.5) * (0.009 + 0.002 * Math.sin(2 * Math.PI * t) ** 2) * hScale,
+          (cornerCurve + mouthCorner) * u * u +
+          arc * (v - 0.5) * lipTall * (0.009 + 0.002 * Math.sin(2 * Math.PI * t) ** 2) * hScale,
         0.0018,
       ]
     })
+  }
+
+  // Screen-right when viewed from behind is local +x, so the player's own left is -x here. Same spots in every expression.
+  const dot = (color: T.Color, x: number, y: number, r: number) =>
+    ribbon(color, (t, v) => [
+      x - r * Math.cos(Math.PI * t),
+      y + (v - 0.5) * 2 * r * Math.sin(Math.PI * t),
+      0.0022,
+    ])
+  if (w.mole) {
+    const [x, y] = [
+      [-(eyeX + 0.008), eyeY - 0.019],
+      [eyeX + 0.008, eyeY - 0.019],
+      [0.019, noseY + 0.004],
+      [-0.015 * mouthWide, mouthY + 0.013],
+      [0.011 * mouthWide, mouthY - 0.014],
+      [-0.047, 0.026],
+    ][w.mole - 1]
+    dot(new T.Color('#3a2620'), x, y, 0.0015)
+  }
+  if (w.freckles) {
+    const tone = new T.Color(skinTones[a.skin]).lerp(new T.Color('#7a4a32'), w.freckles === 1 ? 0.3 : 0.45)
+    for (const [x, y] of FRECKLES.slice(0, w.freckles === 1 ? 5 : 9))
+      for (const side of [-1, 1]) dot(tone, side * x, y + side * 0.0012, 0.0011)
   }
 
   return {
@@ -310,13 +391,30 @@ export function getCreatorExpression(root: T.Object3D | null | undefined): Creat
   return normalizeCreatorExpression(faceGroup.userData.expression as string | undefined)
 }
 
+/** Unlit ink for the face ribbons that still follows the street's night dimming like the toon skin around it. */
+function faceInk() {
+  const ink = new T.MeshBasicMaterial({vertexColors: true, side: T.DoubleSide})
+  ink.onBeforeCompile = (shader, renderer) => {
+    T.Material.prototype.onBeforeCompile.call(ink, shader, renderer)
+    shader.uniforms.uNight ??= {value: 0}
+    shader.uniforms.uLevel = characterLight.uLevel
+    shader.fragmentShader = 'uniform float uNight, uLevel;\n' + shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      'outgoingLight *= mix(1.0, 0.38, uNight) * uLevel;\n#include <opaque_fragment>',
+    )
+  }
+  ink.customProgramCacheKey = () => 'creator-face-ink'
+  return ink
+}
+
 export function facialFeatures(geometry: T.BufferGeometry, a: Avatar) {
   const group = new T.Group(),
     front = frontOfFace(geometry)
   group.name = 'creator-face'
   const mouth = new T.Object3D()
   mouth.name = 'smoke-lips'
-  mouth.position.set(0.004, 0.002, front(0.004, 0.002) - 0.0018)
+  const mouthY = 0.002 + 0.007 * sculptWeights(a.sculpt).mouthY
+  mouth.position.set(0.004, mouthY, front(0.004, mouthY) - 0.0018)
   group.add(mouth)
 
   const neutral = buildExpressionBuffers(front, a, 'neutral')
@@ -324,7 +422,7 @@ export function facialFeatures(geometry: T.BufferGeometry, a: Avatar) {
   g.setAttribute('position', new T.Float32BufferAttribute(neutral.positions.slice(), 3))
   g.setAttribute('color', new T.Float32BufferAttribute(neutral.colors.slice(), 3))
   g.setIndex(neutral.indices)
-  const rest = new T.Mesh(g, new T.MeshBasicMaterial({vertexColors: true, side: T.DoubleSide}))
+  const rest = new T.Mesh(g, faceInk())
   rest.name = 'rest-face'
   group.add(rest)
 

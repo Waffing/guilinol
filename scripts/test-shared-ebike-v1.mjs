@@ -54,16 +54,17 @@ function unlockP(ctrl) {
 // ---------------------------------------------------------------------------
 // 1. Tuning nerf & personal isolation
 // ---------------------------------------------------------------------------
-check('EBIKE_SHARED_MAX_KMH nerfed to 18 km/h', EBIKE_SHARED_MAX_KMH === 18, `cap=${EBIKE_SHARED_MAX_KMH}`)
+check('EBIKE_SHARED_MAX_KMH locked at 38 km/h', EBIKE_SHARED_MAX_KMH === 38, `cap=${EBIKE_SHARED_MAX_KMH}`)
 
 const sharedProfile = resolveEbikeProfile('shared', {motorLevel: 3, batteryLevel: 3, controllerLevel: 3})
 check(
-  'shared profile ignores upgrades, disables wheelie, weakens accel & caps gears <= 18',
+  'shared profile ignores upgrades, disables wheelie, locks single gear & caps <= 38',
   !sharedProfile.allowUpgrades &&
     sharedProfile.allowWheelie === false &&
     sharedProfile.wheelieTorqueMul === 0 &&
     sharedProfile.accelMul < 1 &&
-    sharedProfile.gears.every(g => g.maxKmh <= 18 && g.wheelieGain === 0 && g.uphillMul >= 1.3),
+    sharedProfile.gears.length === 1 &&
+    sharedProfile.gears.every(g => g.maxKmh === 38 && g.wheelieGain === 0 && g.uphillMul >= 1.3),
   `gears=${sharedProfile.gears.map(g => g.maxKmh).join('/')} accelMul=${sharedProfile.accelMul}`,
 )
 
@@ -81,11 +82,19 @@ check(
 )
 
 // ---------------------------------------------------------------------------
-// 2. Physics enforcement: cap, sluggish launch, heavy uphill bog, zero wheelie
+// 2. Physics enforcement: twist-and-go (no P-gear on shared), cap, heavy uphill bog, zero wheelie
 // ---------------------------------------------------------------------------
 const sharedCtrl = createBikeControl()
-sharedCtrl.mount(0, 0, 'bike', {vehicleType: 'shared', drainEnabled: false, parkStart: false, autoCrash: false})
-unlockP(sharedCtrl)
+sharedCtrl.mount(0, 0, 'bike', {vehicleType: 'shared', drainEnabled: false, parkStart: true, autoCrash: false})
+const sharedParkAfterMount = sharedCtrl.parkLocked
+const sharedParkSetRes = sharedCtrl.setPark(true, true)
+sharedCtrl.steer(1, 0, 0.05, true)
+const sharedImmediateLaunch = sharedCtrl.speed
+check(
+  'shared e-bike mounts without P-gear (parkLocked=false), ignores setPark(true), and accelerates immediately on throttle',
+  sharedParkAfterMount === false && sharedParkSetRes === false && sharedCtrl.parkLocked === false && sharedImmediateLaunch > 0,
+  `parkAfterMount=${sharedParkAfterMount} setPark=${sharedParkSetRes} launchSpd=${sharedImmediateLaunch.toFixed(3)}`,
+)
 sharedCtrl.setUpgrades({motorLevel: 3, batteryLevel: 3, controllerLevel: 3})
 sharedCtrl.setGear(4)
 let sharedLaunch2s = 0
@@ -99,8 +108,8 @@ for (let i = 0; i < 200; i++) {
   sharedWheeliePeak = Math.max(sharedWheeliePeak, Math.abs(sharedCtrl.wheelie))
 }
 check(
-  'shared physics capped <= 18.2 km/h & wheelie remains strictly 0 under Space input',
-  sharedPeak >= 16 && sharedPeak <= 18.2 && sharedWheeliePeak === 0 && !sharedCtrl.telemetry().upgraded,
+  'shared physics capped <= 38.2 km/h & wheelie remains strictly 0 under Space input',
+  sharedPeak >= 36 && sharedPeak <= 38.2 && sharedWheeliePeak === 0 && !sharedCtrl.telemetry().upgraded,
   `peak=${sharedPeak.toFixed(1)} wheelie=${sharedWheeliePeak}`,
 )
 
@@ -116,8 +125,16 @@ for (let i = 0; i < 120; i++) {
 const sharedUphillKmh = sharedHill.speed * 3.6
 
 const gtCtrl = createBikeControl()
-gtCtrl.mount(0, 0, 'bike', {vehicleType: 'normal', modelId: 'xiangshan_gt', drainEnabled: false, parkStart: false, autoCrash: false})
+gtCtrl.mount(0, 0, 'bike', {vehicleType: 'normal', modelId: 'xiangshan_gt', drainEnabled: false, parkStart: true, autoCrash: false})
+const gtStartsInPark = gtCtrl.parkLocked === true && gtCtrl.telemetry().gearLabel === 'P'
+gtCtrl.steer(1, 0, 0.05, true)
+const gtBlockedInPark = gtCtrl.speed === 0
 unlockP(gtCtrl)
+check(
+  'personal xiangshan_gt keeps P-gear lock on mount & blocks throttle until unlocked',
+  gtStartsInPark && gtBlockedInPark && gtCtrl.parkLocked === false,
+  `startsInPark=${gtStartsInPark} blockedInPark=${gtBlockedInPark}`,
+)
 gtCtrl.setGear(4)
 let gtLaunch2s = 0
 let gtWheeliePeak = 0
@@ -161,8 +178,8 @@ for (let i = 0; i < 80; i++) {
   sharedDrainWheelie.steer(1, 0, 0.05, true, {wheelie: 1})
 }
 check(
-  'shared bike clamps downhill coasting <= 18.2 km/h & holding wheelie adds 0 battery drain',
-  sharedDownhillPeak <= 18.2 && Math.abs(sharedDrainBase.batteryPct - sharedDrainWheelie.batteryPct) < 1e-6,
+  'shared bike clamps downhill coasting <= 38.2 km/h & holding wheelie adds 0 battery drain',
+  sharedDownhillPeak <= 38.2 && Math.abs(sharedDrainBase.batteryPct - sharedDrainWheelie.batteryPct) < 1e-6,
   `downhillPeak=${sharedDownhillPeak.toFixed(2)} batBase=${sharedDrainBase.batteryPct.toFixed(3)} batWheelie=${sharedDrainWheelie.batteryPct.toFixed(3)}`,
 )
 

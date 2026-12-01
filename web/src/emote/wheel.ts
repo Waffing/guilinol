@@ -7,8 +7,15 @@ const icons = [
   'M8 20H4V10h4zm3 0V10l4-7q3 0 1 6h5l-2 11z',
   'M6 20V9q0-2 2 0l2 4V4q1-2 2 0v7l2-8q2-1 2 1l-1 10 3-3q3-1 1 3l-4 6z',
   'M3 9q3-6 7 0m4 0q4-6 7 0M4 13q8 4 16 0-7 16-16 0z',
+  // 敬礼：帽檐齐眉；少先队礼：手举过头
+  'M14 4a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM11 6L3 12l7 2.500M9 21v-6q0-3 5-3t5 3v6',
+  'M14 7a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM10 17L4 11l11-8M9 21v-3q0-3 5-3t5 3v3',
 ]
-export function emoteWheel(allowed: () => boolean, play: (id: number) => void) {
+export function emoteWheel(
+  allowed: () => boolean,
+  play: (id: number) => void,
+  held: {active: () => boolean; release: () => void},
+) {
   const overlay = document.createElement('div'),
     disc = document.createElement('div'),
     toggle = document.createElement('button')
@@ -21,17 +28,17 @@ export function emoteWheel(allowed: () => boolean, play: (id: number) => void) {
   overlay.hidden = true
   overlay.append(disc)
   document.body.append(toggle, overlay)
-  const slots = Array.from({length: 8}, (_, i) => {
-    const a = (i * Math.PI) / 4,
-      button = document.createElement('button'),
-      entry = emotes[i]
+  // 轮盘按实际动作数均分（IDOK-468）：有几个动作就分几格，不留空位；分隔线由 --emote-n 画。
+  disc.style.setProperty('--emote-n', String(emotes.length))
+  const slots = emotes.map((entry, i) => {
+    const a = (i * 2 * Math.PI) / emotes.length,
+      button = document.createElement('button')
     button.type = 'button'
     button.className = 'emote-slot'
-    button.disabled = !entry
     button.style.left = 50 + 35 * Math.sin(a) + '%'
     button.style.top = 50 - 35 * Math.cos(a) + '%'
-    button.setAttribute('aria-label', entry?.label ?? '空位')
-    if (entry) button.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + icons[i] + '"/></svg>'
+    button.setAttribute('aria-label', entry.label)
+    button.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + icons[i] + '"/></svg>'
     button.onclick = () => choose(i)
     button.onfocus = () => select(i)
     disc.append(button)
@@ -71,7 +78,8 @@ export function emoteWheel(allowed: () => boolean, play: (id: number) => void) {
     if (focus) slots.find((slot) => !slot.disabled)?.focus()
   }
   function angle(x: number, y: number) {
-    return Math.hypot(x, y) < 18 ? -1 : (Math.round((Math.atan2(x, -y) * 4) / Math.PI) + 8) % 8
+    const n = slots.length
+    return Math.hypot(x, y) < 18 ? -1 : (Math.round((Math.atan2(x, -y) * n) / (2 * Math.PI)) + n) % n
   }
   function pointer(event: PointerEvent) {
     const box = disc.getBoundingClientRect()
@@ -109,7 +117,7 @@ export function emoteWheel(allowed: () => boolean, play: (id: number) => void) {
       close()
       return
     }
-    if (overlay.hidden) play(last)
+    if (overlay.hidden) held.active() ? held.release() : play(last)
     else choose(selected)
     close()
   })

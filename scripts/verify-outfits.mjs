@@ -13,14 +13,48 @@
  *     mix-and-match owned items, save & reload persistence, one-click reset default, and `autoHelmetOnRide` toggle.
  *  4. E-bike ride auto-helmet visual override (`hat_rider_helmet`) + immediate restore on dismount without mutating save.
  *  5. Zero DOM overlap / overflow across 3 viewports (`1280x720`, `390x844`, `844x390`), 0 console/page errors.
+ *  6. IDOK-674 R2 自由穿搭试衣台 in the pocket wardrobe: cross-slot draft survives 上衣 -> 下装, 「穿上这套」 wears +
+ *     persists the mix in one click, 「随机混搭」 only draws owned pieces and follows the style filter, 「还原」 and Esc
+ *     drop the preview on the real 3D figure; the stage-foot draft bar + drawer style row join the overlap / touch gates.
  */
 import assert from 'node:assert/strict'
+import {existsSync} from 'node:fs'
 import {createServer} from 'node:http'
 import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
-import {join} from 'node:path'
+import {dirname, join, resolve} from 'node:path'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
 import {browserOptions} from './qa-browser.mjs'
+
+// Worktrees / fresh checkouts: theme.css masks are SVG files, node_modules may live in a parent checkout, and the
+// private page-capture modules may be absent. Stub a private module only when its source really is missing.
+const nodePaths = []
+for (let dir = process.cwd(); ; dir = dirname(dir)) {
+  if (existsSync(join(dir, 'node_modules'))) nodePaths.push(join(dir, 'node_modules'))
+  if (dirname(dir) === dir) break
+}
+const PRIVATE_MODULE_RE = /(?:^|[\\/])(?:capture-page|session-mark|session-mark-pass|session-mark-dom|cheat-capture|fingerprint|combat-config\.json|travel-sites\.json)$/
+const PRIVATE_STUB =
+  'export default {}; export const registerPageUI = () => {}; export const updatePageUI = () => {}; export const markSession = () => {}; export const markSurface = () => {}; export const sessionMarkPass = () => null; export const mountMarkOverlay = () => () => {}; export const fingerprint = () => ""; export const deviceSummary = () => ""; export const triggerCheatCapture = () => {};'
+const harnessStubs = {
+  name: 'harness-stubs',
+  setup(b) {
+    b.onResolve({filter: PRIVATE_MODULE_RE}, args => {
+      const base = resolve(args.resolveDir, args.path)
+      const found = ['', '.ts', '.tsx', '.js', '.mjs', '/index.ts', '/index.js'].some(ext => existsSync(base + ext))
+      return found ? undefined : {path: args.path, namespace: 'private-stub'}
+    })
+    b.onLoad({filter: /.*/, namespace: 'private-stub'}, () => ({contents: PRIVATE_STUB, loader: 'js'}))
+    // 修改外形 lazily opens the cloud account editor; the harness never presses it, so keep that graph out of the bundle.
+    b.onResolve({filter: /^\.\/account$/}, args =>
+      /[\\/]shop-overlay\.ts$/.test(args.importer) ? {path: 'account', namespace: 'account-stub'} : undefined,
+    )
+    b.onLoad({filter: /.*/, namespace: 'account-stub'}, () => ({
+      contents: 'export const editCharacter = async () => {}',
+      loader: 'js',
+    }))
+  },
+}
 
 const root = process.cwd()
 const tempDir = await mkdtemp(join(root, '.tmp-verify-outfits-'))
@@ -53,8 +87,10 @@ import {mountShopOverlay} from '${join(root, 'web/src/ui/shop-overlay.ts').repla
 import {mountStreetHud, demoSource} from '${join(root, 'web/src/ui/street-hud.ts').replace(/\\/g, '/')}'
 import {mountMissionUi} from '${join(root, 'web/src/game/mission-ui.ts').replace(/\\/g, '/')}'
 import {MissionRunnerEngine, initGame, createGameDebugProbe, getState, onEvent, onState, type EquippedOutfit} from '${join(root, 'web/src/game/index.ts').replace(/\\/g, '/')}'
+import {setPlayMode} from '${join(root, 'web/src/game/play-mode.ts').replace(/\\/g, '/')}'
 
 initGame()
+await setPlayMode('solo', false)
 const gameProbe = createGameDebugProbe()
 
 const canvas = document.createElement('canvas')
@@ -345,7 +381,10 @@ await build({
   format: 'esm',
   platform: 'browser',
   target: 'es2022',
-  logLevel: 'silent',
+  loader: {'.svg': 'dataurl', '.png': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl', '.woff2': 'dataurl'},
+  nodePaths,
+  plugins: [harnessStubs],
+  logLevel: 'error',
 })
 
 const [jsText, cssText, figureGlb] = await Promise.all([
@@ -563,6 +602,30 @@ try {
       const footer = document.querySelector('.shop-footer').getBoundingClientRect()
       const intersect = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
       const sections = [['head', head], ['tabs', tabs], ['opts', opts], ['list', list], ['footer', footer]]
+      // R2: drawer style row + stage-foot draft bar
+      const shown = el => !!el && !el.hidden && getComputedStyle(el).display !== 'none'
+      const filterEl = document.querySelector('.shop-style-filter')
+      const barEl = document.querySelector('.shop-outfit-bar')
+      if (shown(filterEl)) sections.push(['filter', filterEl.getBoundingClientRect()])
+      const bar = shown(barEl) ? barEl.getBoundingClientRect() : null
+      const inside = (r, box) => r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1
+      const barIssues = []
+      if (bar) {
+        if (!inside(bar, stage)) barIssues.push('bar outside stage')
+        if (intersect(bar, drawer) > 0) barIssues.push('bar overlaps drawer')
+        for (const b of barEl.querySelectorAll('button')) {
+          if (!inside(b.getBoundingClientRect(), bar)) barIssues.push(`button clipped: ${b.textContent.trim()}`)
+        }
+        // R4-Final: an empty hat / bag slot shows its faint slot glyph inside the dashed frame
+        for (const sw of barEl.querySelectorAll('.shop-craft[data-fabric="none"]')) {
+          if (!sw.dataset.glyph) barIssues.push(`empty slot without glyph: ${sw.closest('.shop-outfit-chip')?.dataset.slot}`)
+        }
+      }
+      // R4-Final drawer order: style filter right under the tabs, status line directly above the list
+      const statusEl = document.querySelector('.shop-status-msg')
+      const domOrder =
+        document.querySelector('.shop-tabs').nextElementSibling === filterEl &&
+        !!statusEl?.nextElementSibling?.classList.contains('shop-list')
       const internalOverlaps = []
       for (let i = 0; i < sections.length; i++) {
         for (let j = i + 1; j < sections.length; j++) {
@@ -570,7 +633,11 @@ try {
           if (area > 1) internalOverlaps.push([sections[i][0], sections[j][0], area])
         }
       }
-      const tooSmall = [...document.querySelectorAll('.shop-footer button:not([hidden]), .shop-tabs button')]
+      const tooSmall = [
+        ...document.querySelectorAll(
+          '.shop-footer button:not([hidden]), .shop-tabs button, .shop-outfit-bar:not([hidden]) button, .shop-style-filter:not([hidden]) button',
+        ),
+      ]
         .map(b => ({text: b.textContent.trim(), w: Math.round(b.getBoundingClientRect().width), h: Math.round(b.getBoundingClientRect().height)}))
         .filter(b => b.h < minTouch || b.w < minTouch)
       return {
@@ -579,6 +646,9 @@ try {
         outOfBounds: drawer.left < -1 || drawer.top < -1 || drawer.right > W + 1 || drawer.bottom > H + 1,
         tooSmall,
         optsVisible: opts.height > 20,
+        outfitUi: shown(filterEl) && !!bar,
+        barIssues,
+        domOrder,
       }
     }, {W: vp.width, H: vp.height, minTouch: vp.minTouchPx})
 
@@ -587,8 +657,32 @@ try {
     assert.equal(geom.outOfBounds, false, `${vp.name} outOfBounds`)
     assert.deepEqual(geom.tooSmall, [], `${vp.name} touch targets small: ${JSON.stringify(geom.tooSmall)}`)
     assert.equal(geom.optsVisible, true, `${vp.name} wardrobe opts row hidden`)
+    assert.equal(geom.outfitUi, true, `${vp.name} wardrobe must show the draft bar + style filter`)
+    assert.deepEqual(geom.barIssues, [], `${vp.name} draft bar layout: ${JSON.stringify(geom)}`)
+    assert.equal(geom.domOrder, true, `${vp.name} drawer order must be tabs → style filter → … → status → list`)
 
     await page.screenshot({path: join(outDir, `wardrobe-${vp.name}.png`)})
+
+    // R2 touch: random mix from owned pieces only, tapped through the stage pointer capture, then 还原
+    if (vp.hasTouch) {
+      const owned = await page.evaluate(() => window.__outfitHarness.gameProbe.getState().wardrobe.ownedItemIds)
+      const previewsBefore = await page.evaluate(() => window.__outfitHarness.logs.previews)
+      await page.tap('.shop-outfit-random')
+      const mixed = await page.evaluate(() => ({
+        previews: window.__outfitHarness.logs.previews,
+        snap: window.__outfitHarness.getMetrics().snapshot,
+      }))
+      assert(mixed.previews > previewsBefore, `[${vp.name}] tap on 随机混搭 swallowed by the stage pointer capture`)
+      assert(mixed.snap.preview, `[${vp.name}] 随机混搭 must put a preview on the 3D figure`)
+      for (const slot of ['top', 'bottom', 'shoes']) {
+        assert(owned.includes(mixed.snap.preview[slot]), `[${vp.name}] wardrobe 随机混搭 drew unowned ${mixed.snap.preview[slot]}`)
+      }
+      await page.screenshot({path: join(outDir, `wardrobe-mix-${vp.name}.png`)})
+      await page.tap('.shop-outfit-revert')
+      const reverted = await page.evaluate(() => window.__outfitHarness.getMetrics().snapshot)
+      assert.equal(reverted.preview, null, `[${vp.name}] tap on 还原 must drop the preview`)
+      assert.equal(reverted.applied.top, reverted.equipped.top)
+    }
 
     if (vp.name.startsWith('desktop')) {
       // Click Reset Default in wardrobe & verify back to outfit_default
@@ -598,6 +692,78 @@ try {
       assert.equal(resetSnap.equipped.bag, 'bag_none')
       assert.equal(resetSnap.builtinPackVisible, false)
       assert.equal(resetSnap.autoHelmetOnRide, true)
+
+      // R2 free mix in the wardrobe (owned: default + starters + 卫衣套 + 骑手套), on the real 3D figure
+      const snap = () => page.evaluate(() => window.__outfitHarness.getMetrics().snapshot)
+      const bar = () =>
+        page.evaluate(() => ({
+          chips: Object.fromEntries(
+            [...document.querySelectorAll('.shop-outfit-chip')].map(c => [c.dataset.slot, {id: c.dataset.itemId, state: c.dataset.state}]),
+          ),
+          wear: document.querySelector('.shop-outfit-wear').textContent.trim(),
+          wearDisabled: document.querySelector('.shop-outfit-wear').disabled,
+        }))
+      await page.click('.shop-tab[data-tab="top"]')
+      await page.click('.shop-card[data-item-key="outfit_item:top_rider_vest"]')
+      await page.click('.shop-tab[data-tab="bottom"]')
+      await page.click('.shop-card[data-item-key="outfit_item:bottom_guilin_cargo"]')
+      let s = await snap()
+      assert.equal(s.preview?.top, 'top_rider_vest', `switching 上衣 -> 下装 dropped the top: ${JSON.stringify(s.preview)}`)
+      assert.equal(s.preview?.bottom, 'bottom_guilin_cargo')
+      assert.equal(s.applied.top, 'top_rider_vest')
+      assert.equal(s.equipped.top, 'top_default_tee', 'trying on must not equip')
+      let b = await bar()
+      assert.equal(b.chips.top.state, 'draft')
+      assert.equal(b.chips.bottom.state, 'draft')
+      assert.equal(b.wear, '穿上这套')
+      await page.click('.shop-outfit-wear')
+      s = await snap()
+      assert.equal(s.equipped.top, 'top_rider_vest')
+      assert.equal(s.equipped.bottom, 'bottom_guilin_cargo')
+      assert.equal(s.equipped.shoes, 'shoes_default_sneaker', '穿上这套 keeps the untouched slots')
+      assert.equal(s.preview, null)
+      b = await bar()
+      assert.equal(b.wear, '已穿上')
+      assert.equal(b.wearDisabled, true)
+      assert(Object.values(b.chips).every(c => c.state === 'worn'))
+
+      // 机能 filter narrows the owned bottoms; 随机混搭 then draws only owned 机能 pieces
+      await page.click('.shop-style-chip[data-style="tech"]')
+      const techCards = await page.evaluate(() =>
+        [...document.querySelectorAll('.shop-list .shop-card')].map(c => ({key: c.dataset.itemKey, style: c.dataset.style})),
+      )
+      assert(techCards.some(c => c.key === 'outfit_item:bottom_rider_pants'), JSON.stringify(techCards))
+      assert(!techCards.some(c => c.key === 'outfit_item:bottom_guilin_cargo'))
+      assert(techCards.every(c => c.style === 'tech' || c.style === 'any'), JSON.stringify(techCards))
+      await page.click('.shop-outfit-random')
+      s = await snap()
+      const TECH_OWNED = {
+        top: ['top_rider_vest', 'top_starter_chinese', 'top_starter_shell'],
+        bottom: ['bottom_rider_pants', 'bottom_starter_chinese', 'bottom_starter_shell'],
+        shoes: ['shoes_rider_boots', 'shoes_starter_chinese', 'shoes_starter_shell'],
+      }
+      assert(s.preview, '随机混搭 must preview on the figure')
+      for (const slot of ['top', 'bottom', 'shoes']) {
+        assert(TECH_OWNED[slot].includes(s.preview[slot]), `机能随机混搭 drew ${slot}=${s.preview[slot]}`)
+      }
+      assert.equal(s.preview.hat, s.equipped.hat, '随机混搭 keeps 头饰')
+      assert.equal(s.equipped.top, 'top_rider_vest', '随机混搭 must not equip')
+      await page.screenshot({path: join(outDir, `wardrobe-mix-${vp.name}.png`)})
+
+      // 还原 drops the preview; Esc after another try-on rolls back strictly to the one-click outfit
+      await page.click('.shop-outfit-revert')
+      s = await snap()
+      assert.equal(s.preview, null)
+      assert.equal(s.applied.bottom, 'bottom_guilin_cargo')
+      await page.click('.shop-card[data-item-key="outfit_item:bottom_rider_pants"]')
+      assert.equal((await snap()).preview?.bottom, 'bottom_rider_pants')
+      await page.keyboard.press('Escape')
+      s = await snap()
+      assert.equal(await page.evaluate(() => window.__outfitHarness.overlay.isOpen()), false)
+      assert.equal(s.preview, null)
+      assert.equal(s.applied.top, 'top_rider_vest')
+      assert.equal(s.applied.bottom, 'bottom_guilin_cargo')
+      assert.equal(s.equipped.bottom, 'bottom_guilin_cargo')
     }
 
     assert.deepEqual(errors, [], `[${vp.name}] errors: ${JSON.stringify(errors)}`)

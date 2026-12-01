@@ -37,13 +37,34 @@ await build({
 const jsText = await readFile(bundleJs, 'utf8')
 const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>蜜雪林城 · 互动与30人同屏预览</title><style>html,body,#app{margin:0;width:1280px;height:720px;overflow:hidden;background:#d9e5ea}</style></head><body><div id="app"></div><script type="module" src="/bundle.js"></script></body></html>`
 
-const server = createServer((req, res) => {
-  if (req.url === '/bundle.js') {
+const server = createServer(async (req, res) => {
+  const reqPath = (req.url || '/').split('?')[0]
+  if (reqPath === '/bundle.js') {
     res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' })
     res.end(jsText)
-  } else {
+  } else if (reqPath === '/' || reqPath === '/index.html') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
     res.end(html)
+  } else {
+    const pubRoot = join(ROOT, 'public')
+    const filePath = resolve(pubRoot, reqPath.replace(/^\/+/, ''))
+    if (filePath.startsWith(pubRoot + '/')) {
+      try {
+        const data = await readFile(filePath)
+        const ct = filePath.endsWith('.glb')
+          ? 'model/gltf-binary'
+          : filePath.endsWith('.wasm')
+            ? 'application/wasm'
+            : filePath.endsWith('.js')
+              ? 'application/javascript; charset=utf-8'
+              : 'application/octet-stream'
+        res.writeHead(200, { 'Content-Type': ct })
+        res.end(data)
+        return
+      } catch {}
+    }
+    res.writeHead(404)
+    res.end()
   }
 })
 
@@ -89,21 +110,26 @@ try {
     await page.screenshot({ path: shotPath })
     const matched = spec.expectOneOf.some(k => res.matchedKinds.includes(k))
     assert.ok(matched, `scenario ${spec.id} did not produce expected interaction (${spec.expectOneOf.join('|')}); got: ${res.matchedKinds.join(',')}`)
-    assert.ok(res.visibleBadgeCount <= 8, `badge cap exceeded in ${spec.id}: ${res.visibleBadgeCount}`)
+    assert.ok(res.visibleBadgeCount <= 4, `badge cap exceeded in ${spec.id}: ${res.visibleBadgeCount}`)
     scenarioResults.push({ ...res, file: shotPath })
   }
 
-  // 2. Peak 30-NPC screenshot & 60-frame timing benchmark
+  // 2. Peak (13-NPC cap) screenshot & 60-frame timing benchmark
   const peakRes = await page.evaluate(() => window.__drinksNpcPreview.runScenario('peak_30'))
-  const metrics = await page.evaluate(() => window.__drinksNpcPreview.getMetrics())
+  const figuresReady = await page.evaluate(() => window.__drinksNpcPreview.whenFiguresReady())
   const bench = await page.evaluate(() => window.__drinksNpcPreview.measureFrames(60))
+  const metrics = await page.evaluate(() => window.__drinksNpcPreview.getMetrics())
   await page.screenshot({ path: PEAK_SHOT_PATH })
 
   assert.equal(errors.length, 0, `browser errors: ${errors.join('; ')}`)
   assert.equal(metrics.npcLightCount, 0, `NPC renderer must add 0 lights, got ${metrics.npcLightCount}`)
-  assert.ok(bench.activeTotal >= 30, `expected >= 30 NPCs on screen at peak, got ${bench.activeTotal}`)
-  assert.ok(bench.visibleCount >= 30, `expected >= 30 visible NPC instances, got ${bench.visibleCount}`)
-  assert.ok(bench.visibleBadgeCount <= 8, `expected capped bubbles <= 8, got ${bench.visibleBadgeCount}`)
+  assert.ok(figuresReady, 'figure_m / figure_f templates should load in the browser')
+  assert.ok(bench.activeTotal >= 8 && bench.activeTotal <= 13, `expected 8..13 NPCs at peak, got ${bench.activeTotal}`)
+  assert.ok(bench.customersCount <= 8, `expected <= 8 customers, got ${bench.customersCount}`)
+  assert.ok(bench.visibleCount <= 13, `expected <= 13 visible NPCs, got ${bench.visibleCount}`)
+  assert.ok(bench.visibleBadgeCount <= 4, `expected capped bubbles <= 4, got ${bench.visibleBadgeCount}`)
+  assert.equal(metrics.fallbackCount, 0, `expected 0 placeholder NPCs after load, got ${metrics.fallbackCount}`)
+  assert.ok(metrics.drawCallsEstimate <= 160, `expected NPC draw calls <= 160, got ${metrics.drawCallsEstimate}`)
 
   console.log(
     JSON.stringify(
@@ -120,6 +146,9 @@ try {
         seatedCount: metrics.seatedCount,
         dirtySeatsCount: metrics.dirtySeatsCount,
         drawCallLayers: metrics.drawCallLayers,
+        drawCallsEstimate: metrics.drawCallsEstimate,
+        figureReadyCount: metrics.figureReadyCount,
+        fallbackCount: metrics.fallbackCount,
         rendererDrawCalls: metrics.rendererDrawCalls,
         rendererTriangles: metrics.rendererTriangles,
         npcLightCount: metrics.npcLightCount,

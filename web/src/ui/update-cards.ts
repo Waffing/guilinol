@@ -1,5 +1,7 @@
 import {isModalOrOverlayOpen,isTextInputTarget} from '../walk/input-guard'
+import {safeShowModal} from '../lib/dom-guards'
 import './update-cards.css'
+import { readJson } from '../lib/json'
 
 type Card={id:string;kind?:'gameplay'|'modeling';title:string;summary:string;how_to:string;images:string[]}
 type Hooks={open?:()=>Promise<void>;mock?:(cards:Card[])=>void}
@@ -10,7 +12,7 @@ const el=<K extends keyof HTMLElementTagNameMap>(tag:K,className='',text='')=>{c
 async function unseen():Promise<Card[]>{
   const response=await fetch('/api/updates/unseen',{cache:'no-store'})
   if(!response.ok)throw Error('读取卡片失败')
-  return response.json()
+  return readJson<Card[]>(response)
 }
 export async function startCards(verify:boolean){
   let mock:Card[]|undefined,running=false
@@ -95,7 +97,7 @@ export async function startCards(verify:boolean){
         if(Math.abs(dx)>48&&Math.abs(dx)>Math.abs(dy)*1.4)void run(dx<0?goNext:goPrev)
       })
       article.addEventListener('pointercancel',()=>{touch=undefined})
-      dialog.oncancel=event=>event.preventDefault();document.exitPointerLock?.();dialog.tabIndex=-1;dialog.showModal();dialog.focus()
+      dialog.oncancel=event=>event.preventDefault();document.exitPointerLock?.();dialog.tabIndex=-1;safeShowModal(dialog);dialog.focus()
       window.dispatchEvent(new Event('updates:open'))
       const closed=new Promise<void>(resolve=>dialog.addEventListener('close',()=>resolve(),{once:true}))
       await run(draw);await closed;dialog.remove();window.dispatchEvent(new Event('updates:close'))

@@ -1,11 +1,17 @@
 import {TileGrid, streamBudget, tileEdgeDistance} from './tile-grid'
+import {createExpectedAbort} from './lib/error-normalize'
 import * as THREE from 'three'
 import {applyTreeVariant, setTreeFar, sharedProxyAssets, TREE_SPECIES_COUNT, treeFar, treeNearAsset} from './look/trees'
 import {look} from './look/config'
-import {fetchAsset,type Tile} from './world'
-import {treeBlocked} from './tunnels'
+import {fetchAsset,treeGroundGrade,type Tile} from './world'
+import {groundStairwellsReady,treeBlocked} from './tunnels'
+import {tilePart} from './world-parts'
+import {onXimenBridge} from './ximen-bridge'
+import {isOuterOsmanthus} from './outer-osmanthus'
+import {onXinyiBridge} from './xinyi-bridge'
 import {onOldSouthSlope,slopeStart,slopeRatio,yueyaShoulderHeight} from './yueya-slope'
 import {freezeStatic} from './static-freeze'
+import {isStrictMobileDevice} from './render-config'
 import treeSpecs from '../../pipeline/tree-specs.json'
 
 const crowns=treeSpecs.species.map(spec=>{
@@ -55,6 +61,10 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
   const raw=await fetchAsset(tile.file.replace('.glc','.trees'),signal)
   const data=new DataView(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
   if(data.byteLength%12)throw Error('Invalid vegetation payload')
+  await groundStairwellsReady
+  // treeBlocked() needs the bores' full grade lines.
+  if(tile.stationPaving?.tunnels)await tilePart(tile.stationPaving)
+  const grade=await treeGroundGrade(tile,signal)
   const trees:Tree[]=[],up=new THREE.Vector3(0,1,0),nVec=new THREE.Vector3()
   // Two matrices and two RGB triples per tree, packed directly at GPU
   // precision. Physics keeps lightweight tree identities for trunk colliders.
@@ -66,6 +76,7 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
     const x=tile.x+data.getUint16(i,true)/100
     let y=data.getInt16(i+4,true)/10
     let z=tile.z+data.getUint16(i+2,true)/100
+    if(grade)y=grade.rootHeight(x-tile.x,z-tile.z,y)
     const slopeTree=data.getInt8(i+10)||data.getInt8(i+11)
     if(slopeTree)y=yueyaShoulderHeight(x,y,z)
     if(slopeTree&&onOldSouthSlope(x,z)){
@@ -73,6 +84,9 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
       z=start+distance*slopeRatio(distance)
     }
     if(treeBlocked(x,y,z))continue
+    if(onXinyiBridge(x,z))continue
+    if(onXimenBridge(x,z))continue
+    if(isOuterOsmanthus(x,z,data.getUint8(i+6),data.getUint8(i+7)))continue
     // Clear Sanduo Rd Tianyuan Mifen storefront, Lv3 expansion lot, and front viewing corridor
     if(x>=-1154&&x<=-1135&&z>=-65&&z<=-36)continue
     // Clear Wangcheng Mall Mixue-Lincheng drinks storefront & patio apron (wangcheng_drinks_shop)
@@ -105,7 +119,7 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
 //   TREE_SPECIES_COUNT + 4..7   : LOD2 far  (4 organic low-poly 3D silhouette archetypes, lodMid <= d < 1500)
 // Max active batches <= 4 + 4 + 4 = 12 (<= baseline 12).
 const TOTAL_SLOTS=TREE_SPECIES_COUNT+8
-const MAX_NEAR_BATCHES=4
+const MAX_NEAR_BATCHES=isStrictMobileDevice()?3:4
 // Keep the approved street view's species priority even though the detailed
 // mesh now stops sooner. Otherwise a rare foreground tree can lose its slot.
 const SPECIES_PRIORITY_RADIUS=140
@@ -165,7 +179,7 @@ export class Forest{
     for(const tile of this.loaded.keys()){
       if(distance(tile)>this.range.treeUnloadRadius){this.loaded.delete(tile);this.dirty=true;this.queueDirty=true}
     }
-    for(const [tile,control] of this.pending)if(distance(tile)>this.range.treeUnloadRadius){control.abort();this.queueDirty=true}
+    for(const [tile,control] of this.pending)if(distance(tile)>this.range.treeUnloadRadius){control.abort(createExpectedAbort('forest-evict'));this.queueDirty=true}
     const limit=deferOuter?Math.min(this.range.treeLoadRadius,streamBudget.priorityTreeRadius+128):this.range.treeLoadRadius
     this.requestLimit=deferOuter?1:streamBudget.treeRequests
     const now=performance.now()

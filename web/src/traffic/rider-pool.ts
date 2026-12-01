@@ -6,6 +6,8 @@ import {touchUi} from '../ui/input-mode'
 import {mainDetail} from '../look/mirror-layer'
 import {avatar as figureConfig} from '../look/avatar'
 import {ensureAvatarRig, type AvatarRig} from '../walk/avatar-rig'
+import type {PoseTrack} from './render-pose'
+import {RIDER_PIVOT, type Knock} from './knock'
 import {characterModel, styleCharacter} from '../walk/character'
 import {createEbikeGripPose} from '../walk/ebike-grip'
 import {steeringZ} from '../walk/ebike-mounts'
@@ -14,7 +16,7 @@ import {
   getViolatorHeldReceipt,
   isViolatorHoldingReceipt,
 } from '../traffic-duty/handover/receipt-model.ts'
-import type {TrafficViolation, TwoWheelActorLike, TwoWheelSubtype} from './models'
+import type {ActiveTrafficViolation, TrafficViolation, TwoWheelActorLike, TwoWheelSubtype} from './models'
 import {resolveTwoWheelSpec} from './models'
 import type {Actor} from './sim.ts'
 
@@ -49,6 +51,9 @@ type RiderUnit = {
   pose: RiderSlotSpec['pose']
   baseY: number
   scale: number
+  seated?: Record<string, {x: number; y: number; z: number} | undefined>
+  homeX?: number
+  homeZ?: number
 }
 
 type RiderView = {
@@ -64,23 +69,62 @@ type RiderView = {
   blinkerCoreMat: THREE.MeshBasicMaterial
   blinkerHaloMat: THREE.MeshBasicMaterial
   blinkerClock: number
+  lastGx: number
+  lastGz: number
+  lastGy: number
+  drawnY: number
+  groundAcc: number
+  /** Thrown by the player's car: rebuilt from the template once it rides again. */
+  thrown?: boolean
+  /** Feet down while it stands; left again only at a clear riding speed. */
+  standing: boolean
+  stillFor: number
+  lookSide: number
 }
 
 const RIDER_LOOKS: readonly (typeof looks)[number][] = [
   'basic', 'hoodie', 'shell', 'denim', 'plaid', 'knit', 'track', 'outdoor', 'sport',
 ]
 const KID_LOOKS: readonly (typeof looks)[number][] = ['campus', 'track', 'sport', 'hoodie']
-const MAX_RIDER_DIST_SQ = 60 ** 2
+const LIMBS = ['ArmL', 'ArmR', 'ForearmL', 'ForearmR', 'ThighL', 'ThighR', 'ShinL', 'ShinR', 'Torso', 'Head'] as const
+const MAX_RIDER_DIST = 60
+/** Rider poses (IDOK-676): below STAND_SPEED for STAND_DELAY it stands, above RIDE_SPEED it rides. */
+const STAND_SPEED = 0.15
+const RIDE_SPEED = 0.6
+const STAND_DELAY = 0.35
+/** A shown rider counts as this much nearer, so that two at the edge of the budget do not swap every tick. */
+const KEEP_BONUS_M = 4
 
 export const DESKTOP_RIDER_LIMIT = 8
 export const MOBILE_RIDER_LIMIT = 4
 export const DESKTOP_MAX_SKELETONS = 16
 export const MOBILE_MAX_SKELETONS = 8
 
-export function riderSkeletonCost(violation: TrafficViolation, fourOnOverload = false): number {
-  if (violation === 'ebike_overload') return fourOnOverload ? 4 : 3
-  if (violation === 'bike_double') return 2
+export function resolveRiderDriverHasHelmet(actor: TwoWheelActorLike): boolean {
+  return !resolveTwoWheelSpec(actor).noHelmet
+}
+
+export function riderSkeletonCost(
+  violationOrList: TrafficViolation | readonly ActiveTrafficViolation[],
+  fourOnOverload = false,
+): number {
+  if (Array.isArray(violationOrList)) {
+    if (violationOrList.includes('ebike_overload')) return fourOnOverload ? 4 : 3
+    if (violationOrList.includes('bike_double')) return 2
+    return 1
+  }
+  if (violationOrList === 'ebike_overload') return fourOnOverload ? 4 : 3
+  if (violationOrList === 'bike_double') return 2
   return 1
+}
+
+export interface RiderBudgetOptions<T extends TwoWheelActorLike = TwoWheelActorLike> {
+  readonly isVisible?: (actor: T) => boolean
+  readonly active?: { readonly has: (actor: T) => boolean }
+  readonly nearOmniRadius?: number
+  readonly hysteresisM?: number
+  /** Tighter max distance (m) for non-duty visible riders; duty violators always keep full 60 m range. */
+  readonly visibleRange?: number
 }
 
 /**
@@ -92,32 +136,67 @@ export function selectWithinSkeletonBudget<T extends TwoWheelActorLike>(
   cameraPos: {x: number; z: number},
   mobile: boolean,
   isFourOnOverload: (actor: T) => boolean = () => false,
+  optionsOrIsShown?: RiderBudgetOptions<T> | ((actor: T) => boolean),
 ): {selected: T[]; usedSkeletons: number; limit: number; maxSkeletons: number} {
   const limit = mobile ? MOBILE_RIDER_LIMIT : DESKTOP_RIDER_LIMIT
   const maxSkeletons = mobile ? MOBILE_MAX_SKELETONS : DESKTOP_MAX_SKELETONS
   const cx = cameraPos.x, cz = cameraPos.z
-  const priorityOf = (a: T): number =>
+  const options = typeof optionsOrIsShown === 'function' ? undefined : optionsOrIsShown
+  const isShown: (actor: T) => boolean =
+    typeof optionsOrIsShown === 'function'
+      ? optionsOrIsShown
+      : options?.active
+        ? a => options.active!.has(a)
+        : () => false
+  const isVisible = options?.isVisible
+  const omniR = options?.nearOmniRadius ?? 16
+  const hyst = options?.hysteresisM ?? 6
+  const visRange = options?.visibleRange ?? MAX_RIDER_DIST
+  const isPriority = (a: T): boolean =>
     a.dutyState === 'pulled_over' ||
     a.dutyState === 'pulling_over' ||
     a.dutyState === 'halted' ||
-    a.haltedByDuty ||
-    a.ticketReceived ||
-    a.holdingReceipt
-      ? 0
-      : 1
-  const candidates = actors
-    .filter(a => a.kind === 'scooter' && !a.down && (a.x - cx) ** 2 + (a.z - cz) ** 2 < MAX_RIDER_DIST_SQ)
-    .sort((a, b) => {
-      const pDiff = priorityOf(a) - priorityOf(b)
-      if (pDiff !== 0) return pDiff
-      return (a.x - cx) ** 2 + (a.z - cz) ** 2 - ((b.x - cx) ** 2 + (b.z - cz) ** 2)
-    })
+    Boolean(a.haltedByDuty) ||
+    Boolean(a.ticketReceived) ||
+    Boolean(a.holdingReceipt) ||
+    Boolean(a.knock)
+
+  const candidates: {actor: T; tier: number; score: number}[] = []
+  for (const a of actors) {
+    if (a.kind !== 'scooter' || a.down) continue
+    const distSq = (a.x - cx) ** 2 + (a.z - cz) ** 2
+    const shown = isShown(a)
+    const maxRange = shown ? MAX_RIDER_DIST + KEEP_BONUS_M : MAX_RIDER_DIST
+    if (distSq >= maxRange * maxRange) continue
+    const priority = isPriority(a)
+    if (!isVisible) {
+      candidates.push({actor: a, tier: priority ? 0 : 1, score: Math.sqrt(distSq) - (shown ? KEEP_BONUS_M : 0)})
+      continue
+    }
+    if (priority) {
+      candidates.push({actor: a, tier: 0, score: Math.sqrt(distSq) - (shown ? KEEP_BONUS_M : 0)})
+      continue
+    }
+    const vis = isVisible(a)
+    if (vis) {
+      const maxVis = Math.min(maxRange, visRange + (shown ? hyst : 0))
+      if (distSq < maxVis * maxVis) {
+        candidates.push({actor: a, tier: 1, score: Math.sqrt(distSq) - (shown ? hyst : 0)})
+      }
+    } else {
+      const maxOmni = omniR + (shown ? hyst * 0.5 : 0)
+      if (distSq < maxOmni * maxOmni) {
+        candidates.push({actor: a, tier: 2, score: Math.sqrt(distSq) - (shown ? hyst * 0.5 : 0)})
+      }
+    }
+  }
+  candidates.sort((a, b) => a.tier - b.tier || a.score - b.score)
   const selected: T[] = []
   let usedSkeletons = 0
-  for (const a of candidates) {
+  for (const {actor: a} of candidates) {
     if (selected.length >= limit) break
-    const {violation} = resolveTwoWheelSpec(a)
-    const cost = riderSkeletonCost(violation, isFourOnOverload(a))
+    const spec = resolveTwoWheelSpec(a)
+    const cost = riderSkeletonCost(spec.violations.length ? spec.violations : spec.violation, isFourOnOverload(a))
     if (usedSkeletons + cost > maxSkeletons) continue
     selected.push(a)
     usedSkeletons += cost
@@ -269,6 +348,7 @@ function setPose(
 ): void {
   const j = rig.joints
   const flare = wideLegs ? 0.24 : 0.02
+  rig.batch?.(true)
   if (pose === 'ebike_driver') {
     j.Hips?.rotation.set(0, 0, 0)
     j.Torso?.rotation.set(-0.09, 0, 0)
@@ -349,7 +429,8 @@ function setPose(
     j.ShinL?.rotation.set(-1.18, 0, 0)
     j.ShinR?.rotation.set(-1.18, 0, 0)
   }
-  rig.syncPose()
+  if (rig.batch) rig.batch(false)
+  else rig.syncPose()
 
   if (figure) {
     if (pose === 'ebike_driver' && frame) {
@@ -371,6 +452,36 @@ function setPose(
   }
 }
 
+/** Limbs of a thrown rider: from the seat towards a loose sprawl, `limp` 0..1 of the way from `seated`. */
+function sprawl(view: RiderView, knock: Knock): void {
+  for (const [index, unit] of view.units.entries()) {
+    const seated = (unit.seated ??= Object.fromEntries(
+      LIMBS.map(name => {
+        const turn = unit.rig.joints[name]?.rotation
+        return [name, turn && {x: turn.x, y: turn.y, z: turn.z}]
+      }),
+    ))
+    const sway = Math.sin(knock.time * 9 + index) * 0.35 * (knock.phase === 'air' ? 1 : 0)
+    const left = {ArmL: [2.5 + sway, 0, 0.5], ArmR: [-0.1 - sway, 0, -0.7], ForearmL: [0.5, 0, 0], ForearmR: [0.25, 0, 0],
+      ThighL: [0.02 + sway, 0, -0.2], ThighR: [0.12 - sway, 0, 0.28], ShinL: [-0.2, 0, 0], ShinR: [-0.75, 0, 0], Torso: [-0.05, 0, 0], Head: [0.1, 0.35, 0]} as Record<string, number[]>
+    unit.rig.batch?.(true)
+    for (const name of LIMBS) {
+      const joint = unit.rig.joints[name], from = seated[name], to = left[name]
+      if (joint && from) joint.rotation.set(
+        THREE.MathUtils.lerp(from.x, to[0], knock.limp),
+        THREE.MathUtils.lerp(from.y, to[1], knock.limp),
+        THREE.MathUtils.lerp(from.z, to[2], knock.limp),
+      )
+    }
+    if (unit.rig.batch) unit.rig.batch(false)
+    else unit.rig.syncPose()
+    // Passengers do not land inside one another.
+    const spread = index * knock.limp
+    unit.slot.position.x = (unit.homeX ??= unit.slot.position.x) + (index % 2 ? 0.55 : -0.55) * spread
+    unit.slot.position.z = (unit.homeZ ??= unit.slot.position.z) + 0.3 * spread
+  }
+}
+
 export function riderPool(
   scene: THREE.Scene,
   camera: THREE.Camera,
@@ -384,6 +495,11 @@ export function riderPool(
   const ready: (RiderTemplate | undefined)[] = new Array(POOL)
   const assigned = new WeakMap<object, {driverIdx: number; fourOnOverload: boolean; crossbarSide: -1 | 1}>()
   const active = new Map<TwoWheelActorLike, RiderView>()
+  const frustum = new THREE.Frustum()
+  const proj = new THREE.Matrix4()
+  const bound = new THREE.Sphere()
+  const hasValidProjection = () => camera.projectionMatrix.elements[0] !== 0
+  const MAX_CLONES_PER_SELECT = 3
 
   const getActorMeta = (actor: TwoWheelActorLike) => {
     let meta = assigned.get(actor)
@@ -490,13 +606,15 @@ export function riderPool(
     violation: TrafficViolation,
   ): RiderSlotSpec[] | undefined {
     const meta = getActorMeta(actor)
+    const spec = resolveTwoWheelSpec(actor)
+    const wantHelmet = !spec.noHelmet
 
     if (subtype === 'bicycle') {
       const used = new Set<number>()
-      const driverTpl = pickTemplateIndex(false, false, used)
+      const driverTpl = pickTemplateIndex(wantHelmet, false, used)
       if (driverTpl === undefined) return undefined
       used.add(driverTpl)
-      if (violation === 'bike_double') {
+      if (spec.hasBikeDouble || violation === 'bike_double') {
         const passTpl = pickTemplateIndex(false, false, used)
         if (passTpl === undefined) return undefined
         return [
@@ -515,15 +633,13 @@ export function riderPool(
       return [{templateIdx: driverTpl, scale: figureConfig.scale * 0.96, x: 0, y: 0.046, z: 0.23, ry: 0, pose: 'bicycle_driver'}]
     }
 
-    const {noHelmet} = resolveTwoWheelSpec(actor)
-
     // E-bike variants (distinct template index per rider so outfits/hairstyles never clone-twin)
-    if (violation === 'ebike_overload') {
+    if (spec.hasOverload || violation === 'ebike_overload') {
       const used = new Set<number>()
       const frontChildTpl = pickTemplateIndex(false, true, used)
       if (frontChildTpl === undefined) return undefined
       used.add(frontChildTpl)
-      const driverTpl = pickTemplateIndex(!noHelmet, false, used)
+      const driverTpl = pickTemplateIndex(wantHelmet, false, used)
       if (driverTpl === undefined) return undefined
       used.add(driverTpl)
       const rearTpl = pickTemplateIndex(false, false, used)
@@ -546,7 +662,6 @@ export function riderPool(
       ]
     }
 
-    const wantHelmet = !noHelmet
     const preferred = ready[meta.driverIdx]
     const driverTpl = preferred && preferred.hasHelmet === wantHelmet ? meta.driverIdx : pickTemplateIndex(wantHelmet)
     if (driverTpl === undefined) return undefined
@@ -615,7 +730,8 @@ export function riderPool(
       // IMPORTANT: Call ensureAvatarRig BEFORE adding/moving slot transforms (ensureAvatarRig resets root transforms!)
       const rig = ensureAvatarRig(inst)
       slot.add(inst)
-      setPose(rig, s.pose, initialPedal, actor.speed > 0.15, s.scale, frame, inst, violation === 'ebike_overload')
+      const spec = resolveTwoWheelSpec(actor)
+      setPose(rig, s.pose, initialPedal, actor.speed > 0.15, s.scale, frame, inst, spec.hasOverload)
       units.push({slot, root: inst, rig, pose: s.pose, baseY: s.y, scale: s.scale})
     }
     const driverUnit = units.find(u => u.pose === 'ebike_driver' || u.pose === 'bicycle_driver') ?? units[0]
@@ -655,11 +771,11 @@ export function riderPool(
 
     scene.add(root)
     mainDetail(root)
-    const {noHelmet} = resolveTwoWheelSpec(actor)
+    const spec = resolveTwoWheelSpec(actor)
     const view: RiderView = {
       root,
       frame,
-      signature: `${subtype}:${violation}:${noHelmet ? 'nh' : 'h'}`,
+      signature: `${subtype}:${violation}:${spec.violationMask}:${spec.noHelmet ? 'nh' : 'h'}`,
       units,
       placed: false,
       pedalPhase: initialPedal,
@@ -669,6 +785,14 @@ export function riderPool(
       blinkerCoreMat,
       blinkerHaloMat,
       blinkerClock: 0,
+      lastGx: NaN,
+      lastGz: NaN,
+      lastGy: actor.y,
+      drawnY: actor.y,
+      groundAcc: 0,
+      standing: actor.speed < STAND_SPEED,
+      stillFor: 0,
+      lookSide: 0,
     }
     active.set(actor, view)
     return view
@@ -680,23 +804,54 @@ export function riderPool(
      * and total rigged skeleton budget (<= 16 desktop / <= 8 mobile); overflow cleanly stays on BatchedMesh stand-ins.
      */
     select(actors: readonly TwoWheelActorLike[]) {
+      let isVisible: ((actor: TwoWheelActorLike) => boolean) | undefined
+      if (hasValidProjection()) {
+        camera.updateMatrixWorld()
+        proj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+        frustum.setFromProjectionMatrix(proj)
+        isVisible = (actor: TwoWheelActorLike) => {
+          bound.center.set(actor.x, actor.y + 1.0, actor.z)
+          bound.radius = 2.8
+          return frustum.intersectsSphere(bound)
+        }
+      }
       const {selected: near} = selectWithinSkeletonBudget(
         actors,
         camera.position,
         mobile,
         a => getActorMeta(a).fourOnOverload,
+        isVisible
+          ? {isVisible, active, nearOmniRadius: 16, hysteresisM: 6, visibleRange: mobile ? 34 : 44}
+          : a => active.has(a),
       )
       const keep = new Set<TwoWheelActorLike>(near)
       for (const [actor, view] of active) {
         if (!keep.has(actor)) release(actor, view)
       }
       const shown = new Set<object>()
+      let clonesThisStep = 0
       for (const actor of near) {
-        const {subtype, violation, noHelmet} = resolveTwoWheelSpec(actor)
-        const sig = `${subtype}:${violation}:${noHelmet ? 'nh' : 'h'}`
+        const spec = resolveTwoWheelSpec(actor)
+        const sig = `${spec.subtype}:${spec.violation}:${spec.violationMask}:${spec.noHelmet ? 'nh' : 'h'}`
         const existing = active.get(actor)
-        if (existing && existing.signature !== sig) release(actor, existing)
-        if (active.has(actor) || build(actor, subtype, violation)) shown.add(actor)
+        if (existing && (existing.signature !== sig || (existing.thrown && !actor.knock))) release(actor, existing)
+        if (active.has(actor)) {
+          shown.add(actor)
+          continue
+        }
+        const isUrgent =
+          actor.dutyState === 'pulled_over' ||
+          actor.dutyState === 'pulling_over' ||
+          actor.dutyState === 'halted' ||
+          Boolean(actor.haltedByDuty) ||
+          Boolean(actor.ticketReceived) ||
+          Boolean(actor.holdingReceipt) ||
+          Boolean(actor.knock)
+        if (!isUrgent && clonesThisStep >= MAX_CLONES_PER_SELECT) continue
+        if (build(actor, spec.subtype, spec.violation)) {
+          clonesThisStep++
+          shown.add(actor)
+        }
       }
       return shown
     },
@@ -705,16 +860,67 @@ export function riderPool(
       lag: number,
       onSync?: (actor: TwoWheelActorLike, x: number, y: number, z: number, yaw: number, scale: number) => void,
       officerPos?: {x: number; y: number; z: number} | null,
+      poses?: PoseTrack,
     ) {
+      const useFrustum = hasValidProjection()
+      if (useFrustum && active.size) {
+        camera.updateMatrixWorld()
+        proj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+        frustum.setFromProjectionMatrix(proj)
+      }
       for (const [actor, view] of active) {
-        const px = actor.x + Math.sin(actor.yaw) * actor.speed * lag
-        const pz = actor.z + Math.cos(actor.yaw) * actor.speed * lag
-        const py = groundAt?.(px, pz, actor.y, false) ?? actor.y
+        if (actor.knock) {
+          const body = actor.knock.rider
+          view.thrown = true
+          view.root.visible = true
+          view.root.position.set(body.x, body.y, body.z)
+          view.root.rotation.set(body.pitch, body.yaw, body.roll, 'YXZ')
+          view.root.scale.setScalar(Math.max(0.001, actor.scale))
+          view.frame.position.y = -RIDER_PIVOT
+          view.placed = true
+          view.blinkerGroup.visible = false
+          sprawl(view, actor.knock)
+          continue
+        }
+        const at = poses?.sample(actor as Actor, lag)
+        const px = at ? at.x : actor.x + Math.sin(actor.yaw) * actor.speed * lag
+        const pz = at ? at.z : actor.z + Math.cos(actor.yaw) * actor.speed * lag
+        const yaw = at ? at.yaw : actor.yaw
+        // IDOK-672: throttle Rapier grounding raycast to 5 Hz / >0.35m travel (matches crowd.ts)
+        const dgx = px - view.lastGx, dgz = pz - view.lastGz
+        view.groundAcc += dt
+        if (Number.isNaN(view.lastGx) || dgx * dgx + dgz * dgz > 0.1225 || (actor.speed > 0.15 && view.groundAcc >= 0.2)) {
+          view.lastGx = px
+          view.lastGz = pz
+          view.groundAcc = 0
+          view.lastGy = groundAt?.(px, pz, actor.y, false) ?? actor.y
+        }
+        const py = Math.abs(view.lastGy - view.drawnY) > 0.5 || !view.placed
+          ? view.lastGy
+          : view.drawnY + (view.lastGy - view.drawnY) * Math.min(1, dt * 15)
+        view.drawnY = py
         const scale = Math.max(0.001, actor.scale)
         view.root.position.set(px, py, pz)
-        view.root.rotation.y = actor.yaw
+        view.root.rotation.set(0, yaw, 0)
+        view.frame.position.y = 0
         view.root.scale.setScalar(scale)
         view.placed = true
+
+        const dutyVisible =
+          actor.dutyState === 'pulled_over' ||
+          actor.dutyState === 'pulling_over' ||
+          actor.dutyState === 'halted' ||
+          Boolean(actor.haltedByDuty) ||
+          Boolean(actor.ticketReceiveAnimActive) ||
+          Boolean(actor.holdingReceipt)
+        bound.center.set(px, py + 1.0, pz)
+        bound.radius = 2.8
+        const inFrustum = dutyVisible || !useFrustum || frustum.intersectsSphere(bound)
+        view.root.visible = inFrustum
+        if (!inFrustum) {
+          onSync?.(actor, px, py, pz, yaw, scale)
+          continue
+        }
 
         // High-duty pulsing amber turn signal (front-right + rear-right) while pulling over / pulled over
         const blinking = actor.blinker === 'right' || actor.blinker === 'hazard'
@@ -739,7 +945,10 @@ export function riderPool(
         // Expressive rider posture feedback for fleeing, pulled-over look-at-officer, and reach-to-receive ticket
         const fleeing = actor.dutyState === 'fleeing' || actor.dutyState === 'evading'
         const pulledOver = actor.dutyState === 'pulled_over' || actor.dutyState === 'halted' || Boolean(actor.lookAtOfficer)
-        const halted = pulledOver || actor.haltedByDuty || actor.speed < 0.15
+        view.stillFor = actor.speed < STAND_SPEED ? view.stillFor + dt : 0
+        if (actor.speed > RIDE_SPEED) view.standing = false
+        else if (pulledOver || actor.haltedByDuty || view.stillFor >= STAND_DELAY) view.standing = true
+        const halted = view.standing
         const receiveAnim = Boolean(actor.ticketReceiveAnimActive)
         const receiveT = receiveAnim
           ? Math.min(1, Math.max(0, (actor.ticketReceiveAnimElapsed ?? 0) / Math.max(0.1, actor.ticketReceiveAnimDuration ?? 1.15)))
@@ -753,9 +962,12 @@ export function riderPool(
         let lookYaw = fleeing ? 0.42 : 0
         if (pulledOver && officerPos) {
           const worldAngle = Math.atan2(officerPos.x - px, officerPos.z - pz)
-          let rel = worldAngle - actor.yaw
+          let rel = worldAngle - yaw
           while (rel > Math.PI) rel -= Math.PI * 2
           while (rel < -Math.PI) rel += Math.PI * 2
+          // Straight behind, left and right are equally far: keep to the shoulder already looked over.
+          if (view.lookSide && Math.abs(rel) > 2.5) rel = Math.abs(rel) * view.lookSide
+          else view.lookSide = Math.sign(rel)
           lookYaw = THREE.MathUtils.clamp(rel, -1.05, 1.05)
         }
 
@@ -763,6 +975,8 @@ export function riderPool(
         for (const unit of view.units) {
           if (unit.pose !== 'ebike_driver' && unit.pose !== 'bicycle_driver') continue
           const baseLean = unit.pose === 'bicycle_driver' ? -0.24 : -0.09
+          // One skeleton solve per rider per frame: hold the rig while the joints below are written.
+          unit.rig.batch?.(true)
           const targetLean = fleeing ? baseLean - 0.22 : halted ? baseLean + 0.12 : baseLean
           if (unit.rig.joints.Torso) {
             unit.rig.joints.Torso.rotation.x += (targetLean - unit.rig.joints.Torso.rotation.x) * blend
@@ -770,10 +984,10 @@ export function riderPool(
           if (unit.rig.joints.Head) {
             unit.rig.joints.Head.rotation.y += (lookYaw - unit.rig.joints.Head.rotation.y) * blend
           }
-          // Straddle stance while stopped on curb (left foot lowered toward pavement)
+          // Straddle stance while standing (left foot lowered toward pavement)
           if (unit.pose === 'ebike_driver' && unit.rig.joints.ThighL && unit.rig.joints.ShinL) {
-            const targetThighL = pulledOver ? 0.68 : 1.22
-            const targetShinL = pulledOver ? -0.72 : -1.42
+            const targetThighL = halted ? 0.68 : 1.22
+            const targetShinL = halted ? -0.72 : -1.42
             unit.rig.joints.ThighL.rotation.x += (targetThighL - unit.rig.joints.ThighL.rotation.x) * blend
             unit.rig.joints.ShinL.rotation.x += (targetShinL - unit.rig.joints.ShinL.rotation.x) * blend
           }
@@ -791,12 +1005,13 @@ export function riderPool(
             armJoint.rotation.y += (targetArmY - armJoint.rotation.y) * Math.min(1, dt * 12)
             foreJoint.rotation.x += (targetForeX - foreJoint.rotation.x) * Math.min(1, dt * 12)
           }
-          unit.rig.syncPose()
+          if (unit.rig.batch) unit.rig.batch(false)
+          else unit.rig.syncPose()
           if (receiveAnim || actor.ticketReceived || actor.holdingReceipt) {
             curlHandFingers(unit.root, holdSide === 'left' ? 'l' : 'r', 1.0)
           }
         }
-        onSync?.(actor, px, py, pz, actor.yaw, scale)
+        onSync?.(actor, px, py, pz, yaw, scale)
       }
     },
     getActorHandBone(actorOrId: TwoWheelActorLike | string | number, side: 'right' | 'left' = 'right'): THREE.Object3D | null {
@@ -833,15 +1048,22 @@ export function riderPool(
       return LIMIT
     },
     probe: () =>
-      [...active.entries()].map(([actor, v]) => ({
-        signature: v.signature,
-        riderCount: v.units.length,
-        x: +v.root.position.x.toFixed(2),
-        y: +v.root.position.y.toFixed(2),
-        z: +v.root.position.z.toFixed(2),
-        yaw: +v.root.rotation.y.toFixed(3),
-        violation: actor.violation ?? 'none',
-        subtype: actor.vehicleSubtype ?? 'ebike',
-      })),
+      [...active.entries()].map(([actor, v]) => {
+        const spec = resolveTwoWheelSpec(actor)
+        return {
+          signature: v.signature,
+          riderCount: v.units.length,
+          x: +v.root.position.x.toFixed(2),
+          y: +v.root.position.y.toFixed(2),
+          z: +v.root.position.z.toFixed(2),
+          yaw: +v.root.rotation.y.toFixed(3),
+          violation: spec.violation,
+          violations: spec.violations,
+          violationMask: spec.violationMask,
+          noHelmet: spec.noHelmet,
+          hasHelmet: !spec.noHelmet,
+          subtype: spec.subtype,
+        }
+      }),
   }
 }

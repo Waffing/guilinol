@@ -1,10 +1,23 @@
-import {cacheResponse} from './telemetry'
+import {cacheResponse,fault} from './telemetry'
+import {breadcrumb,captureError,captureSignal} from './sentry'
+import {allocateWithDowngrade} from './lib/memory-alloc'
+import {fetchValidatedAsset,setAssetFailureReporter} from './lib/rapier-wasm'
 import * as THREE from 'three'
-import {buildingGeometry,type Building} from './buildings'
+import {buildingGeometry,hangingFoundations,isLegacyKuiguangSliver,type Building} from './buildings'
+import {legacyHiddenParts} from './legacy-hidden'
 import {ensureShardForTile,hasShardForTile} from './city-upgrade/state'
 import {loadStreetGeometry} from './street-loader'
 import type {StationPavingStyle,Streets} from './street-worker'
 import {bridgeGeometry} from './look/bridge'
+import {alignCrossings} from './aligned-crossings'
+import {closeVergeNotches} from './verge-notches'
+import {widenShizijieCorners} from './shizijie-kerb'
+import {approachDecor,openYangqiaoChannel,yangqiaoDeck} from './yangqiao-deck'
+import {dropRoadFootways,dropStairSlabs,isJiefangStairTile} from './jiefang-stairs'
+import {xinyiAsphalt} from './xinyi-bridge'
+import {ximenAsphalt} from './ximen-bridge'
+import {clearMinzuUnderpass,isMinzuUnderpassTile} from './minzu-underpass'
+import {isLizeMedianTile,lizeMedian} from './lize-median'
 import {look} from './look/config'
 import {nightGround} from './look/night'
 import {countryside,setupCountryside,touchesCountryside} from './look/countryside'
@@ -12,24 +25,28 @@ import {urbanGround} from './look/urban-ground'
 import {chunkWater, farWater} from './look/water'
 import type {TileBatchInput} from './batch'
 import type {Peaks} from './peaks'
-import {getRegisteredShizijieUnderground,joinPortalRoads,tunnelGeometry,type GroundCutout,type ShizijieUnderpass,type Tunnel} from './tunnels'
-import {repairBridgeDeck,setBridgeRepairKeepouts} from './ground-repair'
+import {cutStairwellStreets,getRegisteredShizijieUnderground,groundStairwellsReady,joinPortalRoads,tunnelGeometry,type GroundCutout,type ShizijieUnderpass,type Tunnel} from './tunnels'
+import {gradeRenminShoulder,gradeWangchengShoulder,isRenminTile,isWangchengTerrainTile,repairBridgeDeck,setBridgeRepairKeepouts} from './ground-repair'
 import {freezeStatic} from './static-freeze'
 
 interface Asset {file:string; bytes:number}
 import {refinePlatformTerrain,type RefinedTerrainFace} from './platform-access'
 export interface Tile extends Asset {buildingColliderRings?:Record<number,Building[2]>; platformAccess?:RefinedTerrainFace[]; x:number; z:number; stationPaving?:StationPavingStyle; roadbeds?:number[]}
 export function physicalBuildingRings(tile:Tile, rendered:Building[]):Building[]{
-  if(!tile.buildingColliderRings)return rendered
-  return rendered.map((building,i)=>{
+  const rings=!tile.buildingColliderRings?rendered:rendered.map((building,i)=>{
     const loops=tile.buildingColliderRings?.[i]
     if(!loops)return building
     const physical:Building=[...building]
     physical[2]=loops
     return physical
   })
+  const hidden=legacyHiddenParts(tile.x,tile.z,index=>rendered[index]?.[5])
+  return tile.x===-1536 && tile.z===-256 || hidden.size
+    ? rings.filter((part,index)=>!hidden.has(index) && !isLegacyKuiguangSliver(tile.x,tile.z,part)) : rings
 }
 export interface Manifest {
+  airportProps?:Asset
+  airportMarkings?:Asset
   region?:import('../../lib/play-region').Region
   tunnels?:Tunnel[]
   groundCutouts?:GroundCutout[]
@@ -42,19 +59,34 @@ export interface Manifest {
 }
 export let bytes = 0
 type ByteProgress=(done:number,total:number)=>void
+let transportWarned = false
+setAssetFailureReporter((info, error) => {
+  const summary =
+    `${info.reason} url=${info.url}` +
+    (info.status !== undefined ? ` status=${info.status}` : '') +
+    (info.bytes !== undefined ? ` bytes=${info.bytes}` : '') +
+    (info.expectedBytes !== undefined ? ` expected=${info.expectedBytes}` : '') +
+    (info.contentType ? ` type=${info.contentType}` : '')
+  // 纯传输失败（断网/连接中断）不是代码缺陷：每会话一条 warning + breadcrumb，不 ignore，也不刷 error
+  if (info.reason === 'network-transport') {
+    breadcrumb('assetTransportFailure', { ...info })
+    if (transportWarned) return
+    transportWarned = true
+    captureSignal('asset_network_failure', { ...info, sample: summary })
+    return
+  }
+  fault('error', info.url, info.status ?? 0, error)
+  captureError(error instanceof Error ? error : new Error(summary), { ...info })
+})
+
 export async function fetchAsset(file:string, signal?:AbortSignal,progress?:ByteProgress) {
-  const response = await fetch(`./world/${file}`, {signal})
-  cacheResponse(response)
-  if (!response.ok) throw Error(`${file}: HTTP ${response.status}`)
-  let data:ArrayBuffer
-  const total=Number(response.headers.get('content-length'))
-  if(progress&&total>0&&response.body){
-    const reader=response.body.getReader(),parts:Uint8Array<ArrayBuffer>[]=[];let done=0
-    while(true){const part=await reader.read();if(part.done)break
-      parts.push(part.value as Uint8Array<ArrayBuffer>);done+=part.value.length;progress(done,Math.max(done,total))}
-    data=await new Blob(parts).arrayBuffer()
-  }else data=await response.arrayBuffer()
-  progress?.(data.byteLength,data.byteLength)
+  const data = await fetchValidatedAsset(`./world/${file}`, {
+    retries: 2,
+    retryDelayMs: 350,
+    signal,
+    progress,
+    onResponse: cacheResponse,
+  })
   bytes += data.byteLength
   return data
 }
@@ -63,13 +95,58 @@ function bitmapMaterial(bitmap:ImageBitmap,bakedWater=false) {
   const map = new THREE.Texture(bitmap)
   map.colorSpace = THREE.SRGBColorSpace
   map.needsUpdate = true
-  const material = new THREE.MeshStandardMaterial({map, roughness:look.roughness, metalness:look.metalness})
+  const material = new THREE.MeshStandardMaterial({
+    map, roughness:look.roughness, metalness:look.metalness,
+    polygonOffset:true, polygonOffsetFactor:2, polygonOffsetUnits:4,
+  })
   nightGround(material,bakedWater)
   return material
 }
 
+async function decodeBitmapWithDowngrade(
+  blob: Blob,
+  imageOrientation: 'flipY' | 'none',
+  label: string,
+  resizeFallbackSizes: readonly number[] = [512, 256],
+) {
+  const levels: Array<number | null> = [null, ...resizeFallbackSizes]
+  const res = await allocateWithDowngrade(
+    levels,
+    (resize) =>
+      resize === null
+        ? createImageBitmap(blob, { imageOrientation })
+        : createImageBitmap(blob, {
+            imageOrientation,
+            resizeWidth: resize,
+            resizeHeight: resize,
+            resizeQuality: 'low',
+          }),
+    {
+      estimateBytes: (resize) => (resize ? resize * resize * 4 : Math.max(blob.size * 4, 1024 * 1024)),
+      onDowngrade({ failedLevel, nextLevel, diagnostics, error }) {
+        console.warn('[world] ImageBitmap allocation failed, downgrading', {
+          label,
+          failedLevel: failedLevel ?? 'native',
+          nextLevel: nextLevel ?? null,
+          ...diagnostics,
+        })
+        captureSignal('World texture downgraded after allocation failure', {
+          subsystem: label,
+          failedLevel: failedLevel ?? 'native',
+          nextLevel: nextLevel ?? null,
+          ...diagnostics,
+        })
+        if (nextLevel === undefined) {
+          captureError(error, { subsystem: label, ...diagnostics })
+        }
+      },
+    },
+  )
+  return res.value
+}
+
 async function surfaceMaterial(data:ArrayBuffer,bakedWater=false) {
-  const bitmap = await createImageBitmap(new Blob([data],{type:'image/png'}),{imageOrientation:'flipY'})
+  const bitmap = await decodeBitmapWithDowngrade(new Blob([data],{type:'image/png'}), 'flipY', 'surface-material', [512, 256])
   return bitmapMaterial(bitmap,bakedWater)
 }
 
@@ -162,10 +239,21 @@ function terrainPattern(side:number,stride:number,coarse:boolean,edges:number){
 // Carry the last measured elevation and colour into the surrounding ground
 // plane. The apron is visual only and does not extend travel or physics bounds.
 function perimeterApron(width:number,depth:number,step:number,samples:Int16Array,image:ImageBitmap) {
-  const canvas = new OffscreenCanvas(image.width,image.height)
-  const ctx = canvas.getContext('2d')!
-  ctx.drawImage(image,0,0)
-  const pixels = ctx.getImageData(0,0,image.width,image.height).data
+  // Sample the outer rim at capped resolution so mobile devices never allocate a 64 MB OffscreenCanvas.
+  const maxDim = Math.max(image.width, image.height)
+  const cap = maxDim > 1024 ? 1024 / maxDim : 1
+  const sampleW = Math.max(16, Math.round(image.width * cap))
+  const sampleH = Math.max(16, Math.round(image.height * cap))
+  const canvas = new OffscreenCanvas(sampleW, sampleH)
+  let pixels: Uint8ClampedArray
+  try {
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(image, 0, 0, sampleW, sampleH)
+    pixels = ctx.getImageData(0, 0, sampleW, sampleH).data
+  } finally {
+    canvas.width = 0
+    canvas.height = 0
+  }
   const points:[number,number][] = []
   for(let x=0;x<width;x+=step)points.push([x,0])
   for(let z=0;z<depth;z+=step)points.push([width,z])
@@ -175,9 +263,9 @@ function perimeterApron(width:number,depth:number,step:number,samples:Int16Array
   const outer=new THREE.Color(look.outerGround),inner=new THREE.Color()
   for(const [i,[x,z]] of points.entries()) {
     const dx=x===0?-1:x===width?1:0, dz=z===0?-1:z===depth?1:0
-    const px=Math.min(image.width-1,Math.floor(x/width*image.width))
-    const py=Math.max(0,image.height-1-Math.floor(z/depth*image.height))
-    const at=4*(py*image.width+px)
+    const px=Math.min(sampleW-1,Math.floor(x/width*sampleW))
+    const py=Math.max(0,sampleH-1-Math.floor(z/depth*sampleH))
+    const at=4*(py*sampleW+px)
     inner.setRGB(pixels[at]/255,pixels[at+1]/255,pixels[at+2]/255,THREE.SRGBColorSpace)
     positions.push(x,samples[z/step*(width/step+1)+x/step]/10,z,
                    x+512*dx,look.outerGroundY+.01,z+512*dz)
@@ -260,18 +348,23 @@ export function startOverview(manifest:Manifest) {
       tiles[(tile.z-top)/size*tileCols+(tile.x-left)/size] = tile
     }
     const box = new THREE.Box3()
-    const frustum=new THREE.Frustum(), projection=new THREE.Matrix4(), lastView=new THREE.Matrix4()
+    const frustum=new THREE.Frustum(), projection=new THREE.Matrix4(), lastProj=new THREE.Matrix4()
+    const lastPos=new THREE.Vector3(Infinity,0,0), lastQuat=new THREE.Quaternion()
     let dirty=true
-    let lastFineRadius=0
+    let lastFineRadius=0, lastFar=-1
     function update(camera:THREE.PerspectiveCamera,aerial=false){
       lake.update(camera)
       const {position,far}=camera
       const ax=Math.floor(position.x/size), az=Math.floor(position.z/size)
-      projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
       const fineRadius=aerial?2:7
-      if(!dirty && lastView.equals(projection)&&lastFineRadius===fineRadius)return
-      lastFineRadius=fineRadius
-      lastView.copy(projection);dirty=false
+      const moved=dirty || lastFineRadius!==fineRadius || lastFar!==far ||
+        !lastProj.equals(camera.projectionMatrix) ||
+        position.distanceToSquared(lastPos)>=.0625 ||
+        lastQuat.angleTo(camera.quaternion)>=.002
+      if(!moved)return
+      projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+      lastFineRadius=fineRadius; lastFar=far
+      lastProj.copy(camera.projectionMatrix); lastPos.copy(position); lastQuat.copy(camera.quaternion); dirty=false
       frustum.setFromProjectionMatrix(projection)
       // The entire fine-detail streaming radius fits inside this square.
       const high=(x:number,z:number)=>Math.max(Math.abs(x-ax),Math.abs(z-az))<=fineRadius
@@ -351,12 +444,27 @@ function buildSurfaceLookup(tile:Tile,paths:Streets){
   }
 }
 
-export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promise<void>, tunnels?:Tunnel[], groundCutouts?:GroundCutout[], underpass?:ShizijieUnderpass) {
-  const shardReady = ensureShardForTile(tile.x,tile.z)
+async function evictCorruptWorldAsset(file:string){
+  if(typeof caches==='undefined')return
+  try{
+    const cache=await caches.open('glol-world-v1')
+    const url=new URL(`./world/${file}`,document.baseURI)
+    await cache.delete(url.origin+url.pathname)
+  }catch{/**/}
+}
+
+async function readDetailBuffer(tile:Tile,signal:AbortSignal){
   const compressed = await fetchAsset(tile.file,signal)
-  const buffer = await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-  if(parseSlot) await parseSlot()
-  signal.throwIfAborted()
+  try{
+    return await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+  }catch(error){
+    await evictCorruptWorldAsset(tile.file)
+    throw error
+  }
+}
+
+const shoulderGrades=new WeakMap<Tile,ReturnType<typeof gradeRenminShoulder>>()
+function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const view = new DataView(buffer)
   if(view.getUint32(0)!==0x474c3034) throw Error('Invalid GL04 tile')
   const [vertices,count,collision,imageBytes,triangles] = [4,8,12,16,20].map(offset=>view.getUint32(offset,true))
@@ -366,13 +474,46 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   const positions = new Int16Array(buffer,offset,vertices*3); offset+=vertices*6
   const normals = new Int8Array(buffer,offset,vertices*3); offset+=vertices*3
   const indices = new Uint32Array(buffer.slice(offset,offset+count*4)); offset+=count*4
-  const [solids,paths,thinIndices=[],asphalt=[],rails=[],signs=[],railCuts=[],walkFloors=[]]:[Building[],Streets,number[]?,number[]?,import('./railways').RailSection[]?,import('./railways').CrossingSign[]?,[number,number][]?,Building[]?]=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,collision))); offset+=collision
+  const [solids,paths,thinIndices=[],packedAsphalt=[],rails=[],signs=[],railCuts=[],walkFloors=[]]:[Building[],Streets,number[]?,number[]?,import('./railways').RailSection[]?,import('./railways').CrossingSign[]?,[number,number][]?,Building[]?]=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,collision))); offset+=collision
   const rings=Array.isArray(walkFloors) && walkFloors.length ? solids.concat(walkFloors) : solids
-  const thin=new Set(thinIndices)
   const end = offset+imageBytes, tail = end+triangles*18, extra = buffer.byteLength-tail
   if(extra!==0 && extra!==8450) throw Error('Invalid GL04 sections')
-  const deck = Float32Array.from(new Int16Array(buffer.slice(end,tail)),value=>value/100)
+  const packedDeck = Float32Array.from(new Int16Array(buffer.slice(end,tail)),value=>value/100)
+  const stairTile=isJiefangStairTile(tile.x,tile.z)
+  if(stairTile)dropRoadFootways(paths[0],paths[11])
+  const median=isLizeMedianTile(tile.x,tile.z)&&paths[9]?lizeMedian(packedDeck):null
+  if(median)paths[9]=[...paths[9]!,...median.decor]
+  if(isMinzuUnderpassTile(tile.x,tile.z)){
+    paths[1]=clearMinzuUnderpass(paths[1],0,1)
+    if(paths[7])paths[7]=clearMinzuUnderpass(paths[7],0,1.6)
+    if(paths[9])paths[9]=clearMinzuUnderpass(paths[9],1,1.6)
+  }
+  const {deck,thin,asphalt}=stairTile?dropStairSlabs(packedDeck,new Set(thinIndices),packedAsphalt):{deck:packedDeck,thin:new Set(thinIndices),asphalt:xinyiAsphalt(tile.x,tile.z,packedDeck,ximenAsphalt(tile.x,tile.z,packedDeck,packedAsphalt))}
   const underlay = extra ? new Int16Array(buffer.slice(tail)) : terrain
+  if(isRenminTile(tile.x,tile.z))shoulderGrades.set(tile,gradeRenminShoulder(tile.x,tile.z,terrain,underlay,water,paths[5],solids))
+  if(isWangchengTerrainTile(tile.x,tile.z))shoulderGrades.set(tile,gradeWangchengShoulder(tile.x,tile.z,terrain,underlay,water))
+  return {vertices,terrain,underlay,water,paths,rings,thin,deck,deckLine:median?.line,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
+}
+
+export async function treeGroundGrade(tile:Tile,signal:AbortSignal){
+  if(!isRenminTile(tile.x,tile.z)&&!isWangchengTerrainTile(tile.x,tile.z))return
+  if(!shoulderGrades.has(tile))unpackDetail(tile,await readDetailBuffer(tile,signal))
+  return shoulderGrades.get(tile)
+}
+
+export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promise<void>, tunnels?:Tunnel[], groundCutouts?:GroundCutout[], underpass?:ShizijieUnderpass) {
+  const shardReady = ensureShardForTile(tile.x,tile.z)
+  const buffer=await readDetailBuffer(tile,signal)
+  if(parseSlot) await parseSlot()
+  signal.throwIfAborted()
+  let parsed:ReturnType<typeof unpackDetail>
+  try{
+    parsed=unpackDetail(tile,buffer)
+  }catch(error){
+    await evictCorruptWorldAsset(tile.file)
+    throw error
+  }
+  const {vertices,terrain,underlay,water,paths,rings,thin,deck,deckLine,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}=parsed
   const sample = (col:number,row:number)=>{
     const index = row*65+col
     return underlay[index]/10
@@ -393,8 +534,16 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   })
   for(const [,topLevel] of rings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
   const heights = geometry.getAttribute('position')
-  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,tile.roadbeds,[tile.x,tile.z])
+  const closed=closeVergeNotches(tile,paths[0],paths[9])
+  const aligned=alignCrossings(tile,closed.paths,closed.decor)
+  const widened=widenShizijieCorners(tile,aligned.paths)
+  paths[0]=widened.paths
+  if(aligned.decor)paths[9]=aligned.decor
+  if(paths[9])paths[9]=approachDecor(tile,paths[9])
+  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,widened.stubs.size?tile.roadbeds?.filter(index=>!widened.stubs.has(index)):tile.roadbeds,[tile.x,tile.z],deckLine,deck)
   if(tunnels)joinPortalRoads(tile,tunnels,[streets.road,streets.sidewalk,...(streets.surface?[streets.surface.getAttribute('position').array as Float32Array]:[])])
+  await groundStairwellsReady
+  cutStairwellStreets(tile,streets)
   signal.throwIfAborted()
   const material = await surfaceMaterial(buffer.slice(offset,end))
   if(touchesCountryside(tile.x,tile.z))countryside(material)
@@ -402,6 +551,13 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   if(parseSlot)await parseSlot()
   const group = new THREE.Group()
   group.position.set(tile.x,0,tile.z)
+  if(step===4&&tile.z===256&&(tile.x===-1280||tile.x===-1024)){
+    const bed=underlay.slice();openYangqiaoChannel(tile,bed,water)
+    for(let index=0;index<bed.length;index++)if(bed[index]!==underlay[index]){
+      heights.setY(index,bed[index]/10);underlay[index]=bed[index];terrain[index]=bed[index]
+    }
+    geometry.computeVertexNormals();geometry.computeBoundingSphere()
+  }
   // Cut after street construction to preserve the original carriageway grade.
   for(const [index,cm] of railCuts)heights.setY(index,cm/100)
   if(railCuts.length){geometry.computeVertexNormals();geometry.computeBoundingSphere()}
@@ -416,6 +572,12 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     if('lining' in tunnel)group.add(tunnel.floor,tunnel.portal,tunnel.interior)
     else group.add(...Object.values(tunnel).filter((m):m is THREE.Mesh<THREE.BufferGeometry,THREE.Material>=>Boolean(m)))
   }
+  const terrainLevel=(lx:number,lz:number)=>{
+    const col=Math.min(segments-1,Math.max(0,Math.floor(lx/step))),row=Math.min(segments-1,Math.max(0,Math.floor(lz/step))),at=row*stride+col
+    const u=lx/step-col,v=lz/step-row,a=heights.getY(at),b=heights.getY(at+1),c=heights.getY(at+stride),d=heights.getY(at+stride+1)
+    return u+v<=1?a+(b-a)*u+(c-a)*v:d+(c-d)*(1-u)+(b-d)*(1-v)
+  }
+  const foundations = hangingFoundations(rings,terrainLevel)
   const pond = chunkWater(water,underlay,tile.x,tile.z)
   await shardReady
   signal.throwIfAborted()
@@ -425,18 +587,14 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     normals: new Int8Array(normals),
     indices: new Uint32Array(indices),
     origRings: rings.map(b => [...b] as Building),
+    foundations,
   } : undefined
   const activeRings = hasUpgradeShard ? rings.map(b => [...b] as Building) : rings
-  const walls = vertices ? buildingGeometry(positions,normals,indices,activeRings,tile.x,tile.z) : null
+  const walls = vertices ? buildingGeometry(positions,normals,indices,activeRings,tile.x,tile.z,foundations) : null
   for(const [,topLevel] of activeRings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
-  const repairedDeck = deck.length ? repairBridgeDeck(deck,thin,tile.x,tile.z,water,(lx,lz)=>{
-    const col=Math.min(segments-1,Math.max(0,Math.floor(lx/step))),row=Math.min(segments-1,Math.max(0,Math.floor(lz/step))),at=row*stride+col
-    const u=lx/step-col,v=lz/step-row,a=heights.getY(at),b=heights.getY(at+1),c=heights.getY(at+stride),d=heights.getY(at+stride+1)
-    return u+v<=1?a+(b-a)*u+(c-a)*v:d+(c-d)*(1-u)+(b-d)*(1-v)
-  },paths[0],paths[5]) : null
-  const activeDeck = repairedDeck ? repairedDeck.deck : deck
-  const activeThin = repairedDeck ? repairedDeck.thin : thin
-  const bridge = activeDeck.length ? bridgeGeometry(activeDeck,activeThin,asphalt) : null
+  const repairedDeck = deck.length ? repairBridgeDeck(deck,thin,tile.x,tile.z,water,terrainLevel,paths[0],paths[5]) : null
+  const {deck:activeDeck,thin:activeThin,asphalt:activeAsphalt,pavedTops,flushEnds}=yangqiaoDeck(tile,repairedDeck?.deck??deck,repairedDeck?.thin??thin,asphalt,streets,terrainLevel)
+  const bridge = activeDeck.length ? bridgeGeometry(activeDeck,activeThin,activeAsphalt,pavedTops,flushEnds) : null
   const batch:TileBatchInput = {
     tile, minY, maxY, midY:heights.getY(segments/2*(stride+1)),
     walls, pond:pond?.positions ?? null, bridge,

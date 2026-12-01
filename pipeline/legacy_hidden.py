@@ -1,0 +1,83 @@
+"""List frozen downtown building parts that sit inside landmarks modelled after the freeze.
+
+Downtown tiles are copied byte for byte from the published core (legacy_core.py), so a
+landmark added later cannot drop the generic buildings its `replace` list names. Their
+walls then share planes with the model and z-fight (IDOK-727: People's Hospital windows
+flickered at night). The client hides the listed parts while the world manifest carries
+the landmark; see web/src/legacy-hidden.ts.
+
+Rule as in features.buildings(): a part more than 40 % inside the model footprint goes.
+
+    GLTFPACK=... uv run --locked python pipeline/legacy_hidden.py
+"""
+import gzip
+import json
+import struct
+import tarfile
+from pathlib import Path
+
+from shapely.geometry import Polygon
+from shapely.validation import make_valid
+
+from common import CHUNK, ll2xz
+from landmark_layout import _model_structure_footprint
+from legacy_core import EXPANDED_DIGEST, Downtown, cached_archive
+
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / 'web' / 'src' / 'legacy-hidden.json'
+
+
+def solids(raw):
+    nv, ni, collision = struct.unpack_from('<3I', raw, 4)
+    at = 24 + 16900 + nv * 9 + ni * 4
+    return json.loads(raw[at:at + collision])[0]
+
+
+def part_polygon(part, x0, z0):
+    rings = [[(x0 + x / 100, z0 + z / 100) for x, z in loop] for loop in part[2]]
+    return make_valid(Polygon(rings[0], rings[1:]))
+
+
+def main():
+    with tarfile.open(cached_archive(EXPANDED_DIGEST), 'r:gz') as archive:
+        frozen = json.load(archive.extractfile('world/manifest.json'))
+    known = {entry['id'] for entry in frozen['landmarks']}
+    inner = {origin for origin in ((t['x'], t['z']) for t in frozen['chunks'])
+             if Downtown.depth(origin[0] + CHUNK / 2, origin[1] + CHUNK / 2) >= CHUNK * 1.5}
+    names = {(t['x'], t['z']): t['file'] for t in frozen['chunks']}
+    footprints = {}
+    for entry in json.loads((ROOT / 'pipeline' / 'landmarks.json').read_text()):
+        if entry['id'] in known or isinstance(entry['anchor'], str):
+            continue
+        x, z = ll2xz(entry['anchor'][1], entry['anchor'][0])
+        tile = (int(x // CHUNK * CHUNK), int(z // CHUNK * CHUNK))
+        model = ROOT / 'public' / entry['model']
+        if tile in inner and model.exists():
+            footprints[entry['id']] = _model_structure_footprint(model, x, z, entry.get('rotation', 0)).buffer(.10)
+    wanted = {}
+    for landmark, foot in footprints.items():
+        x0, z0, x1, z1 = foot.bounds
+        for tx in range(int(x0 // CHUNK * CHUNK), int(x1) + 1, CHUNK):
+            for tz in range(int(z0 // CHUNK * CHUNK), int(z1) + 1, CHUNK):
+                if (tx, tz) in inner:
+                    wanted.setdefault((tx, tz), []).append(landmark)
+    members = {'world/' + names[origin] for origin in wanted}
+    with tarfile.open(cached_archive(EXPANDED_DIGEST), 'r|gz') as archive:
+        files = {item.name: archive.extractfile(item).read() for item in archive if item.name in members}
+    hidden = {}
+    for (tx, tz), landmarks in sorted(wanted.items()):
+        for index, part in enumerate(solids(gzip.decompress(files['world/' + names[(tx, tz)]]))):
+            poly = part_polygon(part, tx, tz)
+            if poly.is_empty or poly.area <= 0:
+                continue
+            for landmark in landmarks:
+                if poly.intersection(footprints[landmark]).area / poly.area > .40:
+                    hidden.setdefault(landmark, {}).setdefault(f'{tx},{tz}', []).append([index, part[5]])
+                    break
+    OUTPUT.write_text(json.dumps(hidden, separators=(',', ':')) + '\n')
+    for landmark, tiles in hidden.items():
+        print(landmark, {tile: len(parts) for tile, parts in tiles.items()})
+
+
+if __name__ == '__main__':
+    main()

@@ -12,6 +12,55 @@ import shapely
 WORLD = Path(__file__).resolve().parents[2] / 'public/world'
 DRY = -32768
 
+_WANGCHENG_KNOT_X = np.array([-602.0, -596.0, -592.0, -580.0, -568.0, -556.0, -544.0, -528.0, -512.0, -496.0, -480.0, -464.0, -448.0])
+_WANGCHENG_KNOT_Y = np.array([155.70, 157.16, 157.22, 157.22, 157.08, 156.82, 156.34, 155.52, 154.56, 153.60, 152.68, 152.00, 151.72])
+
+
+def _smooth01(edge0, edge1, x):
+    t = np.clip((x - edge0) / (edge1 - edge0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def wangcheng_graded_dm(wx, wz, orig_dm):
+    """Exact mirror of web/src/ground-repair.ts wangchengGradedHeightDm (IDOK-609)."""
+    if wx <= -602.5 or wx >= -436.0 or wz <= -88.0 or wz >= -2.0:
+        return int(orig_dm)
+    z_curb = -76.7 + (wx + 594.3) * 0.2555
+    d_south = wz - z_curb
+    w_north = float(_smooth01(-11.0, -3.0, d_south))
+    w_west = float(_smooth01(-602.5, -595.5, wx))
+    w_east = 1.0 - float(_smooth01(-452.0, -436.0, wx))
+    w_south = 1.0 - float(_smooth01(-22.0, -4.0, wz))
+    w = w_north * w_west * w_east * w_south
+    if w <= 1e-4:
+        return int(orig_dm)
+    y_road = float(np.interp(wx, _WANGCHENG_KNOT_X, _WANGCHENG_KNOT_Y))
+    y_target = y_road - 0.018 * max(0.0, d_south)
+    orig = float(orig_dm) / 10.0
+    if y_target <= orig:
+        return int(orig_dm)
+    blended = min(y_road, orig + w * (y_target - orig))
+    return max(int(orig_dm), int(math.floor(blended * 10.0 + 0.5)))
+
+
+def _apply_wangcheng_grade(origin, ground, water, grid):
+    ox, oz = origin
+    out = ground.copy()
+    rows, cols = out.shape
+    for r in range(rows):
+        wz = oz + r * grid
+        if wz <= -88.0 or wz >= -2.0:
+            continue
+        for c in range(cols):
+            wx = ox + c * grid
+            if wx <= -602.5 or wx >= -436.0 or water[r, c] != DRY:
+                continue
+            orig_dm = int(round(out[r, c] * 10.0))
+            next_dm = wangcheng_graded_dm(wx, wz, orig_dm)
+            if next_dm > orig_dm:
+                out[r, c] = next_dm / 10.0
+    return out
+
 
 class PeakSurface:
     def __init__(self, directory, peaks, left, top, size):
@@ -78,6 +127,17 @@ class Surface:
             return np.frombuffer(data, '<i2', n*n, offset).reshape(n, n)
         water = field(24 + field_bytes)
         ground = field(tail if extra else 24).astype(float) / 10
+        if origin in ((-1280, 256), (-1024, 256)):
+            channel = json.loads((Path(__file__).resolve().parents[1] / 'data/landmarks/yangqiao-channel.json').read_bytes())
+            water = water.copy()
+            for east, south, level in channel['cuts']:
+                column, row = (east-origin[0])//self.grid, (south-origin[1])//self.grid
+                if 0 <= column < n and 0 <= row < n:
+                    ground[row,column] = min(ground[row,column], level/10)
+                    if ground[row,column] < channel['waterDm']/10:
+                        water[row,column] = channel['waterDm']
+        if origin in ((-768, -256), (-512, -256)):
+            ground = _apply_wangcheng_grade(origin, ground, water, self.grid)
         # world.ts stitches dry chunk edges to the 32 m overview grid.
         for edge, wet in ((ground[0], water[0]), (ground[-1], water[-1]),
                           (ground[:, 0], water[:, 0]), (ground[:, -1], water[:, -1])):

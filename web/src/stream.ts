@@ -1,4 +1,5 @@
 import {fault,record} from './telemetry'
+import {createExpectedAbort} from './lib/error-normalize'
 import * as THREE from 'three'
 import {ChunkBatcher} from './batch'
 import {DistantBuildings} from './distant-buildings'
@@ -20,6 +21,9 @@ import {buildingGeometry, type Building} from './buildings'
 import {ensureShardForTile, hasShardForTile, releaseUnusedShards, shardKeyForTile} from './city-upgrade/state'
 import {registerTunnels, loadShizijieUnderground} from './tunnels'
 import {freezeStatic} from './static-freeze'
+import {breadcrumb,captureError,captureSignal} from './sentry'
+import {setBatchErrorReporter} from './batch'
+import {phaseStep} from './loading-phase'
 
 import {TileGrid, streamBudget, frameSlots, tileEdgeDistance} from './tile-grid'
 export function tileCenterDistance(tile:Tile, position:THREE.Vector3){
@@ -29,6 +33,9 @@ export function tileCenterDistance(tile:Tile, position:THREE.Vector3){
 type TerrainLayer = {mesh:THREE.Object3D; toggle(tile:Tile, show:boolean):void}
 
 export class Stream {
+  private airportUpdate?:(eye:THREE.Vector3)=>void
+  private airportPending=false
+  private airportRetry=0
   private distant?:DistantBuildings
   get tileRevision(){return this.revision}
   private revision=0
@@ -39,10 +46,13 @@ export class Stream {
   landmarks:import('./landmarks').LoadedLandmarks=new Map()
   collisionLandmarks:import('./landmarks').LoadedLandmarks=new Map()
   updateLandmarks?:ReturnType<typeof import('./landmarks').landmarkStream>
+  /** IDOK-495: true while background extras (distant buildings, outer trees) must not compete for bandwidth — weak network before playable. */
+  holdBackground?:()=>boolean
   loaded = new Map<Tile,Awaited<ReturnType<typeof detail>>>()
   pending = new Map<Tile,AbortController>()
   onPendingChange?:()=>void
   failures = new Map<Tile,number>()
+  private failureCounts = new Map<Tile,number>()
   visited = new Set<Tile>()
   forest:Forest
   batches:ChunkBatcher
@@ -54,6 +64,16 @@ export class Stream {
   get queuedTiles(){return this.queue.length}
   private queueIsInner=false
   private innerPending = new Set<Tile>()
+  private mirrorEnabled = true
+  private lastQueuePos = new THREE.Vector3(Infinity,0,0)
+  private lastQueueRadius = -1
+  private lastQueueRevision = -1
+
+  setMirrorEnabled(on:boolean){
+    if(this.mirrorEnabled===on)return
+    this.mirrorEnabled=on
+    if(Number.isFinite(this.lastPosition.x))this.updateBatches(this.lastPosition)
+  }
 
   constructor(
     private scene:THREE.Scene,
@@ -67,6 +87,20 @@ export class Stream {
     this.grid = new TileGrid(manifest)
     if(manifest.distantBuildings)this.distant=new DistantBuildings(scene,manifest.distantBuildings.file,manifest.chunks)
     this.forest = new Forest(scene,this.grid,camera,initialMetrics)
+    // 内存不足降级成功属于产品事实（已保住了近处瓦片），每会话一条 warning；彻底失败才报 error（IDOK-715 S/T）
+    let batchDowngradeReported = false
+    setBatchErrorReporter((diag, error) => {
+      const err = error instanceof Error ? error : new RangeError(`[batch] ${diag.reason} (${diag.estimatedBytes} B)`)
+      if (diag.downgraded) {
+        breadcrumb('batchDowngraded', { ...diag })
+        if (batchDowngradeReported) return
+        batchDowngradeReported = true
+        captureSignal('batch_allocation_downgraded', { ...diag })
+        return
+      }
+      fault('chunk', diag.file ?? 'batch.ts', 0, err)
+      captureError(err, { ...diag })
+    })
     this.batches = new ChunkBatcher(scene)
     registerTunnels(manifest.tunnels,manifest.groundCutouts,manifest.shizijieUnderpass)
     void loadShizijieUnderground()
@@ -158,9 +192,11 @@ export class Stream {
     for(const tile of this.loaded.keys())layer.toggle(tile,false)
   }
 
-  private hasUnloadedInner(x:number, z:number, metrics:RenderRangeMetrics, now:number){
+  private hasUnloadedInner(x:number, z:number, metrics:RenderRangeMetrics, now:number, maxFailures=Infinity){
     for(const tile of this.innerTiles(x,z,metrics)){
-      if(!this.loaded.has(tile) && (this.failures.get(tile)??0)<=now) return true
+      if(this.loaded.has(tile)) continue
+      if((this.failureCounts.get(tile)??0)>=maxFailures) continue
+      if((this.failures.get(tile)??0)<=now) return true
     }
     return false
   }
@@ -174,10 +210,29 @@ export class Stream {
     return (this.updateLandmarks?.busyPriorityCount?.()??0)>0
   }
 
+  /** Strict form of `!isInnerBusy()` for the playable mark (IDOK-495): every inner tile around the focus is attached
+   *  (unless permanently exhausted after 3 retries), including tiles still in failure back-off, and no collision landmark is pending. */
+  isInnerReady(position=this.lastPosition, withLandmarks=true){
+    const now = performance.now()
+    const focus = this.priorityTarget && now<this.priorityUntil ? this.priorityTarget : position
+    if(!Number.isFinite(focus.x)) return false
+    if(this.hasUnloadedInner(focus.x,focus.z,this.rangeStore.getMetrics(),Infinity,3)) return false
+    return !withLandmarks || !(this.updateLandmarks?.busyPriorityCount?.()??0)
+  }
+
   surfaceAt(x:number,z:number){
     const tile=this.grid.at(x,z)
     if(!tile)return undefined
     return this.loaded.get(tile)?.surfaceAt(x,z)
+  }
+
+  // Fine-terrain height in metres, or undefined until that tile has streamed in.
+  groundAt(x:number,z:number){
+    const tile=this.grid.at(x,z), underlay=tile&&this.loaded.get(tile)?.underlay
+    if(!tile||!underlay)return undefined
+    const u=Math.min(64,Math.max(0,(x-tile.x)/4)), w=Math.min(64,Math.max(0,(z-tile.z)/4))
+    const col=Math.min(63,Math.floor(u)), row=Math.min(63,Math.floor(w)), fu=u-col, fw=w-row, i=row*65+col
+    return ((underlay[i]*(1-fu)+underlay[i+1]*fu)*(1-fw)+(underlay[i+65]*(1-fu)+underlay[i+66]*fu)*fw)/10
   }
 
   private enqueue(tile:Tile, inner:boolean){
@@ -196,10 +251,13 @@ export class Stream {
       if(!urgent())await this.attachSlot()
       if(controller.signal.aborted){item.dispose();return}
       this.scene.add(freezeStatic(item.group));this.batches.add(item.batch);this.base.toggle(tile,false)
-      this.revision++;this.loaded.set(tile,item);this.visited.add(tile);this.failures.delete(tile)
-      record('chunk',{ms:performance.now()-start,grid:Math.floor(tile.x/250)+','+Math.floor(tile.z/250)})
+      this.revision++;this.loaded.set(tile,item);this.visited.add(tile);this.failures.delete(tile);this.failureCounts.delete(tile)
+      // One clock reading for both rows: firstChunk (IDOK-495) is the moment the session's first chunk row was mounted.
+      const mounted=performance.now()
+      record('chunk',{ms:mounted-start,grid:Math.floor(tile.x/250)+','+Math.floor(tile.z/250)})
+      phaseStep('firstChunk',mounted)
     }).catch(error=>{
-      if(!controller.signal.aborted){record('failure',{category:'chunk'});fault('chunk','',0,error);console.error(tile.file,error);this.failures.set(tile,performance.now()+10000)}
+      if(!controller.signal.aborted){record('failure',{category:'chunk'});fault('chunk','',0,error);console.error(tile.file,error);this.failures.set(tile,performance.now()+10000);this.failureCounts.set(tile,(this.failureCounts.get(tile)??0)+1)}
     }).finally(()=>{
       this.pending.delete(tile)
       this.innerPending.delete(tile)
@@ -217,7 +275,19 @@ export class Stream {
   }
 
   private readonly aerialBudget=deriveRangeMetrics(256)
-  tick(position:THREE.Vector3, aerial=false) {
+  /** `ahead`: a second streaming centre in front of a free-flight camera (see flight-focus.ts). */
+  tick(position:THREE.Vector3, aerial=false, ahead?:THREE.Vector3) {
+    if(this.manifest.airportProps){
+      const distance=Math.hypot(position.x+25620,position.z-7080)
+      if(this.airportUpdate)this.airportUpdate(position)
+      else if(distance<4200&&!this.airportPending&&performance.now()>this.airportRetry){
+        this.airportPending=true
+        const file=this.manifest.airportProps.file
+        void import('./airport-props').then(module=>module.mountAirport(this.scene,file,this.manifest.airportMarkings?.file)).then(update=>{
+          this.airportUpdate=update;update(this.lastPosition)
+        }).catch(error=>{this.airportRetry=performance.now()+10000;console.warn(file,error)}).finally(()=>{this.airportPending=false})
+      }
+    }
     this.lastPosition.copy(position)
     const configured=this.rangeStore.getMetrics()
     const metrics = aerial&&configured.radius>this.aerialBudget.radius?this.aerialBudget:configured
@@ -231,6 +301,8 @@ export class Stream {
     }
     const focus = this.priorityTarget ?? position
     const innerEdge = metrics.spawnRingEdge
+    const keep = (tile:Tile)=>tileEdgeDistance(tile,focus.x,focus.z)<=innerEdge || tileEdgeDistance(tile,position.x,position.z)<=innerEdge
+      || tileCenterDistance(tile,position)<=metrics.unloadRadius || (!!ahead && tileCenterDistance(tile,ahead)<=metrics.unloadRadius)
 
     let waitingForInner=false
     const innerTiles:Tile[] = []
@@ -242,8 +314,7 @@ export class Stream {
     const innerBusy = waitingForInner || (this.updateLandmarks?.busyPriorityCount?.()??0)>0
 
     for(const [tile,item] of this.loaded){
-      const keepInner = tileEdgeDistance(tile,focus.x,focus.z)<=innerEdge || tileEdgeDistance(tile,position.x,position.z)<=innerEdge
-      if(!keepInner && tileCenterDistance(tile,position)>metrics.unloadRadius){
+      if(!keep(tile)){
         this.batches.remove(tile);this.base.toggle(tile,true);this.scene.remove(item.group);item.dispose();this.loaded.delete(tile);this.revision++
       }
     }
@@ -251,25 +322,47 @@ export class Stream {
     this.updateBatches(position,metrics)
 
     for(const [tile,controller] of this.pending){
-      const keepInner = tileEdgeDistance(tile,focus.x,focus.z)<=innerEdge || tileEdgeDistance(tile,position.x,position.z)<=innerEdge
-      if(!keepInner && tileCenterDistance(tile,position)>metrics.unloadRadius) controller.abort()
+      if(!keep(tile)) controller.abort(createExpectedAbort('stream-evict'))
     }
 
     this.queueIsInner=innerBusy
     if(innerBusy){
       this.queue=innerTiles.sort((a,b)=>tileEdgeDistance(b,focus.x,focus.z)-tileEdgeDistance(a,focus.x,focus.z))
+      this.lastQueueRevision=-1
     }else{
-      this.queue=Array.from(this.grid.near(position.x,position.z,metrics.radius))
-        .filter(tile=>!this.loaded.has(tile)&&!this.pending.has(tile)&&(this.failures.get(tile)??0)<=now && tileCenterDistance(tile,position)<=metrics.radius)
-        .sort((a,b)=>tileCenterDistance(b,position)-tileCenterDistance(a,position))
+      const canReuseEmpty =
+        !ahead &&
+        this.queue.length===0 &&
+        this.pending.size===0 &&
+        this.failures.size===0 &&
+        this.lastQueueRevision===this.revision &&
+        this.lastQueueRadius===metrics.radius &&
+        position.distanceToSquared(this.lastQueuePos)<256
+      if(!canReuseEmpty){
+        const wanted=new Set<Tile>()
+        for(const tile of this.grid.near(position.x,position.z,metrics.radius))if(tileCenterDistance(tile,position)<=metrics.radius)wanted.add(tile)
+        if(ahead)for(const tile of this.grid.near(ahead.x,ahead.z,metrics.radius))if(tileCenterDistance(tile,ahead)<=metrics.radius)wanted.add(tile)
+        this.queue=Array.from(wanted)
+          .filter(tile=>!this.loaded.has(tile)&&!this.pending.has(tile)&&(this.failures.get(tile)??0)<=now)
+          .sort((a,b)=>tileCenterDistance(b,position)-tileCenterDistance(a,position))
+        if(!ahead){
+          this.lastQueuePos.copy(position)
+          this.lastQueueRadius=metrics.radius
+          this.lastQueueRevision=this.revision
+        }else{
+          this.lastQueueRevision=-1
+        }
+      }
     }
     this.fillRequests()
-    if(!innerBusy)this.distant?.tick(this.camera,this.loaded,this.revision)
-    this.forest.tick(position,innerBusy)
+    const hold=this.holdBackground?.()??false
+    if(!innerBusy&&!hold)this.distant?.tick(this.camera,this.loaded,this.revision)
+    this.forest.tick(position,innerBusy||hold)
   }
 
   updateBatches(position:THREE.Vector3,metrics=this.metrics){
-    this.batches.update(position,this.camera,isWaterInView(this.camera)?currentMirrorLevel(this.camera):-Infinity,{
+    const mirrorLevel=this.mirrorEnabled&&isWaterInView(this.camera)?currentMirrorLevel(this.camera):-Infinity
+    this.batches.update(position,this.camera,mirrorLevel,{
       cullHorizon:metrics.cullHorizon,
       buildingFarLod:metrics.buildingFarLod,
       streetRadius:metrics.streetRadius,
@@ -306,7 +399,7 @@ export class Stream {
       const raw=item.cityUpgradeRaw
       if(!raw)continue
       const nextRings=raw.origRings.map(b=>[...b] as Building)
-      const nextWalls=buildingGeometry(raw.positions,raw.normals,raw.indices,nextRings,tile.x,tile.z)
+      const nextWalls=buildingGeometry(raw.positions,raw.normals,raw.indices,nextRings,tile.x,tile.z,raw.foundations)
       let nextMaxY=item.batch.maxY
       for(const [,topLevel] of nextRings)if(topLevel/10+8>nextMaxY)nextMaxY=topLevel/10+8
       item.rings=physicalBuildingRings(tile,nextRings)

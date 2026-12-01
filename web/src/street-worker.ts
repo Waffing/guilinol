@@ -1,3 +1,5 @@
+import {buildRoadMarkings,type RoadMarkingGraph} from './road-markings.ts'
+import {emitVergeCurbWalls,fitCurbReturns,type CurbReturn} from './curb-returns'
 import {platformShift, type PlatformGrade} from './platform-grade'
 import {panelCut} from './crossing-panels'
 import {stationShoulders,type GradePlane,type ShoulderPlane} from './station-shoulders'
@@ -8,12 +10,18 @@ import {stationPaving,type StationPavingCut} from './station-paving'
 import {stationRoadSurface,type StationRoadSegment} from './station-road-surface'
 import {railwayGeometry,type RailSection,type RailFace,type CrossingSign} from './railways'
 import {buildRoadBarriers} from './road-barriers'
+import {emitMinzuUnderpass,isMinzuUnderpassTile,retainEmbankment} from './minzu-underpass'
+import {openDividersAtCrossings} from './crossing-openings.ts'
+import {dividerBaseLevel,type DeckLine} from './lize-median.ts'
+import {emitRoadDividers,jiefangBridgeheadBaseLevel} from './road-divider-profiles'
 import {isShizijieCrosswalkRing,isShizijieDecorSuppressed,isShizijieSignalSuppressed,touchesShizijieTile} from './shizijie-zone.ts'
-import {curbEdgeKeyCm,repairStreetPaths} from './ground-repair'
+import {curbEdgeKeyCm,isWangchengTerrainTile,repairStreetPaths} from './ground-repair'
+import {findCornerPits} from './corner-pits'
+import {isOuterOsmanthusBed} from './outer-osmanthus'
 import * as THREE from 'three'
 import {look} from './look/config'
 type Pair=[number,number]
-export interface StationPavingStyle {plaza?:Pair[]; platformEdges?:[Pair,Pair][]; platformGrades?:PlatformGrade[]}
+export interface StationPavingStyle {retainedCuts?:StationPavingCut[]; curbReturns?:CurbReturn[]; tracksideShoulders?:ShoulderPlane[]; crossingGrades?:ShoulderPlane[]; plaza?:Pair[]; platformEdges?:[Pair,Pair][]; platformGrades?:PlatformGrade[]; part?:string; tunnels?:1}
 type Path=[number,...Pair[][]]
 type RoadCtrl=[number,number[]]
 type Lower=[number,Pair[],[number,number,number,number][]]
@@ -55,12 +63,17 @@ function lowerHeight(x:number,z:number,base:number,terrain:number,[,corners,prof
 }
 
 const ROAD_LIFT=.03
-export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,stoneRails=[],beds=[],shops=[],decor=[],curbCuts=[],lower,platform,,stationRoads,stationCuts,shoulderPlanes,layeredRoads,panels]:Streets,ground:(x:number,z:number)=>number,rails:RailSection[]=[],signs:CrossingSign[]=[],railGround:(x:number,z:number)=>number=ground,paving?:StationPavingStyle,roadbeds=new Set<number>(),origin?:readonly [number,number], inspectSlope?:(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3)=>void){
+export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,stoneRails=[],beds=[],shops=[],decor=[],curbCuts=[],lower,platform,,stationRoads,stationCuts,shoulderPlanes,layeredRoads,panels]:Streets,ground:(x:number,z:number)=>number,rails:RailSection[]=[],signs:CrossingSign[]=[],railGround:(x:number,z:number)=>number=ground,paving?:StationPavingStyle,roadbeds=new Set<number>(),origin?:readonly [number,number], inspectSlope?:(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3)=>void, roadGraph?:RoadMarkingGraph|null, deckLine?:DeckLine, deckXyz?:Float32Array){
   const xyz:number[]=[],rgb:number[]=[],sidewalk:number[]=[],road:number[]=[],mats:number[]=[],cols:number[]=[]
   const stationLevel=stationRoads?stationRoadSurface(stationRoads):null
+  const retained=paving?.retainedCuts && stationPaving(paving.retainedCuts, undefined, true)
   const shoulders=shoulderPlanes && stationShoulders(shoulderPlanes)
+  const trackside = paving?.tracksideShoulders && stationShoulders(paving.tracksideShoulders, 2)
+  const crossing = paving?.crossingGrades && stationShoulders(paving.crossingGrades, 2)
   const remaining=stationCuts?stationPaving(stationCuts,stationLevel?.protectedAt):null
-  const baseLevel=(x:number,z:number)=>{const g=ground(x,z);const level=roadCtrl?Math.max(evalRoadCtrl(roadCtrl,x,z),g):g;return stationLevel?stationLevel.height(x,z,level):level}
+  const rawBaseLevel=(x:number,z:number)=>{const g=ground(x,z);const level=roadCtrl?Math.max(evalRoadCtrl(roadCtrl,x,z),g):g;return stationLevel?stationLevel.height(x,z,level):level}
+  const baseLevel=(x:number,z:number)=>jiefangBridgeheadBaseLevel(x,z,rawBaseLevel,origin)
+  const railLevel=deckLine?dividerBaseLevel(deckLine,baseLevel):baseLevel
   const curbSegments=curbCuts.flatMap(line=>line.slice(1).map(([x,z],i)=>
     new THREE.Line3(new THREE.Vector3(line[i][0]/100,0,line[i][1]/100),new THREE.Vector3(x/100,0,z/100)))).filter(segment=>segment.distanceSq()>0)
   const testPoint=new THREE.Vector3(), closest=new THREE.Vector3()
@@ -102,6 +115,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     return new THREE.Vector3(pt.x,(lower&&lowerPath?lowerHeight(pt.x,pt.y,base,ground(pt.x,pt.y),lower):base)+offset,pt.y)
   }
   const surfaceKinds:number[]=[],alongVals:number[]=[]
+  const roadTriOffsets:number[]=[],cycleTriOffsets:number[]=[],obstacleTriOffsets:number[]=[]
   const fenceXyz:number[]=[],fenceRgb:number[]=[],fenceAlong:number[]=[]
   function triangle(first:THREE.Vector3,second:THREE.Vector3,third:THREE.Vector3,kind:number,u1=0,u2=0,u3=0,vertical=false){
     if(kind===1 && paving?.platformGrades) {
@@ -147,6 +161,29 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
         emitFace(polygon[0],polygon[index-1],polygon[index],kind,u1,u2,u3,vertical,true)
       return
     }
+    if(retained && !vertical && (kind===0 || kind===5 || kind===1 || kind===2 || kind===6)){
+      // The open-cut slab is the finished carriageway. Exclude native road
+      // triangles after roadbed closure so physics and rendering agree.
+      for(const poly of retained(first,second,third))for(let j=1;j+1<poly.length;j++)
+        writeSurface(poly[0],poly[j],poly[j+1],kind,u1,u2,u3,vertical)
+      return
+    }
+    writeSurface(first,second,third,kind,u1,u2,u3,vertical)
+  }
+  function writeSurface(first:THREE.Vector3,second:THREE.Vector3,third:THREE.Vector3,kind:number,u1:number,u2:number,u3:number,vertical:boolean){
+    if (!trackside && !crossing) return writeGradedSurface(first,second,third,kind,u1,u2,u3,vertical)
+    const lane = kind === 0 || kind === 5
+    const verge = kind === 1 || kind === 2 || kind === 3 || kind === 4 || kind === 6
+    const pieces = trackside && !platformPath && (lane || verge)
+      ? trackside(first,second,third) : [[first,second,third]]
+    for (const piece of pieces) for (let i=1;i+1<piece.length;i++) {
+      const [a,b,c] = [piece[0],piece[i],piece[i+1]]
+      const finished = lane && crossing ? crossing(a,b,c,true) : [[a,b,c]]
+      for (const poly of finished) for (let j=1;j+1<poly.length;j++)
+        writeGradedSurface(poly[0],poly[j],poly[j+1],kind,u1,u2,u3,vertical)
+    }
+  }
+  function writeGradedSurface(first:THREE.Vector3,second:THREE.Vector3,third:THREE.Vector3,kind:number,u1:number,u2:number,u3:number,vertical:boolean){
     let p1=first,p2=second,p3=third,a1=u1,a2=u2,a3=u3
     if(kind!==3&&!vertical){
       const x1=Math.fround(p1.x),y1=Math.fround(p1.y),z1=Math.fround(p1.z)
@@ -196,6 +233,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
       const dux=p2.x-p1.x,duz=p2.z-p1.z,dvx=p3.x-p1.x,dvz=p3.z-p1.z
       const det=dux*dvz-duz*dvx
       for(const poly of cutPanels(src))for(let j=2;j<poly.length;j++){
+        if(!vertical&&(kind===0||kind===5))(kind===5?cycleTriOffsets:roadTriOffsets).push(xyz.length)
         for(const [x,y,z] of [poly[0],poly[j-1],poly[j]]){
           xyz.push(x,y,z);rgb.push(c.r,c.g,c.b);surfaceKinds.push(textureChannel)
           alongVals.push(a1+((x-p1.x)*dvz-(z-p1.z)*dvx)/det*(a2-a1)+
@@ -204,20 +242,27 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
       }
       return
     }
+    if(!vertical&&(kind===0||kind===5))(kind===5?cycleTriOffsets:roadTriOffsets).push(xyz.length)
+    else if(!vertical&&(kind===1||kind===4||kind===6))obstacleTriOffsets.push(xyz.length)
     surfaceKinds.push(textureChannel,textureChannel,textureChannel)
     if(platformTop)alongVals.push(edgeDistance(p1),edgeDistance(p2),edgeDistance(p3))
     else alongVals.push(a1,a2,a3)
     for(const pt of pts){xyz.push(pt.x,pt.y,pt.z);rgb.push(c.r,c.g,c.b)}
   }
   const checkShizijie=origin?touchesShizijieTile(origin[0],origin[1]):false
-  const repaired=repairStreetPaths(paths)
-  const activePaths=repaired.paths
+  const repaired=repairStreetPaths(paths,origin)
+  const cornerPits=findCornerPits(repaired.paths,lower?.[0])
+  const activePaths=cornerPits.length?[...repaired.paths,...cornerPits.flatMap(pit=>[pit.asphalt,pit.sidewalk])]:repaired.paths
   const skipCurbEdges=repaired.skipCurbEdges
+  for(const pit of cornerPits)for(const [a,b] of pit.seams)skipCurbEdges.add(curbEdgeKeyCm(a[0],a[1],b[0],b[1]))
+  const legacyKind2=activePaths.filter(([k])=>k===2)
+  const hasHostRoad=activePaths.some(([k])=>k===0||k===5)
   for(const [index,[kind,...rings]] of activePaths.entries()){
     platformPath=!!platform && index>=platform[0] && index<platform[1]
     lowerPath=!!lower && index>=lower[0] && index<paths.length
     const loops=rings.map(ring=>ring.map(([x,z])=>new THREE.Vector2(x/100,z/100)))
     if(kind===2&&checkShizijie&&origin&&rings[0]?.length>=4&&isShizijieCrosswalkRing(loops[0].map(v=>[v.x,v.y] as const),origin[0],origin[1]))continue
+    if(kind===2&&hasHostRoad)continue
     const tris=THREE.ShapeUtils.triangulateShape(loops[0],loops.slice(1)),points=loops.flat()
     const protectedDeck=roadbeds.has(-index-1)
     const lifted=roadbeds.has(index)||protectedDeck
@@ -230,10 +275,11 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     if(clippedBed)for(const tri of tris)for(let side=0;side<3;side++){
       const key=edgeKey(tri[side],tri[(side+1)%3]);if(!boundary.delete(key))boundary.add(key)
     }
-    const height=[.045,.195,.065,0,.195,.06,.195][kind]+(lifted?ROAD_LIFT:0)
+    const height=[.045,.195,.072,0,.195,.06,.195][kind]+(lifted?ROAD_LIFT:0)
+    const maxEdgeSq=kind===2?4:16
     function tessellate(a:THREE.Vector2,b:THREE.Vector2,c:THREE.Vector2){
       const ab=a.distanceToSquared(b),bc=b.distanceToSquared(c),ca=c.distanceToSquared(a)
-      if(Math.max(ab,bc,ca)<=16){
+      if(Math.max(ab,bc,ca)<=maxEdgeSq){
         const first=vector(a,height),second=vector(c,height),third=vector(b,height)
         triangle(first,second,third,kind)
         if(roadbed&&!clippedBed&&(protectedDeck||[first,second,third].some(point=>point.y-railGround(point.x,point.z)>.15))){
@@ -301,14 +347,22 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
         }else{
           const topP=vector(p,height),topQ=vector(q,height),botP=vector(p,.045),botQ=vector(q,.045)
           if(!platformPath&&!lowerPath){
-            botP.y=Math.max(botP.y-.6,Math.min(botP.y,ground(p.x,p.y)-.02))
-            botQ.y=Math.max(botQ.y-.6,Math.min(botQ.y,ground(q.x,q.y)-.02))
+            const maxDrop=origin&&isWangchengTerrainTile(origin[0],origin[1])?.85:.6
+            botP.y=Math.max(botP.y-maxDrop,Math.min(botP.y,ground(p.x,p.y)-.02))
+            botQ.y=Math.max(botQ.y-maxDrop,Math.min(botQ.y,ground(q.x,q.y)-.02))
           }
           triangle(botP,topP,topQ,1,0,0,0,true)
           triangle(botP,topQ,botQ,1,0,0,0,true)
         }
       }
     }
+    if(kind===4)emitVergeCurbWalls(
+      loops,
+      (x,z,offset)=>vector(new THREE.Vector2(x,z),offset),
+      ground,
+      (a,b,c,k,vert)=>triangle(a,b,c,k,0,0,0,vert),
+      {topOffset:height,bottomOffset:.045,skipCurbEdges,edgeKeyCm:curbEdgeKeyCm,clampToGround:!platformPath&&!lowerPath},
+    )
   }
   // Emit flush pedestrian crossing aprons across wide arterial verges without raised vertical curbs.
   platformPath=false;lowerPath=false
@@ -329,22 +383,32 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   const awnings=look.streets.awnings.map(value=>new THREE.Color(value)),shutter=new THREE.Color(look.streets.shutter)
   const parked:number[]=[],blue=new THREE.Color(look.streets.directionSign)
   const suppressDecor=(kind:number,x:number,z:number)=>checkShizijie&&!!origin&&isShizijieDecorSuppressed(origin[0]+x,origin[1]+z,kind)
-  for(const [kind,east,south,heading,span] of decor){
-    if(kind===5||kind===6||kind===7){
-      const x=east/10,z=south/10
-      if(suppressDecor(kind,x,z))continue
-      const y=baseLevel(x,z)+.195
-      const height=kind===7?.68+.06*Math.sin(east*.13+south*.07):.44
-      box(x,y+height/2,z,span/10+.04,height,kind===7?.74:.95,-heading/100,hedge)
-      continue
-    }
-    if(kind!==1&&kind!==2)continue
-    const x=east/10,z=south/10
-    if(suppressDecor(kind,x,z))continue
-    const angle=-heading/100,y=baseLevel(x,z)+.195
-    box(x,y+.88,z,span/10,.085,.07,angle,stoneLight)
-    if(kind===2)box(x,y+.59,z,1.35,.42,.09,angle,awnings[2])
+  // 栅栏与多形态机非/中央隔离带（金属护栏、绿篱、树池花箱、中央紫薇树丛、次干道软隔离、石墩铁栏）整段同档：120 m 内一起画。
+  const emitSurfaceTri=(ax:number,ay:number,az:number,bx:number,by:number,bz:number,cx:number,cy:number,cz:number,r:number,g:number,b:number)=>{
+    xyz.push(ax,ay,az,bx,by,bz,cx,cy,cz)
+    rgb.push(r,g,b,r,g,b,r,g,b)
+    surfaceKinds.push(7,7,7)
+    alongVals.push(0,0,0)
   }
+  const paintMarkings=()=>{
+    if(!roadTriOffsets.length&&!cycleTriOffsets.length&&!deckXyz?.length)return []
+    const markOrigin=origin??([0,0] as const)
+    return buildRoadMarkings({
+      origin:markOrigin,xyz,rgb,surfaceKinds,alongVals,roadTriOffsets,cycleTriOffsets,obstacleTriOffsets,legacyKind2,decor,roadGraph,deckXyz,
+      shizijieCheck:checkShizijie,
+      shouldSuppressCrosswalk:checkShizijie&&origin?ring=>isShizijieCrosswalkRing(ring,origin[0],origin[1]):undefined,
+    }).crossings
+  }
+  // Dividers open where the painted zebras cross them. Station paving refits kerb returns first, so it paints last.
+  if(!paving?.curbReturns)decor=openDividersAtCrossings(decor,paintMarkings()) as typeof decor
+  emitRoadDividers(decor,activePaths,suppressDecor,railLevel,origin,box,{
+    railing:tone.railing,
+    stoneLight,
+    stoneMid,
+    bannerRed:awnings[2],
+    hedge,
+    iron,
+  },beds,emitSurfaceTri)
   const railLodCount=mats.length/16
   for(const [kind,east,south,heading,span] of decor){
     const x=east/10,z=south/10
@@ -355,30 +419,15 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
         const px=x+along*Math.cos(angle),pz=z-along*Math.sin(angle)
         object.position.set(px,baseLevel(px,pz)+.195,pz);object.rotation.y=angle+.75;object.scale.setScalar(1);object.updateMatrix();parked.push(...object.matrix.elements)
       }
-    }else if(kind===5||kind===6){
-      const length=span/10,offset=kind===5?.58:-.58
-      const fx=x+offset*Math.sin(angle),fz=z+offset*Math.cos(angle)
-      for(const level of [.24,.60])box(fx,y+level,fz,length+.04,.055,.055,angle,iron)
-      for(const shift of [-.4,0,.4])box(fx+shift*length*Math.cos(angle),y+.31,fz-shift*length*Math.sin(angle),.055,.62,.055,angle,iron)
-    }else if(kind===8){
-      const length=span/10
-      box(x-length*.5*Math.cos(angle),y+.62,z+length*.5*Math.sin(angle),.32,1.24,.32,angle,stoneMid)
-      for(const level of [.32,1.05])box(x,y+level,z,length,.06,.07,angle,iron)
-      for(const fraction of [-.32,-.12,.12,.32])box(x+fraction*length*Math.cos(angle),y+.69,z-fraction*length*Math.sin(angle),.04,.78,.04,angle,iron)
     }else if(kind===10){
-      box(x,baseLevel(x,z)+.075,z,span/10,.012,.1,angle,parkingYellow)
+      if(!hasHostRoad)box(x,baseLevel(x,z)+.075,z,span/10,.012,.1,angle,parkingYellow)
     }else if(kind===11){
       for(let band=0;band<5;band++)box(x,y+.09+band*.18,z,.21,.18,.21,angle,band%2?iron:parkingYellow)
     }else if(kind===9){
       box(x,y+.012,z,span/10+.01,.018,.12,angle,stoneLight)
-    }else if(kind===7){
-      continue
     }else if(kind===4){
       box(x,y+1.5,z,.12,3,.12,angle);box(x,y+2.7,z,.09,.65,1.35,angle,blue)
       box(x,y+2.72,z,.1,.045,.85,angle,stoneLight)
-    }else{
-      box(x,y+.28,z,span/10,.065,.07,angle)
-      for(const along of [-.35,0,.35])box(x+along*span/10*Math.cos(angle),y+.58,z-along*span/10*Math.sin(angle),.05,.6,.05,angle)
     }
   }
   for(const [east,south,base,heading,width,variant,arterial] of shops){
@@ -389,7 +438,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   }
   for(const [east,south,heading,arterial] of beds){
     const x=east/10,z=south/10,y=baseLevel(x,z)+.195,angle=-heading/100
-    if(!arterial){
+    if(!arterial&&!(origin&&isOuterOsmanthusBed(origin[0]+x,origin[1]+z,heading/100))){
       for(const side of [-1,1]){
         box(x+side*.45*Math.sin(angle),y+.1,z+side*.45*Math.cos(angle),1,.2,.1,angle,stoneMid)
         box(x+side*.45*Math.cos(angle),y+.1,z-side*.45*Math.sin(angle),.1,.2,.8,angle,stoneMid)
@@ -541,14 +590,18 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     }
     return height
   }:railGround
-  const railBarriers=railwayGeometry(rails,signs,railSupport,crossingHeight,railFace,box,levelFace,inspectSlope,panels)
-  const roadBarriers=buildRoadBarriers(decor,baseLevel,origin)
+  const underpass=!!origin&&isMinzuUnderpassTile(origin[0],origin[1])
+  const railBarriers=railwayGeometry(rails,signs,railSupport,crossingHeight,underpass?retainEmbankment(railFace):railFace,box,levelFace,inspectSlope,panels)
+  let roadBarriers=buildRoadBarriers(decor,railLevel,origin)
+  if(underpass){
+    const bars=emitMinzuUnderpass((a,b,c,color)=>railFace(a,b,c,color,[0,0,0],7),box,tone.lampHead)
+    roadBarriers=Float32Array.from([...roadBarriers,...bars])
+  }
   const detailCount=mats.length/16
   for(const [x,z] of lamps){const px=x/10,pz=z/10,y=baseLevel(px,pz),yaw=(x*7+z*13)%6/6*Math.PI
     box(px,y+.3,pz,.34,.6,.34,0,tone.lampPole);box(px,y+2.9,pz,.14,5.2,.14,0,tone.lampPole);box(px,y+5.3,pz,1.6,.08,.08,yaw,tone.lampPole)
     for(const side of [-.75,.75])box(px+Math.cos(yaw)*side,y+5.05,pz-Math.sin(yaw)*side,.32,.42,.32,yaw,tone.lampHead)}
   for(const [east,south] of signals){const x=east/10,z=south/10;if(checkShizijie&&origin&&isShizijieSignalSuppressed(origin[0]+x,origin[1]+z))continue;const y=baseLevel(x,z);box(x,y+2.5,z,.16,5,.16);box(x,y+4.7,z,.4,.9,.3)}
-  for(const [east,south] of stops){const x=east/10,z=south/10,y=baseLevel(x,z);box(x,y+1.3,z,.12,2.6,.12);box(x,y+2.15,z,.65,.85,.12)}
   let bankAlong=0
   for(const [ax,az,bx,bz,top,bottom,endTop=top] of banks){
     const a=new THREE.Vector3(ax/10,top/10,az/10),b=new THREE.Vector3(bx/10,endTop/10,bz/10)
@@ -575,6 +628,8 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
       box(mx,ym+.15,mz,Math.max(.1,span-.36),.07,.18,angle,stoneBase)
     }
   }
+  if(paving?.curbReturns)fitCurbReturns(paving.curbReturns,xyz,rgb,surfaceKinds,alongVals,road,sidewalk,k=>colors[k].toArray(),retained)
+  if(paving?.curbReturns)paintMarkings()
   const positions=new Float32Array(xyz)
   const surface=new THREE.BufferGeometry()
   surface.setAttribute('position',new THREE.BufferAttribute(positions,3))
@@ -597,10 +652,10 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
 }
 
 export type StreetData=ReturnType<typeof streetGeometry>
-export interface StreetRequest {id:number; paths:Streets; paving?:StationPavingStyle; roadbeds?:number[]; rails?:RailSection[]; signs?:CrossingSign[]; railCuts?:[number,number][]; step:number; elevations:Float32Array; origin?:readonly [number,number]}
+export interface StreetRequest {id:number; paths:Streets; paving?:StationPavingStyle; roadbeds?:number[]; rails?:RailSection[]; signs?:CrossingSign[]; railCuts?:[number,number][]; step:number; elevations:Float32Array; origin?:readonly [number,number]; roadGraph?:RoadMarkingGraph|null; deckLine?:DeckLine; deckXyz?:Float32Array}
 export type StreetResponse={id:number; data:StreetData}|{id:number; error:string}
 
-if(typeof self!=='undefined')self.onmessage=({data:{id,paths,step,elevations,paving,rails=[],signs=[],railCuts=[],roadbeds=[],origin}}:MessageEvent<StreetRequest>)=>{
+if(typeof self!=='undefined')self.onmessage=({data:{id,paths,step,elevations,paving,rails=[],signs=[],railCuts=[],roadbeds=[],origin,roadGraph,deckLine,deckXyz}}:MessageEvent<StreetRequest>)=>{
   try {
     const segments=256/step, stride=segments+1
     const sample=(grid:Float32Array)=>(x:number,z:number)=>{
@@ -610,7 +665,7 @@ if(typeof self!=='undefined')self.onmessage=({data:{id,paths,step,elevations,pav
     }
     const cut=railCuts.length?elevations.slice():elevations
     for(const [i,cm] of railCuts)cut[i]=cm/100
-    const data=streetGeometry(paths,sample(elevations),rails,signs,sample(cut),paving,new Set(roadbeds),origin)
+    const data=streetGeometry(paths,sample(elevations),rails,signs,sample(cut),paving,new Set(roadbeds),origin,undefined,roadGraph,deckLine,deckXyz)
     const transfer=Object.values(data).flatMap(value=>typeof value==='number'?[]:[value.buffer])
     self.postMessage({id,data} satisfies StreetResponse,{transfer})
   } catch(error) {

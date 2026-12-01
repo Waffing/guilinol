@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {landingWarmBudget,warmShaders} from '../web/src/shader-warmup.ts'
+import {createWebGLContextGuard,invalidateShaderWarmup,isRendererContextLost,landingWarmBudget,shouldWarmLanding,warmShaders} from '../web/src/shader-warmup.ts'
+
+test('manual touch landing need not wait for synchronous shader compilation',()=>{
+  assert.equal(shouldWarmLanding('flight',true,false),false)
+  assert.equal(shouldWarmLanding('flight',true,true),true)
+  assert.equal(shouldWarmLanding('flight',false,false),true)
+  assert.equal(shouldWarmLanding('solo',true,false),true)
+})
 
 test('landing warm-up renews on progress but never beyond the landing cap',t=>{
   let now=89_000
@@ -35,4 +42,126 @@ test('concurrent warmups share a budget, skip retired programs and wait for link
     ready=true;frame();await work;assert.deepEqual(calls,['first','late'])
     await warmShaders(renderer,scene,{},scene);assert.equal(frames.length,0)
   }finally{Object.defineProperty(globalThis,'performance',clock);delete globalThis.requestAnimationFrame}
+})
+
+test('warmShaders bails on lost WebGL context, skips invalid programs, and clears cache on invalidate',async()=>{
+  const frames=[],calls=[]
+  let lost=false,compileCalls=0
+  const listeners=new Map()
+  const program=(name)=>({isReady:()=>true,getUniforms(){calls.push(name)},getAttributes(){}})
+  const p1=program('p1'),p2=program('p2')
+  const scene={}
+  const renderer={
+    domElement:{addEventListener(type,fn){listeners.set(type,fn)}},
+    getContext:()=>({isContextLost:()=>lost}),
+    info:{programs:[undefined,p1]},
+    compile:()=>{compileCalls++},
+  }
+  let nextId=1
+  const pendingFrames=new Map()
+  globalThis.requestAnimationFrame=callback=>{const id=nextId++;pendingFrames.set(id,callback);return id}
+  globalThis.cancelAnimationFrame=id=>{pendingFrames.delete(id)}
+  try{
+    // Already lost context: skip compile and reflection completely.
+    lost=true
+    assert.equal(isRendererContextLost(renderer),true)
+    await warmShaders(renderer,scene,{},scene)
+    assert.equal(compileCalls,0)
+    assert.equal(pendingFrames.size,0)
+
+    // Restored context: compile runs, undefined program entry is skipped, context lost mid-flight cancels rAF & resolves cleanly.
+    lost=false
+    const pending=warmShaders(renderer,scene,{},scene)
+    assert.equal(compileCalls,1)
+    assert.equal(pendingFrames.size,1)
+    lost=true
+    listeners.get('webglcontextlost')?.()
+    await pending
+    assert.equal(pendingFrames.size,0)
+    assert.deepEqual(calls,[])
+
+    // After invalidate + context restored, new programs compile and reflect cleanly.
+    lost=false
+    invalidateShaderWarmup(renderer)
+    renderer.info.programs=[p2]
+    const next=warmShaders(renderer,scene,{},scene)
+    for(const [id,cb] of [...pendingFrames]){pendingFrames.delete(id);cb()}
+    await next
+    assert.deepEqual(calls,['p2'])
+  }finally{delete globalThis.requestAnimationFrame;delete globalThis.cancelAnimationFrame}
+})
+
+test('createWebGLContextGuard pauses and resumes opening and main loops without deadlocking',()=>{
+  const listeners=new Map()
+  let lost=false,currentLoop=null,lostCount=0,restoredCount=0
+  const renderer={
+    domElement:{
+      addEventListener(type,fn){listeners.set(type,fn)},
+      removeEventListener(type){listeners.delete(type)},
+    },
+    getContext:()=>({isContextLost:()=>lost}),
+    setAnimationLoop(cb){currentLoop=cb},
+  }
+  const guard=createWebGLContextGuard(renderer,{
+    onLost(){lostCount++},
+    onRestored(){restoredCount++},
+  })
+  const openingLoop=()=>{}
+  const mainLoop=()=>{}
+
+  // Context lost during presentOpening() pauses loop; restore resumes openingLoop so presentOpening() resolves.
+  guard.setLoop(openingLoop)
+  assert.equal(currentLoop,openingLoop)
+  let prevented=false
+  lost=true
+  listeners.get('webglcontextlost')?.({preventDefault(){prevented=true}})
+  assert.equal(prevented,true)
+  assert.equal(guard.lost,true)
+  assert.equal(currentLoop,null)
+  assert.equal(lostCount,1)
+
+  lost=false
+  listeners.get('webglcontextrestored')?.()
+  assert.equal(guard.lost,false)
+  assert.equal(currentLoop,openingLoop)
+  assert.equal(restoredCount,1)
+
+  // Transition to mainLoop, then freeze (setLoop(null)): context restore must NOT restart frozen loop.
+  guard.setLoop(mainLoop)
+  assert.equal(currentLoop,mainLoop)
+  guard.setLoop(null)
+  lost=true
+  listeners.get('webglcontextlost')?.({preventDefault(){}})
+  lost=false
+  listeners.get('webglcontextrestored')?.()
+  assert.equal(currentLoop,null)
+  assert.equal(guard.lostCount,2)
+  assert.equal(guard.restoredCount,2)
+  guard.dispose()
+})
+
+test('water.renderMirror skips safely on lost WebGL context and resetWaterMirror clears cache without replacing RT', async () => {
+  const THREE = await import('three')
+  const { renderMirror, resetWaterMirror, waterMaterial } = await import('../web/src/look/water.ts')
+  let renderCalls = 0
+  let lost = true
+  const mockRenderer = {
+    getContext: () => ({ isContextLost: () => lost }),
+    getDrawingBufferSize: (out) => { out.set(1280, 720); return out },
+    getRenderTarget: () => null,
+    setRenderTarget() {},
+    setClearColor() {},
+    clear() {},
+    render() { renderCalls++ },
+  }
+  const scene = new THREE.Scene()
+  const cam = new THREE.PerspectiveCamera()
+  renderMirror(mockRenderer, scene, cam, 150, true, true)
+  assert.equal(renderCalls, 0)
+
+  const prevTex = waterMaterial.uniforms.tMirror.value
+  waterMaterial.uniforms.uMirrorReady.value = 1
+  resetWaterMirror()
+  assert.equal(waterMaterial.uniforms.tMirror.value, prevTex)
+  assert.equal(waterMaterial.uniforms.uMirrorReady.value, 0)
 })

@@ -1,8 +1,8 @@
 // 网上桂林 · 管理后台。单页：?view= 路由，所有数据来自 /api/admin/*（见 docs/telemetry.md）。
-import { labels, viewToken } from '../../lib/feedback-contract'
+import { APPEAL, TERMINAL_STATUSES, hasPlace, labels, viewToken } from '../../lib/feedback-contract'
 import './ui/theme.css'
 import './admin.css'
-import {markSession,markSurface} from './session-mark'
+import {safeShowModal} from './lib/dom-guards'
 import {socialIcon} from './ui/social-icon'
 
 /* ───────────── DOM helpers ───────────── */
@@ -75,8 +75,9 @@ function manifestPlaces(manifest: any): Place[] {
     ...(manifest?.peaks?.entries ?? []).map((p: any) => ({ name: p.name, x: p.center?.[0], z: p.center?.[2] })),
   ].filter((p) => p.name && !/^auto-/.test(p.name) && Number.isFinite(p.x) && Number.isFinite(p.z))
 }
-async function api<T = any>(path: string, data?: unknown, method='POST'): Promise<T> {
-  if (!data) {
+async function api<T = any>(path: string, data?: unknown, method=data===undefined?'GET':'POST'): Promise<T> {
+  const read = method === 'GET'
+  if (read) {
     const existing = inflightGet.get(path)
     if (existing) return existing as Promise<T>
   }
@@ -87,14 +88,16 @@ async function api<T = any>(path: string, data?: unknown, method='POST'): Promis
       try {
         response = await fetch(
           `/api/${path}`,
-          data
-            ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
-            : { cache: 'no-store' },
+          read
+            ? { cache: 'no-store' }
+            : data
+              ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
+              : { method, cache: 'no-store' },
         )
       } catch {
         throw new ApiError(0, 'network', '网络连接失败，请检查网络后重试')
       }
-      if (attempt === 0 && !data && response.status >= 500) {
+      if (attempt === 0 && read && response.status >= 500 && !path.startsWith('admin/security-search?')) {
         await new Promise((resolve) => setTimeout(resolve, 800))
         continue
       }
@@ -103,17 +106,20 @@ async function api<T = any>(path: string, data?: unknown, method='POST'): Promis
     const result = await response.json().catch(() => null)
     if (!response.ok) {
       const code = result?.error?.code ?? ''
+      // 联机代理（mp-admin）回的是 { error: '中文说明' }：有中文就原样给管理员看，英文内部码仍走通用文案
+      const plain = typeof result?.error === 'string' && /[一-鿿]/.test(result.error) ? result.error : null
       throw new ApiError(
         response.status,
         code,
         codeText[code] ??
           result?.error?.message ??
+          plain ??
           (response.status >= 500 ? '服务器出错了，请稍后再试' : `请求失败（${response.status}）`),
       )
     }
     return result as T
   })()
-  if (!data) {
+  if (read) {
     inflightGet.set(path, job)
     job.finally(() => { if (inflightGet.get(path) === job) inflightGet.delete(path) })
   }
@@ -287,6 +293,9 @@ const dimValue: Record<string, Record<string, string>> = {
 const label = (dim: string, value: unknown) =>
   value == null || value === '' || value === 'unknown' ? '未知' : dimValue[dim]?.[String(value)] ?? String(value)
 const funnelText: Record<string, string> = {
+  manifestReady: '读取世界清单',
+  landmarkReady: '载入周边地标',
+  firstChunk: '首个街区上屏',
   playable: '进入可操作',
   loginOpen: '打开登录',
   loginSuccess: '登录成功',
@@ -413,6 +422,246 @@ function card(title: Child, body: Child | Child[], opts: { actions?: Child | Chi
 /* 每个数据块按「页面地址 + 第几块」缓存上次结果：切换页面、筛选、返回时先立刻画出上次的内容，
    再在后台刷新，数据没变就不重画——不再每次都闪一遍骨架屏。写操作后 staleAll() 让所有块下次重新取。 */
 const slotCache = new Map<string, { at: number; data: unknown; json: string }>()
+
+/* ───────────── 封禁总账（记录号）：申诉详情与安全中心共用 ───────────── */
+type BanRecord = {
+  id: string; kind: 'uid' | 'fp'; value: string; uid?: number | null; fp?: string | null
+  tier?: 'cooldown' | 'ban' | null; reason?: string | null; actor?: string | null; policy_version?: string | null
+  created_ms?: number | null; until_ms?: number | null; revoked_ms?: number | null; revoked_by?: string | null; revoke_reason?: string | null
+  health?: Record<string, unknown> | null
+}
+type BanAccount = { id: string; uid: number; nickname: string; email: string; created_at: number }
+type BanEvent = { id: number; uid: number; fp?: string; kind: string; at: number; detail?: Record<string, unknown> | null }
+type BanCapture = { id: string; uid: number; kind: string; capturedAt: number; stateLabel?: string; serverState?: string; speedMs?: number; landmark?: string; imageUrl: string }
+type RelatedAccount = { uid: number; nickname?: string | null; last?: number | null }
+type BanDossier = { record: BanRecord | null; account: BanAccount | null; events: BanEvent[]; captures: BanCapture[]; relatedAccounts: RelatedAccount[] }
+type UnbanTarget = { uid?: number; fp?: string; recordId?: string }
+
+const cheatKindLabel: Record<string, string> = {
+  speed: '超速移动', teleport: '违规瞬移', distance: '位移超限', setback_ignored: '无视拉回', altitude_abuse: '持续异常升空',
+  state_mismatch: '载具状态伪造', flight_unverified: '航线未核实', head_overlap: '贴在他人头顶跟随',
+  altitude_unverified: '异常升空 / 滞空（仅记录）', ground_unverified: '疑似钻地（仅记录）',
+  mount_player: '请求骑乘他人', foreign_position: '改写他人位置', oversize: '超大消息', invalid_packet: '非法消息', packet_rate: '刷包超频',
+}
+const cheatDetailLabel: Record<string, string> = {
+  from: '起点', overflow: '超出 (m)', to: '落点', peer: '对象玩家', target: '对象玩家', size: '大小', rate: '频率',
+  speed: '速度 (m/s)', flatSpeed: '水平速度 (m/s)', vspeed: '垂直速度 (m/s)', reportedSpeed: '客户端速度 (m/s)',
+}
+const cheatKind = (kind: string) => cheatKindLabel[kind] ?? kind
+const msDate = (ms: unknown) => {
+  const n = num(ms)
+  return n ? new Date(n) : null
+}
+const whenSec = (date: Date | null) => date && !Number.isNaN(+date)
+  ? date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+  : dash
+const recordUid = (rec: BanRecord) => {
+  const n = Number(rec.uid ?? (rec.kind === 'uid' ? rec.value : NaN))
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined
+}
+const recordFp = (rec: BanRecord) => rec.fp || (rec.kind === 'fp' ? String(rec.value) : '') || undefined
+function recordState(rec: BanRecord): { key: 'active' | 'expired' | 'revoked'; label: string } {
+  if (num(rec.revoked_ms)) return { key: 'revoked', label: '已撤销' }
+  const until = num(rec.until_ms)
+  return until && until <= Date.now() ? { key: 'expired', label: '已到期' } : { key: 'active', label: '生效中' }
+}
+const actorName = (actor?: string | null) =>
+  !actor ? '' : actor === 'auto' ? '自动' : actor === 'protocol' ? '协议防护' : actor === me?.id ? '你'
+    : /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(actor) ? `管理员 ${actor.slice(0, 8)}` : actor
+/** 档位 + 状态一行：[封禁][生效中] 至 11/28 14:00；撤销时带撤销时间、撤销人与原因。 */
+function recordStateLine(rec: BanRecord) {
+  const state = recordState(rec), until = msDate(rec.until_ms)
+  const tail = state.key === 'revoked'
+    ? [when(msDate(rec.revoked_ms)), actorName(rec.revoked_by), rec.revoke_reason].filter((part) => part && part !== dash).join(' · ')
+    : state.key === 'expired' ? `${when(until)} 到期` : until ? `至 ${when(until)}` : '永久'
+  const tier = rec.tier === 'cooldown' ? 'cooldown' : 'ban'
+  return h('p', { class: 'adm-rec-state', 'data-rec-state': state.key, 'data-rec-tier': tier },
+    h('span', { class: 'adm-pill adm-rec-tier' }, tier === 'cooldown' ? '冷却' : '封禁'),
+    h('span', { class: 'adm-pill adm-rec-pill' }, state.label),
+    tail ? h('span', { class: 'adm-rec-tail' }, tail) : null)
+}
+/** 同一设备登录过 2 个以上账号时标出，提醒共享设备不要连坐。 */
+function peerPill(related: RelatedAccount[]) {
+  const count = new Set(related.map((row) => String(row.uid))).size
+  if (count < 2) return null
+  const names = related.slice(0, 12).map((row) => `${row.nickname || '未命名'} · UID ${row.uid}`).join('\n')
+  return h('span', { class: 'adm-pill adm-ban-auto', title: names, 'data-rec-peers': String(count) }, `同设备 ${count} 个账号`)
+}
+const safeImage = (url: unknown): url is string => typeof url === 'string' && url.startsWith('/api/')
+/** 抓拍缩略图横排，点开新窗口看原图；多出的张数叠在最后一张上。 */
+function recordShots(captures: BanCapture[], max = 4) {
+  const shots = captures.filter((shot) => safeImage(shot.imageUrl))
+  if (!shots.length) return null
+  return h('div', { class: 'adm-rec-shots' }, shots.slice(0, max).map((shot, i) => {
+    const tip = [cheatKind(shot.kind), whenSec(msDate(shot.capturedAt)), shot.landmark].filter(Boolean).join(' · ')
+    const rest = i === max - 1 ? shots.length - max : 0
+    return h('a', {
+      class: 'adm-rec-shot', href: shot.imageUrl, target: '_blank', rel: 'noopener noreferrer', title: tip,
+      'aria-label': `打开抓拍原图：${tip}${rest > 0 ? `，另有 ${rest} 张` : ''}`, 'data-capture-id': shot.id, 'data-more': rest > 0 ? `+${rest}` : null,
+    }, h('img', { src: shot.imageUrl, loading: 'lazy', alt: '' }))
+  }))
+}
+function eventDetail(detail: Record<string, unknown> | null | undefined) {
+  if (!detail || typeof detail !== 'object') return dash
+  const coord = (value: unknown[]) => value.map((n) => Math.round(Number(n))).join(', ')
+  return Object.entries(detail).map(([key, value]) =>
+    `${cheatDetailLabel[key] ?? key}：${Array.isArray(value) ? coord(value) : value && typeof value === 'object' ? JSON.stringify(value) : String(value)}`).join(' · ') || dash
+}
+/** 触发事件表；open=false 时默认收起成一行按钮，不占首屏。 */
+function recordEvents(events: BanEvent[], open = false): Child {
+  if (!events.length) return null
+  const wrap = h('div', { class: 'adm-table-wrap adm-rec-events' }, h('table', { class: 'adm-table adm-table--dense' },
+    h('thead', null, h('tr', null, ['时间', '类型', '详情'].map((text) => h('th', null, text)))),
+    h('tbody', null, events.map((event) => h('tr', null,
+      h('td', { class: 'adm-nowrap' }, whenSec(msDate(event.at))),
+      h('td', null, cheatKind(event.kind)),
+      h('td', { class: 'adm-sub' }, eventDetail(event.detail)))))))
+  if (open) return wrap
+  wrap.hidden = true
+  const toggle = h('button', { type: 'button', class: 'adm-review-more adm-rec-more', 'aria-expanded': 'false', 'data-rec-events': String(events.length) },
+    `查看 ${events.length} 条触发事件`) as HTMLButtonElement
+  toggle.onclick = () => {
+    wrap.hidden = !wrap.hidden
+    toggle.setAttribute('aria-expanded', String(!wrap.hidden))
+  }
+  return [toggle, wrap]
+}
+/** 申诉详情右栏的证据：档位状态 → 原因 / 时刻 / 账号 → 抓拍 → 触发事件（收起）。 */
+function appealEvidence(data: BanDossier, ownerId?: string): Child {
+  const rec = data.record
+  if (!rec) return emptyState('未查到对应封禁总账')
+  const account = data.account, uid = recordUid(rec), fp = recordFp(rec), created = msDate(rec.created_ms)
+  return [
+    recordStateLine(rec),
+    h('dl', { class: 'adm-facts' },
+      h('dt', null, '原因'), h('dd', null, rec.reason || dash),
+      h('dt', null, '时刻'), h('dd', null, h('time', { datetime: created?.toISOString() ?? null }, when(created, true))),
+      h('dt', null, '账号'), h('dd', { class: 'adm-rec-who' },
+        account ? navLink(`${account.nickname || '未命名'} · UID ${account.uid}`, { view: 'users', id: account.id }, { class: 'adm-link' }) : uid ? `UID ${uid}` : dash,
+        account && ownerId && account.id !== ownerId ? h('span', { class: 'adm-pill is-bad', 'data-rec-owner': 'other' }, '非提交人') : null,
+        peerPill(data.relatedAccounts ?? [])),
+      fp && h('dt', null, '设备'), fp && h('dd', null, h('code', { class: 'adm-rec-fp', title: fp }, fp.slice(0, 12)))),
+    recordShots(data.captures ?? []),
+    recordEvents(data.events ?? []),
+  ]
+}
+function appealEvidenceCard(recordId: string, ownerId: string | undefined, onLoad: (dossier: BanDossier) => void) {
+  const body = h('div', { class: 'adm-rec', 'aria-live': 'polite' })
+  const mine = generation
+  const load = () => {
+    body.replaceChildren(skeleton(3))
+    api<BanDossier>('admin/ban-record?id=' + encodeURIComponent(recordId))
+      .then((data) => {
+        if (mine !== generation) return
+        onLoad(data)
+        body.replaceChildren()
+        append(body, [appealEvidence(data, ownerId)])
+        labelTables(body)
+      })
+      .catch((error) => {
+        if (mine !== generation) return
+        if (error instanceof ApiError && error.status === 401) return denied(401)
+        body.replaceChildren(errorState(error, load))
+      })
+  }
+  load()
+  const node = card('封禁证据', body, {
+    className: 'adm-appeal-evidence',
+    actions: navLink('安全中心 ↗', { view: 'security', q: recordId }, { class: 'adm-link', 'data-appeal-dossier': recordId }),
+  })
+  node.dataset.appealEvidence = recordId
+  return node
+}
+
+function securitySearchCard(ban:(uid:string,fp:string)=>void,captures:(uid:string,fp:string)=>void,initialQuery='',onUnban?:(payload:UnbanTarget)=>Promise<void>) {
+  const sub=(text:string)=>h('p',{class:'adm-sub'},text)
+  const input=h('input',{type:'search',placeholder:'记录号 / IP / 设备指纹 / UID / 昵称','aria-label':'全局搜索',maxlength:128,required:true})
+  const output=h('div',{'aria-live':'polite'})
+  const form=h('form',{class:'adm-mp-filters',role:'search'},input,h('button',{class:'adm-btn',type:'submit'},'搜索'))
+  let revision=0
+  const button=(label:string,click:()=>void)=>h('button',{type:'button',class:'adm-btn adm-btn--sm adm-btn--ghost',onclick:click},label)
+  const actions=(uid='',fp='')=>h('span',null,uid&&button('封禁账号',()=>ban(uid,'')),fp&&button('封禁设备',()=>ban('',fp)),
+    button('查看取证',()=>captures(uid,fp)))
+  const table=(headers:string[],rows:Child[][])=>rows.length?h('div',{class:'adm-table-wrap'},h('table',{class:'adm-table'},
+    h('thead',null,h('tr',null,headers.map(label=>h('th',null,label)))),h('tbody',null,rows.map(row=>h('tr',null,row.map(cell=>h('td',null,cell??'—'))))))) : sub('无记录')
+  const stamp=(value:any,seconds=false)=>value==null?'—':new Date(/^\d+$/.test(String(value))?Number(value)*(seconds?1000:1):value).toLocaleString('zh-CN')
+  const geo=(region:any)=>region?Object.values(region).filter(Boolean).join(' · '):'—'
+  const uidLink=(uid:string,label?:string)=>button(label??String(uid),()=>void search(String(uid),'uid'))
+  const fpLink=(fp:string,label?:string)=>button(label??fp,()=>void search(fp,'fp'))
+  const banText=(entry:any)=>entry?`${entry.until_ms?stamp(entry.until_ms):'永久'} · ${entry.reason||'无原因'} · ${entry.actor||'未知操作人'}`:'未封禁'
+  const deviceCard=(device:any)=>card(fpLink(device.fp),[
+    sub([device.model,device.browser,device.screen,device.ip24,device.isp,device.city].map(value=>value||'—').join(' · ')),
+    sub(`UA：${device.ua||'—'} · 首次 ${stamp(device.first)} · 最近 ${stamp(device.last)} · ${banText(device.ban)}`),actions('',device.fp),
+    h('h4',null,`该设备上的账号（${device.account_count}）`),table(['UID','昵称','最近活动','操作'],(device.accounts??[]).map((owner:any)=>[
+      uidLink(owner.uid),owner.nickname,stamp(owner.last),actions(String(owner.uid),device.fp)]))])
+  // 记录号：一张总账卡（状态 / 对象 / 关联账号与申诉 / 抓拍 / 触发事件），仍生效时可直接解除
+  type RecordResult=BanDossier&{appeals?:{id:string;title:string;status:string;submitted_at?:number;updated_at?:number}[]}
+  const recordCard=(data:RecordResult):Child=>{
+    const rec=data.record
+    if(!rec)return emptyState('未找到该封禁记录')
+    const uid=recordUid(rec),fp=recordFp(rec),owner=data.account,related=data.relatedAccounts??[],appeals=data.appeals??[]
+    const fact=(label:string,value:Child)=>[h('dt',null,label),h('dd',null,value)]
+    const links=(...items:Child[])=>h('span',{class:'adm-rec-links'},items)
+    let unban:HTMLButtonElement|null=null
+    if(onUnban&&recordState(rec).key==='active'){
+      const run=onUnban,target=[uid&&`UID ${uid}`,fp&&`设备 ${fp.slice(0,8)}`].filter(Boolean).join(' 与 ')||`记录 ${rec.id.slice(0,8)}`
+      const btn=h('button',{type:'button',class:'adm-btn adm-btn--sm adm-btn--jade','data-sec-action':'unban-record','aria-label':`解除记录 ${rec.id}`},'解除该记录') as HTMLButtonElement
+      btn.onclick=async()=>{
+        if(await confirmDialog({title:'解除该记录',body:h('p',null,`${target} 立即恢复联机。`),confirm:'解除',tone:'jade'})===null)return
+        void act(btn,async()=>{await run({uid,fp,recordId:rec.id});toast('已解除该记录');await search(rec.id,'record')})
+      }
+      unban=btn
+    }
+    return card(h('span',{class:'adm-rec-title'},'记录 ',h('code',null,rec.id)),[
+      recordStateLine(rec),
+      h('dl',{class:'adm-facts adm-rec-facts'},
+        fact('对象',links(uid?uidLink(String(uid),`UID ${uid}`):null,fp?fpLink(fp,`设备 ${fp.slice(0,12)}`):null)),
+        fact('原因',rec.reason||'—'),
+        fact('操作人',actorName(rec.actor)||'—'),
+        fact('时间',when(msDate(rec.created_ms),true)),
+        owner?fact('账号',[navLink(owner.nickname||'未命名',{view:'users',id:owner.id},{class:'adm-link'}),' ',h('span',{class:'adm-sub'},owner.email)]):null,
+        related.length?fact('同设备',links(peerPill(related),related.slice(0,8).map(row=>uidLink(String(row.uid),row.nickname?`${row.nickname} · ${row.uid}`:String(row.uid))))):null,
+        appeals.length?fact('申诉',links(appeals.map(row=>navLink([row.title||'封禁申诉',' ',pill(row.status)],{view:'feedback',id:row.id},{class:'adm-link adm-rec-appeal','data-appeal-id':row.id})))):null),
+      recordShots(data.captures??[]),
+      recordEvents(data.events??[],true)],{actions:unban,className:'adm-rec-card'})
+  }
+  const render=(data:any):Child=>{
+    if(data.kind==='record')return recordCard(data as RecordResult)
+    if(data.kind==='nick')return table(['UID','候选昵称'],data.candidates.map((owner:any)=>[uidLink(owner.uid),owner.nickname]))
+    if(data.kind==='fp')return data.device?deviceCard(data.device):emptyState('未找到设备')
+    if(data.kind==='ip')return [sub(`归属：${geo(data.summary.location)} · 首次 ${stamp(data.summary.first)} · 最近 ${stamp(data.summary.last)} · 近 30 天 ${data.summary.accounts} 个账号 / ${data.summary.devices} 台已确认设备`),
+      h('h4',null,'此 IP 使用过的账号'),table(['UID','昵称','最近活动','设备证据','操作'],data.accounts.map((row:any)=>[uidLink(row.uid),row.nickname,stamp(row.last),row.historical?'历史未知：该账号用过此 IP，设备未知（历史数据）':'见精确设备',actions(row.uid)])),
+      h('h4',null,'此 IP 使用过的设备'),table(['证据','指纹','最近账号','最近活动','操作'],data.devices.map((row:any)=>['精确',fpLink(row.fp),uidLink(row.uid),stamp(row.last),actions(row.uid,row.fp)])),
+      h('h4',null,`同网段（${input.value.includes(':')?'/64':'/24'}），非精确`),table(['证据','账号','昵称','设备','最近活动','操作'],data.subnet.map((row:any)=>['同网段',uidLink(row.uid),row.nickname,row.fp?fpLink(row.fp):'未知',stamp(row.last),actions(row.uid,row.fp)]))]
+    const owner=data.account
+    if(!owner)return emptyState('未找到账号')
+    return card(`${owner.nickname} · UID ${owner.uid}`,[sub(`邮箱：${owner.email} · 注册：${stamp(owner.created_at,true)} · 最近登录：${stamp(owner.last_login_at,true)}`),
+      actions(owner.uid),button(`取证记录（${owner.captures}）`,()=>captures(owner.uid,'')),h('h4',null,'当前封禁'),data.bans.length?
+      table(['类型','对象','到期 / 原因 / 操作人'],data.bans.map((entry:any)=>[entry.kind==='fp'?'设备':'账号',entry.value,banText(entry)])):sub('未封禁'),
+      h('h4',null,'关联设备'),data.devices.length?data.devices.map(deviceCard):sub('无记录'),h('h4',null,'最近联机会话'),
+      table(['进入','离开','时长（秒）','客户端 IP','节点 IP','地区'],data.sessions.map((row:any)=>[stamp(row.joined_at),stamp(row.left_at),row.duration,row.client_ip,row.node_ip,geo(row.region)])),
+      h('h4',null,'作弊统计'),table(['类型','近 24 小时','近 7 天'],[...data.violations.map((row:any)=>[row.kind,row.day,row.week]),['自动封禁触发',data.automatic.day,data.automatic.week]])])
+  }
+  // 查询词写进地址栏（?q=），刷新、转发链接或从申诉详情跳来都能直接复现结果
+  const syncQuery=(query:string)=>{
+    const href=hrefFor({q:query||null},true)
+    if(href===location.search)return
+    history.replaceState(history.state,'',href)
+    params=new URLSearchParams(href)
+  }
+  async function search(query:string,kind='auto') {
+    const current=++revision
+    input.value=query; output.replaceChildren(sub('正在查询…')); syncQuery(query)
+    try{const data=await api(`admin/security-search?${new URLSearchParams({q:query,kind})}`)
+      if(current===revision){output.replaceChildren(h('div',{class:'adm-stack'},render(data)));labelTables(output)}
+    }catch(error){if(current===revision)output.replaceChildren(errorState(error,()=>void search(query,kind)))}
+  }
+  form.onsubmit=event=>{event.preventDefault();void search(input.value.trim())}
+  if(initialQuery.trim())void search(initialQuery.trim())
+  const node=card('全局搜索',[form,output])
+  node.dataset.secSearch=''
+  return node
+}
 const FRESH_MS = 30e3
 let slotSeq = 0
 let syncing = 0
@@ -503,11 +752,12 @@ function segmented(value: string, options: [string, string][], onpick: (value: s
 }
 
 /** Modal confirm in the game's jade-glass dialog. Resolves to the message text (or '') on confirm, null on cancel. */
-function confirmDialog(opts: { title: string; body: Child | Child[]; confirm: string; tone?: 'seal' | 'jade'; message?: { label: string; required: boolean; placeholder?: string; max?: number; hint?: string } }) {
+function confirmDialog(opts: { title: string; body: Child | Child[]; confirm: string; tone?: 'seal' | 'jade'; message?: { label: string; required: boolean; placeholder?: string; max?: number; hint?: string; value?: string } }) {
   return new Promise<string | null>((resolve) => {
     const textarea = opts.message
       ? h('textarea', { rows: 4, maxlength: opts.message.max ?? 2000, placeholder: opts.message.placeholder ?? '', 'aria-label': opts.message.label })
       : null
+    if (textarea && opts.message?.value) textarea.value = opts.message.value
     const ok = h('button', { type: 'submit', class: `ui-btn ${opts.tone === 'seal' ? 'ui-btn--seal' : 'adm-dialog-ok'}` }, opts.confirm)
     const cancel = h('button', { type: 'button', class: 'ui-btn ui-btn--ghost' }, '取消')
     const hint = h('p', { class: 'adm-dialog-hint' })
@@ -539,7 +789,7 @@ function confirmDialog(opts: { title: string; body: Child | Child[]; confirm: st
       }
       finish(text)
     })
-    dialog.showModal()
+    safeShowModal(dialog)
     ;(textarea ?? ok).focus()
   })
 }
@@ -1030,7 +1280,7 @@ const pages: Record<string, (view: View) => void> = {
       h('div', { class: 'adm-cols' },
         card('访客与会话', trendSlot, { sub: `按${r.bucket === '1d' ? '天' : r.bucket === '5m' ? ' 5 分钟' : '小时'}统计`, className: 'adm-span-2',
           actions: navLink('查看更多趋势 →', { view: 'trends' }, { class: 'adm-link' }) }),
-        card('转化漏斗', funnelSlot, { sub: '按会话去重，百分比为占进入可操作的比例' })))
+        card('转化漏斗', funnelSlot, { sub: '按会话去重，百分比为占首步（读取世界清单）的比例' })))
     async(liveSlot, () => api('admin/live'), (live: any) => {
       const online = num(live.online) ?? 0
       const modes = list<any>(live.modes).map((m) => ({ label: label('mode', m.mode), value: num(m.n) ?? 0 })).sort((a, b) => b.value - a.value)
@@ -1082,15 +1332,21 @@ const pages: Record<string, (view: View) => void> = {
     }, skeleton(5))
     async(funnelSlot, () => api<{ step: string; sessions: unknown }[]>('admin/funnel?' + q), (rows) => {
       const items = list(rows)
-      const first = num(items[0]?.sessions) || 0
-      if (!first) return emptyState('还没有会话数据')
+      const head = num(items[0]?.sessions) ?? 0
+      const peak = Math.max(0, ...items.map((r) => num(r.sessions) ?? 0))
+      // 首步是 manifestReady；旧版数据缺失首步时分母退到最高步，混合发布期若后续步骤高于首步则条宽按峰值防溢出、比例如实展示不截断。
+      const fallbackToPeak = head <= 0
+      const base = fallbackToPeak ? peak : head
+      const barBase = Math.max(head, peak)
+      if (!barBase) return emptyState('还没有会话数据')
+      const pctTitle = fallbackToPeak ? '首步暂无样本，按最高步会话数折算' : '占首步会话的比例'
       return h('ol', { class: 'adm-funnel' },
         items.map((row, i) => {
           const n = num(row.sessions) ?? 0
           return h('li', null,
-            h('div', { class: 'adm-funnel-bar', style: `width:${Math.max(3, (n / first) * 100).toFixed(1)}%` }),
+            h('div', { class: 'adm-funnel-bar', style: `width:${Math.min(100, n > 0 ? Math.max(3, (n / barBase) * 100) : 0).toFixed(1)}%` }),
             h('span', { class: 'adm-funnel-label' }, funnelText[row.step] ?? row.step),
-            h('span', { class: 'adm-funnel-num' }, fmt.int(n), i ? h('small', { title: '占进入可操作会话的比例' }, ` ${fmt.pct(n / first)}`) : null))
+            h('span', { class: 'adm-funnel-num' }, fmt.int(n), (fallbackToPeak || i > 0) ? h('small', { title: pctTitle }, ` ${fmt.pct(n / base)}`) : null))
         }))
     }, skeleton(5))
   },
@@ -1714,175 +1970,614 @@ const pages: Record<string, (view: View) => void> = {
     }).catch(error=>slot.replaceChildren(errorState(error,()=>render())))
   },
   security() {
-    const banSlot = h('div')
-    const banUidIn = h('input', { type: 'search', name: 'banuid', placeholder: '例如 102276', 'aria-label': '封禁 UID' }) as HTMLInputElement
-    const banFpIn = h('input', { type: 'search', name: 'banfp', placeholder: '例如 6f771cf0012fec6b', 'aria-label': '封禁设备指纹' }) as HTMLInputElement
-    const banMinSel = h('select', { name: 'banmin', class: 'adm-select', 'aria-label': '封禁时长' },
-      h('option', { value: '0' }, '永久'),
-      h('option', { value: '10' }, '10 分钟'),
-      h('option', { value: '60' }, '1 小时'),
-      h('option', { value: '1440' }, '24 小时'),
-      h('option', { value: '10080' }, '7 天')) as HTMLSelectElement
-    const banReasonIn = h('input', { type: 'search', name: 'banreason', placeholder: '可留空', 'aria-label': '封禁原因' }) as HTMLInputElement
-    type Account = { uid: string | number; nickname: string | null; lastLogin: string | number | null }
-    type Device = { fp: string; model: string; browser: string; screen: string; ip24: string; isp: string; city: string; first: number; last: number; accounts?: Account[] }
-    const sub = (text: string) => h('div', {class:'adm-sub'}, text)
-    const summary = (device: Device) => [device.model, device.browser, device.isp, device.city].map(v=>v || '—').join(' · ')
-    const accountText = (account: Account) => `UID ${account.uid} · ${account.nickname || '—'} · 最近登录 ${when(unix(account.lastLogin))}`
-    const nick = h('input', {type:'search',placeholder:'搜索玩家昵称'})
-    const results = h('div', {'aria-live':'polite'})
-    let generation = 0, timer = 0
-    const clearSearch = () => { generation++; clearTimeout(timer); results.replaceChildren() }
-    banUidIn.oninput = () => { clearSearch(); nick.value = '' }
-    nick.oninput = () => {
-      clearSearch(); banUidIn.value = ''
-      const query = nick.value.trim(), current = generation
-      if (!query) return
-      timer = window.setTimeout(async () => {
-        try {
-          const candidates = await api<(Account & {devices:Device[]})[]>(`admin/user-search?q=${encodeURIComponent(query)}`, undefined, 'GET')
-          if (current !== generation) return
-          results.replaceChildren(...(candidates.length ? candidates.map(account=>h('button', {type:'button', class:'adm-btn', onclick:()=>{
-            clearSearch(); nick.value = account.nickname || ''; banUidIn.value = String(account.uid)
-            results.replaceChildren(...(account.devices.length ? account.devices.map(device=>sub(summary(device))) : [sub('暂无设备记录')]))
-          }}, `${account.nickname || '—'} · UID ${account.uid} · 最近登录 ${when(unix(account.lastLogin))}`)) : [sub('没有匹配的昵称')]))
-        } catch (error) { if (current === generation) results.replaceChildren(sub((error as Error).message)) }
-      }, 250)
-    }
-    const banForms = h('form', { class: 'adm-mp-filters', role: 'search' },
-      h('label', null, '昵称', nick), results,
-      h('label', null, 'UID', banUidIn),
-      h('label', null, '设备指纹', banFpIn),
-      h('label', null, '时长', banMinSel),
-      h('label', null, '原因', banReasonIn),
-      h('button', { type: 'submit', class: 'adm-btn adm-btn--sm' }, '封禁'))
-    const accountsView = (accounts: Account[]) => h('details', null, h('summary', null, `关联账号 (${accounts.length})`),
-      accounts.length ? accounts.map(account=>sub(accountText(account))) : sub('暂无账号记录'))
-    const deviceView = (device: Device) => h('details', null, h('summary', null, `${device.fp.slice(0,8)} · ${summary(device)}`),
-      sub(`屏幕 ${device.screen || '—'} · 网段 ${device.ip24 || '—'}`),
-      sub(`首次出现 ${when(device.first ? new Date(Number(device.first)) : null)} · 最近出现 ${when(device.last ? new Date(Number(device.last)) : null)}`),
-      device.accounts && accountsView(device.accounts))
-    const banKind = (row: any) => row.actor === 'protocol' ? ['攻击', 'is-bad'] : row.actor === 'auto' ? ['外挂', 'adm-ban-auto'] : ['人工', '']
-    const banRow = (row: any) => {
-      const [label, tone] = banKind(row)
-      return h('tr', null,
-        h('td', null, h('span', { class: `adm-pill ${tone}` }, label)),
-        h('td', null, row.kind === 'uid' ? `${row.nickname || '—'} · UID ${row.value}` : [
-          `设备 ${String(row.value).slice(0,8)} `, h('button', {type:'button',class:'adm-btn',onclick:async()=>{
-            try { await navigator.clipboard.writeText(String(row.value)); toast('已复制指纹') } catch { toast('复制失败','error') }
-          }}, '复制'), accountsView(row.accounts ?? [])],
-          row.devices?.length ? row.devices.map(deviceView) : sub('暂无设备记录')),
-        h('td', null, row.reason || '—', row.recordId && h('div', { class: 'adm-sub adm-ban-record' }, `记录 ${String(row.recordId).slice(0, 8)}`)),
-        h('td', { class: 'adm-nowrap' }, row.until ? when(new Date(row.until)) : h('span', { class: 'adm-pill is-bad' }, '永久')),
-        h('td', { class: 'adm-right' }, h('button', {
-          type: 'button', class: 'adm-btn adm-btn--sm adm-btn--ghost',
-          onclick: async () => {
-            if (!confirm(`解除${row.kind === 'uid' ? ` UID ${row.value}` : '该设备'}的联机封禁？`)) return
-            try {
-              await api('admin/unban', { uid: row.kind === 'uid' ? Number(row.value) : undefined, fp: row.kind === 'fp' ? row.value : undefined })
-              void loadBans()
-            } catch (error) { alert(String((error as Error)?.message ?? error)) }
-          },
-        }, '解封')))
-    }
-    const kindLabel: Record<string, string> = {
-      speed: '超速移动', teleport: '违规瞬移', head_overlap: '贴在他人头顶跟随', altitude_unverified: '异常升空 / 滞空（仅记录）', ground_unverified: '疑似钻地（仅记录）',
-      mount_player: '请求骑乘他人', foreign_position: '改写他人位置', oversize: '超大消息', invalid_packet: '非法消息', packet_rate: '刷包超频',
-    }
-    const detailLabel: Record<string, string> = { overflow: '超出 (m)', to: '落点', peer: '对象玩家', target: '对象玩家', size: '大小', rate: '频率' }
+    let bans: any[] = [], reviews: any[] = [], bansError: unknown = null
+    let guard: { rules: any[]; bans: any[] } | null = null, guardError: unknown = null
+    // 后端还没有 admin/bans/protection（网站防护未上线）时隐藏防护卡和网站 IP 页签
+    let guardMissing = false
+    let tab = 'all'
+
+    /* ── 待复核：页面的视觉中心。每条两行：谁命中了什么 / 怎么处理 ── */
+    // 事件类型 / 详情字段的中文名与申诉证据共用（见 cheatKindLabel）
+    const kindLabel = cheatKindLabel
+    const detailLabel = cheatDetailLabel
     const attack = new Set(['mount_player', 'foreign_position', 'oversize', 'invalid_packet', 'packet_rate'])
     const coord = (value: unknown) => Array.isArray(value) ? value.map((n) => Math.round(Number(n))).join(', ') : ''
-    const clock = (at: number) => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}` }
+    const clock = (at: number) => new Date(at).toLocaleTimeString('zh-CN', { hour12: false })
+    const reviewCount = h('em', { class: 'adm-sec-count' })
+    const reviewSlot = h('div', { class: 'adm-reviews' }, skeleton(2))
     const reviewCard = (review: any) => {
       const events = (Array.isArray(review.evidence) ? review.evidence : []) as any[]
       const counts = new Map<string, number>()
       for (const event of events) counts.set(event.kind, (counts.get(event.kind) ?? 0) + 1)
-      const reasonIn = h('input', { type: 'text', class: 'adm-input', placeholder: '处罚原因（玩家会看到）', 'aria-label': '处罚原因',
+      const who = `UID ${review.uid}`
+      const reasonIn = h('input', { type: 'text', class: 'adm-input', maxlength: 200, placeholder: '处罚原因（玩家可见）', 'aria-label': `${who} 的处罚原因`,
         value: [...counts.keys()].map((k) => kindLabel[k] ?? k).join('、') }) as HTMLInputElement
-      const minutesSel = h('select', { class: 'adm-select', 'aria-label': '处罚时长' },
+      const minutesSel = h('select', { class: 'adm-select', 'aria-label': `${who} 的处罚时长` },
         ...[['60', '1 小时'], ['1440', '24 小时'], ['10080', '7 天'], ['0', '永久']].map(([v, t]) => h('option', { value: v }, t))) as HTMLSelectElement
       minutesSel.value = '1440'
-      const act = async (button: HTMLButtonElement, run: () => Promise<unknown>) => {
-        button.disabled = true
-        try { await run(); await loadBans() } catch (error) { button.disabled = false; alert(String((error as Error)?.message ?? error)) }
-      }
-      const confirmBtn = h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--danger' }, '确认违规并封禁') as HTMLButtonElement
-      confirmBtn.onclick = () => {
+      const confirmBtn = h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--seal', 'aria-label': `封禁 ${who}` }, '封禁') as HTMLButtonElement
+      const submit = () => {
         const reason = reasonIn.value.trim()
-        if (!reason) { reasonIn.focus(); return }
-        void act(confirmBtn, () => api('admin/ban', { uid: review.uid, reviewId: review.id, minutes: Number(minutesSel.value), reason }))
+        if (!reason) { reasonIn.focus(); toast('请先填写处罚原因', 'error'); return }
+        void act(confirmBtn, async () => {
+          await api('admin/ban', { uid: review.uid, reviewId: review.id, minutes: Number(minutesSel.value), reason })
+          toast(`已封禁 ${who}`)
+          await loadBans()
+        })
       }
-      const dismissBtn = h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--ghost' }, '不处罚') as HTMLButtonElement
-      dismissBtn.onclick = () => { if (confirm(`结束 UID ${review.uid} 的复核，不处罚？`)) void act(dismissBtn, () => api('admin/unban', { uid: review.uid, reviewId: review.id, dismiss: true })) }
-      return h('article', { class: 'adm-review' },
+      confirmBtn.onclick = submit
+      reasonIn.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.isComposing) submit() })
+      const dismissBtn = h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--ghost', 'aria-label': `不处罚 ${who}` }, '不处罚') as HTMLButtonElement
+      dismissBtn.onclick = async () => {
+        const ok = await confirmDialog({ title: '结束复核', body: h('p', null, `${who} 不做处罚，这条复核会关闭。`), confirm: '不处罚', tone: 'jade' })
+        if (ok === null) return
+        void act(dismissBtn, async () => {
+          await api('admin/unban', { uid: review.uid, reviewId: review.id, dismiss: true })
+          toast(`已结束 ${who} 的复核`)
+          await loadBans()
+        })
+      }
+      const evidence = h('div', { class: 'adm-table-wrap adm-review-evidence' }, h('table', { class: 'adm-table adm-table--dense' },
+        h('thead', null, h('tr', null, ...['时间', '类型', '起点', '详情'].map((t) => h('th', null, t)))),
+        h('tbody', null, ...events.map((event) => {
+          const { from, ...rest } = event.detail ?? {}
+          const extra = Object.entries(rest).map(([k, v]) => `${detailLabel[k] ?? k}：${Array.isArray(v) ? coord(v) : typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')
+          return h('tr', null, h('td', { class: 'adm-nowrap' }, clock(Number(event.at))), h('td', null, kindLabel[event.kind] ?? event.kind),
+            h('td', { class: 'adm-nowrap' }, coord(from) || dash), h('td', { class: 'adm-sub' }, extra || dash))
+        }))))
+      evidence.hidden = true
+      const evidenceBtn = h('button', { type: 'button', class: 'adm-review-more', 'aria-expanded': 'false', 'aria-label': `${who} 的 ${events.length} 条证据` }, `${events.length} 条证据`) as HTMLButtonElement
+      evidenceBtn.onclick = () => {
+        evidence.hidden = !evidence.hidden
+        evidenceBtn.setAttribute('aria-expanded', String(!evidence.hidden))
+      }
+      const opened = new Date(Number(review.opened_ms))
+      return h('article', { class: 'adm-review', 'data-uid': String(review.uid) },
         h('header', { class: 'adm-review-head' },
-          h('div', null,
-            h('b', null, `UID ${review.uid}`),
-            h('span', { class: 'adm-sub' }, ` · ${when(new Date(Number(review.opened_ms)))} 进入复核 · ${events.length} 条证据`)),
-          h('div', { class: 'adm-chips' }, ...[...counts].map(([k, n]) =>
-            h('span', { class: `adm-pill ${attack.has(k) ? 'is-bad' : 'adm-ban-auto'}` }, `${kindLabel[k] ?? k} ×${n}`)))),
-        h('details', { class: 'adm-review-evidence' },
-          h('summary', null, '证据时间线'),
-          h('div', { class: 'adm-table-wrap' }, h('table', { class: 'adm-table adm-table--dense' },
-            h('thead', null, h('tr', null, ...['时间', '类型', '起点', '详情'].map((t) => h('th', null, t)))),
-            h('tbody', null, ...events.map((event) => {
-              const { from, ...rest } = event.detail ?? {}
-              const extra = Object.entries(rest).map(([k, v]) => `${detailLabel[k] ?? k}：${Array.isArray(v) ? coord(v) : typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')
-              return h('tr', null, h('td', { class: 'adm-nowrap' }, clock(Number(event.at))), h('td', null, kindLabel[event.kind] ?? event.kind),
-                h('td', { class: 'adm-nowrap' }, coord(from) || '—'), h('td', { class: 'adm-sub' }, extra || '—'))
-            }))))),
+          h('b', null, who),
+          h('span', { class: 'adm-review-kinds' }, ...[...counts].map(([k, n]) =>
+            h('span', { class: `adm-pill ${attack.has(k) ? 'is-bad' : 'adm-ban-auto'}` }, `${kindLabel[k] ?? k} ×${n}`))),
+          events.length ? evidenceBtn : null,
+          h('time', { class: 'adm-review-ago', datetime: opened.toISOString(), title: `${when(opened)} 进入复核` }, ago(opened))),
+        events.length ? evidence : null,
+        h('div', { class: 'adm-review-shots', 'data-uid': String(review.uid), hidden: true }),
         h('div', { class: 'adm-review-actions' }, reasonIn, minutesSel, confirmBtn, dismissBtn))
     }
-    const banStats = h('div', { class: 'adm-kpis adm-kpis--small' })
-    const reviewSlot = h('div', { class: 'adm-reviews' })
+    const paintReviews = () => {
+      reviewCount.textContent = bansError ? '' : reviews.length ? String(reviews.length) : '暂无'
+      reviewCount.classList.toggle('is-zero', !reviews.length)
+      reviewWrap.classList.toggle('is-clear', !bansError && !reviews.length)
+      if (bansError) return reviewSlot.replaceChildren(errorState(bansError, () => void loadBans()))
+      reviewSlot.replaceChildren(...reviews.map(reviewCard))
+      paintShots()
+    }
+
+    /* ── 自动抓拍：服务端判定外挂时玩家端自动截图，附当时状态、速度、位置 ── */
+    type Capture = { id: string; uid: number; nickname: string; accountId: string | null; fp: string; kind: string; capturedAt: number
+      stateLabel: string; serverState: string; speedMs: number; clientSpeedMs: number | null; pos: number[] | null; attemptPos: number[] | null
+      landmark: string; landmarkDist: number | null; imageBytes: number; width: number | null; height: number | null; imageUrl: string
+      meta?: { speedBasis?: string } | null }
+    let captures: Capture[] = [], recentCaptures: Capture[] = [], captureTotal = 0, captureError: unknown = null, captureMissing = false
+    let captureSeq = 0, captureTimer = 0
+    // 列表分页：每页 12 条；换筛选回第一页
+    const CAP_PAGE = 12
+    let capPage = 0, capFilterKey = '', listTotal = 0
+    const kindPill = (kind: string) => h('span', { class: `adm-pill ${attack.has(kind) ? 'is-bad' : 'adm-ban-auto'}` }, kindLabel[kind] ?? kind)
+    const playerName = (item: Capture) => `${item.nickname || '未命名'} · UID ${item.uid}`
+    // 速度口径：accepted-horizontal = 服务端已接受轨迹的水平均速；insufficient = 采样不足；其余是旧版单包估算（可能偏高）
+    const speedBasis = (item: Capture) => {
+      const basis = item.meta?.speedBasis
+      return basis === 'accepted-horizontal' || basis === 'insufficient' ? basis : 'legacy'
+    }
+    const basisNote: Record<string, string> = { 'accepted-horizontal': '已接受轨迹的水平均速', insufficient: '服务端采样不足，无法估速', legacy: '旧版单包估算，可能偏高' }
+    const speedText = (item: Capture) => {
+      const basis = speedBasis(item), client = item.clientSpeedMs == null ? null : Number(item.clientSpeedMs)
+      if (basis === 'insufficient') return `速度不可用${client != null ? `（客户端 ${client.toFixed(1)}）` : ''}`
+      const speed = Number(item.speedMs) || 0
+      return `${speed.toFixed(1)} m/s${basis === 'legacy' ? ' 旧估算' : ''}${client != null && Math.abs(client - speed) >= 1.5 ? `（客户端 ${client.toFixed(1)}）` : ''}`
+    }
+    const speedCell = (item: Capture) => {
+      const basis = speedBasis(item)
+      if (basis === 'insufficient') return h('span', { class: 'adm-cap-speed is-na', title: basisNote.insufficient }, '速度不可用')
+      return h('span', { class: 'adm-cap-speed', title: basisNote[basis] }, `${(Number(item.speedMs) || 0).toFixed(1)} m/s`,
+        basis === 'legacy' ? h('em', { class: 'adm-cap-basis' }, '旧估算') : null)
+    }
+    // 升空 / 钻地只记录不处罚，不给「填表封禁」
+    const canPrefill = (item: Capture) => !['altitude_unverified', 'ground_unverified'].includes(item.kind)
+    const placeText = (item: Capture) => {
+      const at = (p: number[] | null) => Array.isArray(p) ? `(${p.map((n) => Math.round(Number(n))).join(', ')})` : ''
+      return [item.landmark && `${item.landmark}${item.landmarkDist != null ? ` 约 ${item.landmarkDist}m` : ''}`, at(item.pos), item.attemptPos && `→ 上报位置 ${at(item.attemptPos)}`].filter(Boolean).join(' ') || dash
+    }
+    // 抓拍转人工封禁：展开人工封禁表单并填好，管理员核对后再提交
+    const fillBan = (uid: string, fp: string, reason = '') => {
+      if (manualForm.hidden) manualToggle.click()
+      manualUid.value = uid; manualFp.value = fp; manualReason.value = reason
+      manualPick.replaceChildren(); manualHint.textContent = ''
+      manualForm.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      manualReason.focus()
+    }
+    const prefillBan = (item: Capture) => {
+      manualMin.value = '1440'
+      fillBan(String(item.uid), item.fp || '', `${kindLabel[item.kind] ?? item.kind}（抓拍 ${item.id.slice(0, 8)}）`)
+    }
+    const deleteCapture = async (item: Capture, button: HTMLButtonElement, dialog?: HTMLDialogElement) => {
+      if (await confirmDialog({ title: '删除抓拍', body: h('p', null, `${playerName(item)} 的这张抓拍会永久删除。`), confirm: '删除', tone: 'seal' }) === null) return
+      void act(button, async () => {
+        await api(`admin/mp/cheat-captures/${encodeURIComponent(item.id)}`, undefined, 'DELETE')
+        toast('已删除抓拍')
+        dialog?.close()
+        await loadCaptures()
+      })
+    }
+    const openCapture = (item: Capture) => {
+      document.querySelectorAll('dialog.adm-capture-lightbox').forEach((node) => node.remove())
+      const closeBtn = h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--ghost' }, '关闭') as HTMLButtonElement
+      const banBtn = h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--seal' }, '填表封禁') as HTMLButtonElement
+      const deleteBtn = h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--ghost' }, '删除') as HTMLButtonElement
+      const who = item.accountId ? navLink(playerName(item), { view: 'users', id: item.accountId }, { class: 'adm-link' }) : h('b', null, playerName(item))
+      const facts: [string, string][] = [
+        ['状态', `${item.stateLabel || item.serverState || dash}${item.serverState && item.stateLabel && item.serverState !== item.stateLabel ? `（服务端 ${item.serverState}）` : ''}`],
+        ['速度', speedBasis(item) === 'insufficient' ? speedText(item) : `${speedText(item)} · ${((Number(item.speedMs) || 0) * 3.6).toFixed(0)} km/h · ${basisNote[speedBasis(item)]}`],
+        ['位置', placeText(item)],
+        ['图像', `${item.width ?? '?'}×${item.height ?? '?'} · ${fmt.bytes(Number(item.imageBytes) || 0)} · 记录 ${item.id.slice(0, 8)}`],
+      ]
+      if (item.fp) facts.push(['设备', item.fp])
+      const dialog = h('dialog', { class: 'ui-panel adm-dialog adm-capture-lightbox', 'aria-label': `${playerName(item)} 的抓拍` },
+        h('header', { class: 'adm-capture-lb-head' },
+          h('div', { class: 'adm-capture-lb-who' }, who, kindPill(item.kind), h('time', { class: 'adm-sub' }, when(new Date(item.capturedAt)))),
+          h('div', { class: 'adm-capture-lb-actions' },
+            h('a', { href: item.imageUrl, target: '_blank', rel: 'noopener noreferrer', class: 'adm-link' }, '原图'), canPrefill(item) ? banBtn : null, deleteBtn, closeBtn)),
+        h('div', { class: 'adm-capture-lb-body' },
+          h('img', { src: item.imageUrl, alt: `${playerName(item)} ${kindLabel[item.kind] ?? item.kind} 抓拍`, class: 'adm-capture-lb-img' }),
+          h('dl', { class: 'adm-facts adm-capture-lb-facts' }, ...facts.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])))) as HTMLDialogElement
+      closeBtn.onclick = () => dialog.close()
+      banBtn.onclick = () => { dialog.close(); prefillBan(item) }
+      deleteBtn.onclick = () => void deleteCapture(item, deleteBtn, dialog)
+      dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close() })
+      dialog.addEventListener('close', () => dialog.remove())
+      document.body.append(dialog)
+      safeShowModal(dialog)
+      closeBtn.focus()
+    }
+    // 复核卡里的抓拍缩略图：原地更新，不重绘复核卡，免得冲掉正在填的原因
+    const paintShots = () => {
+      for (const slot of Array.from(reviewSlot.querySelectorAll<HTMLElement>('.adm-review-shots'))) {
+        const shots = recentCaptures.filter((shot) => String(shot.uid) === slot.dataset.uid).slice(0, 4)
+        const ids = shots.map((shot) => shot.id).join()
+        if (slot.dataset.ids === ids) continue
+        slot.dataset.ids = ids
+        slot.hidden = !shots.length
+        slot.replaceChildren(...shots.map((shot) => h('button', {
+          type: 'button', class: 'adm-review-shot', onclick: () => openCapture(shot),
+          title: `${kindLabel[shot.kind] ?? shot.kind} · ${speedText(shot)} · ${when(new Date(shot.capturedAt))}`,
+          'aria-label': `查看抓拍：${kindLabel[shot.kind] ?? shot.kind}，${speedText(shot)}`,
+        }, h('img', { src: shot.imageUrl, loading: 'lazy', alt: '' }))))
+      }
+    }
+    const captureRow = (item: Capture) => {
+      const del = h('button', { type: 'button', class: 'adm-cap-del', 'aria-label': `删除 ${playerName(item)} 的抓拍` }, '删除') as HTMLButtonElement
+      del.onclick = () => void deleteCapture(item, del)
+      return h('li', { class: 'adm-cap-item', 'data-capture-id': item.id }, h('button', {
+        type: 'button', class: 'adm-cap-row', onclick: () => openCapture(item), 'aria-label': `查看 ${playerName(item)} 的抓拍`,
+      },
+        h('img', { src: item.imageUrl, loading: 'lazy', alt: '' }),
+        h('span', { class: 'adm-cap-line' },
+          h('b', null, `UID ${item.uid}`), h('span', { class: 'adm-cap-nick' }, item.nickname || ''),
+          h('time', { class: 'adm-cap-ago', title: when(new Date(item.capturedAt)) }, ago(new Date(item.capturedAt)))),
+        h('span', { class: 'adm-cap-line' }, kindPill(item.kind), speedCell(item), h('span', { class: 'adm-cap-place' }, item.landmark || ''))), del)
+    }
+    const captureCount = h('em', { class: 'adm-sec-count' })
+    const captureSlot = h('div', null, skeleton(3))
+    const captureKind = h('select', { name: 'capkind', class: 'adm-select', 'aria-label': '按类型筛选抓拍' },
+      h('option', { value: '' }, '全部类型'), ...Object.entries(kindLabel).map(([k, t]) => h('option', { value: k }, t))) as HTMLSelectElement
+    const captureUid = h('input', { type: 'search', name: 'capuid', inputmode: 'numeric', placeholder: 'UID', 'aria-label': '按 UID 筛选抓拍' }) as HTMLInputElement
+    const captureFp = h('input', { type: 'search', name: 'capfp', placeholder: '设备指纹', spellcheck: 'false', autocomplete: 'off', 'aria-label': '按设备指纹筛选抓拍' }) as HTMLInputElement
+    const captureFilter = h('form', { class: 'adm-cap-filter', role: 'search', 'aria-label': '筛选抓拍' }, captureKind, captureUid, captureFp)
+    captureFilter.addEventListener('submit', (event) => { event.preventDefault(); void loadCaptures() })
+    captureKind.addEventListener('change', () => void loadCaptures())
+    for (const input of [captureUid, captureFp]) input.addEventListener('input', () => { clearTimeout(captureTimer); captureTimer = window.setTimeout(() => void loadCaptures(), 350) })
+    const paintCaptures = () => {
+      captureWrap.hidden = captureMissing
+      // 角标随筛选变；整卡收起只看全站有没有抓拍，免得筛空后连筛选框一起藏掉
+      captureCount.textContent = captureError ? '' : listTotal ? fmt.int(listTotal) : '暂无'
+      captureCount.classList.toggle('is-zero', !listTotal)
+      captureWrap.classList.toggle('is-clear', !captureError && !captureTotal)
+      if (captureError) return captureSlot.replaceChildren(errorState(captureError, () => void loadCaptures()))
+      const pages = Math.max(1, Math.ceil(listTotal / CAP_PAGE))
+      const focused = (document.activeElement as HTMLElement | null)?.dataset?.capPage
+      const turn = (delta: number) => { capPage = Math.max(0, Math.min(pages - 1, capPage + delta)); void loadCaptures() }
+      const pageBtn = (dir: 'prev' | 'next', text: string, off: boolean) =>
+        h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--ghost', 'data-cap-page': dir, disabled: off, onclick: () => turn(dir === 'prev' ? -1 : 1) }, text)
+      captureSlot.replaceChildren(captures.length ? h('ul', { class: 'adm-cap-list' }, ...captures.map(captureRow)) : emptyState('没有匹配的抓拍'))
+      if (pages > 1) captureSlot.append(h('nav', { class: 'adm-cap-pager', 'aria-label': '抓拍分页' },
+        pageBtn('prev', '上一页', capPage === 0),
+        h('span', { class: 'adm-cap-page', 'aria-live': 'polite', 'aria-label': `第 ${capPage + 1} 页，共 ${pages} 页` }, `${capPage + 1} / ${pages}`),
+        pageBtn('next', '下一页', capPage + 1 >= pages)))
+      // 翻页后焦点留在分页按钮上；到头那侧禁用时落到另一侧
+      if (focused) (captureSlot.querySelector<HTMLButtonElement>(`[data-cap-page="${focused}"]:not(:disabled)`)
+        ?? captureSlot.querySelector<HTMLButtonElement>('[data-cap-page]:not(:disabled)'))?.focus()
+    }
+
+    /* ── 生效中的封禁：每条一行，细节放进悬停提示 ── */
+    const left = (at: number) => {
+      const seconds = (at - Date.now()) / 1000
+      if (seconds < 3600) return `${Math.max(1, Math.ceil(seconds / 60))} 分钟`
+      if (seconds < 86400) return `${Math.round(seconds / 3600)} 小时`
+      return `${Math.round(seconds / 86400)} 天`
+    }
+    const untilCell = (at: number | null) => at
+      ? h('td', { class: 'adm-ban-left', title: `${when(new Date(at))} 解除` }, left(at))
+      : h('td', { class: 'adm-ban-left is-forever' }, '永久')
+    const unbanButton = (target: string, effect: string, run: () => Promise<void>) => {
+      const button = h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--ghost', 'aria-label': `解封 ${target}` }, '解封') as HTMLButtonElement
+      button.onclick = async () => {
+        if (await confirmDialog({ title: `解封 ${target}`, body: h('p', null, effect), confirm: '解封', tone: 'jade' }) === null) return
+        void act(button, async () => { await run(); toast(`已解封 ${target}`) })
+      }
+      return button
+    }
+    const deviceText = (device: any) => [device?.model, device?.browser, device?.isp, device?.city].filter(Boolean).join(' · ')
+    const kindOf = (row: any) => row.actor === 'auto' || row.actor === 'protocol' ? row.actor : 'admin'
+    const kindTag: Record<string, [string, string]> = { auto: ['外挂', 'adm-ban-auto'], protocol: ['攻击', 'is-bad'], admin: ['人工', ''] }
+    const copyFp = (fp: string) => h('button', {
+      type: 'button', class: 'adm-ban-fp', title: `${fp}（点击复制）`, 'aria-label': `复制设备指纹 ${fp.slice(0, 8)}`,
+      onclick: async () => { try { await navigator.clipboard.writeText(fp); toast('已复制设备指纹') } catch { toast('复制失败', 'error') } },
+    }, fp.slice(0, 8))
+    const account = (row: any) => `UID ${row.uid}${row.nickname ? ` ${row.nickname}` : ''}`
+    const seen = (stamp: unknown) => stamp ? when(new Date(Number(stamp))) : dash
+    // 展开行：UID 封禁列它用过的设备和同设备的其他账号；设备封禁列登录过它的账号
+    const banFacts = (row: any) => {
+      const devices = (row.devices ?? []) as any[]
+      if (row.kind === 'fp') {
+        const accounts = (row.accounts ?? []) as any[]
+        return [
+          devices[0] && h('li', null, h('span', null, deviceText(devices[0]) || '设备'), h('span', { class: 'adm-sub' }, `网段 ${devices[0].ip24 || dash} · 最近 ${seen(devices[0].last)}`)),
+          ...accounts.map((row) => h('li', null, h('b', null, account(row)), h('span', { class: 'adm-sub' }, `最近登录 ${when(unix(row.lastLogin))}`))),
+        ].filter(Boolean) as Node[]
+      }
+      return devices.map((device) => {
+        // device.uid 是 mp_devices 的设备主人，即被封账号本身
+        const others = ((device.accounts ?? []) as any[]).filter((peer) => String(peer.uid) !== String(device.uid))
+        const peers = others.length ? `同设备 ${others.map(account).join('、')}` : ''
+        const net = `网段 ${device.ip24 || dash} · 最近 ${seen(device.last)}`
+        return h('li', null, copyFp(String(device.fp)), h('span', null, deviceText(device) || '设备'),
+          h('span', { class: 'adm-sub', title: net }, net),
+          peers ? h('span', { class: 'adm-ban-peers', title: peers }, peers) : null)
+      })
+    }
+    const banRow = (row: any) => {
+      const [label, tone] = kindTag[kindOf(row)]
+      const fp = row.kind === 'fp' ? String(row.value) : ''
+      const target = fp ? `设备 ${fp.slice(0, 8)}` : `UID ${row.value}`
+      const devices = (row.devices ?? []) as any[], accounts = new Set(((row.accounts ?? []) as any[]).map((row) => String(row.uid))).size
+      const reasonTip = [row.reason, row.recordId && `记录 ${String(row.recordId).slice(0, 8)}`].filter(Boolean).join(' · ') || null
+      const facts = banFacts(row)
+      // 设备封禁先亮出登录过它的账号数：≥2 个用赭石警示，提醒可能是共享设备
+      const peers = fp && accounts > 0
+        ? h('span', { class: `adm-pill adm-ban-accounts${accounts >= 2 ? ' adm-ban-auto' : ''}`, 'data-ban-accounts': String(accounts), title: `该设备登录过 ${accounts} 个账号` }, `关联 ${accounts} 账号`)
+        : null
+      const brief = fp ? (accounts ? '' : devices[0]?.model || '') : devices[0]?.model || ''
+      const detail = h('tr', { class: 'adm-ban-detail', hidden: true }, h('td', { colspan: 4 }, h('ul', { class: 'adm-ban-facts' }, ...facts)))
+      const more = facts.length ? h('button', { type: 'button', class: 'adm-ban-more', 'aria-expanded': 'false', 'aria-label': `${target} 的设备与账号` }, brief || '详情') as HTMLButtonElement : null
+      if (more) more.onclick = () => { detail.hidden = !detail.hidden; more.setAttribute('aria-expanded', String(!detail.hidden)) }
+      return [h('tr', null,
+        h('td', { class: 'adm-ban-who' },
+          !fp && row.account?.id
+            ? navLink([row.account.nickname || '未设置昵称', ' · UID ', h('code', null, String(row.value))], { view: 'users', id: row.account.id }, { class: 'adm-ban-target adm-link' })
+            : h('span', { class: 'adm-ban-target' }, fp ? '设备' : 'UID', fp ? copyFp(fp) : h('code', null, String(row.value))),
+          peers,
+          more ?? (brief ? h('span', { class: 'adm-ban-dev' }, brief) : null)),
+        h('td', { class: 'adm-ban-why', title: reasonTip }, h('span', { class: `adm-pill ${tone}` }, label), row.reason || dash),
+        untilCell(row.until ? Number(row.until) : null),
+        h('td', { class: 'adm-right' }, unbanButton(target, `${target} 可以立即重新联机。`, async () => {
+          await api('admin/unban', { uid: fp ? undefined : Number(row.value), fp: fp || undefined })
+          await loadBans()
+        }))), facts.length ? detail : null].filter(Boolean) as Node[]
+    }
+    const ipRow = (ban: any) => h('tr', null,
+      h('td', { class: 'adm-ban-who' }, h('code', { class: 'adm-ip' }, ban.ip)),
+      h('td', { class: 'adm-ban-why', title: ban.reason || null }, ban.reason || dash),
+      untilCell(Date.parse(ban.expires)),
+      h('td', { class: 'adm-right' }, unbanButton(ban.ip, `${ban.ip} 恢复访问网站，登录失败计数一并清空。`, async () => {
+        await api('admin/bans/ip/unban', { ip: ban.ip })
+        await loadGuard()
+      })))
+    const table = (heads: string[], rows: Node[]) => h('div', { class: 'adm-table-wrap' }, h('table', { class: 'adm-table adm-sec-table' },
+      h('thead', null, h('tr', null, ...heads.map((t) => h('th', null, t)))), h('tbody', null, ...rows)))
+    const tabs: [string, string][] = [['all', '全部'], ['auto', '外挂'], ['protocol', '攻击'], ['admin', '人工'], ['ip', '网站 IP']]
+    const tabBar = h('div', { class: 'adm-tabs', role: 'group', 'aria-label': '封禁分类' })
+    const banSlot = h('div', null, skeleton(4))
+    const paintBans = () => {
+      const counts: Record<string, number> = { all: bans.length, auto: 0, protocol: 0, admin: 0, ip: guard?.bans.length ?? 0 }
+      for (const row of bans) counts[kindOf(row)]++
+      const focused = (document.activeElement as HTMLElement | null)?.dataset?.tab
+      if (guardMissing && tab === 'ip') tab = 'all'
+      tabBar.replaceChildren(...tabs.filter(([key]) => !(guardMissing && key === 'ip')).map(([key, text]) => h('button', {
+        type: 'button', class: `adm-tab${tab === key ? ' is-on' : ''}`, 'aria-pressed': String(tab === key), 'data-tab': key,
+        onclick: () => { tab = key; paintBans() },
+      }, text, h('em', null, (key === 'ip' ? guard : !bansError) ? String(counts[key]) : dash))))
+      if (focused) tabBar.querySelector<HTMLElement>(`[data-tab="${focused}"]`)?.focus()
+      if (tab === 'ip') {
+        if (!guard) return banSlot.replaceChildren(guardError ? errorState(guardError, () => void loadGuard()) : skeleton(3))
+        banSlot.replaceChildren(guard.bans.length ? table(['IP', '原因', '剩余', ''], guard.bans.map(ipRow)) : emptyState('没有生效中的网站 IP 封禁'))
+      } else {
+        if (bansError) return banSlot.replaceChildren(errorState(bansError, () => void loadBans()))
+        const rows = tab === 'all' ? bans : bans.filter((row) => kindOf(row) === tab)
+        banSlot.replaceChildren(rows.length ? table(['对象', '原因', '剩余', ''], rows.flatMap(banRow))
+          : emptyState(tab === 'all' ? '当前没有生效中的封禁' : `没有${tabs.find(([key]) => key === tab)![1]}封禁`))
+      }
+      labelTables(banSlot)
+    }
+
+    /* 人工封禁：一行表单，收在封禁卡里按需展开 */
+    const manualUid = h('input', { type: 'search', name: 'banuid', placeholder: 'UID 或昵称', autocomplete: 'off', 'aria-label': '封禁 UID 或昵称' }) as HTMLInputElement
+    const manualFp = h('input', { type: 'search', name: 'banfp', placeholder: '设备指纹', 'aria-label': '封禁设备指纹' }) as HTMLInputElement
+    const manualMin = h('select', { name: 'banmin', class: 'adm-select', 'aria-label': '封禁时长' },
+      ...[['0', '永久'], ['10', '10 分钟'], ['60', '1 小时'], ['1440', '24 小时'], ['10080', '7 天']].map(([v, t]) => h('option', { value: v }, t))) as HTMLSelectElement
+    const manualReason = h('input', { type: 'text', name: 'banreason', maxlength: 200, placeholder: '原因（可空）', 'aria-label': '封禁原因' }) as HTMLInputElement
+    const manualHint = h('p', { class: 'adm-sec-hint', 'aria-live': 'polite' })
+    const manualPick = h('div', { class: 'adm-sec-pick', role: 'group', 'aria-label': '匹配的玩家', 'aria-live': 'polite' })
+    const manualSubmit = h('button', { type: 'submit', class: 'adm-btn adm-btn--sm adm-btn--danger' }, '封禁') as HTMLButtonElement
+    const manualForm = h('form', { class: 'adm-sec-manual', 'aria-label': '人工封禁' },
+      manualUid, manualFp, manualMin, manualReason, manualSubmit, manualPick, manualHint)
+    manualForm.hidden = true
+    const manualToggle = h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--ghost', 'aria-expanded': 'false', 'data-sec-action': 'manual-ban-toggle' }, '人工封禁') as HTMLButtonElement
+    // 人工封禁与按时间窗撤销共用卡头的折叠位，同时只展开一个
+    const fold = (form: HTMLElement, toggle: HTMLButtonElement, open: boolean) => {
+      form.hidden = !open
+      toggle.setAttribute('aria-expanded', String(open))
+    }
+    manualToggle.onclick = () => {
+      const open = manualForm.hidden
+      fold(manualForm, manualToggle, open)
+      if (open) {
+        fold(windowForm, windowToggle, false)
+        manualUid.focus()
+      }
+    }
+    manualForm.addEventListener('keydown', (event) => { if (event.key === 'Escape') manualToggle.click() })
+    manualForm.addEventListener('input', () => { manualHint.textContent = '' })
+    // 输入非数字即按昵称搜，点选候选把 UID 填回来
+    let pickSeq = 0, pickTimer = 0
+    manualUid.addEventListener('input', () => {
+      const query = manualUid.value.trim(), seq = ++pickSeq
+      clearTimeout(pickTimer)
+      manualPick.replaceChildren()
+      if (!query || /^\d+$/.test(query)) return
+      pickTimer = window.setTimeout(async () => {
+        try {
+          const found = await api<any[]>(`admin/user-search?q=${encodeURIComponent(query)}`, undefined, 'GET')
+          if (seq !== pickSeq) return
+          manualPick.replaceChildren(...(found.length ? found.map((row) => h('button', {
+            type: 'button', class: 'adm-sec-pick-item', title: ((row.devices ?? []) as any[]).map(deviceText).filter(Boolean).join('\n') || null,
+            onclick: () => { ++pickSeq; manualUid.value = String(row.uid); manualPick.replaceChildren(); manualReason.focus() },
+          }, h('b', null, row.nickname || '未命名'), h('span', null, `UID ${row.uid}`))) : [h('span', { class: 'adm-sub' }, '没有匹配的昵称')]))
+        } catch (error) {
+          if (seq === pickSeq) manualPick.replaceChildren(h('span', { class: 'adm-sub' }, error instanceof Error ? error.message : '搜索失败'))
+        }
+      }, 250)
+    })
+    manualForm.addEventListener('submit', (event) => {
+      event.preventDefault()
+      const uid = manualUid.value.trim(), fp = manualFp.value.trim()
+      if (!uid && !fp) { manualHint.textContent = 'UID 和设备指纹至少填一个'; manualUid.focus(); return }
+      if (uid && !/^\d+$/.test(uid)) { manualHint.textContent = '从候选里点选玩家，或直接填 UID'; manualUid.focus(); return }
+      manualHint.textContent = ''
+      void act(manualSubmit, async () => {
+        await api('admin/ban', { uid: uid ? Number(uid) : undefined, fp: fp || undefined, minutes: Number(manualMin.value), reason: manualReason.value.trim() || undefined })
+        manualForm.reset(); manualPick.replaceChildren()
+        toast(`已封禁${uid ? ` UID ${uid}` : '该设备'}`)
+        await loadBans()
+      })
+    })
+
+    /* 按时间窗批量撤销（误封应急）：选时间窗和可选类型，一次撤销窗口内的自动封禁 */
+    const localValue = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+    const windowFrom = h('input', { type: 'datetime-local', name: 'winfrom', step: 60, 'aria-label': '开始时间' }) as HTMLInputElement
+    const windowTo = h('input', { type: 'datetime-local', name: 'winto', step: 60, 'aria-label': '结束时间' }) as HTMLInputElement
+    const windowKind = h('select', { name: 'winkind', class: 'adm-select', 'aria-label': '封禁类型' },
+      h('option', { value: '' }, '全部自动封禁'),
+      ...['distance', 'setback_ignored', 'altitude_abuse', 'state_mismatch', 'speed', 'teleport'].map((k) => h('option', { value: k }, kindLabel[k] ?? k))) as HTMLSelectElement
+    const windowReason = h('input', { type: 'text', name: 'winreason', maxlength: 200, placeholder: '撤销原因', 'aria-label': '撤销原因' }) as HTMLInputElement
+    const windowHint = h('p', { class: 'adm-sec-hint', 'aria-live': 'polite' })
+    const windowSubmit = h('button', { type: 'submit', class: 'adm-btn adm-btn--sm adm-btn--seal', 'data-sec-action': 'unban-window' }, '批量撤销') as HTMLButtonElement
+    // 选中的快捷窗口：提交时按「现在」重算，表单开着放久了也还是「近 N 分钟」；手改时间即取消
+    let windowPreset = 0
+    const presetButtons = ([[10, '近 10 分钟'], [30, '近 30 分钟'], [60, '近 1 小时'], [360, '近 6 小时']] as [number, string][]).map(([minutes, text]) =>
+      h('button', { type: 'button', class: 'adm-sec-preset', 'aria-pressed': 'false', 'data-window-minutes': String(minutes), onclick: () => applyPreset(minutes) }, text) as HTMLButtonElement)
+    const markPreset = (minutes: number) => {
+      windowPreset = minutes
+      for (const button of presetButtons) button.setAttribute('aria-pressed', String(Number(button.dataset.windowMinutes) === minutes))
+    }
+    const applyPreset = (minutes: number) => {
+      const to = Math.ceil(Date.now() / 60000) * 60000
+      windowFrom.value = localValue(to - minutes * 60000)
+      windowTo.value = localValue(to)
+      markPreset(minutes)
+      windowHint.textContent = ''
+    }
+    for (const input of [windowFrom, windowTo]) input.addEventListener('input', () => markPreset(0))
+    const windowForm = h('form', { class: 'adm-sec-window', 'aria-label': '按时间窗撤销封禁', novalidate: true },
+      h('div', { class: 'adm-sec-presets', role: 'group', 'aria-label': '快捷时间窗' }, presetButtons),
+      h('div', { class: 'adm-sec-range' }, windowFrom, h('span', { 'aria-hidden': 'true' }, '至'), windowTo),
+      windowKind, windowReason, windowSubmit, windowHint)
+    windowForm.hidden = true
+    const windowToggle = h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--ghost', 'aria-expanded': 'false', 'data-sec-action': 'unban-window-toggle' }, '按时间窗撤销') as HTMLButtonElement
+    windowToggle.onclick = () => {
+      const open = windowForm.hidden
+      fold(windowForm, windowToggle, open)
+      if (!open) return
+      fold(manualForm, manualToggle, false)
+      applyPreset(30)
+      windowReason.value ||= '发版抖动误封批量撤销'
+      presetButtons[1].focus()
+    }
+    windowForm.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return
+      fold(windowForm, windowToggle, false)
+      windowToggle.focus()
+    })
+    windowForm.addEventListener('input', () => { windowHint.textContent = '' })
+    windowForm.addEventListener('submit', (event) => {
+      event.preventDefault()
+      if (windowPreset) applyPreset(windowPreset)
+      const fromMs = new Date(windowFrom.value).getTime(), toMs = new Date(windowTo.value).getTime()
+      const fail = (text: string, field: HTMLElement) => { windowHint.textContent = text; field.focus() }
+      if (!Number.isFinite(fromMs)) return fail('请填写开始时间', windowFrom)
+      if (!Number.isFinite(toMs)) return fail('请填写结束时间', windowTo)
+      if (toMs <= fromMs) return fail('结束时间要晚于开始时间', windowTo)
+      if (fromMs >= Date.now()) return fail('开始时间不能晚于现在', windowFrom)
+      const kind = windowKind.value, reason = windowReason.value.trim()
+      const scope = kind ? kindLabel[kind] ?? kind : '全部自动封禁'
+      void act(windowSubmit, async () => {
+        const ok = await confirmDialog({
+          title: '批量撤销封禁', confirm: '批量撤销', tone: 'seal',
+          body: [
+            h('p', null, `${when(new Date(fromMs), true)} 至 ${when(new Date(toMs), true)}`),
+            h('p', null, `范围：${scope}。窗口内的封禁全部撤销，相关玩家立即恢复联机。`),
+            reason ? h('p', { class: 'adm-sub' }, `原因：${reason}`) : null,
+          ],
+        })
+        if (ok === null) return
+        const result = await api<{ ok?: boolean; revoked?: number; count?: number }>('admin/unban-window', { fromMs, toMs, kind: kind || undefined, reason: reason || undefined })
+        toast(`已批量撤销 ${fmt.int(Number(result?.revoked ?? result?.count ?? 0))} 条封禁`)
+        fold(windowForm, windowToggle, false)
+        await loadBans()
+      })
+    })
+
+    /* ── 防护状态：开启的每条一行（命中数靠右），未开启的并成一行 ── */
+    const guardSlot = h('div', null, skeleton(5))
+    const guardMeta = h('span', { class: 'adm-guard-meta' })
+    const guardItem = (name: string, note: string, tail: Child, tone: 'is-on' | 'is-part') =>
+      h('li', { class: `adm-guard-item ${tone}`, title: note || null },
+        h('span', { class: 'adm-guard-dot', 'aria-hidden': 'true' }), h('b', null, name), h('span', { class: 'adm-guard-note' }, note), tail)
+    const guardOff = (title: string, rules: [string, string][]) => rules.length ? h('p', { class: 'adm-guard-off' },
+      h('span', null, `${title} ${rules.length}`), ...rules.map(([name, note]) => h('span', { class: 'adm-guard-chip', title: note || null }, name))) : null
+    const paintGuard = () => {
+      guardCard.hidden = guardMissing
+      if (guardMissing) return
+      if (!guard) {
+        guardMeta.textContent = ''
+        if (guardError) guardSlot.replaceChildren(errorState(guardError, () => void loadGuard()))
+        return
+      }
+      const on = guard.rules.filter((rule) => rule.enabled), off = guard.rules.filter((rule) => !rule.enabled)
+      const note = (rule: any) => [rule.threshold, Number(rule.count) > 1 ? `${fmt.int(Number(rule.count))} 条规则` : ''].filter(Boolean).join(' · ')
+      const total = on.reduce((sum, rule) => sum + (Number(rule.hits) || 0), 0)
+      guardMeta.textContent = `24 小时命中 ${fmt.int(total)}`
+      guardSlot.replaceChildren(h('div', { class: 'adm-guard' },
+        on.length ? h('ul', null, ...on.map((rule) => {
+          const hits = Number(rule.hits) || 0
+          return guardItem(rule.name, note(rule),
+            h('span', { class: `adm-guard-hits${hits ? ' is-hot' : ''}`, 'aria-label': `近 24 小时命中 ${hits} 次` }, fmt.int(hits)), 'is-on')
+        })) : null,
+        guardOff('未开启', off.map((rule) => [rule.name, note(rule)]))))
+    }
+
+    /* ── 数据加载 ── */
     const loadBans = async () => {
       try {
         const data = await api<any>('admin/bans', undefined, 'GET')
-        const rows = (data?.bans ?? []) as any[]
-        const reviews = (data?.reviews ?? []) as any[]
-        const count = (actor: string) => rows.filter((row) => row.actor === actor).length
-        banStats.replaceChildren(
-          serverStat('生效封禁', String(rows.length), `${when(new Date())} 刷新`),
-          serverStat('待复核', String(reviews.length), reviews.length ? '多类违规，等待人工确认' : '没有待处理'),
-          serverStat('外挂自动短封', String(count('auto'))),
-          serverStat('攻击自动短封', String(count('protocol'))),
-          serverStat('人工封禁', String(rows.length - count('auto') - count('protocol'))))
-        reviewSlot.replaceChildren(...(reviews.length ? reviews.map(reviewCard) : [emptyState('没有待复核的记录', '同一账号命中多类移动违规时会出现在这里，不会自动长封')]))
-        banSlot.replaceChildren(rows.length
-          ? h('div', { class: 'adm-table-wrap' }, h('table', { class: 'adm-table' },
-            h('thead', null, h('tr', null, ['分类', '对象', '原因', '到期', ''].map((t) => h('th', null, t)))),
-            h('tbody', null, ...rows.map(banRow))))
-          : sub('当前没有生效中的封禁'))
-      } catch (error) { banSlot.replaceChildren(errorState(error as Error, () => void loadBans())) }
+        bans = (data?.bans ?? []) as any[]
+        reviews = (data?.reviews ?? []) as any[]
+        bansError = null
+      } catch (error) { bansError = error }
+      paintReviews(); paintBans()
     }
-    banForms.addEventListener('submit', async (event) => {
-      event.preventDefault()
-      const uidValue = banUidIn.value.trim(), fpValue = banFpIn.value.trim()
-      if (!uidValue && !fpValue) { alert('UID 和设备指纹至少填一个'); return }
+    const loadCaptures = async (): Promise<void> => {
+      const seq = ++captureSeq
+      const query = (params: Record<string, string>) =>
+        api<{ captures?: Capture[]; total?: number }>(`admin/mp/cheat-captures?${new URLSearchParams(params)}`, undefined, 'GET')
+      const filter: Record<string, string> = {}
+      if (captureKind.value) filter.kind = captureKind.value
+      const uidText = captureUid.value.trim(), fpText = captureFp.value.trim().toLowerCase()
+      // 格式不对的筛选不发给服务端（会 400），输入框标红
+      captureUid.setAttribute('aria-invalid', String(!!uidText && !/^\d+$/.test(uidText)))
+      captureFp.setAttribute('aria-invalid', String(!!fpText && !/^[a-f\d]{16,64}$/.test(fpText)))
+      if (/^\d+$/.test(uidText)) filter.uid = uidText
+      if (/^[a-f\d]{16,64}$/.test(fpText)) filter.fp = fpText
+      const key = new URLSearchParams(filter).toString()
+      if (key !== capFilterKey) { capFilterKey = key; capPage = 0 }
       try {
-        await api('admin/ban', {
-          uid: uidValue ? Number(uidValue) : undefined,
-          fp: fpValue || undefined,
-          minutes: Number(banMinSel.value),
-          reason: banReasonIn.value.trim() || undefined,
-        })
-        clearSearch(); nick.value = ''; banUidIn.value = ''; banFpIn.value = ''; banReasonIn.value = ''
-        void loadBans()
-      } catch (error) { alert(String((error as Error)?.message ?? error)) }
-    })
-    const banCard = card('生效中的封禁', [banSlot], {
-      sub: '账号与设备指纹任一命中即拦；解封后玩家马上可以重连。',
-      actions: [navLink('操作记录 →', { view: 'audit', target_type: 'mp' }, { class: 'adm-link' }), navLink('封禁申诉 →', { view: 'feedback', status: '', kind: '封禁申诉' }, { class: 'adm-link' })],
-    })
-    const manualCard = card('人工封禁', banForms, { sub: '立即生效，在线玩家会被断开并看到原因与申诉入口。' })
-    const reviewCardWrap = card('待复核', reviewSlot, { sub: '多类违规只进复核，由管理员看过证据后决定是否处罚。' })
+        // 不带筛选的最新 24 张供复核卡配图；有筛选或翻页时另取一页给列表
+        const [recent, list] = await Promise.all([query({ limit: '24' }),
+          key || capPage ? query({ ...filter, limit: String(CAP_PAGE), offset: String(capPage * CAP_PAGE) }) : null])
+        if (seq !== captureSeq) return
+        recentCaptures = Array.isArray(recent?.captures) ? recent.captures : []
+        captureTotal = Number(recent?.total ?? recentCaptures.length)
+        captures = list ? (Array.isArray(list.captures) ? list.captures : []) : recentCaptures.slice(0, CAP_PAGE)
+        listTotal = list ? Number(list.total ?? captures.length) : captureTotal
+        // 删光最后一页或总数变少时退回末页重取
+        const last = Math.max(0, Math.ceil(listTotal / CAP_PAGE) - 1)
+        if (capPage > last) { capPage = last; return loadCaptures() }
+        captureError = null
+      } catch (error) {
+        if (seq !== captureSeq) return
+        captureMissing = error instanceof ApiError && error.status === 404
+        captureError = captureMissing ? null : error
+      }
+      paintCaptures(); paintShots()
+    }
+    const loadGuard = async () => {
+      try {
+        const data = await api<any>('admin/bans/protection', undefined, 'GET')
+        guard = { rules: Array.isArray(data?.rules) ? data.rules : [], bans: Array.isArray(data?.bans) ? data.bans : [] }
+        guardError = null
+      } catch (error) {
+        guard = null
+        guardMissing = error instanceof ApiError && error.status === 404
+        guardError = guardMissing ? null : error
+      }
+      paintGuard(); paintBans()
+    }
 
-    paintTop(views.find((v) => v.key === 'security')!, [h('span', { class: 'adm-live-dot', 'aria-hidden': 'true' }), h('span', { class: 'adm-sub adm-live-stamp' }, '每 10 秒刷新'),
-      navLink('联机概况 →', { view: 'mp' }, { class: 'adm-link' })])
-    main.append(h('div', { class: 'adm-stack' }, card('封禁管理', [banStats, reviewCardWrap, banCard, manualCard]), screenshotTrace(loadBans)))
+    const reviewWrap = card(h('span', { class: 'adm-sec-title' }, '待复核', reviewCount), reviewSlot, { className: 'adm-sec-review' })
+    const banCard = card('生效中的封禁', [manualForm, windowForm, tabBar, banSlot], {
+      className: 'adm-sec-bans',
+      actions: [manualToggle, windowToggle, navLink('操作记录', { view: 'audit', target_type: 'mp' }, { class: 'adm-link' }), navLink('封禁申诉', { view: 'feedback', status: '', kind: '封禁申诉' }, { class: 'adm-link' })],
+    })
+    const captureClear = h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--seal', title: '按当前筛选删除抓拍（最多 500 条）' }, '全部删除') as HTMLButtonElement
+    captureClear.onclick = () => void act(captureClear, async () => {
+      const filter: Record<string, string> = {}
+      if (captureKind.value) filter.kind = captureKind.value
+      const uidText = captureUid.value.trim()
+      if (/^\d+$/.test(uidText)) filter.uid = uidText
+      const scope = [filter.uid && `UID ${filter.uid}`, filter.kind && (kindLabel[filter.kind] ?? filter.kind)].filter(Boolean).join(' · ') || '全部抓拍'
+      if (await confirmDialog({ title: '删除抓拍', body: h('p', null, `将永久删除${scope}，一次最多 500 条（含图片）。`), confirm: '全部删除', tone: 'seal' }) === null) return
+      const result = await api<{ deleted?: number }>(`admin/mp/cheat-captures?${new URLSearchParams(filter)}`, undefined, 'DELETE')
+      toast(`已删除 ${Number(result?.deleted ?? 0)} 条抓拍`)
+      capPage = 0
+      await loadCaptures()
+    })
+    const captureWrap = card(h('span', { class: 'adm-sec-title' }, '自动抓拍', captureCount), captureSlot, { actions: h('div', { class: 'adm-cap-tools' }, captureFilter, captureClear), className: 'adm-sec-cap' })
+    const guardCard = card('防护状态', guardSlot, { actions: guardMeta, className: 'adm-sec-guard' })
+    paintTop(views.find((v) => v.key === 'security')!, [
+      h('span', { class: 'adm-live-dot', role: 'img', 'aria-label': '每 10 秒自动刷新', title: '每 10 秒自动刷新' }),
+      navLink('联机概况', { view: 'mp' }, { class: 'adm-link' })])
+    // 全局搜索（记录号 / IP / 设备 / UID / 昵称）：结果里的「封禁」填进人工封禁表单，「查看取证」筛出对应抓拍；
+    // 地址栏带 ?q= 时（如从申诉详情跳来）自动检索
+    const searchCard = securitySearchCard((uid, fp) => fillBan(uid, fp), (uid, fp) => {
+      captureUid.value = uid; captureFp.value = fp; captureKind.value = ''
+      captureWrap.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      void loadCaptures()
+    }, params.get('q') ?? '', async (payload) => {
+      await api('admin/unban', payload)
+      await loadBans()
+    })
+    main.append(h('div', { class: 'adm-stack' }, searchCard, h('div', { class: 'adm-sec' },
+      h('div', { class: 'adm-sec-col' }, reviewWrap, banCard),
+      h('div', { class: 'adm-sec-col' }, watermarkSwitchCard(), screenshotTrace(loadBans), captureWrap, guardCard))))
     void loadBans()
+    void loadCaptures()
+    void loadGuard()
     refreshTimer = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && ![reviewSlot,banSlot].some(slot=>slot.querySelector('details[open]') || slot.contains(document.activeElement))) void loadBans()
+      if (document.visibilityState !== 'visible' || document.querySelector('dialog[open]')) return
+      // 正在输入、展开证据或操作时不重绘，免得打断；页签焦点在重绘后恢复
+      const busy = (node: Element) => node.contains(document.activeElement) || !!node.querySelector('[aria-expanded="true"], details[open]')
+      if (!busy(reviewSlot) && !busy(manualForm) && !busy(windowForm) && !busy(banSlot)) void loadBans()
+      if (!captureMissing && !busy(captureWrap)) void loadCaptures()
+      if (!guardMissing && !busy(banSlot)) void loadGuard()
     }, 10000)
   },
   mp() {
@@ -1987,7 +2682,9 @@ const pages: Record<string, (view: View) => void> = {
     if (id) return feedbackDetail(id)
     const status = params.get('status') ?? 'pending',
       query = params.get('q') ?? '',
-      user = params.get('user')
+      user = params.get('user'),
+      email = params.get('email'),
+      role = params.get('role')
     const tabs = h('div', { class: 'adm-tabs', role: 'tablist' })
     const search = h('input', { type: 'search', name: 'q', value: query, placeholder: '搜索标题、正文或提交人', 'aria-label': '搜索反馈' })
     const form = h('form', { class: 'adm-search', role: 'search' }, search, h('button', { class: 'adm-btn', type: 'submit' }, '搜索'))
@@ -1996,9 +2693,13 @@ const pages: Record<string, (view: View) => void> = {
       go({ q: search.value.trim() || null, cursor: null }, true)
     })
     const slot = h('div')
+    const mineOn = !!me?.id && user === me.id
     append(main, [
       h('div', { class: 'adm-toolbar adm-toolbar--split' }, tabs, form),
-      user && h('p', { class: 'adm-note' }, '只看某位提交人的反馈。', navLink('清除筛选', { view: 'feedback', status }, { class: 'adm-link' })),
+      (user || email || role) &&
+        h('p', { class: 'adm-note' },
+          email ? `只看邮箱 ${email} 的反馈。` : role === 'admin' ? '只看管理员账号的反馈。' : mineOn ? '只看我本人提交的反馈。' : '只看某位提交人的反馈。',
+          navLink('清除筛选', { view: 'feedback', status }, { class: 'adm-link' })),
       card(null, slot, { className: 'adm-card--flush' })])
     const paintTabs = (stats?: any) => {
       const counts = stats?.feedback ?? {}
@@ -2007,10 +2708,22 @@ const pages: Record<string, (view: View) => void> = {
         ['', '全部', stats ? Object.values(counts).reduce<number>((a, b) => a + (num(b) ?? 0), 0) : null],
         ...Object.entries(labels).filter(([k]) => k !== 'draft').map(([k, l]) => [k, l, stats ? num(counts[k]) ?? 0 : null] as [string, string, number | null]),
       ]
-      tabs.replaceChildren(...entries.map(([key, text, n]) =>
-        navLink([text, n != null ? h('em', null, n) : null], { view: 'feedback', status: key, q: query || null, user, kind: params.get('kind') }, {
-          class: `adm-tab ${status === key ? 'is-on' : ''} ${key === 'pending' && n ? 'is-alert' : ''}`, role: 'tab', 'aria-selected': String(status === key),
-        })))
+      tabs.replaceChildren(
+        ...entries.map(([key, text, n]) =>
+          navLink([text, n != null ? h('em', null, n) : null], { view: 'feedback', status: key, q: query || null, user, email, role, kind: params.get('kind') }, {
+            class: `adm-tab ${!mineOn && role !== 'admin' && status === key ? 'is-on' : ''} ${key === 'pending' && n ? 'is-alert' : ''}`, role: 'tab', 'aria-selected': String(!mineOn && role !== 'admin' && status === key),
+          })),
+        ...(me?.id
+          ? [
+              navLink('我的反馈', { view: 'feedback', status: '', user: mineOn ? null : me.id, email: null, role: null, q: query || null }, {
+                class: `adm-tab ${mineOn ? 'is-on' : ''}`, role: 'tab', 'aria-selected': String(mineOn),
+              }),
+            ]
+          : []),
+        navLink('管理员反馈', { view: 'feedback', status: '', role: role === 'admin' ? null : 'admin', user: null, email: null, q: query || null }, {
+          class: `adm-tab ${role === 'admin' ? 'is-on' : ''}`, role: 'tab', 'aria-selected': String(role === 'admin'),
+        }),
+      )
     }
     paintTabs(lastStats ?? undefined)
     api('admin/stats').then((stats) => {
@@ -2019,19 +2732,26 @@ const pages: Record<string, (view: View) => void> = {
       paintSide()
       paintTabs(stats)
     }).catch(() => {})
-    const rowsOf = (items: any[]) => items.map((item) =>
-      h('tr', { class: 'adm-row-link', onclick: ((event: MouseEvent) => {
+    const rowsOf = (items: any[]) => items.map((item) => {
+      const triage = typeof item.appeal_triage === 'string'
+        ? (() => { try { return JSON.parse(item.appeal_triage) } catch { return null } })()
+        : item.appeal_triage
+      const subParts = [`${item.kind ?? ''}`, `${num(item.photo_count) ?? 0} 张照片`]
+      if (item.ban_record_id) subParts.push(`记录 ${String(item.ban_record_id).slice(0, 14)}`)
+      return h('tr', { class: 'adm-row-link', onclick: ((event: MouseEvent) => {
         if ((event.target as HTMLElement).closest('a')) return
         go({ view: 'feedback', id: item.id })
       }) as EventListener },
       h('td', null,
         navLink(item.title, { view: 'feedback', id: item.id }, { class: 'adm-row-title' }),
+        (triage?.suspected_misban ?? triage?.suspectedMisban) ? h('span', { class: 'adm-pill adm-ban-auto' }, '疑似误封') : null,
         num(item.unread) ? h('em', { class: 'adm-unread' }, `${item.unread} 条新回复`) : null,
-        h('small', { class: 'adm-row-sub' }, `${item.kind ?? ''} · ${num(item.photo_count) ?? 0} 张照片`)),
+        h('small', { class: 'adm-row-sub' }, subParts.join(' · '))),
       h('td', null, pill(item.status)),
       h('td', null, h('span', { class: 'adm-who' }, h('b', null, item.nickname), h('small', null, item.email))),
       h('td', null, when(unix(item.submitted_at))),
-      h('td', null, ago(unix(item.updated_at)))))
+      h('td', null, ago(unix(item.updated_at))))
+    })
     const body = h('tbody')
     const more = h('div', { class: 'adm-more' })
     const load = (cursor?: string) => {
@@ -2039,6 +2759,8 @@ const pages: Record<string, (view: View) => void> = {
       if (status) q.set('status', status)
       if (query) q.set('q', query)
       if (user) q.set('user', user)
+      if (email) q.set('email', email)
+      if (role) q.set('role', role)
       if(params.get('kind')==='封禁申诉')q.set('kind','封禁申诉')
       if (cursor) q.set('cursor', cursor)
       return api<{ items: any[]; next_cursor: string | null }>('admin/feedback?' + q)
@@ -2202,8 +2924,10 @@ const pages: Record<string, (view: View) => void> = {
       h('div', { class: 'adm-toolbar' }, segmented(type, [['', '全部'], ['user', '身份变更'], ['feedback', '反馈处理'], ['chat', '聊天管理']], (value) => go({ target_type: value || null }, true), '对象类型')),
       card(null, slot, { className: 'adm-card--flush' }))
     const actions: Record<string, string> = {
+      'mp.cheat_capture.delete':'删除取证截图',
       role: '调整身份', status: '变更状态', start_ai: '发起 AI 制作', reply: '回复提交人',
       ban: '封禁账号', unban: '解除封禁', merge_users: '合并账号', reset_password: '重置密码', change_email: '修改邮箱', 'mp.kick': '踢出联机','mp.ban':'联机封禁','mp.unban':'联机解封','mp.dismiss':'复核不处罚',
+      'trace.settings': '暗水印开关',
       'chat.mute': '聊天禁言', 'chat.unmute': '解除禁言', 'chat.delete': '删除消息', 'chat.approve': '放行消息', 'chat.block': '拦截消息', 'chat.notice': '发布公告', 'chat.settings': '修改聊天规则', 'chat.words': '编辑敏感词', 'chat.words/delete': '删除敏感词', 'chat.lexicon_policy': '词库升级',
     }
     const body = h('tbody'),
@@ -2223,6 +2947,7 @@ const pages: Record<string, (view: View) => void> = {
     const rowsOf = (items: any[]) => items.map((item) => {
       const detail = typeof item.detail === 'string' ? JSON.parse(item.detail || '{}') : item.detail ?? {}
       const what: Child =
+        item.action==='mp.cheat_capture.delete' ? `截图 ${detail.captureId ?? dash}` :
         item.action === 'role' ? (detail.role === 'admin' ? '设为管理员' : '取消管理员')
         : item.action === 'status' || item.action === 'start_ai' ? h('span', { class: 'adm-flow' }, detail.from ? pill(detail.from) : null, '→', detail.to ? pill(detail.to) : null)
         : item.action === 'change_email' ? h('span', { class: 'adm-flow' }, h('span', null, detail.from || '（无）'), '→', h('span', null, detail.to || dash))
@@ -2231,13 +2956,16 @@ const pages: Record<string, (view: View) => void> = {
         : item.action === 'reset_password' ? (detail.generated ? '生成了新密码' : '设置了新密码')
         : item.action === 'chat.mute' ? `${detail.until === -1 ? '永久' : detail.until ? `至 ${when(new Date(Number(detail.until)))}` : ''} · ${detail.source === 'auto' ? '自动' : ''}${detail.reason || ''}`
         : item.action === 'chat.words' ? `「${detail.word?.word ?? ''}」→ ${chatAction[detail.word?.action] ?? ''}${detail.word?.enabled === false ? '（停用）' : ''}`
+        : item.action === 'trace.settings' ? `${detail.enabled ? '开启暗水印' : '关闭暗水印'}`
         : item.action.startsWith('mp.') ? [detail.reason,detail.recordId,detail.reviewId].filter(Boolean).join(' · ')
         : item.action.startsWith('chat.') ? detail.reason || ''
         : ''
       const target = item.target_type === 'feedback'
         ? navLink('查看反馈', { view: 'feedback', id: item.target_id }, { class: 'adm-link' })
         : item.target_type === 'user' ? who(item.target_id, { nickname: item.target_nickname, email: item.target_email, placeholder: item.target_placeholder }, true)
+        : item.mp_account_id ? navLink(`${item.mp_nickname || '未设置昵称'} · UID ${item.target_id}`,{view:'users',id:item.mp_account_id},{class:'adm-link'})
         : item.target_type === 'chat' ? h('code', null, ['chat.mute', 'chat.unmute'].includes(item.action) ? `UID ${item.target_id}` : `#${item.target_id}`)
+        : item.target_type === 'trace' ? '全站暗水印'
         : h('code', null, String(item.target_id ?? dash))
       return h('tr', null,
         h('td', { class: 'adm-audit-time' }, when(unix(item.created_at), true)),
@@ -2364,7 +3092,7 @@ async function chatContext(row: any) {
   const done = () => { dialog.close(); dialog.remove() }
   close.addEventListener('click', done)
   dialog.addEventListener('cancel', (event) => { event.preventDefault(); done() })
-  dialog.showModal()
+  safeShowModal(dialog)
   dialog.querySelector('.is-center')?.scrollIntoView({ block: 'center' })
 }
 /** 消息表（消息页和复核页共用）。 */
@@ -3282,6 +4010,109 @@ function userDetail(id: string) {
     ]
   }, skeleton(3))
 }
+type Transition = { status: string; label: string; needs_message: boolean }
+/** 申诉回复草稿：详情页静默刷新或误点别处重绘时不丢已写的说明。 */
+const appealDrafts = new Map<string, string>()
+const appealPhrases: [key: string, label: string, text: string][] = [
+  ['network', '网络抖动', '已核实为网络抖动触发，现已解除限制。'],
+  ['normal', '正常游玩', '已核实为正常游玩触发，现已解除限制。'],
+  ['violation', '违规属实', '经核实存在违规记录，维持原判。'],
+]
+/** 申诉一键处置：快捷短语 → 说明 → 解封并回复 / 维持原判；仅回复、补充信息、重复退居次行。 */
+function appealResolveCard(opts: {
+  feedbackId: string; path: string; recordId?: string; secondary: Transition[]
+  target: () => string; transition: (button: HTMLButtonElement, t: Transition, draft: string) => Promise<void>
+}) {
+  const { feedbackId, path } = opts
+  const max = 1000, hintId = `appeal-hint-${feedbackId}`
+  const reply = h('textarea', {
+    rows: 4, maxlength: max, placeholder: '给提交人的说明', 'aria-label': '给提交人的说明', 'aria-describedby': hintId, 'data-appeal-reply': '',
+  }) as HTMLTextAreaElement
+  reply.value = appealDrafts.get(feedbackId) ?? ''
+  const counter = h('span', { class: 'adm-appeal-count', 'aria-hidden': 'true' })
+  const hint = h('p', { class: 'adm-sec-hint', id: hintId, 'aria-live': 'polite' })
+  const phrases = appealPhrases.map(([key, label, text]) => {
+    const button = h('button', {
+      type: 'button', class: 'adm-appeal-phrase', 'aria-pressed': 'false', 'aria-label': `${label}：${text}`, title: text, 'data-appeal-phrase': key,
+    }, label) as HTMLButtonElement
+    button.onclick = () => {
+      reply.value = text
+      sync()
+      reply.focus()
+    }
+    return { button, text }
+  })
+  const sync = () => {
+    const text = reply.value
+    counter.textContent = `${text.length} / ${max}`
+    hint.textContent = ''
+    for (const phrase of phrases) phrase.button.setAttribute('aria-pressed', String(phrase.text === text))
+    if (text.trim()) appealDrafts.set(feedbackId, text)
+    else appealDrafts.delete(feedbackId)
+  }
+  reply.addEventListener('input', sync)
+  sync()
+  const message = () => {
+    const text = reply.value.trim()
+    if (text) return text
+    hint.textContent = '请先写给提交人的说明'
+    reply.focus()
+    return null
+  }
+  const done = (text: string) => {
+    appealDrafts.delete(feedbackId)
+    toast(text)
+    staleAll()
+    refreshPending()
+    render({ keepScroll: true })
+  }
+  const resolve = (status: 'unbanned' | 'upheld') => {
+    const unban = status === 'unbanned', label = unban ? '解封并回复' : '维持原判'
+    const button = h('button', { type: 'button', class: `adm-btn ${unban ? 'adm-btn--jade' : 'adm-btn--danger'}`, 'data-appeal-action': status }, label) as HTMLButtonElement
+    button.onclick = () => {
+      const text = message()
+      if (text == null) return
+      void act(button, async () => {
+        const ok = await confirmDialog({
+          title: label, confirm: label, tone: unban ? 'jade' : 'seal',
+          body: [
+            h('p', null, unban ? `${opts.target()}立即恢复联机，申诉结案。` : `${opts.target()}的处罚不变，申诉结案。`),
+            h('blockquote', { class: 'adm-dialog-quote' }, text),
+          ],
+        })
+        if (ok === null) return
+        await api('admin/appeal-resolve', { feedbackId, status, message: text, recordId: opts.recordId || undefined })
+        done(unban ? '已解封并回复申诉' : '已维持原判并回复')
+      })
+    }
+    return button
+  }
+  const replyOnly = h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--ghost', 'data-appeal-action': 'reply' }, '仅回复') as HTMLButtonElement
+  replyOnly.onclick = () => {
+    const text = message()
+    if (text == null) return
+    void act(replyOnly, async () => {
+      await api(path + '/messages', { body: text })
+      done('回复已发送')
+    })
+  }
+  const secondary = opts.secondary.map((t) => {
+    const button = h('button', {
+      type: 'button', class: `adm-btn adm-btn--sm ${t.status === 'duplicate' ? 'adm-btn--danger' : 'adm-btn--ghost'}`, 'data-appeal-action': t.status,
+    }, t.label) as HTMLButtonElement
+    button.onclick = () => void opts.transition(button, t, reply.value.trim())
+    return button
+  })
+  const node = card('处理', [
+    h('div', { class: 'adm-appeal-phrases', role: 'group', 'aria-label': '快捷回复' }, phrases.map((phrase) => phrase.button)),
+    reply,
+    h('div', { class: 'adm-appeal-foot' }, hint, counter),
+    h('div', { class: 'adm-appeal-main' }, resolve('unbanned'), resolve('upheld')),
+    h('div', { class: 'adm-appeal-more' }, replyOnly, secondary),
+  ], { className: 'adm-appeal-act' })
+  node.dataset.appealResolve = feedbackId
+  return node
+}
 function feedbackDetail(id: string) {
   const path = 'admin/feedback/' + encodeURIComponent(id)
   paintTop(views.find((v) => v.key === 'feedback')!, navLink('← 返回列表', { view: 'feedback' }, { class: 'adm-link adm-back' }))
@@ -3289,25 +4120,35 @@ function feedbackDetail(id: string) {
   main.append(slot)
   async(slot, () => api<any>(path), (item) => {
     document.title = `${item.title} · 反馈 · 管理后台`
-    const transitions: { status: string; label: string; needs_message: boolean }[] = item.allowed_transitions ?? []
-    const approve = transitions.find((t) => t.status === 'approved')
+    const isAppeal = item.kind === APPEAL
+    const isTerminal = (TERMINAL_STATUSES as readonly string[]).includes(item.status)
+    const transitions: Transition[] = item.allowed_transitions ?? []
+    const approve = isAppeal ? undefined : transitions.find((t) => t.status === 'approved')
     const others = transitions.filter((t) => t.status !== 'approved')
-    const runTransition = async (button: HTMLButtonElement, t: { status: string; label: string; needs_message: boolean }) =>
+    const feedbackId = String(item.id ?? id)
+    // 申诉待处理时右栏换成一屏审：证据卡 + 一键处置卡（解封/维持原判与回复一步完成）
+    const resolvable = isAppeal && ['submitted', 'need_info'].includes(item.status)
+    const recordId = isAppeal && item.ban_record_id ? String(item.ban_record_id) : ''
+    let dossier: BanDossier | null = null
+    const runTransition = async (button: HTMLButtonElement, t: Transition, draft = '') =>
       act(button, async () => {
-        const destructive = ['rejected', 'duplicate'].includes(t.status)
+        const destructive = ['rejected', 'duplicate', 'upheld'].includes(t.status)
         const message = await confirmDialog({
           title: t.status === 'approved' ? '发起 AI 制作' : `改为「${t.label}」`,
           tone: t.status === 'approved' || destructive ? 'seal' : 'jade',
           confirm: t.status === 'approved' ? '确认发起' : '确认',
           body: h('p', null,
             t.status === 'approved' ? '确认信息足够后发起制作。协调人会收到开工通知，桥接进程随后把它放入制作队列。'
+            : t.status === 'unbanned' ? '确认已在安全中心解除限制后，将通知提交人并结案。'
+            : t.status === 'upheld' ? '提交人会看到维持原判结果与说明，申诉随之结案。'
             : t.status === 'need_info' ? '提交人会收到邮件，请写清还缺什么信息。'
             : destructive ? '提交人会看到状态和说明。这个操作之后通常不再继续处理。'
             : `状态将从「${labels[item.status]}」改为「${t.label}」。`),
-          message: t.needs_message || t.status !== 'approved' ? { label: '给提交人的说明', required: t.needs_message } : undefined,
+          message: t.needs_message || t.status !== 'approved' ? { label: '给提交人的说明', required: t.needs_message, value: draft } : undefined,
         })
         if (message == null) return
         await api(path + '/status', message ? { status: t.status, message } : { status: t.status })
+        appealDrafts.delete(feedbackId)
         toast(t.status === 'approved' ? '已发起 AI 制作' : `已改为「${t.label}」`)
         staleAll()
         refreshPending()
@@ -3316,14 +4157,57 @@ function feedbackDetail(id: string) {
     // 左栏：内容
     const photos = (item.photos ?? []) as any[]
     const timeline = [...(item.events ?? []), ...(item.messages ?? [])].sort((a, b) => a.created_at - b.created_at)
+    const triage = item.appeal_triage && typeof item.appeal_triage === 'object' ? item.appeal_triage : null
+    const triageRecText: Record<string, string> = {
+      recommend_unban: '建议优先核实解封',
+      suggest_unban: '建议优先核实解封',
+      review_evidence: '存在实锤或抓拍，请人工核查',
+      manual_review: '需人工核查证据',
+      manual_check: '需人工核查证据',
+      already_revoked: '该记录已撤销',
+      record_not_found: '未匹配到封禁记录',
+    }
+    const triageSuspected = Boolean(triage?.suspected_misban ?? triage?.suspectedMisban)
+    const triageSummaryLines = triage
+      ? (Array.isArray(triage.summary)
+          ? triage.summary
+          : typeof triage.summary === 'string'
+            ? triage.summary.split(/\r?\n/).map((line: string) => line.trim()).filter(Boolean)
+            : [])
+      : []
+    const triageCard = isAppeal && triage
+      ? card('自动初审摘要', [
+          h('div', { class: 'adm-state' },
+            triageSuspected
+              ? h('span', { class: 'adm-pill adm-ban-auto' }, '疑似误封')
+              : h('span', { class: 'adm-pill' }, triageRecText[String(triage.recommendation ?? '')] ?? '初审参考'),
+            triageSuspected && triage.recommendation
+              ? h('span', { class: 'adm-sub' }, triageRecText[String(triage.recommendation)] ?? '')
+              : null),
+          triageSummaryLines.length
+            ? h('ul', { class: 'adm-triage-list' }, triageSummaryLines.slice(0, 8).map((line: unknown) => h('li', null, String(line))))
+            : null,
+        ])
+      : null
     const content = h('div', { class: 'adm-detail-main' },
-      card('反馈内容', [
+      triageCard,
+      card(isAppeal ? '申诉内容' : '反馈内容', [
         h('p', { class: 'adm-body' }, item.body),
-        h('dl', { class: 'adm-facts' },
-          h('dt', null, '类型'), h('dd', null, item.kind ?? dash),
-          h('dt', null, '位置'), h('dd', null, `${item.lon}, ${item.lat}`),
-          h('dt', null, '朝向'), h('dd', null, item.heading ?? dash),
-          h('dt', null, '地标'), h('dd', null, item.landmark_id ?? dash)),
+        // 申诉只留记录编号；档位、状态与证据都在右栏证据卡里，安全中心入口也在那张卡头
+        isAppeal
+          ? h('dl', { class: 'adm-facts' },
+              h('dt', null, '记录编号'), h('dd', null, recordId ? h('code', { 'data-appeal-record': recordId }, recordId) : dash),
+              h('dt', null, '申诉账号'), h('dd', { class: 'adm-appeal-account', 'data-appeal-uid': item.appeal_uid ? String(item.appeal_uid) : '' },
+                item.appeal_uid
+                  ? [h('b', null, `UID ${item.appeal_uid}`), item.appeal_nickname ? h('small', null, ` ${item.appeal_nickname}`) : null]
+                  : h('span', null, '未附带（旧工单）')),
+              h('dt', null, '提交账号'), h('dd', null,
+                item.submitter_uid ? `UID ${item.submitter_uid}${item.nickname ? ' · ' + item.nickname : ''}` : (item.nickname ?? dash)))
+          : h('dl', { class: 'adm-facts' },
+              h('dt', null, '类型'), h('dd', null, item.kind ?? dash),
+              h('dt', null, '位置'), h('dd', null, hasPlace(item) ? `${item.lon}, ${item.lat}` : '未附带'),
+              h('dt', null, '朝向'), h('dd', null, item.heading ?? dash),
+              h('dt', null, '地标'), h('dd', null, item.landmark_id ?? dash)),
       ]),
       (item.view || item.has_view_shot) &&
         card('游戏视角', [
@@ -3353,11 +4237,21 @@ function feedbackDetail(id: string) {
                     event.message && h('p', { class: 'adm-event-text' }, event.message),
                     event.screenshot_url && /^https:\/\//.test(event.screenshot_url) && h('a', { class: 'adm-link', href: event.screenshot_url, target: '_blank', rel: 'noopener noreferrer' }, '查看截图 ↗'))))
           : emptyState('还没有进度'),
-        !['draft', 'live', 'rejected', 'duplicate'].includes(item.status) && compose(path),
+        // 待处理申诉的回复并入右栏处置卡（「仅回复」），同屏只留一个输入框
+        item.status !== 'draft' && !isTerminal && !resolvable && compose(path),
       ]))
     // 右栏：处理面板
+    const target = () => {
+      const rec = dossier?.record, account = dossier?.account, uid = rec ? recordUid(rec) : undefined
+      const who = account ? `${account.nickname || '未命名'}（UID ${account.uid}）` : uid ? `UID ${uid}` : '提交人账号'
+      return rec && recordFp(rec) ? `${who}及同记录设备` : who
+    }
     const actions = h('aside', { class: 'adm-detail-side' },
-      card('处理', [
+      recordId ? appealEvidenceCard(recordId, item.user_id ? String(item.user_id) : undefined, (data) => { dossier = data }) : null,
+      resolvable ? appealResolveCard({
+        feedbackId, path, recordId: recordId || undefined, target, transition: runTransition,
+        secondary: transitions.filter((t) => !['approved', 'unbanned', 'upheld'].includes(t.status)),
+      }) : card('处理', [
         h('div', { class: 'adm-state' }, h('span', { class: 'adm-sub' }, '当前状态'), pill(item.status)),
         approve
           ? h('div', { class: 'adm-gate' },
@@ -3372,14 +4266,21 @@ function feedbackDetail(id: string) {
           ? h('div', { class: 'adm-transitions' },
               h('p', { class: 'adm-sub' }, approve ? '或者' : '可以改为'),
               others.map((t) => {
-                const b = h('button', { type: 'button', class: `adm-btn ${['rejected', 'duplicate'].includes(t.status) ? 'adm-btn--danger' : 'adm-btn--ghost'}` }, t.label)
+                const cls = ['rejected', 'duplicate', 'upheld'].includes(t.status)
+                  ? 'adm-btn--danger'
+                  : t.status === 'unbanned'
+                    ? 'adm-btn--jade'
+                    : 'adm-btn--ghost'
+                const b = h('button', { type: 'button', class: `adm-btn ${cls}` }, t.label)
                 b.addEventListener('click', () => runTransition(b, t))
                 return b
               }))
-          : !approve && h('p', { class: 'adm-sub' }, ['live', 'rejected', 'duplicate'].includes(item.status) ? '这条反馈已结束，没有可执行的操作。' : '制作流程进行中，状态会由制作方自动推进。'),
+          : !approve && h('p', { class: 'adm-sub' }, isTerminal
+              ? (isAppeal ? '这条申诉已结案，没有可执行的操作。' : '这条反馈已结束，没有可执行的操作。')
+              : '制作流程进行中，状态会由制作方自动推进。'),
       ]),
       card('信息', h('dl', { class: 'adm-facts adm-facts--stack' },
-        h('dt', null, '提交人'), h('dd', null, h('span', { class: 'adm-who' }, h('b', null, item.nickname), h('small', null, item.email)),
+        h('dt', null, '提交人'), h('dd', null, h('span', { class: 'adm-who' }, h('b', null, item.nickname), item.submitter_uid ? h('small', null, ` UID ${item.submitter_uid}`) : null, h('small', null, item.email)),
           item.user_id && navLink('TA 的全部反馈', { view: 'feedback', status: '', user: item.user_id }, { class: 'adm-link' })),
         h('dt', null, '提交时间'), h('dd', null, when(unix(item.submitted_at), true)),
         h('dt', null, '最近更新'), h('dd', null, `${when(unix(item.updated_at), true)}（${ago(unix(item.updated_at))}）`),
@@ -3389,7 +4290,7 @@ function feedbackDetail(id: string) {
           item.pr_url && /^https:\/\//.test(item.pr_url) && h('a', { class: 'adm-link', href: item.pr_url, target: '_blank', rel: 'noopener noreferrer' }, 'PR ↗')))))
     return [
       h('div', { class: 'adm-detail-head' }, h('h2', null, item.title), pill(item.status)),
-      h('div', { class: 'adm-detail' }, content, actions),
+      h('div', { class: `adm-detail${isAppeal ? ' adm-detail--appeal' : ''}`, 'data-feedback-id': feedbackId }, content, actions),
     ]
   }, skeleton(8))
 }
@@ -3420,7 +4321,7 @@ async function boot() {
     return denied(error instanceof ApiError && error.status === 403 ? 403 : 401)
   }
   if (me.role !== 'admin') return denied(403)
-  markSurface(document.body); markSession(me.uid)
+  // 管理后台不挂载会话标记（历史后台截图仍可解码，后台操作由审计日志记录）。
   // Legacy links: ?view=perf / ?view=timeseries etc.
   const legacy: Record<string, string> = { bans:'security', perf: 'breakdown', timeseries: 'trends', funnel: 'overview' }
   if (legacy[params.get('view') ?? '']) go({ view: legacy[params.get('view')!] }, false, true)
@@ -3429,51 +4330,283 @@ async function boot() {
 }
 boot()
 
-function screenshotTrace(refresh:()=>Promise<void>) {
-  const file=h('input',{type:'file',accept:'image/png,image/jpeg',required:true})
-  const upload=h('button',{class:'adm-btn adm-btn--sm',type:'submit'},'识别截图')
-  const form=h('form',{class:'adm-mp-filters'},h('label',null,'PNG / JPEG（最多 12 MiB）',file),upload)
-  const result=h('div',{'aria-live':'polite',class:'adm-sub'},'尚未上传截图')
-  file.onchange=()=>result.replaceChildren('尚未识别')
-  form.onsubmit=async event=>{
-    event.preventDefault()
-    const image=file.files?.[0]
-    if(!image || image.size>12*1024*1024){result.replaceChildren('请选择不超过 12 MiB 的截图');return}
-    file.disabled=upload.disabled=true; result.replaceChildren('识别中…')
-    try {
-      const response=await fetch('/api/admin/trace',{method:'POST',body:image})
-      const data=await response.json()
-      if(!response.ok) throw Error(`识别失败：${data.error ?? response.status}`)
-      if(!data.ok){result.replaceChildren('未识别到有效的截图来源');return}
-      const reason=h('input',{type:'text',maxlength:200,required:true})
-      const minutes=h('select',null,...[[0,'永久'],[10,'10 分钟'],[60,'1 小时'],[1440,'24 小时']].map(([value,label])=>h('option',{value},label)))
-      const actions=h('div',{class:'adm-mp-filters'},h('label',null,'时长',minutes),h('label',null,'原因',reason))
-      const notice=h('p',{class:'adm-sub'})
-      for(const [scope,label] of [['mp','只封联机'],['account','封禁账户'],['both','两者都封']]){
-        const button=h('button',{class:'adm-btn adm-btn--sm',type:'button'},label)
-        actions.append(button)
-        button.onclick=async()=>{
-          if(!reason.value.trim()){reason.focus();notice.textContent='请填写封禁原因';return}
-          if(scope!=='mp' && Number(minutes.value)!==0){notice.textContent='账户封禁仅支持永久时长';return}
-          if(!confirm(`确认对 UID ${data.uid} 执行「${label}」（${minutes.selectedOptions[0].text}）？`))return
-          const buttons=Array.from(actions.querySelectorAll('button'))
-          buttons.forEach(control=>control.disabled=true)
-          try {
-            const reply=await fetch('/api/admin/trace/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid:data.uid,scope,minutes:Number(minutes.value),reason:reason.value.trim()})})
-            const state=await reply.json()
-            if(!reply.ok || !state.ok) throw Error(state.accountApplied?'账户已封禁，联机封禁失败':`操作失败：${state.error ?? reply.status}`)
-            notice.textContent=`已执行：${label}`; await refresh()
-          } catch(error){notice.textContent=String(error);buttons.forEach(control=>control.disabled=false)}
-        }
-      }
-      result.replaceChildren(h('p',null,`UID ${data.uid} · ${data.account?.nickname ?? '账号资料缺失'}`),
-        h('p',null,`时间区间：${when(new Date(data.from*1000),true)} — ${when(new Date(data.to*1000),true)}`),
-        ...((data.devices?.length ? data.devices : [null]).map((device:any)=>h('p',null,`设备：${device && [device.model,device.browser,device.isp,device.city].filter(Boolean).join(' · ') || '暂无设备画像'}`))),
-        h('p',null,`同设备其他账号：${data.sameDeviceUids?.join('、') || '无'}`),actions,notice)
-    } catch(error){result.replaceChildren(String(error))}
-    finally{file.disabled=upload.disabled=false}
+/* ───────────── 截图溯源：上传带来源标记的截图 → 找到截图账号 → 处置 ───────────── */
+const traceErrors: Record<string, string> = {
+  too_large: '截图超过 12 MiB', expected_png_or_jpeg: '只支持 PNG 或 JPEG', invalid_image: '图片无法解码',
+  image_too_small: '图片尺寸过小（至少需要 200×150 像素），请重截完整画面后重试',
+  decoder_timeout: '识别超时，请裁小截图区域或换较低分辨率重试',
+  decoder_crashed: '解码线程异常中断，请换一张截图重试；若持续失败请查看服务端日志',
+  busy: '当前已有截图正在识别中，请稍候几秒后重试',
+  job_not_found: '识别任务已过期或服务已重启，请重新上传截图',
+  decode_unavailable: '识别服务暂不可用，请稍后再试', disabled: '截图溯源未开启',
+  invalid_action: '参数不完整', not_found: '账号不存在', protected_account: '不能处置管理员或你自己',
+  account_ban_requires_permanent_duration: '账户封禁只支持永久', mp_ban_failed: '联机封禁失败',
+}
+const traceErrorMessage = (code: unknown, fallback: string) =>
+  typeof code === 'string' && Object.hasOwn(traceErrors, code) ? traceErrors[code]! : fallback
+async function traceFetch(path: string, init: RequestInit) {
+  const response = await fetch(`/api/${path}`, init)
+  const parsed = await response.json().catch(() => null)
+  if (response.status === 401) { denied(401); throw new Error('登录已过期') }
+  const data = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, any> : null
+  return { response, data }
+}
+function watermarkSwitchCard() {
+  const toggle = h('input', { type: 'checkbox', role: 'switch', disabled: true, 'aria-label': '暗水印总开关' }) as HTMLInputElement
+  const state = h('span', { class: 'adm-guard-meta' }, '读取中…')
+  const meta = h('p', { class: 'adm-sub' }, '正在获取服务端暗水印状态，未读取到前默认按关闭处理')
+  const retry = h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--ghost', hidden: true }, '重试') as HTMLButtonElement
+  const switchRow = h('label', { class: 'adm-npc-switch' },
+    h('span', { class: 'adm-npc-switch-text' },
+      h('b', null, '全站暗水印'),
+      h('span', null, '关闭后新截图不再带溯源水印，已截的图仍可核对')),
+    toggle,
+    h('i', { 'aria-hidden': 'true' }))
+  let current = false
+  let busy = false
+
+  const paintState = (data: { enabled?: unknown; configured?: unknown; updatedAt?: unknown; updatedBy?: unknown; updatedByNickname?: unknown } | null, errorMessage = '') => {
+    if (errorMessage || typeof data?.enabled !== 'boolean') {
+      // 前端读不到开关状态时按「关」处理，避免误开启
+      current = false
+      toggle.checked = false
+      toggle.disabled = true
+      state.textContent = '状态未知 · 按关闭处理'
+      meta.textContent = errorMessage || '未获取到开关状态，当前按关闭处理'
+      retry.hidden = false
+      return
+    }
+    retry.hidden = true
+    current = data.enabled
+    toggle.checked = current
+    toggle.disabled = busy
+    state.textContent = current ? (data.configured === false ? '已开启（未配密钥）' : '已开启') : '已关闭'
+    const who = typeof data.updatedByNickname === 'string' && data.updatedByNickname
+      ? data.updatedByNickname
+      : typeof data.updatedBy === 'string' && data.updatedBy
+        ? data.updatedBy
+        : ''
+    const at = Number(data.updatedAt) > 0 ? when(unix(Number(data.updatedAt)), true) : ''
+    const auditText = who || at ? `最近变更：${[who, at].filter(Boolean).join(' · ')}` : '尚未变更（默认开启）'
+    meta.textContent = data.configured === false
+      ? `服务端未配置 TRACE_SECRET，当前无法下发水印 · ${auditText}`
+      : auditText
   }
-  return card('截图溯源',[form,result])
+
+  const load = async () => {
+    retry.disabled = true
+    try {
+      const { response, data } = await traceFetch('admin/trace/settings', { method: 'GET', cache: 'no-store' })
+      if (!response.ok || typeof data?.enabled !== 'boolean') {
+        paintState(null, `读取失败（${response.status}），当前按关闭处理`)
+        return
+      }
+      paintState(data)
+    } catch {
+      paintState(null, '无法读取开关状态，当前按关闭处理')
+    } finally {
+      retry.disabled = false
+    }
+  }
+
+  retry.onclick = () => void load()
+  toggle.addEventListener('change', () => {
+    if (busy) { toggle.checked = current; return }
+    const next = toggle.checked
+    busy = true
+    toggle.disabled = true
+    void (async () => {
+      try {
+        const { response, data } = await traceFetch('admin/trace/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        })
+        if (!response.ok || data?.ok !== true || typeof data?.enabled !== 'boolean') {
+          throw new Error(traceErrors[data?.error] ?? `保存失败（${response.status}）`)
+        }
+        paintState(data)
+        toast(data.enabled ? '暗水印已开启' : '暗水印已关闭，已截的图仍可核对')
+      } catch (error) {
+        toggle.checked = current
+        toast(error instanceof Error ? error.message : '切换失败', 'error')
+      } finally {
+        busy = false
+        toggle.disabled = false
+      }
+    })()
+  })
+
+  void load()
+  return card('暗水印', [switchRow, meta], {
+    actions: h('div', { class: 'adm-cap-tools' }, state, retry, navLink('操作记录', { view: 'audit', target_type: 'trace' }, { class: 'adm-link' })),
+    className: 'adm-sec-watermark',
+  })
+}
+function screenshotTrace(refresh: () => Promise<void>) {
+  const maxBytes = 12 * 1024 * 1024, idleTitle = '拖入、粘贴或点击选择截图'
+  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/jpg', class: 'adm-drop-input', 'aria-label': '选择截图', title: 'PNG / JPEG，不超过 12 MiB' }) as HTMLInputElement
+  const thumb = h('img', { class: 'adm-drop-thumb', alt: '' }) as HTMLImageElement
+  const icon = h('span', { class: 'adm-drop-icon', 'aria-hidden': 'true' }, '⇡')
+  const title = h('b', null, idleTitle), meta = h('span', null)
+  const zone = h('label', { class: 'adm-drop' }, file, icon, thumb, h('span', { class: 'adm-drop-text' }, title, meta))
+  const upload = h('button', { class: 'adm-btn adm-btn--sm adm-btn--jade', type: 'submit', disabled: true }, '识别截图') as HTMLButtonElement
+  const form = h('form', { class: 'adm-trace-form' }, zone, upload)
+  const result = h('div', { class: 'adm-trace-result', 'aria-live': 'polite' })
+  thumb.hidden = true; upload.hidden = true
+  // 每次换图或识别都递增；旧图的识别结果晚到时直接丢弃，免得挂在新图下面封错人
+  let picked: File | null = null, preview = '', traceSeq = 0
+  const note = (heading: string, text: string, alert = false) =>
+    h('div', { class: 'adm-trace-note', role: alert ? 'alert' : null }, h('b', null, heading), h('span', null, text))
+  /** 按文件头识别真实类型：PNG 89 50 4E 47，JPEG FF D8 FF。 */
+  const sniffImage = async (file: File): Promise<'png' | 'jpeg' | null> => {
+    const head = new Uint8Array(await file.slice(0, 4).arrayBuffer().catch(() => new ArrayBuffer(0)))
+    if (head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) return 'png'
+    if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return 'jpeg'
+    // 文件头读不到（极少见）时退回 MIME，避免误伤
+    if (head.length === 0 && /^image\/(png|jpe?g)$/i.test(file.type)) return /jpe?g/i.test(file.type) ? 'jpeg' : 'png'
+    return null
+  }
+  // 选中即识别：拖入、粘贴、点选后不用再点按钮；按钮留作重新识别
+  const pick = (next: File | null | undefined) => {
+    if (preview) URL.revokeObjectURL(preview)
+    traceSeq++
+    picked = next ?? null; preview = ''
+    result.replaceChildren(); upload.classList.remove('is-busy')
+    thumb.hidden = !picked; icon.hidden = !!picked; upload.hidden = !picked
+    if (!picked) { title.textContent = idleTitle; meta.textContent = ''; upload.disabled = true; return }
+    preview = URL.createObjectURL(picked); thumb.src = preview
+    title.textContent = picked.name || '粘贴的截图'
+    meta.textContent = fmt.bytes(picked.size)
+    // 有些来源（手机相册、剪贴板、部分截图工具）给的 MIME 是 image/jpg、
+    // application/octet-stream 甚至是空字符串，只看 MIME 会把合规原图拒掉，
+    // 这里按文件头判断真实类型。
+    const image = picked
+    const seq = traceSeq
+    upload.disabled = true
+    void (async () => {
+      const kind = await sniffImage(image)
+      if (picked !== image || seq !== traceSeq || !form.isConnected) return
+      const problem = !kind ? '只支持 PNG 或 JPEG（请传原图，不要改扩展名）' : image.size > maxBytes ? '截图超过 12 MiB' : ''
+      upload.disabled = !!problem
+      if (problem) result.replaceChildren(note('换一张截图', problem, true))
+      else form.requestSubmit()
+    })()
+  }
+  file.addEventListener('change', () => pick(file.files?.[0]))
+  zone.addEventListener('dragover', (event) => { event.preventDefault(); zone.classList.add('is-over') })
+  zone.addEventListener('dragleave', () => zone.classList.remove('is-over'))
+  zone.addEventListener('drop', (event) => { event.preventDefault(); zone.classList.remove('is-over'); pick(event.dataTransfer?.files[0]) })
+  form.addEventListener('paste', (event) => {
+    const pasted = event.clipboardData?.files[0]
+    if (pasted) { event.preventDefault(); pick(pasted) }
+  })
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault()
+    if (!picked || upload.disabled) return
+    const seq = ++traceSeq, image = picked
+    upload.disabled = true; upload.classList.add('is-busy')
+    const statusLine = h('p', { class: 'adm-sub' }, '识别中…')
+    result.replaceChildren(statusLine)
+    try {
+      let { response, data } = await traceFetch('admin/trace?async=1', { method: 'POST', body: image })
+      if (seq !== traceSeq || !form.isConnected) return
+      const startedAt = Date.now()
+      const maxPollMs = 60_000
+      while (response.status === 202) {
+        if (data?.status !== 'decoding' || typeof data?.jobId !== 'string' || !data.jobId.trim()) {
+          throw new Error(traceErrors.decode_unavailable)
+        }
+        const elapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000))
+        statusLine.textContent = `解码中…（已耗时 ${elapsedSec} 秒，无水印截图完整扫描约需 20 秒）`
+        if (Date.now() - startedAt > maxPollMs) throw new Error(traceErrors.decoder_timeout)
+        await new Promise((resolve) => window.setTimeout(resolve, 1200))
+        if (seq !== traceSeq || !form.isConnected) return
+        ;({ response, data } = await traceFetch(`admin/trace?job=${encodeURIComponent(data.jobId)}`, { method: 'GET', cache: 'no-store' }))
+        if (seq !== traceSeq || !form.isConnected) return
+      }
+      if (!response.ok) throw new Error(traceErrorMessage(data?.error, `识别失败（${response.status}）`))
+      if (data?.ok === true && Number.isFinite(data?.uid)) {
+        result.replaceChildren(traceHit(data, refresh))
+      } else if (data?.ok === false && data?.confidence === 'none') {
+        result.replaceChildren(note('未检出有效水印', '该截图可能来自创建角色页等未启用溯源的界面，或处于未登录状态、被过度裁切压缩。'))
+      } else {
+        throw new Error(traceErrorMessage(data?.error, traceErrors.decode_unavailable))
+      }
+    } catch (error) {
+      if (seq !== traceSeq || !form.isConnected) return
+      result.replaceChildren(note('识别失败', error instanceof Error ? error.message : String(error), true))
+    } finally {
+      if (seq === traceSeq) { upload.disabled = !picked; upload.classList.remove('is-busy') }
+    }
+  })
+  return card('截图溯源', [form, result], { className: 'adm-trace' })
+}
+function traceHit(data: any, refresh: () => Promise<void>) {
+  const devices = (data.devices ?? []) as any[]
+  const others = (data.sameDeviceUids ?? []) as number[]
+  const deviceText = (device: any) => [device?.model, device?.browser, device?.isp, device?.city].filter(Boolean).join(' · ')
+  const from = when(new Date(data.from * 1000)), to = when(new Date(data.to * 1000))
+  const [fromDay, fromTime] = from.split(' '), [toDay, toTime] = to.split(' ')
+  const span = fromDay === toDay && fromTime && toTime ? `${fromDay} ${fromTime}–${toTime}` : `${from} – ${to}`
+  const minutes = h('select', { class: 'adm-select', 'aria-label': '封禁时长' },
+    ...[['0', '永久'], ['10', '10 分钟'], ['60', '1 小时'], ['1440', '24 小时']].map(([v, t]) => h('option', { value: v }, t))) as HTMLSelectElement
+  const reason = h('input', { type: 'text', class: 'adm-input', maxlength: 200, required: true, placeholder: '封禁原因（玩家可见）', 'aria-label': '封禁原因' }) as HTMLInputElement
+  const notice = h('p', { class: 'adm-sec-hint', 'aria-live': 'polite' })
+  const scopes: [string, string][] = [['mp', '只封联机'], ['account', '封禁账户'], ['both', '两者都封']]
+  let finished = false
+  const buttons = scopes.map(([scope, label]) => {
+    const button = h('button', { type: 'button', class: `adm-btn adm-btn--sm ${scope === 'mp' ? 'adm-btn--ghost' : 'adm-btn--danger'}` }, label) as HTMLButtonElement
+    button.onclick = async () => {
+      const text = reason.value.trim()
+      if (!text) { notice.textContent = '先填写封禁原因'; reason.focus(); return }
+      const ok = await confirmDialog({
+        title: label, tone: 'seal', confirm: label,
+        body: h('p', null, `UID ${data.uid}${data.account?.nickname ? `（${data.account.nickname}）` : ''} · ${minutes.selectedOptions[0].text}`, h('br'), `原因：${text}`),
+      })
+      if (ok === null) return
+      await act(button, async () => {
+        // 请求期间三个处置按钮一起锁住，免得同一张截图并发两次不同范围的封禁；结束后由 sync() 恢复
+        for (const other of buttons) other.disabled = true
+        const { response, data: state } = await traceFetch('admin/trace/action', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ uid: data.uid, scope, minutes: Number(minutes.value), reason: text }),
+        })
+        if (!response.ok || !state?.ok) throw new Error(state?.accountApplied ? '账户已封禁，但联机封禁失败' : traceErrorMessage(state?.error, `操作失败（${response.status}）`))
+        finished = true
+        notice.textContent = `已执行「${label}」`
+        toast(`UID ${data.uid} 已${label}`)
+        await refresh()
+      })
+      sync()
+    }
+    return button
+  })
+  // 账户封禁只支持永久：选了限时就直接锁住账户相关按钮，而不是点了再报错
+  const sync = () => {
+    const permanent = minutes.value === '0'
+    for (const [index, button] of buttons.entries()) {
+      button.disabled = finished || (index > 0 && !permanent)
+      button.title = !finished && index > 0 && !permanent ? '账户封禁只支持永久' : ''
+    }
+    if (!finished) notice.textContent = permanent ? '' : '账户封禁只支持永久'
+  }
+  reason.addEventListener('input', () => { if (notice.textContent === '先填写封禁原因') sync() })
+  minutes.addEventListener('change', sync)
+  sync()
+  return h('article', { class: 'adm-trace-hit' },
+    h('header', { class: 'adm-trace-head' },
+      h('b', null, `UID ${data.uid}`), h('span', null, data.account?.nickname ?? '账号资料缺失'),
+      h('time', { class: 'adm-trace-when', title: '截图时段' }, span)),
+    h('ul', { class: 'adm-trace-devs', 'aria-label': '截图设备' }, ...(devices.length
+      ? [...devices.slice(0, 3).map((device) => h('li', { title: deviceText(device) || null }, deviceText(device) || '未知设备')),
+        devices.length > 3 ? h('li', { class: 'adm-sub' }, `另有 ${devices.length - 3} 台`) : null]
+      : [h('li', { class: 'adm-sub' }, '暂无设备画像')])),
+    others.length ? h('p', { class: 'adm-trace-peers' }, h('span', null, '同设备'), ...others.map((uid) => h('code', { class: 'adm-pill' }, String(uid)))) : null,
+    h('div', { class: 'adm-trace-act' },
+      h('div', { class: 'adm-trace-fields' }, minutes, reason),
+      h('div', { class: 'adm-trace-btns' }, ...buttons),
+      notice))
 }
 
 function securityCard(user: { id: string; email: string }) {

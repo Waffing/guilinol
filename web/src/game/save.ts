@@ -75,10 +75,18 @@ export interface MissionHistoryEntry {
   lastAt: number
 }
 
+export interface SharedEbikeCompSaveState {
+  lastAt: number
+  dayKey: string
+  dayCount: number
+}
+
 export interface SaveEconomyBlock {
   helicopterTours: number
   claimedSpotBounties: string[]
   claimedMissionFirstClear: string[]
+  claimedSharedEbikeComp: string[]
+  sharedEbikeCompState: SharedEbikeCompSaveState
   completedMissionCounts: Record<string, number>
   missionHistory: Record<string, MissionHistoryEntry>
   txHistoryRing: LedgerTxRecord[]
@@ -91,10 +99,15 @@ export interface SaveMetaBlock {
 }
 
 import {emptyFishing, readFishing, type FishingSave} from '../fishing/save-block'
+import {emptyAchievements, mergeAchievements, readAchievements, type AchievementSave} from '../achievements/store'
+import {emptyCards, mergeCards, readCards, type CardsSave} from '../cards/save-block'
 
 export interface LocalSaveV1 {
   fishing: FishingSave
+  cards: CardsSave
   [AVATAR_KEY]?: Avatar
+  /** 成就：成就点 / 解锁 / 统计 / 称号与装饰（IDOK-643）。 */
+  achievements: AchievementSave
   schemaVersion: 2
   money: number
   owned: string[]
@@ -302,6 +315,8 @@ function sanitizeTxRing(raw: unknown, limit = TX_HISTORY_RING_LIMIT): LedgerTxRe
 export function createDefaultSave(nowMs = Date.now()): LocalSaveV1 {
   return {
     fishing: emptyFishing(),
+    achievements: emptyAchievements(),
+    cards: emptyCards(),
     schemaVersion: SAVE_SCHEMA_VERSION,
     packs: [],
     money: DEFAULT_START_MONEY,
@@ -318,6 +333,8 @@ export function createDefaultSave(nowMs = Date.now()): LocalSaveV1 {
       helicopterTours: 0,
       claimedSpotBounties: [],
       claimedMissionFirstClear: [],
+      claimedSharedEbikeComp: [],
+      sharedEbikeCompState: {lastAt: 0, dayKey: '', dayCount: 0},
       completedMissionCounts: {},
       missionHistory: {},
       txHistoryRing: [],
@@ -342,6 +359,8 @@ export function cloneSave(save: LocalSaveV1): LocalSaveV1 {
   return {
     schemaVersion: SAVE_SCHEMA_VERSION,
     fishing: structuredClone(save.fishing ?? emptyFishing()),
+    achievements: structuredClone(save.achievements ?? emptyAchievements()),
+    cards: readCards(save.cards),
     [AVATAR_KEY]: sanitizeAvatar(save[AVATAR_KEY]),
     packs: readPacks(save.packs),
     money: save.money,
@@ -363,6 +382,12 @@ export function cloneSave(save: LocalSaveV1): LocalSaveV1 {
       helicopterTours: save.economy.helicopterTours,
       claimedSpotBounties: [...save.economy.claimedSpotBounties],
       claimedMissionFirstClear: [...save.economy.claimedMissionFirstClear],
+      claimedSharedEbikeComp: [...(save.economy.claimedSharedEbikeComp ?? [])],
+      sharedEbikeCompState: {
+        lastAt: save.economy.sharedEbikeCompState?.lastAt ?? 0,
+        dayKey: save.economy.sharedEbikeCompState?.dayKey ?? '',
+        dayCount: save.economy.sharedEbikeCompState?.dayCount ?? 0,
+      },
       completedMissionCounts: {...save.economy.completedMissionCounts},
       missionHistory,
       txHistoryRing: save.economy.txHistoryRing.map(tx => ({...tx})),
@@ -449,6 +474,23 @@ export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSave
     ...(Array.isArray(rawEco?.firstClearClaimed) ? rawEco!.firstClearClaimed : []),
     ...(Array.isArray(raw.firstClearClaimed) ? raw.firstClearClaimed : []),
   ])
+  const claimedSharedEbikeComp = uniqueStrings([
+    ...(Array.isArray(rawEco?.claimedSharedEbikeComp) ? rawEco!.claimedSharedEbikeComp : []),
+  ]).slice(-512)
+  const rawCompState = rawEco && isPlainObject(rawEco.sharedEbikeCompState) ? rawEco.sharedEbikeCompState : null
+  const sharedEbikeCompState: SharedEbikeCompSaveState = {
+    lastAt:
+      rawCompState && typeof rawCompState.lastAt === 'number' && Number.isFinite(rawCompState.lastAt) && rawCompState.lastAt > 0
+        ? Math.trunc(rawCompState.lastAt)
+        : 0,
+    dayKey: rawCompState && typeof rawCompState.dayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawCompState.dayKey)
+      ? rawCompState.dayKey
+      : '',
+    dayCount:
+      rawCompState && typeof rawCompState.dayCount === 'number' && Number.isFinite(rawCompState.dayCount) && rawCompState.dayCount > 0
+        ? Math.min(99, Math.trunc(rawCompState.dayCount))
+        : 0,
+  }
 
   const completedMissionCounts: Record<string, number> = {}
   const missionHistory: Record<string, MissionHistoryEntry> = {}
@@ -489,6 +531,8 @@ export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSave
 
   const save: LocalSaveV1 = {
     fishing: readFishing(raw.fishing),
+    achievements: readAchievements(raw.achievements),
+    cards: readCards(raw.cards),
     schemaVersion: SAVE_SCHEMA_VERSION,
     money,
     owned: mirrorOwnedModels(vehicles, rawOwned),
@@ -503,6 +547,8 @@ export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSave
       helicopterTours: typeof rawEco?.helicopterTours === 'number' && Number.isSafeInteger(rawEco.helicopterTours) ? Math.max(0, rawEco.helicopterTours) : 0,
       claimedSpotBounties,
       claimedMissionFirstClear,
+      claimedSharedEbikeComp,
+      sharedEbikeCompState,
       completedMissionCounts,
       missionHistory,
       txHistoryRing: sanitizeTxRing(rawEco?.txHistoryRing),
@@ -560,6 +606,13 @@ let lifecycleBound = false
 
 export function getActiveSaveSnapshot(): Readonly<LocalSaveV1> {
   return activeSave
+}
+
+/**
+ * 把成就块挂到内存存档上：不写盘、不动 updatedAt。下一次真正的存档写入会顺带带走它。
+ */
+export function stageAchievements(block: AchievementSave): void {
+  activeSave = {...activeSave, achievements: structuredClone(block)}
 }
 
 export function setSaveStorageForTest(storage: StorageLike | null): void {
@@ -788,6 +841,21 @@ export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSav
   const ownedPresetIds = uniqueStrings([...cloud.wardrobe.ownedPresetIds, ...local.wardrobe.ownedPresetIds])
   const claimedSpotBounties = uniqueStrings([...cloud.economy.claimedSpotBounties, ...local.economy.claimedSpotBounties])
   const claimedMissionFirstClear = uniqueStrings([...cloud.economy.claimedMissionFirstClear, ...local.economy.claimedMissionFirstClear])
+  const claimedSharedEbikeComp = uniqueStrings([...cloud.economy.claimedSharedEbikeComp, ...local.economy.claimedSharedEbikeComp]).slice(-512)
+  const cComp = cloud.economy.sharedEbikeCompState
+  const lComp = local.economy.sharedEbikeCompState
+  const mergedCompDayKey = cComp.dayKey >= lComp.dayKey ? cComp.dayKey : lComp.dayKey
+  const mergedCompDayCount =
+    cComp.dayKey === lComp.dayKey
+      ? Math.max(cComp.dayCount, lComp.dayCount)
+      : mergedCompDayKey === cComp.dayKey
+        ? cComp.dayCount
+        : lComp.dayCount
+  const sharedEbikeCompState: SharedEbikeCompSaveState = {
+    lastAt: Math.max(cComp.lastAt, lComp.lastAt),
+    dayKey: mergedCompDayKey,
+    dayCount: mergedCompDayCount,
+  }
 
   const completedMissionCounts: Record<string, number> = {...cloud.economy.completedMissionCounts}
   const missionHistory: Record<string, MissionHistoryEntry> = {}
@@ -849,6 +917,8 @@ export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSav
 
   const merged: LocalSaveV1 = {
     fishing: readFishing(newer.fishing),
+    achievements: mergeAchievements(local.achievements, cloud.achievements),
+    cards: mergeCards(readCards(local.cards), readCards(cloud.cards)),
     schemaVersion: SAVE_SCHEMA_VERSION,
     [AVATAR_KEY]: newer[AVATAR_KEY] ?? older[AVATAR_KEY],
     packs: readPacks(newer.packs),
@@ -868,6 +938,8 @@ export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSav
       helicopterTours: Math.max(local.economy.helicopterTours, cloud.economy.helicopterTours),
       claimedSpotBounties,
       claimedMissionFirstClear,
+      claimedSharedEbikeComp,
+      sharedEbikeCompState,
       completedMissionCounts,
       missionHistory,
       txHistoryRing,

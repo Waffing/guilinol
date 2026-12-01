@@ -2,7 +2,7 @@ import {getPlayMode} from '../game/play-mode'
 import R from '@dimforge/rapier3d-compat'
 import * as THREE from 'three'
 import {look} from '../look/config'
-import {underpassFloor} from '../tunnels'
+import {openWellAt,underpassFloor} from '../tunnels'
 import {walkConfig as cfg} from './config'
 import {nearbyTunnels,tunnelCeiling,type Tunnel} from '../station-tunnels'
 import type {createPhysics} from './physics'
@@ -10,6 +10,18 @@ import driveCamera from '../drive/camera.json' with {type:'json'}
 
 type Physics = Awaited<ReturnType<typeof createPhysics>>
 const identity = {x:0,y:0,z:0,w:1}
+
+const eyeFocus = new THREE.Vector3(), eyeDir = new THREE.Vector3()
+/** First-person eye pose (IDOK-178): on the eyes, looking level at pitch = cfg.pitch. */
+export function placeFirstPersonCamera(camera:THREE.Camera, figurePos:THREE.Vector3, yaw:number, pitch:number, lowerFocus=0) {
+  eyeFocus.set(figurePos.x,figurePos.y+1.62-lowerFocus,figurePos.z)
+  // 第三人称默认俯视 cfg.pitch；第一人称把它减掉，默认平视，仰视余量也够看山顶。
+  const eyePitch=pitch-cfg.pitch
+  eyeDir.set(Math.sin(yaw)*Math.cos(eyePitch),Math.sin(eyePitch),Math.cos(yaw)*Math.cos(eyePitch))
+  // eyeDir 指向身后（第三人称相机在 focus+dir·dist、看向 focus），所以第一人称要朝 -dir 看。
+  camera.position.copy(eyeFocus).addScaledVector(eyeDir,-.08)
+  camera.lookAt(eyeFocus.x-eyeDir.x,eyeFocus.y-eyeDir.y,eyeFocus.z-eyeDir.z)
+}
 
 export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
   const roofs=tunnels.filter(section=>!section.openCut)
@@ -36,19 +48,15 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
   }
 
   let priorFov:number|undefined
-  function update(camera:THREE.PerspectiveCamera, figurePos:THREE.Vector3, yaw:number, pitch:number, desiredDist:number, dt:number, snap=false,driving=false,first=false,lowerFocus=0) {
+  let recoveryHold=0
+  function update(camera:THREE.PerspectiveCamera, figurePos:THREE.Vector3, yaw:number, pitch:number, desiredDist:number, dt:number, snap=false,driving=false,first=false,lowerFocus=0,walking=true) {
     if(driving && priorFov===undefined){priorFov=camera.fov;camera.fov=driveCamera.fov;camera.updateProjectionMatrix()}
     else if(!driving && priorFov!==undefined){camera.fov=priorFov;priorFov=undefined;camera.updateProjectionMatrix()}
     // IDOK-178 第一人称：相机直接落在眼睛上，不做第三人称那一整套防穿透/天花板收束（那条路径会
     // 把相机顶到 0.12m 的最小安全距离上，玩家会看到自己后脑勺）。
     if(first){
-      focus.set(figurePos.x,figurePos.y+1.62-lowerFocus,figurePos.z)
-      // 第三人称默认俯视 cfg.pitch；第一人称把它减掉，默认平视，仰视余量也够看山顶。
-      const eyePitch=pitch-cfg.pitch
-      dir.set(Math.sin(yaw)*Math.cos(eyePitch),Math.sin(eyePitch),Math.cos(yaw)*Math.cos(eyePitch))
-      // dir 指向身后（第三人称相机在 focus+dir·dist、看向 focus），所以第一人称要朝 -dir 看。
-      camera.position.copy(focus).addScaledVector(dir,-.08)
-      camera.lookAt(focus.x-dir.x,focus.y-dir.y,focus.z-dir.z)
+      placeFirstPersonCamera(camera,figurePos,yaw,pitch,lowerFocus)
+      focus.copy(eyeFocus)
       currentDist=0;lastClipped=false;lastBlocked=false;lastCeiling=Infinity;initialized=false
       return
     }
@@ -90,11 +98,17 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
     const safeDist = castClear(dir,targetDist)
 
     lastClipped = ducked || safeDist<desiredDist-.05
+    const elapsed=THREE.MathUtils.clamp(dt,0,.1)
+    if(!walking||!initialized||snap)recoveryHold=0
+    else if(lastClipped&&safeDist<=currentDist)recoveryHold=.12
     if(!initialized || snap || safeDist<=currentDist) {
       currentDist = safeDist
       initialized = true
     } else {
-      currentDist = THREE.MathUtils.damp(currentDist,safeDist,cfg.camRecover,Math.min(.1,Math.max(0,dt)))
+      const recovering=Math.max(0,elapsed-recoveryHold)
+      recoveryHold=Math.max(0,recoveryHold-elapsed)
+      const next=THREE.MathUtils.damp(currentDist,safeDist,cfg.camRecover,recovering)
+      currentDist=walking?Math.min(next,currentDist+6*recovering):next
     }
 
     function undergroundAt(x:number, z:number, footY:number) {
@@ -102,7 +116,8 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
     }
 
     const activeUg = footY < 149.8 ? undergroundAt(figurePos.x, figurePos.z, footY) : undefined
-    const ugCeilLimit = activeUg !== undefined && footY < 148.6 ? activeUg + 3.04 - cfg.camRadius : Infinity
+    // Covered underpass only: an open landmark stairwell has sky over it, so capping there drops the camera mid-flight.
+    const ugCeilLimit = activeUg !== undefined && footY < 148.6 && !openWellAt(figurePos.x, figurePos.z, footY) ? activeUg + 3.04 - cfg.camRadius : Infinity
 
     function resolveCamBounds(cx:number, cz:number, baseCeil:number) {
       const camDeck = anyDeck ? sim.surface(cx, cz, 'deck', footY + 18, 20) : null

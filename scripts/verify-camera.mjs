@@ -40,16 +40,24 @@ try {
   await page.route('**/api/live', route => route.fulfill({status: 200, contentType: 'application/json', body: '{"online":42}'}))
 
   await page.goto(url, {waitUntil: 'domcontentloaded', timeout: 120000})
-  await page.waitForFunction(() => window.viewer?.walk?.active, null, {timeout: 120000})
-  // dock 要等加载幕退场才真的可点（幕会晚于 viewer 出现，直接等"射线打中按钮本身"最稳）。
-  await page.waitForFunction(() => {
-    const gear = document.querySelector('.dock-gear')
-    if (!gear) return false
-    const rect = gear.getBoundingClientRect()
-    if (!rect.width) return false
-    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-    return !!hit && gear.contains(hit)
-  }, null, {timeout: 120000})
+  // SwiftShader 软渲染下 Playwright 的注入式等待（waitForFunction / waitForSelector）会绑到被 HUD 重绘
+  // 丢弃的旧 execution context，偶发永远不返回；统一改成显式 evaluate 轮询，每次读的都是当前 DOM。
+  const until = async (label, probe, timeoutMs = 60000, arg = null) => {
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      if (await page.evaluate(probe, arg)) return true
+      if (Date.now() >= deadline) {
+        console.log(`${label} timeout`, 'errors', JSON.stringify(errors))
+        return false
+      }
+      await page.waitForTimeout(250)
+    }
+  }
+  assert.equal(await until('walk init', () => !!window.viewer?.walk?.active, 180000), true, 'walk viewer should become active')
+  // 加载幕 .ld-veil 会吃掉合成点击（软渲染下幕要几十秒才移除，期间 dock 布局仍是 0×0）；
+  // 等它真正从 DOM 移除再派发点击，否则 openRack() 根本收不到。
+  assert.equal(await until('HUD ready', () => !document.querySelector('.ld-veil') && !!document.querySelector('.dock-gear'), 180000), true,
+    'the loading veil should be gone before clicking the dock')
   // swiftshader 下画布一直在重绘，Playwright 的「stable」判定会一直等；直接派发指针事件即可拿焦点。
   await page.evaluate(() => {
     const canvas = document.querySelector('canvas[data-engine]')
@@ -63,13 +71,12 @@ try {
   // dock 的按钮列会在图册/小地图挂上来时上下跳，Playwright 的"可点"判定会一直被打断；
   // 这里用 DOM 派发点击（走的是同一个 click handler），只跳过命中测试这一步。
   const tap = async selector => {
-    await page.waitForSelector(selector, {state: 'attached', timeout: 20000})
-    return page.evaluate(sel => {
+    assert.equal(await until(`tap ${selector}`, sel => {
       const element = document.querySelector(sel)
-      if (!element) throw Error(`missing ${sel}`)
+      if (!element) return false
       element.click()
       return true
-    }, selector)
+    }, 30000, selector), true, `tap ${selector} should find and click the element`)
   }
 
   // 1) 相机包
@@ -83,22 +90,22 @@ try {
     }
   })
   assert.equal(rack.open, true, 'gear rack should open')
-  assert.equal(rack.cards, 7, 'gear rack should list seven bodies')
-  for (const name of ['索尼 A7R II', '大疆 Osmo Action 6', '大疆 Osmo Pocket 4 Pro']) {
-    assert.ok(rack.names.includes(name), `gear rack should include ${name}: ${rack.names.join(' / ')}`)
-  }
+  assert.equal(rack.cards, 2, 'gear rack should list only the GLI SLR and the GLI Pocket')
+  assert.deepEqual(rack.names, ['GLI 单反', 'GLI Pocket'], 'both bodies carry the GLI brand')
+  assert.ok(!rack.names.some(name => /临江|浪尖|石阶|萤火|索尼|大疆|Osmo|A7R/.test(name)),
+    `legacy brand names should be gone: ${rack.names.join(' / ')}`)
   console.log('rack', JSON.stringify(rack))
 
-  await tap('[data-body=thumb]')
+  await tap('[data-body=pocket]')
   const equipped = await page.evaluate(() => JSON.parse(localStorage.getItem('glol.prefs') ?? '{}').gear?.equipped)
-  assert.equal(equipped, 'thumb', 'equipping should persist to prefs')
-  assert.equal(await page.evaluate(() => !!document.querySelector('.gear-card.on[data-body=thumb]')), true, 'equipped card should be marked')
+  assert.equal(equipped, 'pocket', 'equipping should persist to prefs')
+  assert.equal(await page.evaluate(() => !!document.querySelector('.gear-card.on[data-body=pocket]')), true, 'equipped card should be marked')
   await tap('.gear-close')
   // 物品栏由 play.tick 每帧刷新，软渲染下一次 tick 可能要等好几秒；关掉相机包后等它真的出现再断言。
-  await page.waitForFunction(() => {
+  assert.equal(await until('hotbar', () => {
     const bar = document.querySelector('.hotbar')
     return !!bar && !bar.hidden
-  }, null, {timeout: 90000})
+  }, 90000), true, 'hotbar should show while walking')
 
   // 2) IDOK-238：默认空手（右臂跟走路动画），底部物品栏按 2 才拿相机，镜头朝角色前方；按 1 收起
   const handState = () => page.evaluate(() => {
@@ -129,7 +136,7 @@ try {
   assert.equal(empty.blend, 0, 'right arm should stay in the walk animation while empty-handed')
   await page.screenshot({path: 'captures/hotbar-hand.png'})
   await page.keyboard.press('Digit2')
-  await page.waitForFunction(() => window.viewer.walk.handAnchor().children.some(child => /^camera-/.test(child.name)), null, {timeout: 60000})
+  assert.equal(await until('camera on hand', () => !!window.viewer?.walk?.handAnchor?.()?.children.some(child => /^camera-/.test(child.name)), 60000), true, 'camera should appear on the hand')
   const held = await handState()
   assert.equal(held.on, 'camera', 'pressing 2 should select the camera slot')
   assert.ok(held.blend > 0.9, `camera hold should engage, blend=${held.blend}`)
@@ -137,7 +144,10 @@ try {
   assert.ok(held.ahead > 0.1, `camera should sit in front of the chest, ${held.ahead} m`)
   await page.screenshot({path: 'captures/hotbar-camera.png'})
   await page.keyboard.press('Digit1')
-  await page.waitForFunction(() => !window.viewer.walk.handAnchor().children.some(child => /^camera-/.test(child.name)), null, {timeout: 30000})
+  assert.equal(await until('camera away', () => {
+    const anchor = window.viewer?.walk?.handAnchor?.()
+    return !!anchor && !anchor.children.some(child => /^camera-/.test(child.name))
+  }, 30000), true, 'camera should be put away')
   const back = await handState()
   assert.equal(back.props, 0, 'pressing 1 should put the camera away')
   console.log('hand', JSON.stringify({empty, held, back}))
@@ -145,7 +155,7 @@ try {
 
   // 3) 进拍照模式：只有普通拍照的那一排 UI，没有参数面板 / 构图辅助
   await tap('.dock-photo')
-  await page.waitForFunction(() => document.body.dataset.photo === 'on', null, {timeout: 15000})
+  assert.equal(await until('photo mode', () => document.body.dataset.photo === 'on', 30000), true, 'photo mode should open')
   const opened = await page.evaluate(() => ({
     bar: !document.querySelector('.photo-bar').hidden,
     sky: [...document.querySelectorAll('.photo-bar [data-group=sky] button')].map(node => node.textContent.trim()),
@@ -170,7 +180,7 @@ try {
   const shoot = async () => {
     await page.evaluate(() => delete window.lastPhoto)
     await tap('.photo-shutter')
-    await page.waitForFunction(() => !!window.lastPhoto, null, {timeout: 60000})
+    assert.equal(await until('photo saved', () => !!window.lastPhoto, 90000), true, 'shutter should save a photo')
     return page.evaluate(() => window.lastPhoto)
   }
   const photo = await shoot()
@@ -181,7 +191,7 @@ try {
   assert.ok(photo.settings.iso > 0, 'auto exposure should pick a real ISO')
   assert.ok(photo.settings.shutter > 0, 'auto exposure should pick a real shutter')
   assert.ok(photo.bytes > 40000, `photo should weigh something, got ${photo.bytes}`)
-  assert.equal(photo.body, 'thumb', 'photo should be taken with the equipped body')
+  assert.equal(photo.body, 'pocket', 'photo should be taken with the equipped body')
   console.log('shot', JSON.stringify(photo))
 
   // 4b) 换滤镜再拍一张：像素内容应该变
@@ -197,23 +207,21 @@ try {
     return {open: !!mask && !mask.hidden, cards: document.querySelectorAll('.gear-card').length}
   })
   assert.equal(rackAgain.open, true, '换机 chip should reopen the rack')
+  assert.equal(rackAgain.cards, 2, 'the rack still lists just the two GLI bodies')
   await tap('.gear-close')
 
   // 5) 录像：固定 MP4
   const canRecord = await page.evaluate(() => typeof MediaRecorder !== 'undefined' && typeof document.querySelector('canvas').captureStream === 'function')
   if (canRecord) {
     await tap('.photo-rec')
-    await page.waitForFunction(() => document.querySelector('.photo-bar').classList.contains('rec'), null, {timeout: 20000})
+    assert.equal(await until('recording', () => !!document.querySelector('.photo-bar')?.classList.contains('rec'), 30000), true, 'recording should start')
     await page.waitForTimeout(1600)
     await tap('.photo-rec')
     // 两条合法结果：① 编码器有输出 → window.lastClip；② 这台机器的编码器一帧都不吐 → 明确提示「录不出画面」。
     // 无头 + swiftshader 环境（本机 Chromium 159）实测在 720p 上常常只回调 size 0 的 dataavailable，
     // 所以这里不能只断言"一定录出文件"，但必须断言"要么出片、要么诚实地拒绝"。
-    await page.waitForFunction(
-      () => !!window.lastClip || /录不出画面/.test(document.body.textContent ?? ''),
-      null,
-      {timeout: 90000},
-    )
+    assert.equal(await until('clip', () => !!window.lastClip || /录不出画面/.test(document.body.textContent ?? ''), 120000), true,
+      'recording should either produce a clip or report the encoder limitation')
     const clip = await page.evaluate(() => (window.lastClip ? {
       name: window.lastClip.name,
       mime: window.lastClip.mime,
@@ -256,8 +264,8 @@ try {
 
   // 6) 退出拍照：相机回到手上，UI 收干净（挂机是异步重建的，等它回来再断言）
   await tap('.photo-exit')
-  await page.waitForFunction(() => document.body.dataset.photo !== 'on', null, {timeout: 15000})
-  await page.waitForFunction(() => !!window.viewer.walk.handAnchor()?.children.some(child => /^camera-/.test(child.name)), null, {timeout: 20000})
+  assert.equal(await until('photo closed', () => document.body.dataset.photo !== 'on', 30000), true, 'photo mode should close')
+  assert.equal(await until('camera back', () => !!window.viewer?.walk?.handAnchor?.()?.children.some(child => /^camera-/.test(child.name)), 30000), true, 'camera should return to the hand')
   const closed = await page.evaluate(() => ({
     barHidden: document.querySelector('.photo-bar').hidden,
     exitHidden: document.querySelector('.photo-exit').hidden,

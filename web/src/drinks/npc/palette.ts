@@ -1,4 +1,4 @@
-import { resolveInteractionBadge, type ResolvedBadgeVisual } from './dialogue-copy.ts'
+import { resolveInteractionBadge, type ResolveBadgeContext, type ResolvedBadgeVisual } from './dialogue-copy.ts'
 import type { DrinksNpcSkinConfig } from './types.ts'
 import type { InteractionBubbleKind } from '../sim/types.ts'
 
@@ -26,6 +26,7 @@ export function getInteractionBadgeVisual(
   skin: DrinksNpcSkinConfig,
   textVar: string | null,
   variantIndex = 0,
+  ctx?: ResolveBadgeContext,
 ): BadgeVisual | null {
-  return resolveInteractionBadge(kind, skin, textVar, variantIndex)
+  return resolveInteractionBadge(kind, skin, textVar, variantIndex, ctx)
 }

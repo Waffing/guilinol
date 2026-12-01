@@ -1,4 +1,11 @@
-import {looks, lookNames, lookPalette, starterOutfit} from '../../../lib/avatar'
+import {
+  DEFAULT_OWNED_OUTFIT_ITEM_IDS,
+  DEFAULT_OWNED_OUTFIT_PRESET_IDS,
+  looks,
+  lookNames,
+  lookPalette,
+  starterOutfit,
+} from '../../../lib/avatar'
 /**
  * Single Source of Truth (SSOT) catalog for Guilin Online commerce (IDOK-121 / IDOK-122 / IDOK-123 / IDOK-124).
  *
@@ -45,6 +52,9 @@ export interface PersistedEbikeVisual {
   headlightTier?: 0 | 1 | 2
 }
 
+/** Shop style buckets (试衣台风格筛选). Items may declare one; otherwise the shop infers it from the id family / craft. */
+export type OutfitStyleTag = 'street' | 'casual' | 'retro' | 'tech' | 'guochao' | 'commute' | 'sport'
+
 export interface OutfitItemDef {
   readonly id: string
   readonly slot: OutfitSlot
@@ -55,6 +65,7 @@ export interface OutfitItemDef {
   readonly accentHex?: string
   readonly description: string
   readonly defaultOwned?: boolean
+  readonly style?: OutfitStyleTag
   /** Marks NPC-exclusive uniform pieces that must never appear in shops, player default wardrobe, or save migration. */
   readonly npcOnly?: boolean
 }
@@ -125,52 +136,78 @@ export const SHARED_BIKE_ORIGINAL_PALETTE = {
   accent: 0xb5563d,
 } as const
 
+/**
+ * IDOK-674 R1: starter pieces keep their IDs and the creator palette; only pieces that rendered as a near-black
+ * silhouette are lifted here (swatch and render read the same value, so the shop and the figure agree).
+ */
+const STARTER_TONE: Readonly<Record<string, string>> = {
+  bottom_starter_denim: '#28305a', // 深靛 raw indigo instead of #26282c graphite
+}
+
 export const OUTFIT_ITEMS: readonly OutfitItemDef[] = [
   ...looks.slice(1).flatMap((look,i) => (['top','bottom','shoes'] as const).map((slot,j) => ({
     id:slot+'_starter_'+look, slot, name:lookNames[i+1]+['上装','下装','鞋'][j], tier:0 as const, price:0,
-    colorHex:lookPalette[i+1][j], accentHex:lookPalette[i+1][3], description:'初始穿搭', defaultOwned:true,
+    colorHex:STARTER_TONE[slot+'_starter_'+look] ?? lookPalette[i+1][j], accentHex:lookPalette[i+1][3], description:'初始穿搭', defaultOwned:true,
   }))),
   // Default starter pieces (free)
   {id: 'top_default_tee', slot: 'top', name: '米白基础长袖', tier: 0, price: 0, colorHex: '#e9e7e1', description: '干净的米白长袖，什么都好搭', defaultOwned: true},
-  {id: 'bottom_default_pants', slot: 'bottom', name: '黑色直筒裤', tier: 0, price: 0, colorHex: '#2a2c30', description: '基础黑色直筒裤', defaultOwned: true},
+  {id: 'bottom_default_pants', slot: 'bottom', name: '黑色直筒裤', tier: 0, price: 0, colorHex: '#303236', description: '石墨黑斜纹直筒裤，斜插袋与门襟明线', defaultOwned: true},
   {id: 'shoes_default_sneaker', slot: 'shoes', name: '小白鞋', tier: 0, price: 0, colorHex: '#f2f1ed', description: '百搭白色低帮鞋', defaultOwned: true},
   {id: 'hat_none', slot: 'hat', name: '不戴头饰', tier: 0, price: 0, colorHex: '#2b3036', description: '自然短发造型', defaultOwned: true},
   {id: 'bag_none', slot: 'bag', name: '不背包', tier: 0, price: 0, colorHex: '#2c2e32', description: '空手轻装出行', defaultOwned: true},
 
+  // IDOK-674 R3 free daily wardrobe: 8 tops + 8 bottoms, worn straight away (with the starters: 20 x 20 free mixes).
+  {id: 'top_daily_varsity', slot: 'top', name: '青梧复古棒球夹克', tier: 0, price: 0, colorHex: '#2f4a3f', accentHex: '#e8dfc8', description: '墨绿抓绒身片拼奶白袖，罗纹立领与袖口双条纹、金属按扣门襟，左胸桂花毛绒贴布', defaultOwned: true, style: 'retro'},
+  {id: 'top_daily_breton', slot: 'top', name: '漓江海魂条纹衫', tier: 0, price: 0, colorHex: '#efe6d2', accentHex: '#2c3a5c', description: '本白底藏青横条纹长袖，宽船领与纯色肩部，经典航海海魂风', defaultOwned: true, style: 'casual'},
+  {id: 'top_daily_layered', slot: 'top', name: '学院叠穿针织衫', tier: 0, price: 0, colorHex: '#6e3238', accentHex: '#f1eee6', description: '酒红细罗纹圆领毛衣，领口露白衬衫尖领，下摆与袖口叠出衬衫边', defaultOwned: true, style: 'retro'},
+  {id: 'top_daily_droptee', slot: 'top', name: '象山落肩潮T', tier: 0, price: 0, colorHex: '#3f4448', accentHex: '#d9a85b', description: '炭灰重磅落肩短袖，胸前漓江落日山水圆标大印花，宽松街头廓形', defaultOwned: true, style: 'street'},
+  {id: 'top_daily_halfzip', slot: 'top', name: '云岭半拉链抓绒衫', tier: 0, price: 0, colorHex: '#6f7d6a', accentHex: '#3c4741', description: '苔绿摇粒抓绒半拉链立领衫，深墨插肩拼色、左胸防水拉链袋与包边袖口', defaultOwned: true, style: 'tech'},
+  {id: 'top_daily_utility', slot: 'top', name: '城南工装多袋衬衫夹克', tier: 0, price: 0, colorHex: '#9c7d55', accentHex: '#3a3128', description: '赭石帆布衬衫夹克，四只带盖立体工装袋、黄铜按扣与撞色明线', defaultOwned: true, style: 'street'},
+  {id: 'top_daily_neochinese', slot: 'top', name: '竹青新中式斜襟衫', tier: 0, price: 0, colorHex: '#87a294', accentHex: '#2f4740', description: '竹青亚麻立领斜襟衫，黛色滚边沿襟斜走、三枚布结扣，轻盈新中式', defaultOwned: true, style: 'guochao'},
+  {id: 'top_daily_knitpolo', slot: 'top', name: '藕粉针织 Polo 衫', tier: 0, price: 0, colorHex: '#c79d94', accentHex: '#f3ede2', description: '藕粉珠地网眼针织 Polo，米白滚条翻领与袖口、三粒扣短门襟', defaultOwned: true, style: 'commute'},
+  {id: 'bottom_daily_cord_wide', slot: 'bottom', name: '焦糖灯芯绒阔腿裤', tier: 0, price: 0, colorHex: '#8a5a3c', accentHex: '#5e3c27', description: '焦糖粗条灯芯绒，前片双褶、垂顺阔腿，复古暖调', defaultOwned: true, style: 'retro'},
+  {id: 'bottom_daily_raw_straight', slot: 'bottom', name: '原色赤耳直筒牛仔裤', tier: 0, price: 0, colorHex: '#34486e', accentHex: '#c08a4c', description: '原色靛蓝直筒牛仔，铜色明线与铆钉，卷边露出白红赤耳布边', defaultOwned: true, style: 'retro'},
+  {id: 'bottom_daily_drape_crop', slot: 'bottom', name: '雾灰垂坠西装九分裤', tier: 0, price: 0, colorHex: '#7a7d80', accentHex: '#4f5256', description: '雾灰精纺垂坠西裤，前片褶裥、九分露踝，裤脚侧开衩', defaultOwned: true, style: 'commute'},
+  {id: 'bottom_daily_linen_wide', slot: 'bottom', name: '苔绿亚麻系带阔腿裤', tier: 0, price: 0, colorHex: '#7d856a', accentHex: '#5e6450', description: '苔绿亚麻大阔腿裤，同料腰间系带打结，透气垂坠', defaultOwned: true, style: 'casual'},
+  {id: 'bottom_daily_plaid_campus', slot: 'bottom', name: '墨绿格纹学院裤', tier: 0, price: 0, colorHex: '#2f4a3f', accentHex: '#5a2f36', description: '墨绿底酒红芥黄苏格兰格纹，烫线卷边学院裤（女款为同料百褶半身裙）', defaultOwned: true, style: 'retro'},
+  {id: 'bottom_daily_denim_shorts', slot: 'bottom', name: '夏日浅蓝牛仔短裤', tier: 0, price: 0, colorHex: '#7590b4', accentHex: '#c08a4c', description: '浅水洗牛仔短裤，五袋款磨白、裤口毛边', defaultOwned: true, style: 'casual'},
+  {id: 'bottom_daily_cargo_five', slot: 'bottom', name: '沙岩工装五分短裤', tier: 0, price: 0, colorHex: '#8f8468', accentHex: '#5f5745', description: '沙岩卡其帆布五分短裤，立体侧袋带盖与按扣，卷边裤口', defaultOwned: true, style: 'street'},
+  {id: 'bottom_daily_cream_straight', slot: 'bottom', name: '奶油白直筒裤', tier: 0, price: 0, colorHex: '#ebe3d1', accentHex: '#cdbf9f', description: '奶油白斜纹直筒裤，前后嵌线袋、后袋配扣，干净利落', defaultOwned: true, style: 'casual'},
+
   // T1: outfit_guilin_hoodie (¥480 set)
-  {id: 'top_guilin_hoodie', slot: 'top', name: '烟雨灰落肩卫衣', tier: 1, price: 220, colorHex: '#465460', accentHex: '#ffc53d', description: '重磅纯棉卫衣，胸口桂花金绣标'},
-  {id: 'bottom_guilin_cargo', slot: 'bottom', name: '炭黑束脚工装裤', tier: 1, price: 160, colorHex: '#2d3238', description: '多袋街头束脚裤，适合步行骑行'},
+  {id: 'top_guilin_hoodie', slot: 'top', name: '烟雨灰落肩卫衣', tier: 1, price: 220, colorHex: '#465460', accentHex: '#ffc53d', description: '重磅纯棉落肩卫衣，罗纹袖口下摆、袋鼠兜，胸口桂花金绣标'},
+  {id: 'bottom_guilin_cargo', slot: 'bottom', name: '炭黑束脚工装裤', tier: 1, price: 160, colorHex: '#3d4044', accentHex: '#8d939a', description: '炭灰格纹工装裤，立体侧袋带盖与按扣、膝部省道、罗纹束脚'},
   {id: 'shoes_guilin_canvas', slot: 'shoes', name: '青石帆布板鞋', tier: 1, price: 120, colorHex: '#d8d4c8', accentHex: '#35424a', description: '加厚胶底街头板鞋'},
   {id: 'hat_guilin_cap', slot: 'hat', name: '漓江青棒球帽', tier: 1, price: 80, colorHex: '#20998d', description: '防晒弯檐帽，街头辨识度拉满'},
 
   // T1: outfit_linen_summer (¥480 set)
-  {id: 'top_linen_shirt', slot: 'top', name: '象牙亚麻短袖衬衫', tier: 1, price: 220, colorHex: '#ece5d4', accentHex: '#8d9b87', description: '透气桂林夏日亚麻开襟衫'},
-  {id: 'bottom_linen_shorts', slot: 'bottom', name: '卡其休闲阔腿裤', tier: 1, price: 160, colorHex: '#a9977b', description: '清爽垂坠感度假休闲裤'},
+  {id: 'top_linen_shirt', slot: 'top', name: '象牙亚麻短袖衬衫', tier: 1, price: 220, colorHex: '#ece5d4', accentHex: '#8d9b87', description: '透气亚麻微纹短袖开领衬衫，门襟椰壳纽扣、左胸贴袋'},
+  {id: 'bottom_linen_shorts', slot: 'bottom', name: '卡其休闲阔腿裤', tier: 1, price: 160, colorHex: '#a9977b', accentHex: '#6f5c43', description: '垂感亚麻阔腿裤，抽绳松紧腰、宽折边裤脚'},
   {id: 'shoes_linen_loafer', slot: 'shoes', name: '草编透气懒人鞋', tier: 1, price: 120, colorHex: '#c8b28e', description: '榕湖漫步首选轻盈草编鞋'},
   {id: 'bag_linen_tote', slot: 'bag', name: '漓岸帆布斜挎袋', tier: 1, price: 80, colorHex: '#ded5c0', accentHex: '#2d5f59', description: '手工印染山水线条单肩包'},
 
   // T2: outfit_rider_vest (¥960 set)
-  {id: 'top_rider_vest', slot: 'top', name: '桂林快送机能马甲', tier: 2, price: 420, colorHex: '#d98a2b', accentHex: '#1c2329', description: '高可见桂花金反光条骑手马甲，非真实外卖品牌'},
-  {id: 'bottom_rider_pants', slot: 'bottom', name: '耐磨防风骑行裤', tier: 2, price: 300, colorHex: '#252a30', accentHex: '#ffc53d', description: '膝部立体剪裁，久骑不勒腿'},
+  {id: 'top_rider_vest', slot: 'top', name: '桂林快送机能马甲', tier: 2, price: 420, colorHex: '#d98a2b', accentHex: '#1c2329', description: '外穿 V 领机能马甲叠穿长袖内搭，桂花金反光条与工装胸袋，非真实外卖品牌'},
+  {id: 'bottom_rider_pants', slot: 'bottom', name: '耐磨防风骑行裤', tier: 2, price: 300, colorHex: '#323e4b', accentHex: '#ffc53d', description: '墨蓝防风裤，风琴褶护膝与双明线、斜插拉链袋亮面拉头，桂花金嵌条配深灰反光滚边，久骑不勒腿'},
   {id: 'shoes_rider_boots', slot: 'shoes', name: '防滑电摩短靴', tier: 2, price: 260, colorHex: '#1f2326', accentHex: '#7d858c', description: '雨夜湿路防滑橡胶大底短靴'},
   {id: 'hat_rider_helmet', slot: 'hat', name: '桂花金半盔', tier: 2, price: 180, colorHex: '#e6b235', accentHex: '#1d2228', description: '轻量化透气骑行半盔'},
   {id: 'bag_rider_pack', slot: 'bag', name: '保温快送腰挎包', tier: 2, price: 220, colorHex: '#29343b', accentHex: '#ffc53d', description: '防泼水多仓骑行挎包'},
 
   // T2: outfit_lijiang_shell (¥960 set)
-  {id: 'top_lijiang_shell', slot: 'top', name: '漓江青三防冲锋衣', tier: 2, price: 420, colorHex: '#1e9d91', accentHex: '#14191e', description: '防雨透气机能拼色冲锋衣'},
-  {id: 'bottom_lijiang_tech', slot: 'bottom', name: '深灰防泼水机能裤', tier: 2, price: 300, colorHex: '#353d44', accentHex: '#20d6c1', description: '拉链风口机能裤'},
+  {id: 'top_lijiang_shell', slot: 'top', name: '漓江青三防冲锋衣', tier: 2, price: 420, colorHex: '#1e9d91', accentHex: '#14191e', description: '防雨透气拼色肩片冲锋衣，压胶防水拉链、斜胸袋与魔术贴袖口'},
+  {id: 'bottom_lijiang_tech', slot: 'bottom', name: '深灰防泼水机能裤', tier: 2, price: 300, colorHex: '#394752', accentHex: '#20d6c1', description: '拼接撞色机能裤，漓江青拉链腿袋与裤脚风口'},
   {id: 'shoes_lijiang_trail', slot: 'shoes', name: '喀斯特徒步机能鞋', tier: 2, price: 260, colorHex: '#2e3839', accentHex: '#20d6c1', description: '抓地齿纹户外机能跑鞋'},
   {id: 'bag_lijiang_sling', slot: 'bag', name: '青岚硬壳机能胸包', tier: 2, price: 220, colorHex: '#1d272b', accentHex: '#20d6c1', description: '贴身防晃城市机能胸包'},
 
   // T3: outfit_guochao_pankou (¥1,680 set)
-  {id: 'top_guochao_pankou', slot: 'top', name: '榕城墨韵盘扣夹克', tier: 3, price: 780, colorHex: '#1c242b', accentHex: '#c84b3c', description: '新中式立体盘扣配朱砂暗纹立领夹克'},
-  {id: 'bottom_guochao_drape', slot: 'bottom', name: '玄青垂感廓形长裤', tier: 3, price: 540, colorHex: '#1c2026', accentHex: '#b89658', description: '双褶垂坠新国潮长裤'},
+  {id: 'top_guochao_pankou', slot: 'top', name: '榕城墨韵盘扣夹克', tier: 3, price: 780, colorHex: '#252c3c', accentHex: '#c84b3c', description: '新中式立领盘扣夹克，朱砂门襟滚边、鎏金盘扣与暗云纹'},
+  {id: 'bottom_guochao_drape', slot: 'bottom', name: '玄青垂感廓形长裤', tier: 3, price: 540, colorHex: '#233036', accentHex: '#b89658', description: '双褶垂坠新国潮阔腿长裤，鎏金侧缝嵌条'},
   {id: 'shoes_guochao_sneaker', slot: 'shoes', name: '云纹厚底国潮鞋', tier: 3, price: 480, colorHex: '#2a2d31', accentHex: '#d8b46a', description: '桂林山水浮雕底纹旗舰板鞋'},
   {id: 'bag_guochao_satchel', slot: 'bag', name: '鎏金扣织锦挎包', tier: 3, price: 320, colorHex: '#242930', accentHex: '#d8b46a', description: '桂花金扣饰原创国潮方包'},
 
   // T3: outfit_night_moto (¥1,680 set)
-  {id: 'top_night_moto', slot: 'top', name: '夜城流光反光骑行服', tier: 3, price: 780, colorHex: '#161b22', accentHex: '#20d6c1', description: '全包围漓江青+桂花金夜视反光条电摩夹克'},
-  {id: 'bottom_night_moto', slot: 'bottom', name: '夜巡护具骑行长裤', tier: 3, price: 540, colorHex: '#181c22', accentHex: '#20d6c1', description: '高弹性护膝反光拼接骑行裤'},
+  {id: 'top_night_moto', slot: 'top', name: '夜城流光反光骑行服', tier: 3, price: 780, colorHex: '#24272d', accentHex: '#20d6c1', description: '肩肘护具拼接电摩夹克，漓江青+桂花金几何反光条与拉链门襟'},
+  {id: 'bottom_night_moto', slot: 'bottom', name: '夜巡护具骑行长裤', tier: 3, price: 540, colorHex: '#22262c', accentHex: '#20d6c1', description: '石墨黑高弹骑行裤，绗缝护膝与侧缝反光条'},
   {id: 'shoes_night_moto', slot: 'shoes', name: '碳纹疾风骑行靴', tier: 3, price: 480, colorHex: '#171a1f', accentHex: '#ffc53d', description: '加硬脚踝保护疾风骑行靴'},
   {id: 'hat_night_visor', slot: 'hat', name: '夜航全覆光镜盔', tier: 3, price: 320, colorHex: '#151920', accentHex: '#20d6c1', description: '流线型防风全盔配青色镜片'},
 
@@ -182,12 +219,173 @@ export const OUTFIT_ITEMS: readonly OutfitItemDef[] = [
   {id: 'bag_traffic_flag', slot: 'bag', name: '劝导小黄旗腰包', tier: 0, price: 0, colorHex: '#1d2735', accentHex: '#f5d226', description: '志愿反光腰包与随身劝导小黄旗', defaultOwned: true},
 ] as const
 
-export {starterOutfit}
+export {starterOutfit, DEFAULT_OWNED_OUTFIT_ITEM_IDS, DEFAULT_OWNED_OUTFIT_PRESET_IDS}
 export const DEFAULT_EQUIPPED_OUTFIT: Readonly<EquippedOutfit> = starterOutfit('basic')
 
 export const DEFAULT_OWNED_OUTFIT_ITEMS: readonly string[] = OUTFIT_ITEMS
   .filter(item => item.defaultOwned)
   .map(item => item.id)
+
+/**
+ * IDOK-674 R1 garment construction for the creator cloth shader (v7). Pure data: the shader reads it as
+ * uniforms, so no meshes or draw calls are added. Tone specs are '#rrggbb' or '~k' (base colour x k).
+ * Volunteer, duty, officer and cover pieces deliberately have no entry and keep their own looks.
+ */
+/** `ballistic` is the heavy basket-weave nylon (generic fabric name, no trade name anywhere in the code). */
+export type GarmentFabric = 'jersey'|'fleece'|'linen'|'twill'|'denim'|'rib'|'corduroy'|'ripstop'|'ballistic'|'suiting'|'crepe'|'softshell'|'canvas'|'check'|'pique'
+export interface GarmentTones {
+  /** topstitch thread */ stitch: string
+  /** trims: buttons, pulls, pankou, piping, cord */ detail: string
+  /** metal / reflective highlight */ glint: string
+  /** contrast panels and rib bands */ panel: string
+}
+export interface TopCraft extends GarmentTones {
+  fabric: GarmentFabric
+  weave?: number
+  neck: 'none'|'rib'|'shirt'|'mandarin'|'funnel'|'camp'|'boat'|'polo'|'varsity'|'layered'
+  placket: 'none'|'buttons'|'zip'|'pankou'|'openButtons'|'snaps'|'halfzip'|'henley'|'cross'
+  pocket: 'none'|'chest'|'flaps'|'zipchest'|'kangaroo'|'cargo'|'utility'|'welt'
+  /** `sleevePanel`: set-in sleeves cut in the panel tone (varsity). */
+  shoulder: 'setin'|'drop'|'yokeSeam'|'yokePanel'|'raglan'|'armor'|'sleevePanel'
+  cuff: 'none'|'rib'|'velcro'|'binding'
+  stripes: 'none'|'vestband'|'geo'|'sleeve2'|'side'|'breton'|'tipping'
+  /** `shirt`: a shirt collar, hem and cuffs peeking out under a sweater. */
+  layer: 'none'|'vest'|'shirt'
+  motif: 'none'|'cloud'|'emblem'|'karst'|'cable'|'badge'|'graphic'|'patch'
+  /** Short-sleeved cut (same .36 sleeve as the summer starters). */
+  sleeve?: 'short'
+  /** IDOK-674 R4a: polar-fleece pile — a fine pebbled grain instead of the brushed sweatshirt melange (fleece only). */
+  pile?: boolean
+}
+/**
+ * Smooth per-leg width offsets (fractions of the leg radius), applied by `legCutScale` in outfits.ts. A negative
+ * `taper` widens the lower leg instead (a wide leg that keeps falling straight past the calf).
+ * A wide leg (flare >= .12, no taper) hangs on the plain flare drop to an open hem (`isOpenHemCut`); R7 dropped the
+ * R6 `straight` calf fill + cuff press, which pinched the ankle into a lantern curve.
+ */
+export interface LegCut {flare?: number; thigh?: number; knee?: number; taper?: number}
+export type BottomLength = 'short'|'knee'|'crop'
+/** Rest-pose hem height per trouser length (bare leg below). Full-length trousers have none. */
+export const BOTTOM_HEM_HEIGHT: Readonly<Record<BottomLength, number>> = Object.freeze({short: .56, knee: .45, crop: .17})
+export interface BottomCraft extends GarmentTones {
+  fabric: GarmentFabric
+  weave?: number
+  front: 'none'|'fly'|'crease'|'pleats'|'drawcord'|'sash'
+  /** `cargoFront`: the bellows cargo bag set on the front-outer thigh (R5 five-length cargo) instead of near the side seam. */
+  pocket: 'none'|'slant'|'cargo'|'cargoFront'|'zip'|'jeans'|'welt'|'slantzip'
+  knee: 'none'|'darts'|'armor'|'panel'|'fade'|'accordion'
+  hem: 'plain'|'rib'|'zipvent'|'turnup'|'elastic'|'deep'|'selvedge'|'fray'|'split'
+  side: 'none'|'piping'|'reflect'|'stripe2'|'pipingReflect'
+  block: 'none'|'lowerleg'|'seat'
+  /** 0..1 soft fold strength */ drape: number
+  cut?: LegCut
+  /** Shorts / knee shorts / cropped ankle trousers; absent = full length. */
+  length?: BottomLength
+  /** IDOK-674 R4a body-volume shading, 0..1: inner-leg / crotch whisker folds and knee micro-folds. */
+  volume?: Readonly<{crotch?: number; knee?: number}>
+}
+
+type Tones = readonly [stitch: string, detail: string, glint: string, panel: string]
+type TopSig = readonly [GarmentFabric, TopCraft['neck'], TopCraft['placket'], TopCraft['pocket'], TopCraft['shoulder'], TopCraft['cuff'], TopCraft['stripes'], TopCraft['layer'], TopCraft['motif']]
+type BottomSig = readonly [GarmentFabric, BottomCraft['front'], BottomCraft['pocket'], BottomCraft['knee'], BottomCraft['hem'], BottomCraft['side'], BottomCraft['block'], number]
+
+const topCraft = (s: TopSig, t: Tones, weave?: number, sleeve?: TopCraft['sleeve'], pile?: boolean): TopCraft => Object.freeze({
+  fabric: s[0], neck: s[1], placket: s[2], pocket: s[3], shoulder: s[4], cuff: s[5], stripes: s[6], layer: s[7], motif: s[8],
+  stitch: t[0], detail: t[1], glint: t[2], panel: t[3], ...(weave === undefined ? {} : {weave}), ...(sleeve ? {sleeve} : {}),
+  ...(pile ? {pile} : {}),
+})
+const bottomCraft = (s: BottomSig, t: Tones, cut?: LegCut, weave?: number, length?: BottomLength, volume?: BottomCraft['volume']): BottomCraft => Object.freeze({
+  fabric: s[0], front: s[1], pocket: s[2], knee: s[3], hem: s[4], side: s[5], block: s[6], drape: s[7],
+  stitch: t[0], detail: t[1], glint: t[2], panel: t[3], ...(cut ? {cut: Object.freeze({...cut})} : {}), ...(weave === undefined ? {} : {weave}),
+  ...(length ? {length} : {}), ...(volume ? {volume: Object.freeze({...volume})} : {}),
+})
+
+export const TOP_CRAFT: Readonly<Record<string, TopCraft>> = Object.freeze({
+  top_default_tee: topCraft(['jersey', 'rib', 'none', 'none', 'setin', 'rib', 'none', 'none', 'none'], ['~.86', '~.92', '#c9c5bb', '~.93']),
+  top_starter_sport: topCraft(['jersey', 'rib', 'none', 'none', 'setin', 'none', 'none', 'none', 'karst'], ['~.85', '#7f8a7c', '#d6a25b', '~.95']),
+  top_starter_outdoor: topCraft(['jersey', 'rib', 'none', 'chest', 'raglan', 'none', 'none', 'none', 'none'], ['~1.18', '~.9', '#e6e2d8', '~.86']),
+  top_starter_chinese: topCraft(['ripstop', 'none', 'none', 'none', 'raglan', 'binding', 'none', 'none', 'none'], ['~1.12', '~.82', '#82989e', '~.9'], .7),
+  // R3: shirt collar + deep slate buttons so the male short-sleeve office shirt reads at street distance.
+  top_starter_office: topCraft(['suiting', 'shirt', 'buttons', 'chest', 'setin', 'binding', 'none', 'none', 'none'], ['~1.18', '#38433d', '#f2efe6', '~.94']),
+  top_starter_campus: topCraft(['softshell', 'none', 'zip', 'none', 'setin', 'rib', 'sleeve2', 'none', 'badge'], ['~.86', '#f4f3ec', '#9aa3ad', '#536e90']),
+  top_starter_hoodie: topCraft(['fleece', 'none', 'none', 'kangaroo', 'drop', 'rib', 'none', 'none', 'none'], ['~.84', '~.8', '#e9e6de', '~.9']),
+  top_starter_shell: topCraft(['ripstop', 'none', 'zip', 'zipchest', 'setin', 'velcro', 'none', 'none', 'none'], ['~1.22', '#262b2e', '#b9c2bb', '~.84']),
+  top_starter_denim: topCraft(['denim', 'none', 'none', 'flaps', 'yokeSeam', 'binding', 'none', 'none', 'none'], ['#c08a4c', '~.86', '#b98a55', '~.9']),
+  top_starter_plaid: topCraft(['twill', 'none', 'none', 'flaps', 'yokeSeam', 'binding', 'none', 'none', 'none'], ['~1.2', '#2b2727', '#e8e2d4', '~.88'], .5),
+  top_starter_knit: topCraft(['rib', 'none', 'openButtons', 'none', 'setin', 'rib', 'none', 'none', 'cable'], ['~.86', '~.9', '#8b7458', '~.92']),
+  top_starter_track: topCraft(['softshell', 'none', 'zip', 'none', 'raglan', 'rib', 'side', 'none', 'emblem'], ['~1.3', '#eeede6', '#d9dce2', '~.8']),
+  top_guilin_hoodie: topCraft(['fleece', 'rib', 'none', 'kangaroo', 'drop', 'rib', 'none', 'none', 'emblem'], ['~.78', '~.86', '#ffc53d', '~.88']),
+  top_linen_shirt: topCraft(['linen', 'camp', 'buttons', 'chest', 'setin', 'binding', 'none', 'none', 'none'], ['#d6cbb3', '#8d9b87', '#7b6648', '~.94']),
+  top_rider_vest: topCraft(['ballistic', 'none', 'zip', 'cargo', 'setin', 'rib', 'vestband', 'vest', 'none'], ['~.7', '#1c2329', '#ffe07a', '#2b333d']),
+  top_lijiang_shell: topCraft(['ripstop', 'funnel', 'zip', 'zipchest', 'yokePanel', 'velcro', 'none', 'none', 'none'], ['~1.3', '#14191e', '#d8e6e3', '#22303a']),
+  // R3: brighter cloud stitch on the ink ground; the round knot itself is shaded in creator-ink.
+  top_guochao_pankou: topCraft(['suiting', 'mandarin', 'pankou', 'none', 'setin', 'binding', 'none', 'none', 'cloud'], ['#5d6f8c', '#c84b3c', '#d8b46a', '#3a4a63'], .8),
+  // R3: muted teal / old gold reflective (was neon), seam-taped panels drawn in the panel tone.
+  top_night_moto: topCraft(['ballistic', 'funnel', 'zip', 'none', 'armor', 'binding', 'geo', 'none', 'none'], ['#4b5563', '#2bb3a5', '#e0b04a', '#3b4149']),
+  // R3 daily tops: each has its own neck / closure / pocket / stripe / motif construction (no recolours).
+  top_daily_varsity: topCraft(['fleece', 'varsity', 'snaps', 'welt', 'sleevePanel', 'rib', 'tipping', 'none', 'patch'], ['~1.25', '#e3d6b4', '#c9a45a', '#e8dfc8']),
+  top_daily_breton: topCraft(['jersey', 'boat', 'none', 'none', 'setin', 'none', 'breton', 'none', 'none'], ['~.86', '#2c3a5c', '#b54a3c', '~.95']),
+  top_daily_layered: topCraft(['rib', 'layered', 'none', 'none', 'setin', 'rib', 'none', 'shirt', 'none'], ['~.8', '~.86', '#f1eee6', '~.9'], .8),
+  top_daily_droptee: topCraft(['jersey', 'rib', 'none', 'none', 'drop', 'none', 'none', 'none', 'graphic'], ['~.82', '#c6b9a0', '#d9a85b', '#5c6f73'], 1.1, 'short'),
+  top_daily_halfzip: topCraft(['fleece', 'funnel', 'halfzip', 'zipchest', 'raglan', 'binding', 'none', 'none', 'none'], ['~1.2', '#2f3833', '#cfd6cb', '#3c4741'], 1.2, undefined, true),
+  top_daily_utility: topCraft(['canvas', 'shirt', 'snaps', 'utility', 'setin', 'binding', 'none', 'none', 'none'], ['#e3cf9f', '#3a3128', '#c9b48a', '~.88']),
+  top_daily_neochinese: topCraft(['linen', 'mandarin', 'cross', 'none', 'setin', 'binding', 'none', 'none', 'none'], ['~1.18', '#2f4740', '#d9c48f', '~.9'], .8),
+  top_daily_knitpolo: topCraft(['pique', 'polo', 'henley', 'none', 'setin', 'rib', 'tipping', 'none', 'none'], ['~.86', '#f3ede2', '#f3ede2', '~.92'], undefined, 'short'),
+})
+
+export const BOTTOM_CRAFT: Readonly<Record<string, BottomCraft>> = Object.freeze({
+  bottom_default_pants: bottomCraft(['twill', 'fly', 'slant', 'none', 'plain', 'none', 'none', .08], ['#4c5057', '~.85', '#6b7078', '~.92'], undefined, .7),
+  bottom_starter_sport: bottomCraft(['jersey', 'drawcord', 'slant', 'none', 'plain', 'piping', 'none', .12], ['~1.25', '#dcd8cc', '#e8e5dc', '~.9']),
+  bottom_starter_outdoor: bottomCraft(['twill', 'fly', 'cargo', 'none', 'turnup', 'none', 'none', .05], ['~.8', '~.85', '#6b5a42', '~1.18']),
+  bottom_starter_chinese: bottomCraft(['crepe', 'drawcord', 'slant', 'none', 'deep', 'none', 'none', .4], ['~1.3', '~.82', '#8a9095', '~.9'], {taper: .02}),
+  bottom_starter_office: bottomCraft(['suiting', 'crease', 'slant', 'none', 'plain', 'none', 'none', .15], ['~1.2', '~.85', '#9a9a96', '~.92'], {taper: .03}),
+  bottom_starter_campus: bottomCraft(['softshell', 'drawcord', 'slant', 'none', 'plain', 'stripe2', 'none', .05], ['~1.2', '#f1f1ea', '#d0d4d8', '~.9']),
+  bottom_starter_hoodie: bottomCraft(['twill', 'fly', 'slant', 'panel', 'plain', 'none', 'none', .05], ['#c7a56a', '~.86', '#8c7a52', '~.9'], {thigh: .04}, 1.1),
+  bottom_starter_shell: bottomCraft(['ripstop', 'fly', 'zip', 'none', 'elastic', 'none', 'none', 0], ['~1.25', '#262b2e', '#b9c2bb', '~.88'], {taper: .05}),
+  bottom_starter_denim: bottomCraft(['denim', 'fly', 'jeans', 'fade', 'turnup', 'none', 'none', 0], ['#c08a4c', '~1.3', '#b98a55', '~1.9'], {taper: .03}),
+  bottom_starter_plaid: bottomCraft(['twill', 'fly', 'slant', 'none', 'turnup', 'none', 'none', .08], ['~.82', '~.88', '#6b5a42', '~.86'], {taper: .04}),
+  bottom_starter_knit: bottomCraft(['corduroy', 'fly', 'slant', 'none', 'plain', 'none', 'none', .05], ['~1.2', '~.85', '#9aa6b5', '~.9']),
+  bottom_starter_track: bottomCraft(['softshell', 'drawcord', 'slant', 'none', 'rib', 'none', 'none', 0], ['~1.3', '~.85', '#d0d4d8', '~.85'], {taper: .05}),
+  bottom_guilin_cargo: bottomCraft(['ripstop', 'fly', 'cargo', 'darts', 'rib', 'none', 'none', .05], ['#60666e', '~.85', '#8d939a', '~.84'], {thigh: .08, knee: .02, taper: .09}, .9),
+  bottom_linen_shorts: bottomCraft(['linen', 'drawcord', 'slant', 'none', 'deep', 'none', 'none', .75], ['~.84', '#6f5c43', '#e9e0cc', '~.92'], {flare: .2, thigh: .03}),
+  // R3: accordion knee + slant zip pockets with a bright puller + gold piping in a deep-grey reflective binding.
+  bottom_rider_pants: bottomCraft(['softshell', 'fly', 'slantzip', 'accordion', 'elastic', 'pipingReflect', 'seat', .04], ['#4b5666', '#ffc53d', '#e9eef2', '~.82'], {knee: .05, taper: .05}),
+  bottom_lijiang_tech: bottomCraft(['ripstop', 'fly', 'zip', 'panel', 'zipvent', 'none', 'lowerleg', 0], ['#5a656f', '#20d6c1', '#c8f3ec', '#2b3238'], {thigh: .03, taper: .04}),
+  bottom_guochao_drape: bottomCraft(['crepe', 'pleats', 'slant', 'none', 'deep', 'piping', 'none', .9], ['~1.35', '#b89658', '#d8b46a', '~1.2'], {flare: .22, thigh: .06}),
+  bottom_night_moto: bottomCraft(['ballistic', 'fly', 'none', 'armor', 'elastic', 'reflect', 'none', 0], ['#4a5462', '#20d6c1', '#ffc53d', '#3b4350'], {knee: .07, thigh: .02, taper: .03}),
+  // R3 daily bottoms: fabric, front, pockets, hem, length and leg line all differ (no recolours).
+  bottom_daily_cord_wide: bottomCraft(['corduroy', 'pleats', 'slant', 'none', 'plain', 'none', 'none', .5], ['~1.2', '~.8', '#c9a37a', '~.88'], {flare: .24, thigh: .05}, .6, undefined, {crotch: .3, knee: .85}),
+  bottom_daily_raw_straight: bottomCraft(['denim', 'fly', 'jeans', 'none', 'selvedge', 'none', 'none', 0], ['#c08a4c', '#8a6a48', '#b98a55', '~1.35'], undefined, 1.1),
+  // R4-Final: the slim taper gives way to a +2% straight fall (~+3-6% below the knee vs R4a) for a softer suiting drape.
+  bottom_daily_drape_crop: bottomCraft(['suiting', 'pleats', 'slant', 'none', 'split', 'none', 'none', .3], ['~1.15', '~.78', '#c9ccd0', '~.9'], {flare: .02}, undefined, 'crop'),
+  // R7: plain flare drop to an open hem (same line as the linen shorts — no calf fill / cuff press) with a deep wide-leg hem.
+  bottom_daily_linen_wide: bottomCraft(['linen', 'sash', 'none', 'none', 'deep', 'none', 'none', .7], ['~1.15', '~.84', '#e6e0cc', '~.92'], {flare: .22, thigh: .04}),
+  bottom_daily_plaid_campus: bottomCraft(['check', 'crease', 'slant', 'none', 'turnup', 'none', 'none', .1], ['~1.3', '#c9a85e', '#d8c49a', '#5a2f36'], {taper: .02}),
+  bottom_daily_denim_shorts: bottomCraft(['denim', 'fly', 'jeans', 'fade', 'fray', 'none', 'none', 0], ['#c9a06a', '#8a6a48', '#b98a55', '~1.35'], undefined, undefined, 'short'),
+  // R4-Final: dark self-tone topstitch + an antique-brass snap, so the light canvas bag reads like bottom_guilin_cargo.
+  // R6: the front-outer bag (creator-ink bp 7) stitches in a light canvas thread; the deep-bronze snap is a shade
+  // brighter so its larger cap + bevel ring read on the sandstone at display-wall distance.
+  bottom_daily_cargo_five: bottomCraft(['canvas', 'fly', 'cargoFront', 'none', 'turnup', 'none', 'none', .05], ['~.6', '~.78', '#6e4f2b', '~.9'], {thigh: .05}, undefined, 'knee'),
+  bottom_daily_cream_straight: bottomCraft(['twill', 'fly', 'welt', 'none', 'plain', 'none', 'none', .1], ['~.78', '~.86', '#cdbf9f', '~.95'], undefined, .8, undefined, {crotch: .7}),
+})
+
+/**
+ * IDOK-674 R3 female half-skirts: on figure_f these bottoms swap the trouser hips for the skinned creator skirt
+ * (web/src/walk/character.ts). Pattern / colours feed the skirt shader; `flare` widens the hem band only (more clearance).
+ */
+export interface SkirtCut {
+  pattern: 'plain'|'pleat'|'check'
+  color: string
+  /** hem stitch / pleat fold / thin check line */ line: string
+  /** wide check band (check only) */ band?: string
+  flare: number
+}
+const skirtCut = (s: SkirtCut): SkirtCut => Object.freeze({...s})
+export const FEMALE_SKIRT: Readonly<Record<string, SkirtCut>> = Object.freeze({
+  bottom_starter_outdoor: skirtCut({pattern: 'plain', color: '#72776d', line: '#5b6057', flare: 1}),
+  bottom_starter_knit: skirtCut({pattern: 'pleat', color: '#7d604c', line: '#5c4536', flare: 1.04}),
+  bottom_daily_plaid_campus: skirtCut({pattern: 'check', color: '#2f4a3f', line: '#c9a85e', band: '#5a2f36', flare: 1.06}),
+})
 
 /**
  * NPC-only traffic police officer uniform items (r10).
@@ -228,6 +426,10 @@ export const NPC_ONLY_OUTFIT_ITEMS: readonly OutfitItemDef[] = [
     description: 'NPC 专用：白顶大檐帽、藏青帽墙、黑色漆皮帽檐与内置短发兜（不上架商店）',
     npcOnly: true,
   },
+  // IDOK-386 封面主角专属一套（只在首页封面穿，不上架、不进存档）
+  {id: 'top_cover_dusk', slot: 'top', name: '封面·燕麦针织衫', tier: 0, price: 0, colorHex: '#d3c19f', accentHex: '#bfab86', description: '封面主角专用：燕麦色圆领针织衫，同色罗纹领口袖口下摆（不上架商店）', npcOnly: true},
+  {id: 'bottom_cover_dusk', slot: 'bottom', name: '封面·深靛直筒裤', tier: 0, price: 0, colorHex: '#34405a', accentHex: '#1f232b', description: '封面主角专用：深靛直筒长裤（不上架商店）', npcOnly: true},
+  {id: 'shoes_cover_dusk', slot: 'shoes', name: '封面·米白板鞋', tier: 0, price: 0, colorHex: '#efebe3', accentHex: '#b9a27d', description: '封面主角专用：米白板鞋配燕麦色后跟（不上架商店）', npcOnly: true},
 ] as const
 
 export const NPC_ONLY_OUTFIT_ITEMS_BY_ID: Readonly<Record<string, OutfitItemDef>> = Object.fromEntries(
@@ -245,6 +447,15 @@ export const OFFICER_UNIFORM_OUTFIT: Readonly<EquippedOutfit> = Object.freeze({
   bottom: 'bottom_police_trousers',
   shoes: 'shoes_traffic_duty',
   hat: 'hat_traffic_police_cap',
+  bag: 'bag_none',
+})
+
+/** IDOK-386 首页封面主角的专属穿搭（applyEquipped / previewCharacter 用）。 */
+export const COVER_HERO_OUTFIT: Readonly<EquippedOutfit> = Object.freeze({
+  top: 'top_cover_dusk',
+  bottom: 'bottom_cover_dusk',
+  shoes: 'shoes_cover_dusk',
+  hat: 'hat_none',
   bag: 'bag_none',
 })
 

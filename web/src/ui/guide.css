@@ -1,15 +1,20 @@
 /* 玩法引导（IDOK-221）· 按键卡 / 玩法指南 / 新手引导。只用 theme.css 的 token。 */
 
 /* --- 键帽：宣纸底、下沿一道墨影，像真的按键 --------------------------------------------------- */
-.keys-card kbd,.guide-sheet kbd,.coach kbd{display:inline-grid;place-items:center;box-sizing:border-box;min-width:21px;height:21px;padding:0 5px;margin:0 1px;
-  font:600 11px/1 var(--ui-serif);letter-spacing:0;color:var(--ui-ink);background:var(--ui-paper);border-radius:5px;
-  box-shadow:inset 0 -2px 0 rgba(60,60,50,.22),0 1px 0 rgba(12,20,20,.35);vertical-align:1px}
+.keys-card kbd,.guide-sheet kbd,.coach kbd{display:inline-grid;place-items:center;box-sizing:border-box;min-width:21px;height:21px;padding:0 6px;margin:0 1px;
+  font:600 11px/1 var(--ui-serif);letter-spacing:0;color:var(--ui-ink);background:var(--ui-paper);border-radius:var(--ui-r-xs);
+  box-shadow:inset 0 -2px 0 var(--ui-paper-line);vertical-align:1px}
+/* IDOK-637：指南里键帽太多，白纸键会把整页点花——改成墨底刻线键，只有按键卡 / 新手引导保留宣纸键 */
+.guide-sheet kbd{background:var(--ui-surface-2);color:var(--ui-text);border:1px solid var(--ui-line-strong);box-shadow:inset 0 -2px 0 var(--ui-ink-950)}
 
 /* --- 按键卡：电脑端左下，读数条上方 -------------------------------------------------------------- */
+/* IDOK-542：一块墨青匾（同 .hud-me / 时辰栏 / 读数条）：实色墨青、内衬 3px 印框、方角，无投影；边框留 1px 透明，盒子与定位不动。
+   街头皮肤下整块不出（见下），不另加 :not([data-hud=street])。 */
 .keys-card{position:fixed;z-index:5;left:calc(12px + env(safe-area-inset-left));bottom:calc(44px + env(safe-area-inset-bottom));width:268px;box-sizing:border-box;
-  color:var(--ui-paper);background:var(--ui-glass);border:1px solid var(--ui-glass-line-soft);border-radius:var(--ui-r-md);
-  box-shadow:var(--ui-shadow-1);font-family:var(--ui-serif);
+  color:var(--ui-paper);background:var(--ui-plaque);border:1px solid transparent;border-radius:var(--ui-plaque-r);
+  box-shadow:none;font-family:var(--ui-serif);
   transition:width var(--ui-slow) var(--ui-ease),opacity var(--ui-fast)}
+.keys-card::after{content:"";position:absolute;inset:calc(var(--ui-plaque-inset) - 1px);border:1px solid var(--ui-plaque-frame);border-radius:var(--ui-r-xs);pointer-events:none}
 .keys-head{display:flex;align-items:center;gap:8px;width:100%;padding:8px 12px 6px;background:none;border:0;color:inherit;cursor:pointer;font:inherit;text-align:left}
 .keys-title{font-size:12px;font-weight:600;letter-spacing:.2em;color:var(--ui-jade-300)}
 .keys-ctx{font-size:12px;letter-spacing:.12em;color:var(--ui-paper-dim)}
@@ -20,26 +25,27 @@
 .keys-caps{display:inline-flex;flex:none}
 .keys-list li:first-child{grid-column:1/-1}
 .keys-more{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:6px 12px 8px;background:none;border:0;border-top:1px solid var(--ui-glass-line-soft);
-  color:var(--ui-paper-dim);font:12px/1.2 var(--ui-serif);letter-spacing:.12em;cursor:pointer;border-radius:0 0 var(--ui-r-md) var(--ui-r-md)}
+  color:var(--ui-paper-dim);font:12px/1.2 var(--ui-serif);letter-spacing:.12em;cursor:pointer;border-radius:0 0 var(--ui-plaque-r) var(--ui-plaque-r)}
 .keys-more:hover,.keys-head:hover .keys-ctx{color:var(--ui-paper)}
 .keys-more kbd{height:18px;min-width:18px;font-size:10px}
-/* 折叠：只剩一颗小药丸「按键 · 步行 ˄」 */
-.keys-card.folded{width:auto;border-radius:var(--ui-r-pill)}
+/* 折叠：只剩一块小方匾「按键 · 步行 ˄」（IDOK-542 起不再是药丸） */
+.keys-card.folded{width:auto}
 .keys-card.folded .keys-head{padding:6px 14px}
 .keys-card.folded :is(.keys-list,.keys-more){display:none}
 .keys-card.folded .keys-fold{transform:rotate(-135deg) translate(-2px,-2px)}
 /* 第一次上某种车时闪一下 */
 .keys-card.pulse{animation:keys-pulse 1.6s var(--ui-ease) 2}
-@keyframes keys-pulse{0%,100%{box-shadow:var(--ui-shadow-1)}40%{box-shadow:0 0 0 3px rgba(208,105,76,.75),var(--ui-shadow-1)}}
+@keyframes keys-pulse{0%,100%{box-shadow:none}40%{box-shadow:0 0 0 3px color-mix(in srgb,var(--ui-seal-light) 75%,transparent)}}
 /* 手机 / 平板 / 窄屏没有键盘提示的意义；拍照、首页、街头 HUD 也不出 */
 @media (pointer:coarse) and (not (any-pointer:fine)),(max-width:560px),(max-height:420px){.keys-card{display:none}}
-body:is([data-home],[data-photo=on],[data-hud=street]) .keys-card{display:none}
+body:is([data-home],[data-photo=on],[data-hud=street],[data-shop-open="1"]) .keys-card{display:none}
+body:has(.chat-dock[data-open="1"],.mp-roster:not([hidden])) .keys-card{display:none}
 html[data-touch] .keys-card{display:none}
 /* 旧的一行键位提示被按键卡取代 */
 .hint{display:none!important}
 
 /* --- 左上「?」 ---------------------------------------------------------------------------------- */
-.btn-guide{box-sizing:border-box;width:var(--ui-h);height:var(--ui-h);padding:0;border-radius:50%;cursor:pointer;font:600 17px/1 var(--ui-serif);
+.btn-guide{box-sizing:border-box;width:var(--ui-h);height:var(--ui-h);padding:0;border-radius:var(--ui-r-paper);cursor:pointer;font:600 17px/1 var(--ui-serif);
   color:var(--ui-paper);background:var(--ui-glass);border:1px solid var(--ui-glass-line);
   -webkit-tap-highlight-color:transparent;transition:background var(--ui-fast),transform var(--ui-fast)}
 .btn-guide:hover{background:var(--ui-glass-strong)}
@@ -47,67 +53,158 @@ html[data-touch] .keys-card{display:none}
 body[data-home] .btn-guide{visibility:hidden}
 
 /* --- 玩法指南 ----------------------------------------------------------------------------------- */
-.about-mask>.guide-sheet{display:flex;flex-direction:column;width:min(760px,100%);max-height:min(88dvh,780px);overflow:hidden}
+/* IDOK-637：墨青纸对话框。标签是带刻线小像的纸签托盘（同设置的分段键）；玩法是一张张小卡——38px 墨底像徽 + 一两行短句；
+   按键表按场景分组成卡、多列均衡；触屏每一行一枚和屏幕上同款的小像。朱砂不做装饰，只留给「正在等你按键」这类状态。 */
+.about-mask>.guide-sheet{display:flex;flex-direction:column;width:min(760px,100%);max-height:min(92dvh,780px);overflow:hidden}
 .guide-sheet>header{flex-wrap:nowrap}
-.guide-tabs{display:flex;gap:4px;margin-right:auto;margin-left:10px;padding:3px;border-radius:var(--ui-r-pill);background:rgba(244,239,226,.08)}
-.guide-tabs button{min-height:30px;padding:0 14px;border:0;border-radius:var(--ui-r-pill);background:none;color:var(--ui-paper-dim);font:500 13px/1 var(--ui-serif);letter-spacing:.12em;cursor:pointer}
-.guide-tabs button[aria-selected=true]{background:var(--ui-paper);color:var(--ui-ink)}
-.guide-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px 18px 16px}
-.guide-features{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:16px 22px}
-.guide-features li{display:flex;gap:12px;align-items:flex-start}
-.guide-features .ui-seal{font-size:16px;margin-top:2px}
-.guide-features b{display:block;font-size:15px;letter-spacing:.12em;margin-bottom:4px}
-.guide-features p{margin:0;font-size:13px;line-height:1.75;color:var(--ui-paper-dim)}
-.guide-features p b{display:inline;font-size:inherit;letter-spacing:0;margin:0;color:var(--ui-paper)}
-.guide-keygrid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px 20px}
-.guide-keygrid h3{margin:0 0 8px;font-size:13px;font-weight:600;letter-spacing:.2em;color:var(--ui-jade-300)}
-.guide-keygrid ul{list-style:none;margin:0;padding:0;display:grid;gap:7px}
-.guide-keygrid li{white-space:normal}
-.guide-touch{display:grid;grid-template-columns:auto 1fr;gap:10px 16px;margin:0;font-size:14px;line-height:1.5}
-.guide-touch dt{font-weight:600;letter-spacing:.08em;color:var(--ui-jade-300);white-space:nowrap}
-.guide-touch dd{margin:0;color:rgba(244,239,226,.9)}
-.guide-note{margin:14px 0 0;font-size:12px;letter-spacing:.06em;color:var(--ui-paper-dim)}
-.guide-foot{display:flex;justify-content:flex-end;padding:10px 18px 14px;border-top:1px solid var(--ui-glass-line-soft)}
-@media (max-width:720px){.guide-keygrid{grid-template-columns:1fr 1fr}}
-@media (max-width:560px),(pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
-  .guide-features{grid-template-columns:1fr;gap:12px}
-  .guide-sheet>header{padding:10px 12px 8px}.guide-body{padding:10px 14px 12px}.guide-foot{padding:8px 14px 10px}
-  .guide-sheet h2{font-size:16px;letter-spacing:.12em}.guide-tabs{margin-left:6px}.guide-tabs button{padding:0 10px}}
-@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){.guide-features{grid-template-columns:1fr 1fr}}
-@media (max-width:420px){.guide-keygrid{grid-template-columns:1fr}.guide-sheet h2{display:none}.guide-tabs{margin-left:0}}
+.about-panel.guide-sheet>header .about-close{width:max(40px,var(--ui-h));height:max(40px,var(--ui-h))}
 
-/* --- 新手引导：挖空的聚光 + 宣纸小卡 ------------------------------------------------------------ */
+/* 标签：墨底托盘里两张签，选中的是宣纸签（下沿一道纸影），不只靠颜色区分 */
+.guide-tabs{display:flex;gap:4px;box-sizing:border-box;max-width:100%;margin-right:auto;margin-left:var(--ui-s-5);padding:3px;
+  background:var(--ui-ink-950);border:1px solid var(--ui-line);border-radius:var(--ui-r-ctl)}
+.guide-tabs button{display:inline-flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;min-width:72px;min-height:max(40px,var(--ui-h));
+  padding:0 12px;border:0;border-radius:var(--ui-r-xs);background:none;cursor:pointer;-webkit-tap-highlight-color:transparent;white-space:nowrap;
+  color:var(--ui-text-2);font:500 var(--ui-fs-sm)/1 var(--ui-serif);letter-spacing:.1em;
+  transition:color var(--ui-fast),background-color var(--ui-fast),transform var(--ui-press-t) var(--ui-ease-press)}
+.guide-tabs button:hover{color:var(--ui-text);background:var(--ui-fill)}
+.guide-tabs button:active{transform:scale(var(--ui-press))}
+.guide-tabs button[aria-selected=true]{color:var(--ui-ink);background:var(--ui-paper);box-shadow:inset 0 -2px 0 var(--ui-paper-line)}
+.guide-tabs button:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:1px}
+.guide-tabs .ui-ico{width:var(--ui-ico-sm);height:var(--ui-ico-sm)}
+.guide-tabs [data-tab=play] .ui-ico{--ico:url("./ico-book.svg")}
+.guide-tabs [data-tab=keys] .ui-ico,.guide-tabs [data-kind=keys] .ui-ico{--ico:url("./ico-keys.svg")}
+.guide-tabs [data-kind=touch] .ui-ico{--ico:url("./ico-touch.svg")}
+
+.guide-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding-block:10px;padding:10px 10px 18px;scrollbar-width:thin;scrollbar-color:var(--ui-line-strong) transparent;
+  -webkit-mask-image:linear-gradient(to bottom,transparent,black 8px,black calc(100% - 18px),transparent);
+  mask-image:linear-gradient(to bottom,transparent,black 8px,black calc(100% - 18px),transparent)}
+
+/* 玩法小卡 */
+.guide-features{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:9px}
+.guide-features li{display:flex;gap:12px;align-items:flex-start;min-width:0;padding:10px 13px;background:var(--ui-fill);border:1px solid var(--ui-line);border-radius:var(--ui-r-md)}
+.guide-feat-ico,.guide-features [data-duty-feature="1"] .ui-seal{flex:none;display:grid;place-items:center;box-sizing:border-box;width:38px;height:38px;border-radius:var(--ui-r-sm);
+  color:var(--ui-jade-300);background:var(--ui-surface-2);border:1px solid var(--ui-line-strong);box-shadow:inset 0 -2px 0 var(--ui-ink-950);transform:none}
+.guide-feat-ico .ui-ico{width:20px;height:20px}
+.guide-features [data-duty-feature="1"] .ui-seal{font-size:0;letter-spacing:0}
+.guide-features [data-duty-feature="1"] .ui-seal::before{content:"";width:20px;height:20px;background:currentColor;
+  -webkit-mask:url("./ico-duty.svg") center/contain no-repeat;mask:url("./ico-duty.svg") center/contain no-repeat}
+.guide-features .ui-seal{flex:none;font-size:16px;color:var(--ui-text-2);background:none;box-shadow:inset 0 0 0 1px var(--ui-line-strong)}
+.guide-features li>div{min-width:0}
+.guide-features b{display:block;font-size:var(--ui-fs-md);font-weight:600;line-height:1.3;letter-spacing:.08em;margin:1px 0 3px;color:var(--ui-text)}
+.guide-features p{margin:0;font-size:13px;line-height:1.65;color:var(--ui-text-2)}
+.guide-features p b{display:inline;font-size:inherit;font-weight:600;letter-spacing:0;margin:0}
+.guide-feat-ico[data-feat=walk]{--ico:url("./ico-walk.svg")}
+.guide-feat-ico[data-feat=emote]{--ico:url("./thumb-emote.svg")}
+.guide-feat-ico[data-feat=ride]{--ico:url("./ico-scooter.svg")}
+.guide-feat-ico[data-feat=job]{--ico:url("./hud-coin.svg")}
+.guide-feat-ico[data-feat=wardrobe]{--ico:url("./ico-robe.svg")}
+.guide-feat-ico[data-feat=fly]{--ico:url("./hud-fly.svg")}
+.guide-feat-ico[data-feat=map]{--ico:url("./ico-map.svg")}
+.guide-feat-ico[data-feat=stamp]{--ico:url("./ico-seal.svg")}
+.guide-feat-ico[data-feat=photo]{--ico:url("./ico-photo.svg")}
+.guide-feat-ico[data-feat=item]{--ico:url("./ico-pack.svg")}
+.guide-feat-ico[data-feat=sky]{--ico:url("./ico-sky-dawn.svg")}
+.guide-feat-ico[data-feat=duty]{--ico:url("./ico-duty.svg")}
+.guide-feat-ico[data-feat=settings]{--ico:url("./ico-settings.svg")}
+
+/* 全部按键：每个场景一张卡，多列自动均衡（卡不拆开） */
+.guide-keygrid{columns:3 200px;column-gap:10px}
+.guide-keygrid>section{break-inside:avoid;margin:0 0 10px;padding:10px 12px 12px;background:var(--ui-fill);border:1px solid var(--ui-line);border-radius:var(--ui-r-md)}
+.guide-keygrid h3{display:flex;align-items:center;gap:8px;margin:0 0 8px;padding-bottom:7px;font:600 var(--ui-fs-sm)/1.2 var(--ui-serif);
+  letter-spacing:var(--ui-track-title);color:var(--ui-text);border-bottom:1px solid var(--ui-line)}
+.guide-keygrid h3::before{content:"";flex:none;width:var(--ui-ico-sm);height:var(--ui-ico-sm);background:var(--ui-jade-300);
+  -webkit-mask:var(--ico,url("./ico-keys.svg")) center/contain no-repeat;mask:var(--ico,url("./ico-keys.svg")) center/contain no-repeat}
+.guide-keygrid ul{list-style:none;margin:0;padding:0;display:grid;gap:7px}
+.guide-keygrid li{white-space:normal;font-size:13px;line-height:1.35;color:var(--ui-text-2)}
+.guide-keygrid .keys-caps{min-width:44px;gap:2px;flex-wrap:wrap}
+.guide-keygrid [data-group=walk]{--ico:url("./ico-walk.svg")}
+.guide-keygrid [data-group=fly]{--ico:url("./hud-fly.svg")}
+.guide-keygrid [data-group=bike]{--ico:url("./ico-scooter.svg")}
+.guide-keygrid [data-group=bicycle]{--ico:url("./ico-bicycle.svg")}
+.guide-keygrid [data-group=car]{--ico:url("./ico-car.svg")}
+.guide-keygrid [data-group=boat]{--ico:url("./ico-boat.svg")}
+.guide-keygrid [data-group=duty],.guide-keygrid [data-duty-keys-group]{--ico:url("./ico-duty.svg")}
+.guide-keygrid [data-group=ui]{--ico:url("./ico-ui.svg")}
+
+/* 触屏操作：一行一枚小像，说明缩进对齐在名字下面 */
+.guide-touch{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:8px;margin:0;font-size:var(--ui-fs-sm);line-height:1.45}
+.guide-touch-row{display:grid;align-content:center;gap:3px;min-width:0;min-height:44px;box-sizing:border-box;padding:9px 12px;
+  background:var(--ui-fill);border:1px solid var(--ui-line);border-radius:var(--ui-r-md)}
+.guide-touch dt{display:flex;align-items:center;gap:10px;min-width:0;font-weight:600;letter-spacing:.06em;color:var(--ui-text)}
+.guide-touch dt .ui-ico{width:20px;height:20px;color:var(--ui-jade-300)}
+.guide-touch dd{margin:0 0 0 30px;font-size:13px;color:var(--ui-text-2)}
+.guide-touch-row[data-touch=stick]{--ico:url("./ico-stick.svg")}
+.guide-touch-row[data-touch=swipe]{--ico:url("./ico-swipe.svg")}
+.guide-touch-row[data-touch=pinch]{--ico:url("./ico-pinch.svg")}
+.guide-touch-row[data-touch=jump]{--ico:url("./thumb-jump.svg")}
+.guide-touch-row[data-touch=crouch]{--ico:url("./thumb-crouch.svg")}
+.guide-touch-row[data-touch=view]{--ico:url("./thumb-view.svg")}
+.guide-touch-row[data-touch=hail]{--ico:url("./thumb-hail.svg")}
+.guide-touch-row[data-touch=board]{--ico:url("./ico-exit.svg")}
+.guide-touch-row[data-touch=emote]{--ico:url("./thumb-emote.svg")}
+.guide-touch-row[data-touch=map]{--ico:url("./ico-map.svg")}
+.guide-touch-row[data-touch=tools]{--ico:url("./hud-tools.svg")}
+.guide-touch-row[data-touch=vista]{--ico:url("./ico-vista.svg")}
+
+.guide-note{margin:12px 2px 0;font-size:var(--ui-fs-xs);line-height:1.5;letter-spacing:.06em;color:var(--ui-text-3)}
+.guide-foot{flex:none;display:flex;justify-content:flex-end;margin-top:6px;padding:8px 2px 0;border-top:1px solid var(--ui-line)}
+.guide-foot .ui-btn{background:none;min-height:max(40px,var(--ui-h))}
+
+/* 窄屏：标题和 × 一行，标签托盘独占第二行、两签对半——标题从不隐藏 */
+@media (max-width:560px){
+  .guide-sheet>header{flex-wrap:wrap;row-gap:6px;padding:0 0 6px 4px}
+  .guide-sheet h2{flex:1 1 auto;min-width:0;font-size:var(--ui-fs-md);letter-spacing:.12em}
+  .guide-sheet>header .about-close{order:1}
+  .guide-tabs{order:2;flex:1 0 100%;width:100%;min-width:0;margin:0}
+  .guide-tabs button{flex:1 1 0;min-width:0;padding:0 8px}
+  .guide-body{padding:8px 4px 8px}
+  .guide-foot{padding:6px 0 0}
+}
+/* 横屏矮屏：整张单不超过 360px 高，玩法 / 触屏都排两列，页脚和正文留一道缝 */
+@media (max-height:500px){
+  .about-mask.guide-mask{padding-top:max(8px,env(safe-area-inset-top));padding-bottom:max(8px,env(safe-area-inset-bottom))}
+  .about-mask>.about-panel.guide-sheet{max-height:min(92dvh,360px)}
+  .guide-sheet>header{padding:0 0 6px 4px}
+  .guide-sheet h2{font-size:var(--ui-fs-md);letter-spacing:.12em}
+  .guide-body{padding:8px 4px 6px}
+  .guide-features li{padding:10px 12px}
+  .guide-foot{margin-top:4px;padding:6px 0 0}
+}
+
+/* --- 新手引导：挖空的聚光 + 宣纸小卡（浮在 3D 画面上，所以这张纸带投影） ---------------------------- */
 .coach{position:fixed;inset:0;z-index:60;opacity:0;transition:opacity .22s var(--ui-ease)}
 .coach.in{opacity:1}
-.coach-hole{position:fixed;box-sizing:border-box;border:2px solid var(--ui-seal-light);border-radius:18px;pointer-events:none;
-  box-shadow:0 0 0 200vmax rgba(10,18,17,.58),0 0 0 6px rgba(208,105,76,.22);
+.coach-hole{position:fixed;box-sizing:border-box;border:1.5px solid var(--ui-paper);border-radius:var(--ui-r-lg);pointer-events:none;
+  box-shadow:0 0 0 200vmax var(--ui-scrim);
   transition:left .32s var(--ui-ease),top .32s var(--ui-ease),width .32s var(--ui-ease),height .32s var(--ui-ease),border-radius .32s var(--ui-ease)}
-.coach-card{position:fixed;box-sizing:border-box;padding:14px 16px 12px;color:var(--ui-ink);background:var(--ui-paper);border-radius:var(--ui-r-paper);
-  box-shadow:var(--ui-shadow-2);font-family:var(--ui-serif);transition:left .32s var(--ui-ease),top .32s var(--ui-ease)}
-.coach-card.swap{animation:coach-in .32s var(--ui-ease)}
-@keyframes coach-in{from{opacity:0;transform:translateY(6px)}}
-.coach-count{font-size:11px;letter-spacing:.12em;color:var(--ui-seal)}
-.coach-card h3{margin:2px 0 6px;font-size:16px;font-weight:600;letter-spacing:.14em}
+.coach-card{position:fixed;box-sizing:border-box;padding:16px 18px 14px;color:var(--ui-ink);background:var(--ui-paper);border-radius:var(--ui-r-paper);
+  box-shadow:var(--ui-shadow-2);outline:1px solid var(--ui-paper-line);outline-offset:-5px;font-family:var(--ui-serif);transition:left .32s var(--ui-ease),top .32s var(--ui-ease)}
+.coach-card.swap{animation:ui-rise var(--ui-slow) var(--ui-ease)}
+.coach-count{font:500 var(--ui-fs-xs)/1 var(--ui-num);letter-spacing:.12em;font-variant-numeric:tabular-nums;color:var(--ui-ink-3)}
+.coach-card h3{margin:6px 0 6px;font-size:var(--ui-fs-md);font-weight:600;letter-spacing:.14em}
 .coach-card p{margin:0;font-size:13px;line-height:1.75;color:var(--ui-ink-soft)}
 .coach-card p b{color:var(--ui-ink)}
-.coach-card kbd{background:#fffaf0;box-shadow:inset 0 -2px 0 rgba(60,60,50,.2),0 0 0 1px rgba(60,60,50,.18)}
-.coach-actions{display:flex;justify-content:flex-end;gap:6px;margin-top:12px}
+.coach-card kbd{background:var(--ui-paper-hi);box-shadow:inset 0 -1px 0 var(--ui-paper-line),0 0 0 1px var(--ui-paper-line)}
+.coach-actions{display:flex;justify-content:flex-end;gap:6px;margin-top:14px}
 .coach-actions .ui-btn{min-height:34px;padding:0 16px;font-size:13px}
 .coach-actions .ui-btn--ghost{color:var(--ui-ink-soft)}
-.coach-actions .ui-btn--ghost:hover{background:var(--ui-seal-wash);color:var(--ui-ink)}
+.coach-actions .ui-btn--ghost:hover{background:var(--ui-paper-fill);color:var(--ui-ink)}
+@media (pointer:coarse) and (not (any-pointer:fine)){.coach-actions .ui-btn{min-height:var(--ui-h)}}
 
 /* --- 左上「复位」（IDOK-234）：卡墙 / 落水时回到最近的平地。只在步行模式出现；车 / 船上要点两次，第二次前是朱砂描边 --- */
-.btn-unstuck{display:none;align-items:center;gap:6px;box-sizing:border-box;height:var(--ui-h);padding:0 14px 0 11px;border-radius:var(--ui-r-pill);cursor:pointer;
+.btn-unstuck,.btn-feedback{display:none;align-items:center;gap:6px;box-sizing:border-box;height:var(--ui-h);padding:0 14px 0 11px;border-radius:var(--ui-r-paper);cursor:pointer;
   font:14px/1 var(--ui-serif);letter-spacing:var(--ui-track);color:var(--ui-paper);background:var(--ui-glass);border:1px solid var(--ui-glass-line);
   -webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none;-webkit-user-select:none;
   transition:background var(--ui-fast),transform var(--ui-fast),border-color var(--ui-fast)}
-body[data-mode=walk] .btn-unstuck{display:inline-flex}
-body:is([data-home],[data-photo=on]) .btn-unstuck{display:none}
+body[data-mode=walk] .btn-unstuck,.btn-feedback{display:inline-flex}
+body:is([data-home],[data-photo=on]) :is(.btn-unstuck,.btn-feedback){display:none}
+.btn-feedback::before{content:"";flex:none;width:16px;height:16px;background:currentColor;
+  -webkit-mask:url("./ico-feedback.svg") center/contain no-repeat;mask:url("./ico-feedback.svg") center/contain no-repeat}
 .btn-unstuck svg{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .btn-unstuck circle{fill:currentColor;stroke:none}
-.btn-unstuck:hover{background:var(--ui-glass-strong)}
-.btn-unstuck:active{transform:scale(.95);background:rgba(169,80,60,.7)}
+:is(.btn-unstuck,.btn-feedback):hover{background:var(--ui-glass-strong)}
+:is(.btn-unstuck,.btn-feedback):active{transform:scale(.95);background:rgba(169,80,60,.7)}
 .btn-unstuck.armed{background:rgba(169,80,60,.78);border-color:rgba(244,239,226,.75);animation:unstuck-armed 1s var(--ui-ease) infinite}
 @keyframes unstuck-armed{50%{box-shadow:0 0 0 3px rgba(208,105,76,.45)}}
 /* 窄屏：只留图标，跟「?」一样的圆钮；确认态仍显示文字 */
-@media (max-width:560px){.btn-unstuck:not(.armed){width:var(--ui-h);padding:0;justify-content:center}.btn-unstuck:not(.armed) span{display:none}}
+@media (max-width:560px){:is(.btn-unstuck,.btn-feedback):not(.armed){width:var(--ui-h);padding:0;justify-content:center}:is(.btn-unstuck,.btn-feedback):not(.armed) span{display:none}}

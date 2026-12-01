@@ -24,6 +24,23 @@
   -webkit-user-select: none;
 }
 
+/* IDOK-542：默认 HUD 下读数条也是一块墨青匾（同 .hud-me / 时辰栏 / 物品栏）：实色墨青、内衬 3px 印框、方角。
+   边框只换成透明（1px 还在），盒子、定位、各读数的 DOM 都不动；街头皮肤保持原样。 */
+body:not([data-hud=street]) .hud-stats {
+  border-radius: var(--ui-plaque-r);
+  background: var(--ui-plaque);
+  border-color: transparent;
+}
+
+body:not([data-hud=street]) .hud-stats::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--ui-plaque-inset) - 1px);
+  border: 1px solid var(--ui-plaque-frame);
+  border-radius: var(--ui-r-xs);
+  pointer-events: none;
+}
+
 .hud-stat[hidden] {
   display: none;
 }
@@ -67,36 +84,53 @@ body[data-hud="street"] .hud-stats {
   transform: translateX(-50%);
 }
 
-/* 触屏（竖屏手机/平板）：左下角是摇杆，读数放在摇杆上方 */
+/* IDOK-636 手机左上角整齐收拢：同城按钮与聊天统一收拢到左上 .hud-me 下方，彻底清空左摇杆上方区域；蜜雪打工值班态让位给挂票条 */
 @media (pointer:coarse) and (not (any-pointer:fine)) {
   .hud-stats,
   body[data-hud="street"] .hud-stats {
-    left: calc(10px + env(safe-area-inset-left));
-    top: auto;
-    bottom: calc(150px + env(safe-area-inset-bottom));
+    left: calc(12px + env(safe-area-inset-left));
+    right: auto;
+    top: calc(56px + env(safe-area-inset-top));
+    bottom: auto;
     transform: none;
+    height: 30px;
     font-size: 11px;
-    padding: 4px 9px;
+    padding: 0 10px;
     gap: 8px;
-    max-width: min(58vw, 250px);
+    max-width: min(56vw, 240px);
+  }
+  body:has(.sky-ui:not([hidden])) .hud-stats,
+  body[data-hud="street"]:has(.sky-ui:not([hidden])) .hud-stats {
+    top: calc(98px + env(safe-area-inset-top));
+  }
+  body[data-drinks-staff="1"] .hud-stats {
+    display: none !important;
   }
 }
 
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height: 500px) {
   .hud-stats,
   body[data-hud="street"] .hud-stats {
-    /* 横屏手机：dock 在右上、时辰条在左上，顶部中段留给它们；读数挪到底部中间（拇指区之外）。 */
-    left: 50%;
-    top: auto;
-    bottom: calc(22px + env(safe-area-inset-bottom));
-    transform: translateX(-50%);
-    padding: 3px 8px;
+    left: calc(12px + env(safe-area-inset-left));
+    right: auto;
+    top: calc(50px + env(safe-area-inset-top));
+    bottom: auto;
+    transform: none;
+    height: 26px;
+    padding: 0 9px;
     font-size: 10.5px;
-    max-width: min(46vw, 300px);
+    max-width: min(36vw, 210px);
+  }
+  body:has(.sky-ui:not([hidden])) .hud-stats,
+  body[data-hud="street"]:has(.sky-ui:not([hidden])) .hud-stats {
+    top: calc(86px + env(safe-area-inset-top));
+  }
+  body:has(.drinks-pickup-hud:not([hidden])) .hud-stats {
+    max-width: 126px;
   }
 }
 
-/* 同城联机（IDOK-192）：一颗状态点 + 人数。青玉 = 在线，赭黄呼吸 = 连接中，朱砂 = 断开（这一格可以点）。 */
+/* 同城联机（IDOK-192）：一颗状态点 + 人数。青玉 = 在线，赭黄 = 连接中（IDOK-542 起静止，不再呼吸闪），朱砂 = 断开（这一格可以点）。 */
 .hud-stat--mp {
   display: inline-flex;
   align-items: center;
@@ -123,7 +157,6 @@ body[data-hud="street"] .hud-stats {
 .hud-stat--mp[data-state="connecting"]::before {
   background: var(--ui-warn, #e2b878);
   box-shadow: 0 0 0 2px rgba(226, 184, 120, .22);
-  animation: hud-mp-breath 1.2s ease-in-out infinite;
 }
 
 .hud-stat--mp[data-state="online"] {
@@ -168,12 +201,4 @@ body[data-hud="street"] .hud-stats {
   outline: 2px solid var(--ui-jade-300, #8fc1b5);
   outline-offset: 3px;
   border-radius: 4px;
-}
-
-@keyframes hud-mp-breath {
-  50% { opacity: .35; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .hud-stat--mp[data-state="connecting"]::before { animation: none; }
 }

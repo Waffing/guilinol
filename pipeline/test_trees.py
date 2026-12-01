@@ -1,3 +1,5 @@
+import json
+import math
 import unittest
 import numpy as np
 from shapely import STRtree
@@ -5,7 +7,7 @@ from shapely.geometry import LineString
 
 from road_profile import profile
 from scatter import CONFIG, _bank_profile, _road_weights
-from trees import CROWN_BRANCH_POINT, build_lod_arrays, build_species_specs, crown_start, runtime_species_specs
+from trees import CROWN_BRANCH_POINT, OUT_JSON, build_lod_arrays, build_species_specs, crown_start, runtime_species_specs
 
 
 class TreeGeneratorTests(unittest.TestCase):
@@ -103,6 +105,58 @@ class TreeGeneratorTests(unittest.TestCase):
         self.assertEqual(_bank_profile('榕湖', 'lake'), 'ronghu')
         self.assertEqual(_bank_profile('桂湖', 'lake'), 'guihu')
         self.assertEqual(_bank_profile('漓江', 'river'), 'river')
+
+    def test_street_tree_trunk_footprint_and_aerial_clearance(self):
+        # IDOK-608: no street tree species may emit grounded prop roots or wide trunks
+        # that spill out of 2.2m arterial verges (half-width 1.10m) onto bike/motor lanes
+        # or guardrails (offset 0.86m), and hanging aerial root curtains must stay >=3.0m clear.
+        specs = runtime_species_specs()
+        for spec in specs:
+            name = spec['name']
+            max_var_xz = max(max(v['scale'][0], v['scale'][2]) for v in spec['variants'])
+            min_var_y = min(v['scale'][1] for v in spec['variants'])
+            for lod in ('near', 'mid', 'far'):
+                for part in spec[lod]:
+                    if part['op'] == 'tube':
+                        pts = part['pts']
+                        for (x0, y0, z0, r0), (x1, y1, z1, r1) in zip(pts, pts[1:]):
+                            for step in range(41):
+                                t = step / 40.0
+                                y = y0 + (y1 - y0) * t
+                                if -0.05 <= y <= 3.0:
+                                    x = x0 + (x1 - x0) * t
+                                    z = z0 + (z1 - z0) * t
+                                    r = r0 + (r1 - r0) * t
+                                    outer_r = math.hypot(x, z) + r
+                                    self.assertLessEqual(
+                                        outer_r,
+                                        0.70,
+                                        f'{name} {lod} wood outer radius {outer_r:.2f}m at y={y:.2f}m exceeds 0.70m verge budget',
+                                    )
+                                    # Even at max arterial street scale (1.24x) * variant XZ scale, must stay inside 1.10m verge half-width
+                                    self.assertLess(
+                                        outer_r * 1.24 * max_var_xz,
+                                        0.96,
+                                        f'{name} {lod} scaled wood radius {outer_r * 1.24 * max_var_xz:.2f}m at y={y:.2f}m risks crossing verge/guardrail',
+                                    )
+                    elif part['op'] == 'bundles':
+                        for cl in part['clusters']:
+                            tip_y = cl['p'][1] - max(cl['lengths'])
+                            self.assertGreaterEqual(
+                                tip_y,
+                                4.0,
+                                f'{name} {lod} aerial root tip y={tip_y:.2f}m must stay >=4.0m at 1.0x scale',
+                            )
+                            # At minimum street/scatter scale (0.82x) * min variant Y scale, keep >=3.0m vertical clearance
+                            self.assertGreaterEqual(
+                                tip_y * 0.82 * min_var_y,
+                                3.0,
+                                f'{name} {lod} min-scale aerial root clearance {tip_y * 0.82 * min_var_y:.2f}m < 3.0m',
+                            )
+
+        # Ensure checked-in pipeline/tree-specs.json stays strictly synced with trees.py
+        disk_payload = json.loads(OUT_JSON.read_text(encoding='utf-8'))
+        self.assertEqual(disk_payload['species'], specs, 'pipeline/tree-specs.json is out of sync; re-run pipeline/trees.py')
 
 
 if __name__ == '__main__':

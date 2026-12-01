@@ -1,13 +1,17 @@
 import {AVATAR_KEY} from '../../../lib/avatar'
+import {ACHIEVEMENTS_KEY,mergeAchievements,readAchievements,readJournal,sameMilestones} from '../achievements/store'
 import {SAVE_STORAGE_KEY,LEGACY_STAMPS_KEY,flushThrottledSave,loadLocalSave,sanitizeSave} from './save'
 
-const ownerKey='glol.save.owner', keys=[SAVE_STORAGE_KEY,LEGACY_STAMPS_KEY,AVATAR_KEY]
+const ownerKey='glol.save.owner', keys=[SAVE_STORAGE_KEY,LEGACY_STAMPS_KEY,AVATAR_KEY,ACHIEVEMENTS_KEY]
+const STATS_SYNC_MS=300000
 let stop=()=>{}, active:string|null=null, initial=Promise.resolve()
 
 function swap(owner:string|null) {
   const previous=localStorage.getItem(ownerKey)
   if(previous===owner)return
   flushThrottledSave()
+  // Guest progress carries over into the account it signs in to; leaving an account never does.
+  if(previous)window.dispatchEvent(new Event('glol:save-owner-leave'))
   if(previous){
     const archive=keys.map(key=>localStorage.getItem(key))
     localStorage.setItem(`${ownerKey}.${previous}`,JSON.stringify(archive))
@@ -19,6 +23,7 @@ function swap(owner:string|null) {
     keys.forEach((key,index)=>{if(values[index]!=null)localStorage.setItem(key,values[index]);else localStorage.removeItem(key)})
   }
   if(owner)localStorage.setItem(ownerKey,owner);else localStorage.removeItem(ownerKey)
+  window.dispatchEvent(new CustomEvent('glol:save-owner-enter',{detail:{fresh:!!previous}}))
   loadLocalSave(undefined,Date.now(),false)
 }
 
@@ -28,7 +33,7 @@ export function setCloudAccount(owner:string|null) {
   if(!owner)return initial=Promise.resolve()
   active=owner
   const events=new AbortController(), headers={'X-Save-Owner':owner}
-  let running=false, pending=false, timer=0
+  let running=false, pending=false, timer=0, statsAt=0
   const valid=()=>!events.signal.aborted && localStorage.getItem(ownerKey)===owner
   const schedule=()=>{if(!valid())return; clearTimeout(timer);timer=window.setTimeout(()=>void sync(),350)}
   async function sync(){
@@ -44,10 +49,18 @@ export function setCloudAccount(owner:string|null) {
       flushThrottledSave()
       const original=localStorage.getItem(SAVE_STORAGE_KEY)
       const local=original?JSON.parse(original):!remote.save&&document.body.dataset.mode==='walk'?loadLocalSave(undefined,Date.now(),false).save:null
-      if(local && (!remote.save || local.updatedAt>remote.save.updatedAt)){
-        const put=await fetch('/api/me/save',{method:'PUT',headers:{...headers,'Content-Type':'application/json','If-Match':`"${remote.revision}"`},body:JSON.stringify(sanitizeSave(local).save),signal})
+      const wins=local && (!remote.save || local.updatedAt>remote.save.updatedAt)
+      const base=wins?sanitizeSave(local).save:remote.save&&sanitizeSave(remote.save).save
+      const before=base&&readAchievements(remote.save?.achievements)
+      // Achievements merge on their own: the winning save keeps its money, garage and time.
+      const merged=base&&mergeAchievements(mergeAchievements(readJournal(localStorage),readAchievements(local?.achievements)),before!)
+      const stale=merged&&(!sameMilestones(merged,before!)||Date.now()-statsAt>STATS_SYNC_MS&&JSON.stringify(merged.stats)!==JSON.stringify(before!.stats))
+      if(base && merged && (wins||stale)){
+        const body={...base,achievements:merged,updatedAt:wins?base.updatedAt:base.updatedAt+1}
+        const put=await fetch('/api/me/save',{method:'PUT',headers:{...headers,'Content-Type':'application/json','If-Match':`"${remote.revision}"`},body:JSON.stringify(body),signal})
         if(!put.ok){if(put.status===409)pending=true;return}
         remote=await put.json()
+        statsAt=Date.now()
       }
       if(!valid() || !remote.save)return
       flushThrottledSave()
@@ -64,6 +77,7 @@ export function setCloudAccount(owner:string|null) {
   }
   const options={signal:events.signal}
   window.addEventListener('glol:save-written',schedule,options)
+  window.addEventListener('glol:achievements-written',schedule,options)
   window.addEventListener('online',schedule,options)
   window.addEventListener('focus',schedule,options)
   window.addEventListener('storage',event=>{

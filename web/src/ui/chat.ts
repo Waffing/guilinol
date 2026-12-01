@@ -2,7 +2,9 @@
 // 收起 = 左侧一枚青玉小气泡，显示最新一条；展开 = 可拖动、可调高的墨青玻璃面板。
 // 回车打开并聚焦输入框；输入框里回车发送、Shift+回车换行、Esc 收起。
 import './chat.css'
+import {safeSetPointerCapture} from '../lib/dom-guards'
 import {chatStore, type Channel, type ChatAck, type ChatMessage} from '../chat-store'
+import {inviteCard} from '../cards/chat-invite'
 import {isGlobalHotkeyBlocked} from '../walk/input-guard'
 import type {MpStatus} from './mp-pref'
 
@@ -92,8 +94,12 @@ function row(m: ChatMessage) {
   const name = document.createElement('b'); name.textContent = m.sys ? '网上桂林' : m.name
   const time = document.createElement('time'); time.dateTime = new Date(m.ts).toISOString(); time.textContent = clock(m.ts)
   head.append(tag, name, time)
-  const body = document.createElement('p'); body.textContent = m.text
+  const card = m.sys ? null : inviteCard(m.text, m.uid, myUid)
+  if (card) card.querySelector('.chat-cards-join')!.addEventListener('click', () => closeChat())
+  const body = card ?? document.createElement('p')
+  if (!card) body.textContent = m.text
   li.append(head, body)
+  registerPageUI(li,true)
   return li
 }
 function paintList(stick = true) {
@@ -103,10 +109,11 @@ function paintList(stick = true) {
   if (!items.length) {
     const empty = document.createElement('li'); empty.className = 'chat-empty'
     empty.textContent = !online ? '联机后才能聊天'
-      : !loaded[channel] ? '正在取最近的消息…'
-      : channel === 'near' ? '身边 60 米内还没人说话。说一句，附近的人都能看到。'
-      : '世界频道还很安静，打个招呼吧。'
+      : !loaded[channel] ? '载入中…'
+      : channel === 'near' ? '附近还没人说话'
+      : '世界频道很安静'
     list.append(empty)
+    registerPageUI(empty,true)
   }
   if (stick) scrollToEnd()
 }
@@ -117,7 +124,7 @@ function append(m: ChatMessage) {
   list.append(row(m))
   while (list.children.length > KEEP) list.firstElementChild!.remove()
   if (stick || myUid && m.uid === myUid && !m.sys) scrollToEnd()
-  else { unread[channel]++; more.hidden = false; more.textContent = `↓ ${unread[channel]} 条新消息` }
+  else { unread[channel]++; more.hidden = false; more.textContent = `↓ ${unread[channel]} 条新消息`;registerPageUI(more,true) }
 }
 function paintTabs() {
   for (const ch of ['near', 'world'] as Channel[]) {
@@ -130,14 +137,16 @@ function paintBubble() {
   const m = latest()
   const total = open ? 0 : unread.near + unread.world
   bubbleCount.textContent = total ? String(Math.min(total, 99)) : ''
+  registerPageUI(bubbleCount,true)
   bubbleCount.hidden = !total
-  if (!m) { bubbleText.textContent = online ? '聊天 · 回车说话' : '联机后可聊天'; bubble.dataset.ch = ''; return }
+  if (!m) { bubbleText.textContent = online ? '聊天 · 回车说话' : '联机后可聊天';registerPageUI(bubbleText,true); bubble.dataset.ch = ''; return }
   bubble.dataset.ch = m.sys ? 'sys' : m.ch
   bubbleText.replaceChildren()
   const tag = document.createElement('span'); tag.className = 'chat-tag'; tag.dataset.ch = m.ch
   tag.textContent = m.sys ? '公告' : LABEL[m.ch]
   const who = document.createElement('b'); who.textContent = m.sys ? '' : `${m.name}：`
   bubbleText.append(tag, who, document.createTextNode(m.text))
+  registerPageUI(bubbleText,true)
 }
 function remaining() {
   if (mute.until === -1) return '永久'
@@ -155,6 +164,7 @@ function paintInput() {
     : channel === 'near' ? '对身边 60 米内的人说…' : '对全城的人说…'
   const n = length(input.value.trim())
   counter.textContent = `${length(input.value)}/${MAX}`
+  registerPageUI(counter,true); if(muted)registerPageUI(muteLine,true)
   counter.dataset.over = length(input.value) > MAX ? '1' : ''
   sendButton.disabled = muted || !online || sending || !n || length(input.value) > MAX
   clearInterval(muteTimer)
@@ -166,6 +176,7 @@ function grow() {
 }
 function say(text: string, tone: 'warn' | 'ok' = 'warn') {
   notice.textContent = text
+  registerPageUI(notice,true)
   notice.dataset.tone = tone
   notice.hidden = false
   clearTimeout(noticeTimer)
@@ -182,12 +193,13 @@ function select(ch: Channel) {
 }
 export function openChat(focus = false) {
   if (!root || !online) return
+  dispatchEvent(new Event('glol:chat-open'))
   open = true
   root.dataset.open = '1'
   unread[channel] = 0
   placePanel(); paintTabs(); paintInput(); paintList(); paintBubble()
   if (online) chatStore.history(channel)
-  if (focus) requestAnimationFrame(() => input.focus({preventScroll: true}))
+  if (focus) requestAnimationFrame(() => { if (open) input.focus({preventScroll: true}) })
 }
 export function closeChat() {
   if (!root || !open) return
@@ -203,7 +215,7 @@ async function submit() {
   sending = true; paintInput()
   const ack: ChatAck = await chatStore.send(channel, text)
   sending = false
-  if (ack.ok) { input.value = ''; grow(); notice.hidden = true }
+  if (ack.ok) { input.value = ''; grow(); notice.hidden = true; dispatchEvent(new CustomEvent('glol:chat-sent', {detail: {text}})) }
   else if (ack.code === 'pending') { input.value = ''; grow(); say(ACK_TEXT.pending, 'ok') }
   else say(ack.code === 'blocked' && ack.msg ? ack.msg : ACK_TEXT[ack.code ?? 'error'] ?? ACK_TEXT.error)
   paintInput()
@@ -214,7 +226,7 @@ function drag(handle: HTMLElement, mode: 'move' | 'height') {
   handle.addEventListener('pointerdown', event => {
     if (event.button !== 0 || (event.target as Element).closest('button')) return
     event.preventDefault()
-    handle.setPointerCapture(event.pointerId)
+    safeSetPointerCapture(handle, event.pointerId)
     const rect = panel.getBoundingClientRect()
     const start = {x: event.clientX, y: event.clientY, left: rect.left, bottom: innerHeight - rect.bottom, height: rect.height}
     root.dataset.dragging = mode
@@ -241,17 +253,17 @@ function build() {
   root.setAttribute('aria-label', '聊天')
   root.hidden = true
   root.innerHTML = `
-    <button type="button" class="chat-bubble" title="聊天（回车）">
+    <button type="button" class="chat-bubble ui-hit" title="聊天（回车）">
       <span class="chat-bubble-mark" aria-hidden="true">聊</span><span class="chat-bubble-text"></span><span class="chat-bubble-count" hidden></span>
     </button>
     <div class="chat-panel" role="dialog" aria-label="聊天">
       <div class="chat-grip" title="上下拖动调整高度，双击复位" aria-hidden="true"></div>
       <header class="chat-head" title="按住拖动位置，双击复位">
         <div class="chat-tabs" role="tablist">
-          <button type="button" role="tab" class="chat-tab" data-ch="near">附近<small>60 m</small></button>
-          <button type="button" role="tab" class="chat-tab" data-ch="world">世界</button>
+          <button type="button" role="tab" class="chat-tab ui-hit" data-ch="near">附近<small>60 m</small></button>
+          <button type="button" role="tab" class="chat-tab ui-hit" data-ch="world">世界</button>
         </div>
-        <button type="button" class="chat-fold" aria-label="收起聊天" title="收起（Esc）">–</button>
+        <button type="button" class="chat-fold ui-hit" aria-label="收起聊天" title="收起（Esc）">–</button>
       </header>
       <ol class="chat-list" aria-live="polite"></ol>
       <button type="button" class="chat-more" hidden></button>
@@ -262,7 +274,7 @@ function build() {
           <textarea class="chat-input" rows="1" maxlength="${MAX * 2}" enterkeyhint="send" autocomplete="off"></textarea>
           <button type="button" class="chat-send">发送</button>
         </div>
-        <div class="chat-meta"><span>回车发送 · Shift+回车换行</span><span class="chat-count"></span></div>
+        <div class="chat-meta"><span class="chat-count"></span></div>
       </div>
     </div>`
   bubble = root.querySelector('.chat-bubble')!
@@ -302,11 +314,13 @@ function build() {
     openChat(true)
   })
   document.body.append(root)
+  registerPageUI(root)
 }
 
 export function mountChat() {
   if (root) return
   build()
+  addEventListener('glol:roster-open', closeChat)
   chatStore.subscribe(event => {
     switch (event.t) {
       case 'chat': {
@@ -355,3 +369,4 @@ export function mountChat() {
   chatStore.onSelf(uid => { myUid = uid })
   paintTabs(); paintInput(); paintBubble()
 }
+import {registerPageUI} from '../capture-page'

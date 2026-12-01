@@ -79,6 +79,7 @@ body[data-drinks-ui-open="1"] :is(
   .walk-ui,
   .ride-hud,
   .hotbar,
+  .smoke-meter,
   .smoke-hint,
   .dock,
   .sky-ui,
@@ -109,12 +110,17 @@ body[data-drinks-ui-open="1"] > footer {
   gap: 6px;
   min-height: var(--dr-h);
   padding: 0 13px;
-  border-radius: 999px;
+  border-radius: var(--ui-r-sm, 4px);
+  box-shadow: inset 0 0 0 1px var(--ui-line-strong, rgba(244, 239, 226, 0.28));
   background: var(--dr-fill);
   color: var(--dr-text);
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.15s ease, transform 0.09s ease;
+}
+
+.drinks-btn:active:not(:disabled) {
+  transform: scale(var(--ui-press, 0.97));
 }
 
 .drinks-btn:hover {
@@ -146,8 +152,8 @@ body[data-drinks-ui-open="1"] > footer {
   top: 50%;
   transform: translate(-50%, -50%);
   z-index: 16;
-  width: min(460px, calc(100vw - 32px));
-  max-height: min(560px, calc(100dvh - 140px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  width: min(448px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -211,7 +217,8 @@ body[data-drinks-ui-open="1"] > footer {
 .drinks-tab {
   min-height: 30px;
   padding: 0 11px;
-  border-radius: 999px;
+  border-radius: var(--ui-r-xs, 2px);
+  box-shadow: inset 0 0 0 1px var(--ui-line, rgba(244, 239, 226, 0.16));
   background: var(--dr-fill);
   color: var(--dr-text-2);
   font-size: 12.5px;
@@ -231,23 +238,20 @@ body[data-drinks-ui-open="1"] > footer {
 }
 
 .drinks-menu-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
+  flex: none;
+  overflow: visible;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-  padding-right: 2px;
 }
 
 .drinks-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  min-height: 40px;
-  padding: 6px 10px;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 9px;
   border-radius: 9px;
   background: var(--dr-fill);
   text-align: left;
@@ -261,20 +265,6 @@ body[data-drinks-ui-open="1"] > footer {
 .drinks-item.is-selected {
   background: var(--dr-fill-2);
   box-shadow: inset 0 0 0 1px var(--dr-text);
-}
-
-.drinks-item-main {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.drinks-swatch {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex: none;
 }
 
 .drinks-item-name {
@@ -373,7 +363,7 @@ body[data-drinks-ui-open="1"] > footer {
 
 .drinks-ticket-bar {
   height: 3px;
-  border-radius: 999px;
+  border-radius: 1px;
   background: var(--dr-line);
   overflow: hidden;
 }
@@ -408,7 +398,8 @@ body[data-drinks-ui-open="1"] > footer {
 .drinks-chip {
   min-height: 28px;
   padding: 0 10px;
-  border-radius: 999px;
+  border-radius: var(--ui-r-xs, 2px);
+  box-shadow: inset 0 0 0 1px var(--ui-line, rgba(244, 239, 226, 0.16));
   background: var(--dr-fill);
   color: var(--dr-text-2);
   font-size: 12px;
@@ -473,13 +464,28 @@ body[data-drinks-ui-open="1"] > footer {
   left: calc(12px + env(safe-area-inset-left));
   top: calc(144px + env(safe-area-inset-top));
   z-index: 12;
-  width: min(300px, calc(100vw - 32px));
+  width: min(286px, calc(100vw - 32px));
   max-height: calc(100dvh - 300px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 11px 13px;
+  border-radius: var(--ui-plaque-r, 4px);
   overflow: hidden;
+  /* 山水印 · 匾（docs/ui.md S2，同 drinks-action.css 手捧条）：墨青匾 + ::after 单道内衬印框。
+     去掉 .drinks-panel 的 inset 描边与旧 outline，匾上只剩一道线；字号只用 12 / 14。 */
+  background: var(--ui-plaque, var(--dr-surface));
+  box-shadow: none;
+  font: 400 var(--ui-fs-xs, 12px)/1.35 var(--dr-font);
+}
+
+.drinks-pickup-hud::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--ui-plaque-inset, 3px) - 1px);
+  border: 1px solid var(--ui-plaque-frame, rgba(244, 239, 226, 0.3));
+  border-radius: var(--ui-r-xs, 2px);
+  pointer-events: none;
 }
 
 .drinks-pickup-head {
@@ -497,29 +503,41 @@ body[data-drinks-ui-open="1"] > footer {
 }
 
 .drinks-pickup-title strong {
-  font-size: 14px;
+  font-size: var(--ui-fs-sm, 14px);
   font-weight: 600;
+  letter-spacing: var(--ui-track-body, 0.04em);
   white-space: nowrap;
 }
 
-.drinks-pickup-count {
-  font-size: 12px;
-  color: var(--dr-text-2);
+/* 只在打烊时出现；营业中不报「N 制 · M 取」 */
+.drinks-pickup-state {
+  font-size: var(--ui-fs-xs, 12px);
+  color: var(--ui-text-2, var(--dr-text-2));
   white-space: nowrap;
 }
 
-.drinks-open-btn {
+/* 匾内键（同手捧条「收起」）：无框，只在印框内铺浅底，不再叠第二道线 */
+.drinks-pickup-hud .drinks-open-btn {
+  position: relative;
+  z-index: 1;
   min-height: 32px;
   padding: 0 11px;
-  font-size: 12.5px;
+  border-radius: var(--ui-r-xs, 2px);
+  box-shadow: none;
+  background: var(--dr-fill);
+  color: var(--ui-text, var(--dr-text));
+  font-size: var(--ui-fs-xs, 12px);
+  letter-spacing: var(--ui-track-body, 0.04em);
+}
+
+.drinks-pickup-hud .drinks-open-btn:hover {
+  background: var(--ui-wash-hover, var(--dr-fill-2));
 }
 
 .drinks-my-orders {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--dr-line);
 }
 
 .drinks-ticket-row {
@@ -527,13 +545,13 @@ body[data-drinks-ui-open="1"] > footer {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 8px;
-  border-radius: 8px;
+  padding: 5px 5px 5px 8px;
+  border-radius: var(--ui-r-xs, 2px);
   background: var(--dr-fill);
 }
 
 .drinks-ticket-row.is-ready {
-  box-shadow: inset 0 0 0 1px var(--dr-accent);
+  background: var(--dr-fill-2);
 }
 
 .drinks-ticket-info {
@@ -544,107 +562,133 @@ body[data-drinks-ui-open="1"] > footer {
 }
 
 .drinks-ticket-no {
-  font-weight: 600;
-  font-size: 12.5px;
   flex: none;
+  font: 600 var(--ui-fs-sm, 14px)/1.2 var(--ui-num, var(--dr-font));
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
 }
 
 .drinks-ticket-name {
-  font-size: 12.5px;
+  font-size: var(--ui-fs-xs, 12px);
+  color: var(--ui-text-2, var(--dr-text-2));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .drinks-ticket-state {
-  font-size: 12px;
-  color: var(--dr-text-2);
-  white-space: nowrap;
   flex: none;
+  font: 400 var(--ui-fs-xs, 12px)/1.2 var(--ui-num, var(--dr-font));
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-2, var(--dr-text-2));
+  white-space: nowrap;
 }
 
-.drinks-collect-btn {
+/* 取杯键：宣纸签（墨字），不是整块朱印；首张可取单底边一道朱砂线 */
+.drinks-pickup-hud .drinks-collect-btn {
+  position: relative;
+  z-index: 1;
   min-height: 30px;
-  padding: 0 11px;
-  font-size: 12.5px;
+  padding: 0 12px;
+  border-radius: var(--ui-r-xs, 2px);
+  box-shadow: none;
+  background: var(--ui-paper, #f4efe2);
+  color: var(--ui-ink, #2a302c);
+  font-size: var(--ui-fs-sm, 14px);
+  font-weight: 600;
+  letter-spacing: var(--ui-track-body, 0.04em);
 }
 
+.drinks-pickup-hud .drinks-collect-btn:hover {
+  background: var(--ui-paper-hi, #fbf8f0);
+}
+
+.drinks-pickup-hud .drinks-collect-btn--first::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 0 0 var(--ui-r-xs, 2px) var(--ui-r-xs, 2px);
+  background: var(--ui-seal, #a9503c);
+  pointer-events: none;
+}
+
+/* 叫号区：只列号码，没有内容的列不渲染（单列时自动占满） */
 .drinks-call-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 8px;
-  padding-top: 6px;
-  border-top: 1px solid var(--dr-line);
 }
 
 .drinks-call-col {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
 }
 
 .drinks-call-label {
-  font-size: 11.5px;
-  color: var(--dr-text-2);
+  font-size: var(--ui-fs-xs, 12px);
+  color: var(--ui-text-2, var(--dr-text-2));
 }
 
 .drinks-call-list {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.drinks-call-list li {
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
-  font-size: 12px;
-  color: var(--dr-text-2);
+  flex-wrap: wrap;
+  gap: 0 8px;
   min-width: 0;
 }
 
-.drinks-call-list li.is-ready {
-  color: var(--dr-text);
-}
-
-.drinks-call-list li b {
-  font-weight: 600;
+.drinks-call-list li {
   flex: none;
-}
-
-.drinks-call-list li span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font: 600 var(--ui-fs-sm, 14px)/1.3 var(--ui-num, var(--dr-font));
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--ui-text-2, var(--dr-text-2));
   white-space: nowrap;
 }
 
-.drinks-call-list li.is-empty {
-  color: var(--dr-text-3);
+.drinks-call-col.is-ready .drinks-call-list li {
+  color: var(--ui-text, var(--dr-text));
+}
+
+/* 读屏播报（aria-live）：视觉隐藏，与匾同级挂载 */
+.drinks-pickup-live {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* ---------- 手机竖屏 <= 640px ---------- */
 
 @media (max-width: 640px) {
   .drinks-order-panel {
-    left: calc(10px + env(safe-area-inset-left));
-    right: calc(10px + env(safe-area-inset-right));
-    top: calc(10px + env(safe-area-inset-top));
-    bottom: calc(10px + env(safe-area-inset-bottom));
-    transform: none;
+    left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
+    top: 50%;
+    transform: translateY(-50%);
     width: auto;
-    max-height: none;
+    max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+
+  .drinks-menu-col {
+    padding: 8px 10px 6px;
   }
 
   .drinks-tabs {
     flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
+    overflow: visible;
     gap: 4px;
-  }
-
-  .drinks-tabs::-webkit-scrollbar {
-    display: none;
   }
 
   .drinks-tab {
@@ -654,7 +698,18 @@ body[data-drinks-ui-open="1"] > footer {
   }
 
   .drinks-menu-list {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .drinks-item {
+    padding: 5px 7px;
+    gap: 4px;
+  }
+
+  .drinks-item-name,
+  .drinks-item-price {
+    font-size: 12px;
   }
 
   .drinks-pickup-hud {
@@ -666,7 +721,7 @@ body[data-drinks-ui-open="1"] > footer {
   }
 }
 
-/* ---------- 手机横屏 max-height: 480px (844x390 零内溢、零按钮裁切、全宿主 HUD 零重叠) ---------- */
+/* ---------- 手机横屏 max-height: 480px (844x390 零内溢、零内滚、零按钮裁切、全宿主 HUD 零重叠) ---------- */
 
 @media (max-height: 480px) {
   .drinks-order-panel {
@@ -680,7 +735,7 @@ body[data-drinks-ui-open="1"] > footer {
   }
 
   .drinks-panel-head {
-    padding: 8px 12px;
+    padding: 7px 12px;
   }
 
   .drinks-btn {
@@ -699,16 +754,32 @@ body[data-drinks-ui-open="1"] > footer {
     min-height: 0;
   }
 
+  .drinks-tabs {
+    gap: 4px;
+  }
+
+  .drinks-tab {
+    min-height: 26px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
   .drinks-menu-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .drinks-item {
+    min-height: 34px;
+    padding: 4px 8px;
   }
 
   .drinks-detail-col {
     border-top: 0;
     padding: 8px 12px;
     justify-content: flex-start;
-    gap: 10px;
-    overflow-y: auto;
+    gap: 8px;
+    overflow: visible;
     min-height: 0;
   }
 
@@ -718,11 +789,11 @@ body[data-drinks-ui-open="1"] > footer {
   }
 
   .drinks-pickup-hud {
-    left: calc(124px + env(safe-area-inset-left));
+    left: calc(146px + env(safe-area-inset-left));
     right: auto;
     top: calc(96px + env(safe-area-inset-top));
-    width: min(300px, calc(100vw - 380px));
-    max-height: calc(100dvh - 224px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    width: min(280px, calc(100vw - 404px));
+    max-height: calc(100dvh - 274px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     padding: 7px 10px;
     gap: 5px;
   }
@@ -735,7 +806,6 @@ body[data-drinks-ui-open="1"] > footer {
 
   .drinks-pickup-hud .drinks-my-orders,
   .drinks-pickup-hud .drinks-call-grid {
-    padding-top: 4px;
     gap: 4px;
   }
 
@@ -744,16 +814,49 @@ body[data-drinks-ui-open="1"] > footer {
     overflow: hidden;
   }
 
+  .drinks-pickup-hud .drinks-call-col {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 5px;
+  }
+
+  .drinks-pickup-hud .drinks-call-label {
+    flex: none;
+    white-space: nowrap;
+  }
+
   .drinks-pickup-hud .drinks-ticket-row {
-    padding: 4px 7px;
+    padding: 2px 3px 2px 7px;
+  }
+
+  /* 高度预算（844×390 → max-height 116px，底沿 <= 212px，严格避开 .cb-hp 214px 与持杯态 [F] 227px）：
+     1 单 + 单行叫号 ≈ 98px；2 单时隐去公共叫号区保自己两张单 ≈ 100px，零裁切、零内滚、零互压 */
+  .drinks-pickup-hud .drinks-my-orders > .drinks-ticket-row:nth-child(n + 3) {
+    display: none;
+  }
+
+  .drinks-pickup-hud:has(.drinks-my-orders > .drinks-ticket-row:nth-child(2)) .drinks-call-grid {
+    display: none;
   }
 
   .drinks-pickup-hud .drinks-call-list {
-    gap: 2px;
+    flex-wrap: nowrap;
+    overflow: hidden;
   }
 
-  .drinks-pickup-hud .drinks-my-orders + .drinks-call-grid .drinks-call-list li:nth-child(n + 3) {
+  .drinks-pickup-hud .drinks-call-list li:nth-child(n + 3) {
     display: none;
+  }
+}
+
+@media (max-height: 480px) and (pointer: coarse) and (not (any-pointer: fine)) {
+  /* 手机横屏叫号台可见时，把居中的载入角标移至叫号台右侧空隙（x=436, y=56），避免流式载入时压住「点单」键 */
+  :root body:has(.drinks-pickup-hud:not([hidden])) .ld-corner {
+    left: calc(436px + env(safe-area-inset-left));
+    top: calc(56px + env(safe-area-inset-top));
+    right: auto;
+    bottom: auto;
+    transform: none;
   }
 }
 

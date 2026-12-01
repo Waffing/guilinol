@@ -41,10 +41,11 @@ test('two players: private RT state, role gate, public-safe admin state, persist
   for(const [index,name] of ['Alice','Bob'].entries()){
     const {rows:[{uid}]}=await pool.query(`insert into users(id,email,nickname,salt,digest,verified,role) values($1,$2,$1,'','',1,$3) returning uid`,[name,name+'@example.test',index?'user':'admin'])
     const token=randomBytes(32).toString('hex');tokens.push(token)
+    await pool.query('insert into mp_positions(uid,x,y,z) values($1,$2,0,$3)',[uid,index?500:10,index?500:20])
     await pool.query('insert into sessions values($1,$2,unixepoch()+600)',[createHash('sha256').update(token).digest('hex'),name])
     const client=new WebSocket(rt.base.replace('http','ws')+'/ws',{headers:{'x-forwarded-for':ip,'user-agent':'fixture'}});sockets.push(client);await once(client,'open')
     const body=Buffer.from(JSON.stringify({name,uid:Number(uid),exp:Math.floor(Date.now()/1000)+55})).toString('base64url')
-    client.send(JSON.stringify({t:'join',ticket:body+'.'+createHmac('sha256',secret).update(body).digest('base64url')}));await once(client,'message')
+    client.send(JSON.stringify({t:'join',fp:'abcd'.repeat(4),ticket:body+'.'+createHmac('sha256',secret).update(body).digest('base64url')}));await once(client,'message',{signal:AbortSignal.timeout(5000)})
   }
   const api=await service('server/index.mjs',{RT_INTERNAL_URL:rt.base,RT_ADMIN_TOKEN:secret,KICK_TOKEN:secret,
     MP_WORLD_MANIFEST_URL:`http://127.0.0.1:${manifest.address().port}/world/manifest.json`},'/api/health')
@@ -54,9 +55,9 @@ test('two players: private RT state, role gate, public-safe admin state, persist
   assert.equal((await chatSettings(1)).status,403);assert.equal((await (await chatSettings(0)).json()).unmoderated_policy,'local_only')
   await pool.query(`insert into perf_network values('192.0.2.0/24','CN','测试地区','测试市','测试网络')`)
   for(let attempt=0;attempt<120;attempt++){if((await raw()).players.every(player=>player.rttMs!==null))break;await delay(100)}
-  sockets[0].send(JSON.stringify({t:'pos',x:10,z:20}))
+  sockets[0].send(JSON.stringify({t:'pos',x:10,y:0,z:20}))
   sockets[0].send(JSON.stringify({t:'act',act:'fishing',detail:'岸边垂钓'}))
-  sockets[1].send(JSON.stringify({t:'pos',x:500,z:500,bike:'ebike_01'}))
+  sockets[1].send(JSON.stringify({t:'pos',x:500,y:0,z:500,bike:'ebike_01'}))
   await delay(1100)
   sockets[0].send(JSON.stringify({t:'act',act:'mifen',detail:'田源米粉'}))
   await delay(150)
@@ -97,17 +98,34 @@ test('two players: private RT state, role gate, public-safe admin state, persist
   // 兜底地标验证：即使 manifest URL 不可达，也不得返回 null/野外，应命中内置桂林核心地标
   const fallbackApi=await service('server/index.mjs',{RT_INTERNAL_URL:rt.base,RT_ADMIN_TOKEN:secret,KICK_TOKEN:secret,
     MP_WORLD_MANIFEST_URL:'http://127.0.0.1:1/world/manifest.json'},'/api/health')
-  sockets[0].send(JSON.stringify({t:'pos',x:-685,z:1182}))
+  const permit=once(sockets[0],'message');sockets[0].send(JSON.stringify({t:'travel',target:'spot:elephant',reason:'map'}));await permit
+  sockets[0].send(JSON.stringify({t:'pos',x:-685,y:0,z:1182}))
   await delay(100)
   const fbSnap=await (await fetch(fallbackApi.base+'/api/admin/mp',{headers:{cookie:'glol_session='+tokens[0]}})).json()
   assert.equal(fbSnap.server.landmarkSource,'builtin')
   assert.equal(fbSnap.players[0].landmark,'象鼻山')
   assert.equal(fbSnap.players[0].landmarkDist,0)
-  const storedSession=(await pool.query('select client_ip,node_ip from mp_sessions where uid=$1',[uid])).rows[0]
-  assert.deepEqual(storedSession,{client_ip:ip,node_ip:ip})
+  const storedSession=(await pool.query('select client_ip,node_ip,fp from mp_sessions where uid=$1',[uid])).rows[0]
+  assert.deepEqual(storedSession,{client_ip:ip,node_ip:ip,fp:'abcd'.repeat(4)})
   const {sessions}=await (await call('/sessions?uid='+uid)).json();assert.equal(sessions.length,1);assert.equal(sessions[0].closeCode,4003);assert.equal(sessions[0].reason,'fixture kick')
   const history=await (await call('/history?range=24h')).json();assert.ok(history.series.length);assert.equal(history.daily.at(-1).sessions,2);assert.equal(history.daily.at(-1).dau,2)
   assert.ok((await (await call('/history?range=30d')).json()).series.length)
   if(process.env.MP_SAMPLE_FILE)await writeFile(process.env.MP_SAMPLE_FILE,JSON.stringify({snapshot,history},null,2))
   const exit=once(rt.child,'exit');rt.child.kill();await exit;assert.equal((await (await call()).json()).rt,'down')
+})
+
+test('active bans resolve offline account IDs and names, never device owners',async context=>{
+  const {multiplayer}=await import('../server/mp-admin.mjs')
+  const storage=await fixture({postgresOnly:true}),pool=new pg.Pool({connectionString:storage.env.DATABASE_URL})
+  context.after(async()=>{await pool.end();await storage.close()})
+  const {rows:[{uid}]}=await pool.query("insert into users(id,email,nickname,salt,digest) values('offline','offline@example.test','测试昵称','','') returning uid")
+  const bans=[{kind:'uid',value:uid},{kind:'uid',value:'999999999'},{kind:'fp',value:uid}]
+  context.mock.method(globalThis,'fetch',async()=>Response.json({bans}))
+  const {route}=multiplayer(pool,{RT_ADMIN_TOKEN:'fixture'})
+  const response=await route('admin/bans',new Request('http://localhost/api/admin/bans'),'admin')
+  assert.equal(response.status,200)
+  const active=(await response.json()).bans
+  assert.deepEqual(active[0].account,{id:'offline',nickname:'测试昵称'})
+  assert.equal(active[1].account,null)
+  assert.equal(active[2].account,undefined)
 })

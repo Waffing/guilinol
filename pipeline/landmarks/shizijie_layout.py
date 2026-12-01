@@ -4,10 +4,14 @@ import json
 import struct
 from functools import lru_cache
 from pathlib import Path
+import sys
 
 import numpy as np
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from shizijie_kerb import patch_paths
 
 KIOSK_CENTER = (27.45, -1.65)
 
@@ -25,7 +29,7 @@ def _load_street_layers(landmark='shizijie', radius=150):
         data = gzip.decompress((world / chunk['file']).read_bytes())
         vertices, indices, length = struct.unpack_from('<3I', data, 4)
         start = 24 + 65 * 65 * 4 + vertices * 9 + indices * 4
-        for kind, *loops in json.loads(data[start:start + length])[1][0]:
+        for kind, *loops in patch_paths(json.loads(data[start:start + length])[1][0], (chunk['x'], chunk['z'])):
             if kind in layers:
                 rings = [np.array(loop) / 100 + [dx, dz] for loop in loops]
                 poly = Polygon(rings[0], rings[1:]).buffer(0)
@@ -44,7 +48,9 @@ def surfaces(landmark='shizijie', radius=150):
 def street_masks(landmark='shizijie', radius=150):
     """Return `(road0, all_sidewalk_1_4_6, cycle_5)` unions around Shizijie."""
     layers = _load_street_layers(landmark, radius)
-    return layers[0], unary_union([layers[1], layers[4], layers[6]]), layers[5]
+    # Pavement laid over a straddling cycle strip wins: it stands 13 cm higher.
+    walk = unary_union([layers[1], layers[4], layers[6]])
+    return layers[0], walk, layers[5].difference(walk)
 
 
 @lru_cache(maxsize=1)

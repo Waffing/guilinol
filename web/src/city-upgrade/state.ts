@@ -1,4 +1,8 @@
 import * as THREE from 'three'
+import {compactTextures} from '../compact-textures'
+import {allocateWithDowngradeSync, isAllocationError, readMemoryDiagnostics} from '../lib/memory-alloc'
+import {fetchValidatedAsset} from '../lib/rapier-wasm'
+import {captureError, captureSignal} from '../sentry'
 
 export interface BuildingOverride {
   h: number
@@ -7,6 +11,8 @@ export interface BuildingOverride {
   s: number
   r: number
   c: number
+  // [edge of the outer ring, street level per bay in dm above the base] where the street is not level with the base
+  g?: [number, ...number[]][]
 }
 
 export interface StreetSignDef {
@@ -49,7 +55,9 @@ export interface CityUpgradeShard {
   walls?: [number, number, number, number, number, number, number][]
 }
 
-const LAYER_SIZE = 512
+// Phones sample the facade library at half size: three 512² × 12 RGBA arrays are 36 MB of JS memory plus
+// 48 MB on the GPU, a large share of what iOS Safari grants a page (IDOK-481).
+const LAYER_SIZE = compactTextures ? 256 : 512
 const LAYER_COUNT = 12
 const BASE_URL = './city-upgrade'
 
@@ -61,8 +69,12 @@ function readUrlOverride(): boolean | null {
   return null
 }
 
+export type CityUpgradeQuality = 'low' | 'mid' | 'high'
+
 const urlOverride = readUrlOverride()
 let enabled = urlOverride !== null ? urlOverride : true
+let currentQuality: CityUpgradeQuality = 'mid'
+let maxTextureAnisotropy = 8
 let indexData: CityUpgradeIndex | null = null
 let indexPromise: Promise<CityUpgradeIndex | null> | null = null
 let texPromise: Promise<boolean> | null = null
@@ -70,12 +82,16 @@ let texPromise: Promise<boolean> | null = null
 const indexShardKeys = new Set<string>()
 const loadedShards = new Map<string, CityUpgradeShard>()
 const shardPromises = new Map<string, Promise<CityUpgradeShard | null>>()
-const shardFailed = new Set<string>()
+const shardRetryAfter = new Map<string, number>()
 const overridesByTile = new Map<string, Map<number, BuildingOverride>>()
-const shardToTiles = new Map<string, Set<string>>()
+const shardOverrideTiles = new Map<string, Set<string>>()
+const shardUpgradedTiles = new Map<string, Set<string>>()
+const upgradedTileRefs = new Map<string, number>()
 const upgradedTiles = new Set<string>()
 
 const toggleListeners = new Set<(on: boolean) => void>()
+const qualityListeners = new Set<(q: CityUpgradeQuality) => void>()
+const anisoListeners = new Set<(aniso: number) => void>()
 const shardListeners = new Set<(key: string, shard: CityUpgradeShard | null) => void>()
 
 function createDummyArrayTexture(): THREE.DataArrayTexture {
@@ -92,6 +108,7 @@ const dummyArrayTex = createDummyArrayTexture()
 export const cityUpgradeUniforms = {
   uCityUpgradeEnabled: { value: enabled ? 1.0 : 0.0 },
   uFacadeReady: { value: false },
+  uFacadeParallax: { value: 1.0 },
   uFacadeAlbedo: { value: dummyArrayTex as THREE.DataArrayTexture },
   uFacadeNormH: { value: dummyArrayTex as THREE.DataArrayTexture },
   uFacadeProps: { value: dummyArrayTex as THREE.DataArrayTexture },
@@ -99,6 +116,14 @@ export const cityUpgradeUniforms = {
 
 export function isCityUpgradeEnabled(): boolean {
   return enabled
+}
+
+export function getCityUpgradeQuality(): CityUpgradeQuality {
+  return currentQuality
+}
+
+export function getCityUpgradeAnisotropy(): number {
+  return maxTextureAnisotropy
 }
 
 export function setCityUpgradeEnabled(next: boolean): boolean {
@@ -109,14 +134,33 @@ export function setCityUpgradeEnabled(next: boolean): boolean {
   return true
 }
 
-export function syncCityUpgradeQuality(quality: 'low' | 'mid' | 'high'): boolean {
-  const target = urlOverride !== null ? urlOverride : quality !== 'low'
+export function syncCityUpgradeQuality(quality: CityUpgradeQuality): boolean {
+  const qualityChanged = currentQuality !== quality
+  currentQuality = quality
+  cityUpgradeUniforms.uFacadeParallax.value = compactTextures && quality === 'low' ? 0.0 : 1.0
+  if (qualityChanged) {
+    for (const fn of qualityListeners) fn(quality)
+  }
+  // Keep city-upgrade enabled on 'low' (mobile default & auto-downgrade) so players
+  // always keep crisp vector-icon signage instead of falling back to blank plastic boxes.
+  // Quality tier controls prop draw distances & AC culling in props.ts.
+  const target = urlOverride !== null ? urlOverride : true
   return setCityUpgradeEnabled(target)
 }
 
 export function onCityUpgradeToggle(fn: (on: boolean) => void): () => void {
   toggleListeners.add(fn)
   return () => toggleListeners.delete(fn)
+}
+
+export function onCityUpgradeQuality(fn: (q: CityUpgradeQuality) => void): () => void {
+  qualityListeners.add(fn)
+  return () => qualityListeners.delete(fn)
+}
+
+export function onCityUpgradeAnisotropy(fn: (aniso: number) => void): () => void {
+  anisoListeners.add(fn)
+  return () => anisoListeners.delete(fn)
 }
 
 export function onCityUpgradeShard(fn: (key: string, shard: CityUpgradeShard | null) => void): () => void {
@@ -163,21 +207,23 @@ export function getBuildingOverride(tileX: number, tileZ: number, partIndex: num
 }
 
 export function isCoordInUpgradedTile(wx: number, wz: number): boolean {
-  if (!enabled || !upgradedTiles.size) return false
+  if (!enabled) return false
   const tx = Math.floor(wx / 256) * 256
   const tz = Math.floor(wz / 256) * 256
-  return upgradedTiles.has(`${tx},${tz}`)
+  return upgradedTiles.has(`${tx},${tz}`) || hasShardForTile(tx, tz)
 }
 
 export function getCityUpgradeStats() {
   return {
     enabled,
+    quality: currentQuality,
+    anisotropy: maxTextureAnisotropy,
     indexReady: indexData !== null,
     texturesReady: cityUpgradeUniforms.uFacadeReady.value,
     indexedShards: indexShardKeys.size,
     loadedShards: loadedShards.size,
     upgradedTiles: upgradedTiles.size,
-    fasciaGrid: indexData?.fasciaGrid ?? [8, 6],
+    fasciaGrid: indexData?.fasciaGrid ?? [6, 16],
   }
 }
 
@@ -190,7 +236,9 @@ function shardFilename(key: string): string {
 }
 
 function indexShardOverrides(key: string, shard: CityUpgradeShard): void {
-  const tiles = new Set<string>()
+  removeShardOverrides(key)
+  const ovTiles = new Set<string>()
+  const upTiles = new Set<string>()
   const ovs = shard.overrides
   if (ovs) {
     for (const [fullKey, ov] of Object.entries(ovs)) {
@@ -205,21 +253,45 @@ function indexShardOverrides(key: string, shard: CityUpgradeShard): void {
         overridesByTile.set(tileKey, map)
       }
       map.set(partIdx, ov)
-      tiles.add(tileKey)
-      upgradedTiles.add(tileKey)
+      ovTiles.add(tileKey)
+      upTiles.add(tileKey)
     }
   }
-  shardToTiles.set(key, tiles)
+  const fascias = shard.fascias
+  if (fascias) {
+    for (const f of fascias) {
+      const tileKey = `${Math.floor(f[0] / 256) * 256},${Math.floor(f[2] / 256) * 256}`
+      upTiles.add(tileKey)
+    }
+  }
+  for (const tileKey of upTiles) {
+    upgradedTileRefs.set(tileKey, (upgradedTileRefs.get(tileKey) ?? 0) + 1)
+    upgradedTiles.add(tileKey)
+  }
+  shardOverrideTiles.set(key, ovTiles)
+  shardUpgradedTiles.set(key, upTiles)
 }
 
 function removeShardOverrides(key: string): void {
-  const tiles = shardToTiles.get(key)
-  if (tiles) {
-    for (const tileKey of tiles) {
+  const ovTiles = shardOverrideTiles.get(key)
+  if (ovTiles) {
+    for (const tileKey of ovTiles) {
       overridesByTile.delete(tileKey)
-      upgradedTiles.delete(tileKey)
     }
-    shardToTiles.delete(key)
+    shardOverrideTiles.delete(key)
+  }
+  const upTiles = shardUpgradedTiles.get(key)
+  if (upTiles) {
+    for (const tileKey of upTiles) {
+      const next = (upgradedTileRefs.get(tileKey) ?? 1) - 1
+      if (next <= 0) {
+        upgradedTileRefs.delete(tileKey)
+        upgradedTiles.delete(tileKey)
+      } else {
+        upgradedTileRefs.set(tileKey, next)
+      }
+    }
+    shardUpgradedTiles.delete(key)
   }
 }
 
@@ -250,20 +322,22 @@ export async function ensureShardByKey(key: string): Promise<CityUpgradeShard | 
   if (!indexShardKeys.has(key)) return null
   const existing = loadedShards.get(key)
   if (existing) return existing
-  if (shardFailed.has(key)) return null
+  const retryAt = shardRetryAfter.get(key)
+  if (retryAt !== undefined && performance.now() < retryAt) return null
   let pending = shardPromises.get(key)
   if (!pending) {
     pending = fetch(`${BASE_URL}/shards/${shardFilename(key)}`)
       .then(async res => {
         if (!res.ok) throw Error(`HTTP ${res.status}`)
         const shard = (await res.json()) as CityUpgradeShard
+        shardRetryAfter.delete(key)
         loadedShards.set(key, shard)
         indexShardOverrides(key, shard)
         for (const fn of shardListeners) fn(key, shard)
         return shard
       })
       .catch(err => {
-        shardFailed.add(key)
+        shardRetryAfter.set(key, performance.now() + 5000)
         console.warn(`City upgrade shard ${key} unavailable`, err)
         return null
       })
@@ -295,63 +369,129 @@ export function releaseUnusedShards(keepKeys: Set<string>): string[] {
   return released
 }
 
+// One draw per layer: scaling the strip as a whole would blend neighbouring layers at their seams.
+function drawLayers(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  bitmap: ImageBitmap,
+  layerSize: number,
+) {
+  const side = bitmap.height / LAYER_COUNT
+  ctx.imageSmoothingQuality = 'high'
+  for (let layer = 0; layer < LAYER_COUNT; layer++) {
+    ctx.drawImage(bitmap, 0, layer * side, bitmap.width, side, 0, layer * layerSize, layerSize, layerSize)
+  }
+}
+
 async function loadStripAsArrayTexture(
   url: string,
   anisotropy: number,
 ): Promise<THREE.DataArrayTexture | null> {
-  const res = await fetch(url)
-  if (!res.ok) throw Error(`${url}: HTTP ${res.status}`)
-  const blob = await res.blob()
+  const buffer = await fetchValidatedAsset(url, { retries: 2 })
   if (!enabled) return null
+  const blob = new Blob([buffer])
   const bitmap = await createImageBitmap(blob)
-  if (!enabled) {
+  try {
+    if (!enabled) return null
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
+    if (!enabled) return null
+    const levels = LAYER_SIZE > 256 ? [512, 256, 128] : [256, 128]
+    const allocated = allocateWithDowngradeSync(
+      levels,
+      (layerSize) => {
+        const w = layerSize
+        const h = layerSize * LAYER_COUNT
+        let rgba: Uint8Array<ArrayBuffer>
+        if (typeof OffscreenCanvas !== 'undefined') {
+          const canvas = new OffscreenCanvas(w, h)
+          try {
+            const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+            drawLayers(ctx, bitmap, layerSize)
+            const img = ctx.getImageData(0, 0, w, h)
+            // Reuse ImageData's backing buffer directly instead of allocating a second ArrayBuffer copy.
+            rgba = new Uint8Array(img.data.buffer as ArrayBuffer, img.data.byteOffset, img.data.byteLength)
+          } finally {
+            canvas.width = 0
+            canvas.height = 0
+          }
+        } else {
+          const canvas = document.createElement('canvas')
+          canvas.width = w
+          canvas.height = h
+          try {
+            const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+            drawLayers(ctx, bitmap, layerSize)
+            const img = ctx.getImageData(0, 0, w, h)
+            rgba = new Uint8Array(img.data.buffer as ArrayBuffer, img.data.byteOffset, img.data.byteLength)
+          } finally {
+            canvas.width = 0
+            canvas.height = 0
+          }
+        }
+        return { rgba, layerSize }
+      },
+      {
+        estimateBytes: (layerSize) => layerSize * layerSize * LAYER_COUNT * 4,
+        onDowngrade({ failedLevel, nextLevel, diagnostics, error }) {
+          console.warn('[city-upgrade] facade texture allocation failed, downgrading', {
+            url,
+            failedLevel,
+            nextLevel,
+            ...diagnostics,
+          })
+          captureSignal('City upgrade texture downgraded after allocation failure', {
+            subsystem: 'city-upgrade-texture',
+            url,
+            failedLevel,
+            nextLevel: nextLevel ?? null,
+            ...diagnostics,
+          })
+          if (nextLevel === undefined) {
+            captureError(error, {
+              subsystem: 'city-upgrade-texture',
+              url,
+              failedLevel,
+              ...diagnostics,
+            })
+          }
+        },
+      },
+    )
+    const { rgba, layerSize } = allocated.value
+    const tex = new THREE.DataArrayTexture(rgba, layerSize, layerSize, LAYER_COUNT)
+    tex.format = THREE.RGBAFormat
+    tex.type = THREE.UnsignedByteType
+    tex.colorSpace = THREE.NoColorSpace
+    tex.wrapS = THREE.RepeatWrapping
+    tex.wrapT = THREE.RepeatWrapping
+    tex.generateMipmaps = true
+    tex.minFilter = THREE.LinearMipmapLinearFilter
+    tex.magFilter = THREE.LinearFilter
+    tex.anisotropy = anisotropy
+    tex.needsUpdate = true
+    return tex
+  } catch (error) {
+    if (isAllocationError(error)) {
+      const diagnostics = readMemoryDiagnostics(128 * 128 * LAYER_COUNT * 4)
+      console.warn('[city-upgrade] facade texture skipped after all memory downgrades failed', {
+        url,
+        ...diagnostics,
+      })
+      return null
+    }
+    throw error
+  } finally {
     bitmap.close()
-    return null
   }
-  await new Promise<void>(resolve => setTimeout(resolve, 0))
-  if (!enabled) {
-    bitmap.close()
-    return null
-  }
-  const w = LAYER_SIZE
-  const h = LAYER_SIZE * LAYER_COUNT
-  let rgba: Uint8Array<ArrayBuffer>
-  if (typeof OffscreenCanvas !== 'undefined') {
-    const canvas = new OffscreenCanvas(w, h)
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-    ctx.drawImage(bitmap, 0, 0, w, h)
-    const img = ctx.getImageData(0, 0, w, h)
-    rgba = new Uint8Array(new ArrayBuffer(img.data.byteLength))
-    rgba.set(img.data)
-  } else {
-    const canvas = document.createElement('canvas')
-    canvas.width = w
-    canvas.height = h
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-    ctx.drawImage(bitmap, 0, 0, w, h)
-    const img = ctx.getImageData(0, 0, w, h)
-    rgba = new Uint8Array(new ArrayBuffer(img.data.byteLength))
-    rgba.set(img.data)
-  }
-  bitmap.close()
-  const tex = new THREE.DataArrayTexture(rgba, LAYER_SIZE, LAYER_SIZE, LAYER_COUNT)
-  tex.format = THREE.RGBAFormat
-  tex.type = THREE.UnsignedByteType
-  tex.colorSpace = THREE.NoColorSpace
-  tex.wrapS = THREE.RepeatWrapping
-  tex.wrapT = THREE.RepeatWrapping
-  tex.generateMipmaps = true
-  tex.minFilter = THREE.LinearMipmapLinearFilter
-  tex.magFilter = THREE.LinearFilter
-  tex.anisotropy = anisotropy
-  tex.needsUpdate = true
-  return tex
 }
 
 export function loadCityUpgradeTextures(renderer: THREE.WebGLRenderer): Promise<boolean> {
+  const aniso = Math.min(8, Math.max(1, renderer.capabilities.getMaxAnisotropy()))
+  if (maxTextureAnisotropy !== aniso) {
+    maxTextureAnisotropy = aniso
+    for (const fn of anisoListeners) fn(aniso)
+  }
   if (!enabled) return Promise.resolve(false)
   if (texPromise) return texPromise
-  const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy())
   texPromise = (async () => {
     const albedo = await loadStripAsArrayTexture(`${BASE_URL}/facade-albedo.webp`, aniso)
     if (!albedo || !enabled) { albedo?.dispose(); texPromise = null; return false }

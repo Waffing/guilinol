@@ -36,8 +36,13 @@ import {
   type ResolvedDutySettlement,
 } from './script.ts'
 
+import { recoverFromChunkError } from '../../lib/chunk-recovery.ts'
+
 if (typeof document !== 'undefined') {
-  void import('./dialogue.css')
+  void import('./dialogue.css').catch(error => {
+    console.warn('[traffic-duty] dialogue.css preload failed', error)
+    void recoverFromChunkError(error, { force: true })
+  })
 }
 
 export interface DutyStoryGearReward {

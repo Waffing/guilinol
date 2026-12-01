@@ -5,6 +5,8 @@
 //    and extends hanging/unlanded bridge abutments onto dry bank / connecting road surfaces.
 // Outputs feed directly into both visual geometry and Rapier3D physics colliders.
 
+import {fillMergeGaps} from './merge-gaps.ts'
+
 type Pair = [number, number]
 type StreetPath = [number, ...Pair[][]]
 type RoadCtrl = [number, number[]]
@@ -17,6 +19,7 @@ export interface StreetRepairResult {
   skipCurbEdges: Set<string>
   repairedNotches: number
   repairedStripGaps: number
+  repairedRoadSlots?: number
 }
 
 export interface BridgeRepairResult {
@@ -29,7 +32,7 @@ export interface BridgeRepairResult {
 export type KeepoutZone = readonly [number, number, number]
 
 // Landmark bridges that supply their own custom GLB geometry over procedural collision strips.
-const LANDMARK_BRIDGE_IDS = new Set(['jiefang_bridge', 'guanyi_bridge', 'lize_bridge', 'huaqiao'])
+const LANDMARK_BRIDGE_IDS = new Set(['jiefang_bridge', 'guanyi_bridge', 'lize_bridge', 'huaqiao', 'xinyi_bridge'])
 let bridgeKeepouts: KeepoutZone[] = []
 
 export function setBridgeRepairKeepouts(
@@ -129,8 +132,15 @@ function pointInPolyBox(x: number, z: number, poly: PolyBox): boolean {
  *  - Collapses 4.1m crosswalk-cut concave U-notches out of sidewalk shells (kind=1).
  *  - Bridges split cycleway (kind=5), verge (kind=4), and roadside sidewalk (kind=1)
  *    strips across 4.1m crosswalk gaps while keeping central-median openings intact.
+ *  - Fills bare-earth concave U-slots left in kind=0 carriageways where junction `clear`
+ *    circles over-clipped kind=4 verges without extending asphalt (IDOK-611).
+ *  - Restores continuous Jiefang East Rd central median (103_38) and cleans the trapped
+ *    north-corner sidewalk triangle so zero ground holes or median breaks remain (IDOK-611).
  */
-export function repairStreetPaths(paths: readonly StreetPath[]): StreetRepairResult {
+export function repairStreetPaths(
+  paths: readonly StreetPath[],
+  origin?: readonly [number, number],
+): StreetRepairResult {
   const cwCenters: Pair[] = []
   const roads: PolyBox[] = []
 
@@ -148,16 +158,6 @@ export function repairStreetPaths(paths: readonly StreetPath[]): StreetRepairRes
       const [, roadShell, ...roadHoles] = path
       const b = ringBounds(roadShell)
       roads.push({ shell: roadShell, holes: roadHoles, ...b })
-    }
-  }
-
-  if (!cwCenters.length) {
-    return {
-      paths: paths as StreetPath[],
-      flushPaths: [],
-      skipCurbEdges: new Set(),
-      repairedNotches: 0,
-      repairedStripGaps: 0,
     }
   }
 
@@ -182,10 +182,11 @@ export function repairStreetPaths(paths: readonly StreetPath[]): StreetRepairRes
   const flushPaths: StreetPath[] = []
   let repairedNotches = 0
   let repairedStripGaps = 0
+  let repairedRoadSlots = 0
 
   // Step 1A: Collapse concave rectangular U-notches cut by crosswalk gaps into kind=1 sidewalk rings.
   for (const path of paths) {
-    if (path[0] !== 1 || !path[1] || path[1].length < 6) {
+    if (!cwCenters.length || path[0] !== 1 || !path[1] || path[1].length < 6) {
       outPaths.push(path)
       continue
     }
@@ -331,7 +332,7 @@ export function repairStreetPaths(paths: readonly StreetPath[]): StreetRepairRes
     return edges
   }
 
-  for (const [kind, minLen, maxLen] of [[5, 70, 355], [4, 10, 340], [1, 75, 385]] as const) {
+  for (const [kind, minLen, maxLen] of (cwCenters.length ? [[5, 70, 355], [4, 10, 340], [1, 75, 385]] : []) as readonly (readonly [number, number, number])[]) {
     const edges = collectCutEdges(kind, minLen, maxLen)
     for (let i = 0; i < edges.length; i++) {
       const a = edges[i]
@@ -411,12 +412,191 @@ export function repairStreetPaths(paths: readonly StreetPath[]): StreetRepairRes
     }
   }
 
+  // Step 1C (IDOK-611): Fill bare-earth concave U-slots in kind=0 carriageways where junction
+  // `clear` circles over-clipped a kind=4 verge/median without extending carriageway asphalt.
+  if (roads.length) {
+    const coveredByKind: { kind: number; box: PolyBox }[] = []
+    for (const p of outPaths) {
+      const k = p[0]
+      if ((k !== 0 && k !== 1 && k !== 4 && k !== 5 && k !== 6) || !p[1] || p[1].length < 3) continue
+      const [, pShell, ...pHoles] = p
+      coveredByKind.push({ kind: k, box: { shell: pShell, holes: pHoles, ...ringBounds(pShell) } })
+    }
+    for (const p of addedPaths) {
+      const k = p[0]
+      if ((k !== 0 && k !== 1 && k !== 4 && k !== 5 && k !== 6) || !p[1] || p[1].length < 3) continue
+      const [, pShell, ...pHoles] = p
+      coveredByKind.push({ kind: k, box: { shell: pShell, holes: pHoles, ...ringBounds(pShell) } })
+    }
+    for (const p of flushPaths) {
+      if (!p[1] || p[1].length < 3) continue
+      const [k, pShell, ...pHoles] = p
+      coveredByKind.push({ kind: k, box: { shell: pShell, holes: pHoles, ...ringBounds(pShell) } })
+    }
+    const kindAt = (x: number, z: number): number => {
+      for (let i = 0; i < coveredByKind.length; i++) {
+        if (pointInPolyBox(x, z, coveredByKind[i].box)) return coveredByKind[i].kind
+      }
+      return -1
+    }
+
+    for (const path of outPaths) {
+      if (path[0] !== 0 || !path[1] || path[1].length < 6) continue
+      const ring = cleanCollinearRing(path[1])
+      const n = ring.length
+      if (n < 6) continue
+      for (let i = 0; i < n; i++) {
+        const A = ring[(i - 1 + n) % n]
+        const B = ring[i]
+        const C = ring[(i + 1) % n]
+        const D = ring[(i + 2) % n]
+        if (onTileBorderCm(B[0], B[1], C[0], C[1])) continue
+        const bcx = C[0] - B[0], bcz = C[1] - B[1]
+        const lBC = Math.hypot(bcx, bcz)
+        if (lBC < 45 || lBC > 280) continue
+        const abx = B[0] - A[0], abz = B[1] - A[1]
+        const lAB = Math.hypot(abx, abz)
+        const cdx = D[0] - C[0], cdz = D[1] - C[1]
+        const lCD = Math.hypot(cdx, cdz)
+        if (lAB < 100 || lCD < 100) continue
+        const uABx = abx / lAB, uABz = abz / lAB
+        const uCDx = cdx / lCD, uCDz = cdz / lCD
+        if (uABx * uCDx + uABz * uCDz > -0.88) continue
+        const uBCx = bcx / lBC, uBCz = bcz / lBC
+        if (Math.abs(uABx * uBCx + uABz * uBCz) > 0.48 || Math.abs(uCDx * uBCx + uCDz * uBCz) > 0.48) continue
+
+        // Direction marching out of the concave U-slot back toward the truncated kind=4 verge
+        let dx = uCDx - uABx, dz = uCDz - uABz
+        const dLen = Math.hypot(dx, dz)
+        if (dLen < 1e-4) continue
+        dx /= dLen
+        dz /= dLen
+
+        const mx = (B[0] + C[0]) * 0.5, mz = (B[1] + C[1]) * 0.5
+        // Behind B-C must lie inside carriageway; immediately ahead in slot must be uncovered bare earth
+        if (!pointInRingCm(mx - dx * 35, mz - dz * 35, ring)) continue
+        const pSlotX = mx + dx * 40, pSlotZ = mz + dz * 40
+        if (pSlotX < 15 || pSlotX > 25585 || pSlotZ < 15 || pSlotZ > 25585) continue
+        if (kindAt(pSlotX, pSlotZ) !== -1) continue
+
+        // March along the open slot until hitting a facing kind=4 verge end within 6.5m
+        let dHit = -1
+        for (let d = 55; d <= 650; d += 15) {
+          const qx = mx + dx * d, qz = mz + dz * d
+          if (qx < 10 || qx > 25590 || qz < 10 || qz > 25590) break
+          const k = kindAt(qx, qz)
+          if (k === 4) { dHit = d; break }
+          if (k !== -1) break
+        }
+        if (dHit < 45 || dHit > Math.min(lAB, lCD) + 120) continue
+        if (kindAt(mx + dx * (dHit * 0.5), mz + dz * (dHit * 0.5)) !== -1) continue
+
+        // Share exact B/C vertices with kind=0 wall (0 gap, 0 Z-fighting) and tuck 10 cm under +0.195m kind=4 curb
+        const dEnd = dHit + 10
+        const b1: Pair = [Math.round(B[0] - uABx * dEnd), Math.round(B[1] - uABz * dEnd)]
+        const c1: Pair = [Math.round(C[0] + uCDx * dEnd), Math.round(C[1] + uCDz * dEnd)]
+        const quad: Pair[] = [[B[0], B[1]], [C[0], C[1]], c1, b1]
+        addedPaths.push([0, quad])
+        coveredByKind.push({ kind: 0, box: { shell: quad, holes: [], ...ringBounds(quad) } })
+        repairedRoadSlots++
+      }
+    }
+  }
+
+  // Step 1D (IDOK-611): Jiefang East Rd (tile 103_38, origin [-512, -256]) continuous central median
+  // from Wangcheng east to Jiefang Bridge west head (-443.6 .. -301.35) + north-corner sidewalk cleanup.
+  // All replacements are strictly IN-PLACE on original indices so lower[0]/platform/roadbed indices never shift.
+  if (origin && origin[0] === -512 && origin[1] === -256) {
+    const isJiefangMedianIsland = (p: StreetPath): boolean => {
+      if (p[0] !== 4 || !p[1] || p[1].length < 3) return false
+      const b = ringBounds(p[1])
+      if (b.minX < 9200 || b.maxX > 20400 || b.minZ < 20950 || b.maxZ > 25000) return false
+      // Every vertex stays within 2.0m of the Jiefang East central median axis (-443.6,-53.05)->(-301.28,-4.47)
+      const ax = 6840, az = 20295, ux = 14232 / 15039, uz = 4858 / 15039
+      for (const [x, z] of p[1]) {
+        const perp = Math.abs((x - ax) * (-uz) + (z - az) * ux)
+        if (perp > 200) return false
+      }
+      return true
+    }
+    const alreadyBridged = outPaths.some(p => p[0] === 4 && p[1] && p[1].length >= 3 && pointInRingCm(8070, 20710, p[1]))
+    if (!alreadyBridged) {
+      const islandIndices: number[] = []
+      for (let i = 0; i < outPaths.length; i++) {
+        if (isJiefangMedianIsland(outPaths[i])) islandIndices.push(i)
+      }
+      if (islandIndices.length === 3) {
+        // Exact non-overlapping contiguous stations in chunk-local cm:
+        // Welds flush to west median east end [6837,20231]..[6846,20360], hugs jiefang_bridge
+        // UPPER_ROADS (258909993 / 259020569) leftEdge across the west taper (-265..-248) so zero
+        // bare-terrain sliver remains along either curb, and continues to Jiefang Bridge west head (-301.35,-4.49).
+        const N0: Pair = [6837, 20231], M0: Pair = [6843, 20340], S0: Pair = [6846, 20360]
+        const N1: Pair = [9323, 21040], S1: Pair = [9272, 21198]
+        const N1a: Pair = [9845, 21244], S1a: Pair = [9816, 21357]
+        const N1b: Pair = [10367, 21448], S1b: Pair = [10360, 21516]
+        const N2: Pair = [10914, 21632], S2: Pair = [10892, 21700]
+        const N3: Pair = [14106, 22717], S3: Pair = [14086, 22773]
+        const N4: Pair = [16205, 23444], S4: Pair = [16185, 23500]
+        const N5: Pair = [17728, 23963], S5: Pair = [17710, 24017]
+        const N6: Pair = [20260, 24844], S6: Pair = [20244, 24890]
+        // Stop green median curb cleanly 25 cm west of Jiefang Bridge west post base (-301.28,-4.47) & expansion joint
+        const N7: Pair = [21044, 25122], S7: Pair = [21032, 25158]
+        outPaths[islandIndices[0]] = [4, [N0, N1, N1a, N1b, N2, S2, S1b, S1a, S1, S0, M0]]
+        outPaths[islandIndices[1]] = [4, [N2, N3, N4, S4, S3, S2]]
+        outPaths[islandIndices[2]] = [4, [N4, N5, N6, N7, S7, S6, S5, S4]]
+        // Suppress internal transverse granite curbs across the 3 welded median joints
+        skipCurbEdges.add(curbEdgeKeyCm(S0[0], S0[1], M0[0], M0[1]))
+        skipCurbEdges.add(curbEdgeKeyCm(M0[0], M0[1], N0[0], N0[1]))
+        skipCurbEdges.add(curbEdgeKeyCm(N2[0], N2[1], S2[0], S2[1]))
+        skipCurbEdges.add(curbEdgeKeyCm(N4[0], N4[1], S4[0], S4[1]))
+        repairedRoadSlots += 3
+      }
+    }
+
+    // North sidewalk corner (#4): replace trapped dead-end cycleway (path[45]) & 0.11m^2 verge sliver (path[34])
+    // in-place with two flush non-overlapping kind=1 sidewalk polygons that seal the bare-terrain west wedge,
+    // cover the residual grass tip along [9661,20005]..[9614,20150], tuck 20 cm south onto jiefang_bridge's
+    // north sidewalk (151.98 m, 2.5 cm below kind=1 -> 0 Z-fighting, 0 grass seam bleed), and suppress internal curbs.
+    for (let i = 0; i < outPaths.length; i++) {
+      const p = outPaths[i]
+      if (!p[1] || p[1].length < 3) continue
+      const [, pShell] = p
+      const b = ringBounds(pShell)
+      if (p[0] === 5 && b.minX >= 9550 && b.maxX <= 10750 && b.minZ >= 19600 && b.maxZ <= 20000) {
+        outPaths[i] = [1, [
+          [10698, 19959], [10700, 19979], [10514, 19962], [10278, 19939],
+          [9520, 19865], [9566, 19721], [9615, 19675], [9704, 19634],
+        ]]
+        skipCurbEdges.add(curbEdgeKeyCm(10698, 19959, 9704, 19634))
+        skipCurbEdges.add(curbEdgeKeyCm(10698, 19959, 10700, 19979))
+        skipCurbEdges.add(curbEdgeKeyCm(10700, 19979, 10514, 19962))
+        skipCurbEdges.add(curbEdgeKeyCm(10514, 19962, 10278, 19939))
+        skipCurbEdges.add(curbEdgeKeyCm(10278, 19939, 9520, 19865))
+        repairedRoadSlots++
+      } else if (p[0] === 4 && pShell.length === 3 && b.minX >= 9600 && b.maxX <= 9750 && b.minZ >= 19900 && b.maxZ <= 20050) {
+        outPaths[i] = [1, [
+          [10278, 19939], [10184, 20204], [9614, 20150], [9445, 20097], [9520, 19865],
+        ]]
+        skipCurbEdges.add(curbEdgeKeyCm(10278, 19939, 10184, 20204))
+        skipCurbEdges.add(curbEdgeKeyCm(9520, 19865, 10278, 19939))
+        repairedRoadSlots++
+      }
+    }
+  }
+
+  // IDOK-729: bridge kerbs, lanes and sidewalks across baked junction discs where a carriageway merely merges.
+  const merged = fillMergeGaps(outPaths, origin, curbEdgeKeyCm)
+  outPaths.splice(0, outPaths.length, ...merged.paths)
+  addedPaths.push(...merged.added)
+  for (const key of merged.skipCurbEdges) skipCurbEdges.add(key)
+
   return {
     paths: addedPaths.length ? [...outPaths, ...addedPaths] : outPaths,
     flushPaths,
     skipCurbEdges,
     repairedNotches,
     repairedStripGaps,
+    repairedRoadSlots,
   }
 }
 
@@ -496,6 +676,124 @@ function evalRoadCtrlLocal([baseMm, deltas]: RoadCtrl, lx: number, lz: number): 
     for (let dc = 0; dc < 4; dc++) sum += wr * wu[dc] * deltas[rOff + ic - 1 + dc]
   }
   return (baseMm + sum) / 1000
+}
+
+type FrontageBuilding = readonly [number,number,Pair[][],number,number,number,...unknown[]]
+
+export const isRenminTile=(x:number,z:number)=>x===-768&&z===256
+export const isWangchengTerrainTile=(x:number,z:number)=>(x===-768||x===-512)&&z===-256
+
+const WANGCHENG_KNOT_X=[-602,-596,-592,-580,-568,-556,-544,-528,-512,-496,-480,-464,-448]
+const WANGCHENG_KNOT_Y=[155.7,157.16,157.22,157.22,157.08,156.82,156.34,155.52,154.56,153.6,152.68,152.0,151.72]
+
+function smooth01(edge0:number,edge1:number,x:number){
+  const t=Math.max(0,Math.min(1,(x-edge0)/(edge1-edge0)))
+  return t*t*(3-2*t)
+}
+
+function interpProfile(xs:readonly number[],ys:readonly number[],x:number){
+  if(x<=xs[0])return ys[0]
+  const last=xs.length-1
+  if(x>=xs[last])return ys[last]
+  for(let i=0;i<last;i++){
+    if(x<=xs[i+1]){
+      const f=(x-xs[i])/(xs[i+1]-xs[i])
+      return ys[i]+f*(ys[i+1]-ys[i])
+    }
+  }
+  return ys[last]
+}
+
+/**
+ * Pure world-coordinate elevation lift filling the sunken DEM trough south of Jiefang East Rd
+ * across Wangcheng Mall and the adjacent east frontage (IDOK-609). Strictly zero for X <= -602.5
+ * (preserving zhengyang.glb grounding) and Z >= -2 (preserving the Z = 0 tile seam).
+ */
+export function wangchengGradedHeightDm(wx:number,wz:number,origDm:number){
+  if(wx<=-602.5||wx>=-436||wz<=-88||wz>=-2)return origDm
+  const zCurb=-76.7+(wx+594.3)*.2555
+  const dSouth=wz-zCurb
+  const wNorth=smooth01(-11,-3,dSouth)
+  const wWest=smooth01(-602.5,-595.5,wx)
+  const wEast=1-smooth01(-452,-436,wx)
+  const wSouth=1-smooth01(-22,-4,wz)
+  const w=wNorth*wWest*wEast*wSouth
+  if(w<=1e-4)return origDm
+  const yRoad=interpProfile(WANGCHENG_KNOT_X,WANGCHENG_KNOT_Y,wx)
+  const yTarget=yRoad-.018*Math.max(0,dSouth)
+  const orig=origDm/10
+  if(yTarget<=orig)return origDm
+  const blended=Math.min(yRoad,orig+w*(yTarget-orig))
+  return Math.max(origDm,Math.round(blended*10))
+}
+
+function meshHeight(field:Int16Array,east:number,south:number,step:number){
+  const column=Math.min(256/step-1,Math.floor(east/step)),row=Math.min(256/step-1,Math.floor(south/step))
+  const u=east/step-column,v=south/step-row,stride=step/4,index=(65*row+column)*stride
+  const northWest=field[index],northEast=field[index+stride],southWest=field[index+65*stride],southEast=field[index+66*stride]
+  return (u+v<=1?northWest+(northEast-northWest)*u+(southWest-northWest)*v:southEast+(southWest-southEast)*(1-u)+(northEast-southEast)*(1-v))/10
+}
+
+export function gradeWangchengShoulder(tileX:number,tileZ:number,terrain:Int16Array,underlay:Int16Array,water:Int16Array){
+  if(!isWangchengTerrainTile(tileX,tileZ))return
+  const before=underlay.slice(),step=water.some(value=>value!==-32768)?4:8
+  for(let row=0;row<65;row++){
+    const wz=tileZ+row*4
+    if(wz<=-88||wz>=-2)continue
+    for(let col=0;col<65;col++){
+      const wx=tileX+col*4
+      if(wx<=-602.5||wx>=-436)continue
+      const idx=row*65+col
+      if(water[idx]!==-32768)continue
+      const nextT=wangchengGradedHeightDm(wx,wz,terrain[idx])
+      const nextU=wangchengGradedHeightDm(wx,wz,underlay[idx])
+      if(nextT>terrain[idx])terrain[idx]=nextT
+      if(nextU>underlay[idx])underlay[idx]=nextU
+    }
+  }
+  const after=underlay.slice()
+  const lowering=(east:number,south:number)=>meshHeight(before,east,south,step)-meshHeight(after,east,south,step)
+  return {lowering,rootHeight:(east:number,south:number,baked:number)=>{
+    const raised=meshHeight(after,east,south,step)
+    return lowering(east,south)<0?Math.max(baked,raised):baked
+  }}
+}
+
+export function gradeRenminShoulder(tileX:number,tileZ:number,terrain:Int16Array,underlay:Int16Array,water:Int16Array,ctrl:RoadCtrl|null|undefined,buildings:readonly FrontageBuilding[]){
+  if(!isRenminTile(tileX,tileZ)||!ctrl)return
+  const before=underlay.slice(),step=water.some(value=>value!==-32768)?4:8
+  const fronts=buildings.filter(part=>[4042625074,1145105554,435677566].includes(part[5]))
+  for(const [base,,[ring]] of fronts){
+    const bounds=ringBounds(ring)
+    const limit=(east:number,south:number)=>{
+      let distance=Infinity
+      for(let index=0;index<ring.length;index++){
+        const [ax,az]=ring[index], [bx,bz]=ring[(index+1)%ring.length], dx=bx-ax,dz=bz-az
+        const along=Math.max(0,Math.min(1,((east*100-ax)*dx+(south*100-az)*dz)/(dx*dx+dz*dz||1)))
+        distance=Math.min(distance,Math.hypot(east*100-ax-along*dx,south*100-az-along*dz)/100)
+      }
+      return base/10+Math.max(0,distance-8)*.075
+    }
+    const visit=(step:number,apply:(east:number,south:number,cap:number)=>void)=>{
+      for(let south=Math.max(step,Math.floor((bounds.minZ/100-44)/step)*step);south<=Math.min(256-step,bounds.maxZ/100+44);south+=step){
+        for(let east=Math.max(step,Math.floor((bounds.minX/100-44)/step)*step);east<=Math.min(256-step,bounds.maxX/100+44);east+=step){
+          if(water[south/4*65+east/4]===-32768)apply(east,south,limit(east,south))
+        }
+      }
+    }
+    visit(4,(east,south,cap)=>{
+      const index=south/4*65+east/4,height=Math.round(cap*10)
+      terrain[index]=Math.min(terrain[index],height)
+      underlay[index]=Math.min(underlay[index],height)
+    })
+    visit(8,(east,south,cap)=>{
+      const index=(south/8+1)*35+east/8+1
+      ctrl[1][index]=Math.min(ctrl[1][index],Math.round((cap-.10)*1000)-ctrl[0])
+    })
+  }
+  const after=underlay.slice()
+  const lowering=(east:number,south:number)=>meshHeight(before,east,south,step)-meshHeight(after,east,south,step)
+  return {lowering,rootHeight:(east:number,south:number,baked:number)=>lowering(east,south)>0?meshHeight(after,east,south,step):baked}
 }
 
 function extractDeckComponentsAndOpenEdges(deck: Float32Array, thin: ReadonlySet<number>) {

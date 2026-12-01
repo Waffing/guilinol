@@ -4,68 +4,142 @@ html,body{overflow:hidden}
 html,body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 :is(input,textarea,[contenteditable]:not([contenteditable=false])){-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 img{-webkit-user-drag:none;user-drag:none}body{margin:0;background:var(--ui-ink-900)}canvas{display:block;touch-action:none}
+/* 手机深色模式（IDOK-635）：theme.css 已在根上声明 only light；常驻在画面上的控件、画布和弹层再各自声明一次——
+   color-scheme 本会继承，这里防的是只看元素自身的浏览器把刻线小像（::before 的 currentColor 底 + mask）当「浅色底块」压成炭黑、
+   把宣纸签和小地图压灰。forced-color-adjust:none 让高对比度模式也不把小像涂成系统色。只声明配色方案，不改任何色值和盒子。 */
+:is(canvas,.hud-me,.dock,.dock-buttons,.sky-ui,.minimap,.hotbar,.walk-ui,.hud-stats,.toast,.gl-mission-entry,.vehicle-action,.about-mask,.about-panel,.rotate-gate){
+  color-scheme:only light;forced-color-adjust:none}
 
 /* 一套玻璃按钮：所有浮在画面上的控件共用同一材质、同一按下态 */
-.walk-ui button,.btn-mode,.btn-menu,.account-entry,.vehicle-action,.dock-buttons>button,.photo-exit{font-family:var(--ui-serif);color:var(--ui-paper);background:var(--ui-glass);
+.walk-ui button,.btn-mode,.btn-menu,.account-entry,.vehicle-action,.dock-bar>button,.photo-exit{font-family:var(--ui-serif);color:var(--ui-paper);background:var(--ui-glass);
   border:1px solid var(--ui-glass-line);touch-action:none;user-select:none;-webkit-user-select:none;
   -webkit-tap-highlight-color:transparent;cursor:pointer;transition:background var(--ui-fast),transform var(--ui-fast),border-color var(--ui-fast)}
-.walk-ui button:hover,.btn-mode:hover,.btn-menu:hover,.account-entry:hover,.dock-buttons>button:hover{background:var(--ui-glass-strong)}
-.walk-ui button:active,.btn-mode:active,.btn-menu:active,.account-entry:active,.dock-buttons>button:active,.vehicle-action:active{background:rgba(169,80,60,.7);transform:scale(.95)}
+.walk-ui button:hover,.btn-mode:hover,.btn-menu:hover,.account-entry:hover,.dock-bar>button:hover{background:var(--ui-glass-strong)}
+.walk-ui button:active,.btn-mode:active,.btn-menu:active,.account-entry:active,.dock-bar>button:active,.vehicle-action:active{background:rgba(169,80,60,.7);transform:scale(.95)}
 
 /* 左上：菜单 + 账号 */
 .hud-me{position:fixed;left:calc(12px + env(safe-area-inset-left));top:calc(12px + env(safe-area-inset-top));z-index:5;display:flex;gap:8px;align-items:center}
-.btn-menu,.account-entry{display:inline-flex;align-items:center;gap:7px;box-sizing:border-box;height:var(--ui-h);padding:0 15px 0 12px;border-radius:var(--ui-r-pill);font-size:14px;letter-spacing:var(--ui-track)}
+.btn-menu,.account-entry{display:inline-flex;align-items:center;gap:7px;box-sizing:border-box;height:var(--ui-h);padding:0 15px 0 12px;border-radius:var(--ui-r-paper);font-size:14px;letter-spacing:var(--ui-track)}
 .btn-menu::before{content:"";width:15px;height:11px;background:linear-gradient(currentColor 0 0) 0 0/100% 1.5px no-repeat,linear-gradient(currentColor 0 0) 0 50%/70% 1.5px no-repeat,linear-gradient(currentColor 0 0) 0 100%/100% 1.5px no-repeat}
 .account-entry{max-width:11em;padding-left:5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .account-entry::before{content:attr(data-initial) / "";flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:13px;letter-spacing:0;
-  color:var(--ui-paper);background:var(--ui-jade-500);box-shadow:inset 0 0 0 1px rgba(244,239,226,.35)}
+  color:var(--ui-paper);background:var(--ui-jade-500);box-shadow:inset 0 0 0 1px rgba(244,239,226,.35);border-radius:3px}
 .account-entry[data-guest]::before{content:"" / "";background:rgba(244,239,226,.16) center/16px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23f4efe2'%3E%3Ccircle cx='8' cy='5.2' r='3'/%3E%3Cpath d='M2.2 14.5c.5-3.2 2.9-5 5.8-5s5.3 1.8 5.8 5z'/%3E%3C/svg%3E")}
 
-/* 右上 dock 里的模式切换 */
-.btn-mode{position:fixed;right:calc(14px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));padding:8px 16px;border-radius:var(--ui-r-pill);font-size:14px;letter-spacing:var(--ui-track)}
+/* 左上一块匾（IDOK-468）：菜单 / 账号 / 指南 / 复位 / 反馈不再是几个各带边框的玻璃块，合成一块墨青纸面、内衬一道印框（同对话框的印框）；
+   键与键之间只靠留白分开。每个键仍是整高（--ui-h）可点，悬停 / 按下的底色只铺在印框以内。小像都是同一支笔画的 hud-*.svg 遮罩 + currentColor。
+   街头皮肤 body[data-hud=street] 按 docs/style.md 第二期，不套这一块。 */
+body:not([data-hud=street]) .hud-me{gap:0;padding:0 4px;border-radius:var(--ui-r-sm);background:var(--ui-surface-float)}
+body:not([data-hud=street]) .hud-me::after{content:"";position:absolute;inset:3px;border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-xs);pointer-events:none}
+body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback){--hud-wash:transparent;border:0;border-radius:0;box-shadow:none;
+  background:linear-gradient(var(--hud-wash),var(--hud-wash)) center/100% calc(100% - 8px) no-repeat}
+body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback):hover{--hud-wash:var(--ui-fill-2)}
+body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback):active{--hud-wash:color-mix(in srgb,var(--ui-seal) 72%,transparent);transform:scale(var(--ui-press))}
+body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback):focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:var(--ui-focus-in)}
+body:not([data-hud=street]) .btn-menu::before{width:18px;height:18px;background:currentColor;-webkit-mask:url("./hud-menu.svg") center/contain no-repeat;mask:url("./hud-menu.svg") center/contain no-repeat}
+/* 账号：游客是一枚斗笠翁小像；登录后头像字刻成一方残边朱文名章 */
+body:not([data-hud=street]) .account-entry::before{background:var(--ui-seal);box-shadow:none;border-radius:0;transform:rotate(-3deg);width:24px;height:24px;font-size:13px;
+  -webkit-mask:url("./home-seal.svg") center/100% 100% no-repeat;mask:url("./home-seal.svg") center/100% 100% no-repeat}
+body:not([data-hud=street]) .account-entry[data-guest]::before{background:currentColor;transform:none;width:22px;height:22px;
+  -webkit-mask:url("./hud-guest.svg") center/contain no-repeat;mask:url("./hud-guest.svg") center/contain no-repeat}
+body:not([data-hud=street]) .account-entry{padding-left:9px}
+/* 指南：「?」换成一册线装书；字留给读屏（aria-label 玩法指南） */
+body:not([data-hud=street]) .hud-me>.btn-guide{position:relative;font-size:0}
+body:not([data-hud=street]) .hud-me>.btn-guide::before{content:"";position:absolute;inset:0;margin:auto;width:18px;height:18px;background:currentColor;
+  -webkit-mask:url("./hud-guide.svg") center/contain no-repeat;mask:url("./hud-guide.svg") center/contain no-repeat}
+/* 复位：一笔圆相；确认态（车 / 船上第二次点）是印框里一方朱砂，不再循环闪 */
+body:not([data-hud=street]) .hud-me>.btn-unstuck svg{display:none}
+body:not([data-hud=street]) .hud-me>.btn-unstuck::before{content:"";flex:none;width:18px;height:18px;background:currentColor;
+  -webkit-mask:url("./hud-unstuck.svg") center/contain no-repeat;mask:url("./hud-unstuck.svg") center/contain no-repeat}
+/* 反馈（IDOK-656）：竹简毛笔，接在复位右边 */
+body:not([data-hud=street]) .hud-me>.btn-feedback::before{width:18px;height:18px}
+body:not([data-hud=street]) .hud-me>.btn-unstuck.armed{--hud-wash:var(--ui-seal);animation:none;color:var(--ui-paper)}
 
-/* 时辰 / 天气 */
+/* 右上 dock 里的模式切换 */
+.btn-mode{position:fixed;right:calc(14px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));padding:8px 16px;border-radius:var(--ui-r-paper);font-size:14px;letter-spacing:var(--ui-track)}
+
+/* 时辰 / 天气（IDOK-542）：一块墨青匾 + 内衬印框（同 .hud-me）。晨午昏夜 · 晴雾雨 · 流转 / 暂停都是刻线小像
+   （ico-sky-*.svg / ico-flow-*.svg，按 sky.ts 写的 data-sky 选），选中是宣纸签（纸底墨像），不再用朱砂；
+   分组竖线去掉，只留 1px 透明边，键和整块的盒子尺寸不变。字仍在键里（font-size:0）给读屏和脚本。
+   街头皮肤整块隐藏（street-hud.css），这里不另加 :not([data-hud=street])。 */
 .sky-ui[hidden]{display:none!important}
-.sky-ui{position:fixed;left:calc(12px + env(safe-area-inset-left));top:calc(60px + env(safe-area-inset-top));display:flex;align-items:center;gap:6px;padding:4px 6px 4px 12px;border-radius:var(--ui-r-pill);
-  background:var(--ui-glass);border:1px solid var(--ui-glass-line-soft);color:var(--ui-paper);font-size:13px;letter-spacing:.06em;user-select:none;-webkit-user-select:none}
-.sky-time{min-width:7.6em;opacity:.92}.sky-group{display:flex;gap:2px;padding-left:6px;border-left:1px solid var(--ui-glass-line-soft)}
-.sky-ui button{font-family:inherit;font-size:13px;color:var(--ui-paper);background:none;border:0;border-radius:var(--ui-r-pill);width:26px;height:24px;padding:0;cursor:pointer;opacity:.72;transition:background var(--ui-fast),opacity var(--ui-fast);-webkit-tap-highlight-color:transparent}
-.sky-ui button:hover{opacity:1}.sky-ui button.on{background:rgba(169,80,60,.75);opacity:1}.sky-ui .sky-flow{font-size:10px;width:24px;border-left:1px solid var(--ui-glass-line-soft);border-radius:0 11px 11px 0}
+.sky-ui{position:fixed;left:calc(12px + env(safe-area-inset-left));top:calc(60px + env(safe-area-inset-top));display:flex;align-items:center;gap:6px;padding:6px 8px 6px 12px;border-radius:var(--ui-plaque-r);
+  background:var(--ui-plaque);border:1px solid transparent;color:var(--ui-text);font-size:13px;letter-spacing:.06em;user-select:none;-webkit-user-select:none}
+.sky-ui::after{content:"";position:absolute;inset:calc(var(--ui-plaque-inset) - 1px);border:1px solid var(--ui-plaque-frame);border-radius:var(--ui-r-xs);pointer-events:none}
+.sky-time{min-width:7.6em;opacity:.92}.sky-group{display:flex;gap:2px;padding-left:6px;border-left:1px solid var(--ui-line)}
+.sky-ui button{position:relative;font-family:inherit;font-size:13px;color:var(--ui-text-2);background:none;border:0;border-radius:var(--ui-r-xs);width:26px;height:24px;padding:0;cursor:pointer;
+  transition:background var(--ui-fast),color var(--ui-fast),transform var(--ui-fast);-webkit-tap-highlight-color:transparent}
+.sky-ui button[data-sky]{font-size:0;letter-spacing:0}
+.sky-ui button[data-sky]::before{content:"";position:absolute;inset:0;margin:auto;width:var(--ui-ico-sm);height:var(--ui-ico-sm);background:currentColor;pointer-events:none;
+  -webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat}
+.sky-ui [data-sky=dawn]{--ico:url("./ico-sky-dawn.svg")}.sky-ui [data-sky=noon]{--ico:url("./ico-sky-noon.svg")}
+.sky-ui [data-sky=dusk]{--ico:url("./ico-sky-dusk.svg")}.sky-ui [data-sky=night]{--ico:url("./ico-sky-night.svg")}
+.sky-ui [data-sky=clear]{--ico:url("./ico-sky-clear.svg")}.sky-ui [data-sky=mist]{--ico:url("./ico-sky-mist.svg")}.sky-ui [data-sky=rain]{--ico:url("./ico-sky-rain.svg")}
+.sky-ui [data-sky=play]{--ico:url("./ico-flow-play.svg")}.sky-ui [data-sky=pause]{--ico:url("./ico-flow-pause.svg")}
+.sky-ui button:hover{color:var(--ui-text);background:var(--ui-wash-hover)}
+.sky-ui button:active{color:var(--ui-paper);background:var(--ui-wash-press);transform:scale(var(--ui-press));transition-duration:var(--ui-press-t);transition-timing-function:var(--ui-ease-press)}
+.sky-ui button:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:-1px}
+.sky-ui button.on{color:var(--ui-ink);background:var(--ui-paper)}.sky-ui button.on:hover{background:var(--ui-paper-hi)}
+.sky-ui .sky-flow{width:24px;border-left:1px solid var(--ui-line);padding-left:2px}
 /* IDOK-158: fold the panel down to the clock, so a phone in landscape keeps the top edge clear.
    The control has to read as a control: a bare ‹ at 55% opacity looked like decoration and was
-   missed, so it carries its own glass chip and a drawn chevron instead of a text glyph. */
-.sky-ui .sky-fold{width:26px;margin-left:-2px;opacity:1;display:grid;place-items:center;background:rgba(244,239,226,.14);box-shadow:inset 0 0 0 1px rgba(244,239,226,.2)}
+   missed, so it carries its own opaque chip (walk-quick: chip not transparent, ≥24×24) and a drawn chevron (2px on touch). */
+.sky-ui .sky-fold{width:26px;margin-left:0;display:grid;place-items:center;color:var(--ui-text);background:var(--ui-surface-2);box-shadow:none}
 .sky-ui .sky-fold::before{content:"";width:6px;height:6px;border-right:1.8px solid currentColor;border-bottom:1.8px solid currentColor;transform:translate(-1px,0) rotate(135deg)}
-.sky-ui .sky-fold:hover{opacity:1;background:rgba(244,239,226,.26)}
-.sky-ui .sky-fold:active{background:rgba(244,239,226,.34)}
+.sky-ui .sky-fold:hover{background:var(--ui-jade-700)}
+.sky-ui .sky-fold:active{color:var(--ui-text);background:var(--ui-jade-700)}
 .sky-ui.folded .sky-fold::before{transform:translate(-1px,0) rotate(-45deg)}
-.sky-ui.folded{gap:0;padding:4px 4px 4px 12px}
-.sky-ui.folded .sky-group,.sky-ui.folded .sky-flow{display:none}
-.sky-ui.folded .sky-time{min-width:0;margin-right:6px}
+.sky-ui.folded{gap:0;padding:6px 6px 6px 12px}
+.sky-ui.folded .sky-group,.sky-ui.folded .sky-flow,.sky-ui.folded .sky-follow{display:none}
+.sky-ui.folded .sky-time{min-width:0;margin-right:5px}
+/* 收起态「全服/本地」标签要留右侧间距，否则会顶到展开按钮的 `>` 边框上压字（IDOK-502 审核 P0-2）。 */
+.sky-ui.folded .sky-src{margin-right:6px}
+/* IDOK-502 全服统一时间：时辰右边一个小标签说明「全服 / 全服·本机 / 本地」，本地预览时可以一键回到全服。
+   走 IDOK-542 的匾额配色令牌，不再用硬编码的朱砂红。 */
+.sky-src{font-size:10px;line-height:1;opacity:.62;letter-spacing:.02em;white-space:nowrap}
+.sky-ui .sky-follow{font-size:10px;width:auto;min-width:34px;height:22px;padding:0 7px;opacity:1;line-height:1;
+  color:var(--ui-paper);background:var(--ui-seal);border-radius:var(--ui-r-xs);white-space:nowrap;letter-spacing:.04em}
+.sky-ui .sky-follow:hover{background:var(--ui-seal-hi)}
+.sky-ui.locked .sky-group,.sky-ui.locked .sky-flow{opacity:.5}
+.sky-ui.locked button:disabled{cursor:default;opacity:.45}
+.sky-ui.locked button.on{color:var(--ui-text-2);background:var(--ui-surface-2)}
 
-/* 底部提示、气泡、署名 */
-output,footer,.hint{position:fixed;left:10px;background:var(--ui-glass);color:var(--ui-paper);font:11px/1.4 var(--ui-serif);padding:3px 10px;border-radius:var(--ui-r-pill);pointer-events:none}
-output{top:auto;bottom:10px;font-family:ui-monospace,monospace;display:none}body[data-debug] output{display:block}
+/* 底部提示、气泡、署名（限定 body>output，防止误伤设置面板里的 <output>） */
+body>output,footer,.hint{position:fixed;left:10px;background:var(--ui-glass);color:var(--ui-paper);font:11px/1.4 var(--ui-serif);padding:3px 10px;border-radius:var(--ui-r-pill);pointer-events:none}
+body>output{top:auto;bottom:10px;font-family:ui-monospace,monospace;display:none}body[data-debug]>output{display:block}
 footer{left:auto;right:10px;bottom:10px;font-size:10px;opacity:.75}
-/* IDOK-239/374 测试画面声明 + 访问地址：接在右下署名之后（.beta-note 在 footer 内） */
+/* 数据署名（IDOK-635）：不再是一条灰黑胶囊——透明底、极小的纸色字 + 一圈很淡的墨晕，贴右下角，压在亮天空上也读得出，但不抢画面。
+   完整来源在「工具 · 关于」。只改纸面（底、字色、晕），定位仍走上一条 footer 规则；只认 body 直属的署名，各面板里自己的 <footer> 不受影响。 */
+body>footer{padding:0;background:none;border-radius:0;opacity:1;color:var(--ui-text-2);letter-spacing:.04em;
+  text-shadow:0 0 3px color-mix(in srgb,var(--ui-ink-950) 60%,transparent),0 1px 1px color-mix(in srgb,var(--ui-ink-950) 35%,transparent)}
+/* IDOK-239/374 测试画面声明 + 访问地址：接在右下署名之后（.beta-note 在 footer 内）。IDOK-468：只在 ?debug / ?verify 下出现 */
+body:not([data-debug]) .beta-note{display:none}
 .beta-note::before{content:" · "}.beta-note b{font-weight:600;letter-spacing:.04em}
 .hint{left:50%;bottom:36px;transform:translateX(-50%);font-size:12px;line-height:1.5;letter-spacing:.06em;padding:5px 16px;white-space:nowrap;opacity:.92}
-.toast{position:fixed;left:50%;top:18%;z-index:30;transform:translate(-50%,-8px);background:var(--ui-glass-strong);color:var(--ui-paper);font-size:15px;letter-spacing:.08em;padding:10px 20px;border-radius:var(--ui-r-md);
+.toast{position:fixed;left:50%;top:18%;z-index:30;transform:translate(-50%,-8px);background:var(--ui-glass-strong);color:var(--ui-paper);font-size:15px;letter-spacing:.08em;padding:10px 20px;border-radius:var(--ui-r-paper);
   border:1px solid var(--ui-glass-line-soft);opacity:0;pointer-events:none;transition:opacity .35s,transform .35s}
 /* IDOK-349：入场时文字立即可读，只保留 8px 下落位移；退场仍按上面的 .35s 淡出。
    在主线程繁忙时，Chromium 的 opacity 过渡可能迟迟不开始，提示会在若干帧里保持完全透明。 */
 .toast.show{opacity:1;transform:translate(-50%,0);transition:transform .35s}
 
-/* 载具上下车 */
-.vehicle-action{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(78px + env(safe-area-inset-bottom));padding:10px 24px;border-radius:var(--ui-r-pill);z-index:2;font-size:15px;letter-spacing:.12em;
-  background:var(--ui-seal);border-color:var(--ui-seal);box-shadow:0 6px 18px rgba(169,80,60,.32)}
-.vehicle-action:active{transform:translateX(-50%) scale(.94)}
+/* 载具上下车 / [F] 交互 */
+.vehicle-action{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(78px + env(safe-area-inset-bottom));padding:10px 24px;border-radius:var(--ui-r-paper);z-index:2;font-size:15px;letter-spacing:.12em;
+  /* 唯一主动作：平面朱砂 + 内衬一道纸色细线（印框），不发光（街头皮肤就停在这一版） */
+  background:var(--ui-seal);border-color:var(--ui-seal);box-shadow:inset 0 0 0 3px var(--ui-seal),inset 0 0 0 4px rgba(244,239,226,.5)}
+.vehicle-action:active{transform:translateX(-50%) scale(var(--ui-press-seal))}
+/* IDOK-542：默认 HUD 下是一条残边朱印（--ui-mask-bar，同交通劝导主键），桌面左边配一枚宣纸键帽（walk.css ::before 读 aria-keyshortcuts）。
+   上车 / 上船 / 进店 / 共享电驴都是这一枚印，不再各配描边或霓虹底；遮罩只换外形，位置和盒子不动。焦点环收进印内。 */
+body:not([data-hud=street]) .vehicle-action{border-color:transparent;border-radius:0;box-shadow:none;
+  -webkit-mask:var(--ui-mask-bar) center/100% 100% no-repeat;mask:var(--ui-mask-bar) center/100% 100% no-repeat}
+body:not([data-hud=street]) .vehicle-action:hover{background:var(--ui-seal-hi)}
+body:not([data-hud=street]) .vehicle-action:active{background:var(--ui-seal);transition-duration:var(--ui-press-t);transition-timing-function:var(--ui-ease-press)}
+body:not([data-hud=street]) .vehicle-action:focus-visible{outline:1.5px solid var(--ui-paper);outline-offset:-5px}
 body[data-photo] .vehicle-action{display:none}
 body[data-aboard] .btn-jump{display:none}
 
 /* 手机：摇杆、跳、视距 */
 .joystick{position:fixed;left:calc(22px + env(safe-area-inset-left));bottom:calc(30px + env(safe-area-inset-bottom));width:124px;height:124px;border-radius:50%;display:grid;place-items:center;touch-action:none;
-  background:radial-gradient(circle,rgba(22,37,34,.26) 0 55%,rgba(22,37,34,.5) 56% 100%);border:1px solid var(--ui-glass-line)}
+  background:color-mix(in srgb,var(--ui-surface) 46%,transparent);border:1px solid var(--ui-glass-line)} /* 罗盘刻度见 walk.css（IDOK-542） */
 .joystick::after{content:"";position:absolute;inset:-7px;border-radius:50%;border:2px solid rgba(169,80,60,0);transition:border-color .2s}
 .joystick.running::after{border-color:rgba(208,105,76,.8)}
 .joystick-knob{width:50px;height:50px;border-radius:50%;background:rgba(244,239,226,.86);box-shadow:0 2px 10px rgba(20,30,28,.3);pointer-events:none;transition:transform .06s}
@@ -82,7 +156,9 @@ body[data-aboard] .btn-jump{display:none}
 .about-body p,.about-body li{margin:0;font-size:13px;line-height:1.7;letter-spacing:.04em;opacity:.92}
 .about-body a{color:var(--ui-paper);text-decoration-color:var(--ui-seal-light);text-underline-offset:3px}
 .about-body ul{margin:0;padding-left:1.1em}.about-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.about-photos{max-height:11em;overflow:auto;padding-right:4px}
+.about-photos{max-height:11em;overflow:auto;padding-right:4px;
+  /* IDOK-635：底边一行软淡出，提示还能往下滚；padding-bottom = 淡出带高，滚到底时最后一行落在不透明区，不再硬截半行字 */
+  padding-bottom:1.6em;-webkit-mask-image:linear-gradient(#000 calc(100% - 1.6em),transparent);mask-image:linear-gradient(#000 calc(100% - 1.6em),transparent)}
 
 /* 载入 */
 #boot{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 40%,#e3ebea,#b9cbd3);transition:opacity .4s;color:var(--ui-ink-800)}
@@ -94,22 +170,69 @@ body[data-aboard] .btn-jump{display:none}
 .boot-bar{height:3px;background:rgba(42,61,60,.16);border-radius:2px;overflow:hidden}.boot-bar i{display:block;height:100%;width:8%;background:var(--ui-seal);border-radius:2px;transition:width .25s}
 
 @media (pointer:coarse) and (not (any-pointer:fine)){
-  output{left:calc(12px + env(safe-area-inset-left));top:calc(123px + env(safe-area-inset-top));bottom:auto;max-width:244px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .sky-ui{top:calc(58px + env(safe-area-inset-top));font-size:12px}.sky-ui button{width:30px;height:28px}
+  .hud-me{top:calc(10px + env(safe-area-inset-top))}
+  /* IDOK-636 竖屏左上避让序列：hud-me(10..50) → [sky-ui(56..95)] → hud-stats(56/98) → [chat(90/132)] → render-entry → output(≤222, 严守 .td-entry 226 上方) */
+  :root body:not([data-hud="street"]) .render-entry{left:calc(12px + env(safe-area-inset-left));top:calc(92px + env(safe-area-inset-top));padding:5px 12px}
+  :root body:not([data-hud="street"]):has(.chat-dock:not([hidden])) .render-entry{top:calc(128px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])) .render-entry{top:calc(133px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])):has(.chat-dock:not([hidden])) .render-entry{top:calc(168px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]) .render-pop{left:calc(12px + env(safe-area-inset-left));top:calc(126px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.chat-dock:not([hidden])) .render-pop{top:calc(162px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])) .render-pop{top:calc(166px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])):has(.chat-dock:not([hidden])) .render-pop{top:calc(202px + env(safe-area-inset-top))}
+  :root body>output{left:calc(12px + env(safe-area-inset-left));top:calc(126px + env(safe-area-inset-top));bottom:auto;max-width:min(244px,calc(100vw - 150px - env(safe-area-inset-left) - env(safe-area-inset-right)));box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  :root body:has(.chat-dock:not([hidden]))>output{top:calc(162px + env(safe-area-inset-top))}
+  :root body:has(.sky-ui:not([hidden]))>output{top:calc(166px + env(safe-area-inset-top))}
+  :root body:has(.sky-ui:not([hidden])):has(.chat-dock:not([hidden]))>output{top:calc(201px + env(safe-area-inset-top))}
+  .sky-ui{top:calc(56px + env(safe-area-inset-top));font-size:12px}.sky-ui button{width:30px;height:26px}
   .sky-ui .sky-fold{width:30px}.sky-ui .sky-fold::before{width:7px;height:7px;border-width:2px}
   .hint{display:none}
-  footer{left:50%;right:auto;transform:translateX(-50%);bottom:calc(6px + env(safe-area-inset-bottom));font-size:9px;opacity:.6;white-space:nowrap}
-  /* 手机上整行放不下：测试声明在同一块署名里换到第二行，网址不被省略号截掉 */
-  footer{text-align:center;border-radius:8px}footer .beta-note{display:block}footer .beta-note::before{content:none}
+  /* 手机常规游玩不挂署名（IDOK-635：顶边正中那条灰黑题签压着「¥ 接活」、正对视线）——顶边留给画面，完整来源在「工具 · 关于」。
+     只有 ?debug / ?verify 才在顶边正中露出署名 + 测试声明：位置和盒子同改前（量测脚本照旧），纸面换成透明底 + 淡墨晕，不铺黑 */
+  body:not([data-debug])>footer{display:none}
+  footer{left:50%;right:auto;top:0;bottom:auto;transform:translateX(-50%);max-width:max(240px,calc(100vw - 440px));min-width:0;overflow:hidden;text-overflow:ellipsis;
+    font-size:8px;line-height:11px;padding:0 8px;border-radius:0 0 4px 4px;opacity:.6;white-space:nowrap;text-align:center}
+  body>footer{padding:0 8px;opacity:.85}
+  footer .beta-note{display:block}footer .beta-note::before{content:none}
   .btn-menu{padding:0 12px}.btn-menu span{display:none}
   .about-cols{grid-template-columns:1fr}}
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
-  output{top:calc(140px + env(safe-area-inset-top));max-width:126px;box-sizing:border-box}
+  /* IDOK-636 横屏左上紧凑节奏：hud-me(10..46) → [sky-ui(50..82)] → 同城(50/86) → [聊天(80/116)] → render-entry+output 并排(≤175, 严守左手按键 188 上方) */
+  .hud-me{top:calc(10px + env(safe-area-inset-top))}
+  .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback){height:36px}
+  :root body:not([data-hud="street"]) .render-entry{left:calc(12px + env(safe-area-inset-left));top:calc(80px + env(safe-area-inset-top));padding:4px 10px}
+  :root body:not([data-hud="street"]):has(.chat-dock:not([hidden])) .render-entry{top:calc(112px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])) .render-entry{top:calc(116px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])):has(.chat-dock:not([hidden])) .render-entry{top:calc(148px + env(safe-area-inset-top))}
+  :root body:not([data-hud="street"]) .render-pop{left:calc(136px + env(safe-area-inset-left));top:calc(86px + env(safe-area-inset-top))}
+  :root body>output{left:calc(126px + env(safe-area-inset-left));top:calc(83px + env(safe-area-inset-top));bottom:auto;max-width:124px;box-sizing:border-box}
+  :root body:has(.chat-dock:not([hidden]))>output{top:calc(115px + env(safe-area-inset-top))}
+  :root body:has(.sky-ui:not([hidden]))>output{top:calc(119px + env(safe-area-inset-top))}
+  :root body:has(.sky-ui:not([hidden])):has(.chat-dock:not([hidden]))>output{top:calc(151px + env(safe-area-inset-top))}
+  :root body:has(.drinks-pickup-hud:not([hidden]))>output{left:calc(12px + env(safe-area-inset-left));top:calc(178px + env(safe-area-inset-top));max-width:126px}
   /* Landscape phones: the top band also holds the dock on the right (~423px in), so keep the sky panel
      clear of it even when it is unfolded (IDOK-158). */
-  .sky-ui{gap:4px;padding:3px 4px 3px 10px}.sky-ui button{width:26px;height:26px}.sky-ui .sky-fold{width:26px}
-  .sky-ui .sky-time{min-width:6.4em}.sky-ui.folded{padding:3px 3px 3px 10px}
+  .sky-ui{top:calc(50px + env(safe-area-inset-top));gap:4px;padding:3px 6px 3px 10px}.sky-ui button{width:26px;height:24px}.sky-ui .sky-fold{width:26px}
+  .sky-ui .sky-time{min-width:6.4em}.sky-ui.folded{padding:3px 5px 3px 10px}
 }
 @media (max-width:520px){.about-cols{grid-template-columns:1fr}.account-entry{max-width:7.5em}}
+/* IDOK-656 左上匾多了「反馈」：竖屏手机上账号只留小像（昵称仍给读屏），免得匾压到右上小地图；游客的「登录」二字在 406 px 以下收起
+   （IDOK-635：条上多了全屏方匾，390 / 393 / 402 宽时「登录」右缘会压进 dock 外框；412 起仍留字，446 宽竖屏不受影响）。 */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:430px){
+  body:not([data-hud=street]) .hud-me>.account-entry:not([data-guest]){width:var(--ui-h);max-width:none;padding:0;gap:0;justify-content:center;font-size:0}
+}
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:405px){
+  body:not([data-hud=street]) .hud-me>.account-entry{width:var(--ui-h);max-width:none;padding:0;gap:0;justify-content:center;font-size:0}
+}
+/* 横屏手机顶边正中是钱袋（.gl-mission-entry）：昵称收短；再窄的屏复位、反馈只留小像 */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px) and (max-width:932px){
+  body:not([data-hud=street]) .hud-me>.account-entry{max-width:6.5em}
+}
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px) and (max-width:780px){
+  body:not([data-hud=street]) .hud-me>:is(.btn-unstuck:not(.armed),.btn-feedback){width:var(--ui-h);padding:0;justify-content:center}
+  body:not([data-hud=street]) .hud-me>:is(.btn-unstuck:not(.armed),.btn-feedback) span{display:none}
+}
+/* 复位的二次确认要占一长条，手机上先把反馈让开（3 秒） */
+@media (pointer:coarse) and (not (any-pointer:fine)){.hud-me>.btn-unstuck.armed~.btn-feedback{display:none}}
 /* Keyboard hint is meaningless on narrow screens and its nowrap line widened the mobile layout viewport (IDOK-109). */
 @media (max-width:560px){.hint{display:none}}

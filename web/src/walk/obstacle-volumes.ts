@@ -14,6 +14,8 @@ export interface ObstacleBox {
   maxY?: number
   /** True when players may jump onto and walk/stand cleanly across the top face (`maxY`). */
   standOnTop?: boolean
+  /** True for indoor floor/step slabs registered as Rapier `'sidewalk'` surfaces (foot steps onto them via Rapier auto-step without JS lateral push-out; vehicles still blocked). */
+  walkable?: boolean
   label?: string
 }
 
@@ -35,6 +37,8 @@ export interface ObstacleDoorway {
   minZ: number
   maxZ: number
   maxY?: number
+  /** When true, only foot actors may cross this doorway (cars & two-wheelers are rejected). */
+  footOnly?: boolean
   label?: string
 }
 
@@ -80,6 +84,7 @@ export interface RapierCuboidDef {
   y: number
   z: number
   yaw: number
+  walkable?: boolean
   label: string
 }
 
@@ -215,6 +220,7 @@ export function expandVolumeToCuboids(spec: ObstacleVolumeSpec): RapierCuboidDef
       y: oy + (minY + maxY) * 0.5,
       z: wz,
       yaw: rot,
+      walkable: box.walkable,
       label: box.label ?? 'box',
     })
   }
@@ -467,8 +473,10 @@ function passesDoorway(
   localFootY: number,
   clearance: number,
   doorways: readonly ObstacleDoorway[],
+  isVehicle = false,
 ): boolean {
   for (const d of doorways) {
+    if (isVehicle && d.footOnly) continue
     const maxY = d.maxY ?? 2.4
     if (localFootY >= maxY - 0.35) continue
     const halfWidth = (d.maxX - d.minX) * 0.5
@@ -534,18 +542,15 @@ function pointHitsVolume(
   return false
 }
 
-function resolveSingleVolumeStep(
-  prev: {x: number; y: number; z: number},
-  next: {x: number; y: number; z: number},
-  actor: ObstacleStepActor,
-  volume: ObstacleVolumeSpec,
-): ObstacleStepResult {
-  const [prevLx, prevLz] = worldToVolumeLocal(prev.x, prev.z, volume.origin, volume.rotationY)
-  const [targetLx, targetLz] = worldToVolumeLocal(next.x, next.z, volume.origin, volume.rotationY)
-  const clearance = Math.max(actor.radius, actor.halfWidth ?? 0)
-  const reach = Math.max(clearance, actor.halfLength ?? 0) + 1.5
+const NO_BLOCK: ObstacleStepResult = Object.freeze({blocked: false, normalX: 0, normalZ: 0, label: ''})
+const volumeBoundsCache = new WeakMap<
+  ObstacleVolumeSpec,
+  {minBx: number; maxBx: number; minBz: number; maxBz: number; maxR: number}
+>()
 
-  // Broadphase reject
+function getVolumeBounds(volume: ObstacleVolumeSpec) {
+  let cached = volumeBoundsCache.get(volume)
+  if (cached) return cached
   let minBx = Infinity
   let maxBx = -Infinity
   let minBz = Infinity
@@ -562,17 +567,53 @@ function resolveSingleVolumeStep(
     minBz = Math.min(minBz, volume.shell.minZ)
     maxBz = Math.max(maxBz, volume.shell.maxZ)
   }
+  const maxAbsX = Math.max(Math.abs(minBx), Math.abs(maxBx))
+  const maxAbsZ = Math.max(Math.abs(minBz), Math.abs(maxBz))
+  const maxR = Number.isFinite(maxAbsX) && Number.isFinite(maxAbsZ) ? Math.hypot(maxAbsX, maxAbsZ) : 0
+  cached = {minBx, maxBx, minBz, maxBz, maxR}
+  volumeBoundsCache.set(volume, cached)
+  return cached
+}
+
+function resolveSingleVolumeStep(
+  prev: {x: number; y: number; z: number},
+  next: {x: number; y: number; z: number},
+  actor: ObstacleStepActor,
+  volume: ObstacleVolumeSpec,
+): ObstacleStepResult {
+  const clearance = Math.max(actor.radius, actor.halfWidth ?? 0)
+  const reach = Math.max(clearance, actor.halfLength ?? 0) + 1.5
+  const bounds = getVolumeBounds(volume)
+  const worldLimit = bounds.maxR + reach
+  const ox = volume.origin[0], oz = volume.origin[2]
+  if (
+    Math.abs(prev.x - ox) > worldLimit && Math.abs(next.x - ox) > worldLimit &&
+    Math.sign(prev.x - ox) === Math.sign(next.x - ox)
+  ) {
+    return NO_BLOCK
+  }
+  if (
+    Math.abs(prev.z - oz) > worldLimit && Math.abs(next.z - oz) > worldLimit &&
+    Math.sign(prev.z - oz) === Math.sign(next.z - oz)
+  ) {
+    return NO_BLOCK
+  }
+
+  const [prevLx, prevLz] = worldToVolumeLocal(prev.x, prev.z, volume.origin, volume.rotationY)
+  const [targetLx, targetLz] = worldToVolumeLocal(next.x, next.z, volume.origin, volume.rotationY)
+  const {minBx, maxBx, minBz, maxBz} = bounds
   const segMinX = Math.min(prevLx, targetLx) - reach
   const segMaxX = Math.max(prevLx, targetLx) + reach
   const segMinZ = Math.min(prevLz, targetLz) - reach
   const segMaxZ = Math.max(prevLz, targetLz) + reach
   if (segMaxX < minBx || segMinX > maxBx || segMaxZ < minBz || segMinZ > maxBz) {
-    return {blocked: false, normalX: 0, normalZ: 0, label: ''}
+    return NO_BLOCK
   }
 
   const localFootY = next.y - actor.height * 0.5 - volume.origin[1]
   const localHeadY = localFootY + actor.height
-  const shell = volume.shell
+  const rawShell = volume.shell
+  const shell = rawShell && localFootY < rawShell.maxY && localHeadY > rawShell.minY ? rawShell : undefined
 
   // Multi-point vehicle footprint check (cars & bikes): block cleanly before any nose/tail/corner penetrates
   const halfLen = actor.halfLength ?? 0
@@ -626,7 +667,7 @@ function resolveSingleVolumeStep(
       // Shell boundary invariant for vehicle center
       if (shell) {
         const curIn = isInsideShell(cx, cz, shell)
-        if (curIn !== startInside && !passesDoorway(safeLx, safeLz, cx, cz, localFootY, halfW, shell.doorways)) {
+        if (curIn !== startInside && !passesDoorway(safeLx, safeLz, cx, cz, localFootY, halfW, shell.doorways, true)) {
           stepBlocked = true
           hitLabel = 'shell'
         }
@@ -634,7 +675,7 @@ function resolveSingleVolumeStep(
           for (const p of shell.partitions) {
             if (localHeadY <= (p.minY ?? WALL_MIN_Y) || localFootY >= (p.maxY ?? PART_MAX_Y)) continue
             const crossed = (safeLz < p.zMax && cz >= p.zMin && safeLz <= p.zMin) || (safeLz > p.zMin && cz <= p.zMax && safeLz >= p.zMax) || (safeLz < p.zMin && cz > p.zMax) || (safeLz > p.zMax && cz < p.zMin)
-            if (crossed && !passesDoorway(safeLx, safeLz, cx, cz, localFootY, halfW, p.doorways)) {
+            if (crossed && !passesDoorway(safeLx, safeLz, cx, cz, localFootY, halfW, p.doorways, true)) {
               stepBlocked = true
               hitLabel = p.label ?? 'partition'
               break
@@ -653,7 +694,7 @@ function resolveSingleVolumeStep(
             break
           }
           if (shell && isInsideShell(sx, sz, shell) !== startInside) {
-            if (!passesDoorway(cx, cz, sx, sz, localFootY, r, shell.doorways)) {
+            if (!passesDoorway(cx, cz, sx, sz, localFootY, r, shell.doorways, true)) {
               stepBlocked = true
               hitLabel = 'vehicle-shell'
               break
@@ -701,6 +742,7 @@ function resolveSingleVolumeStep(
     for (let iter = 0; iter < 4; iter++) {
       let moved = false
       for (const box of volume.boxes) {
+        if (box.walkable) continue
         const minY = box.minY ?? WALL_MIN_Y
         const maxY = box.maxY ?? FIXTURE_MAX_Y
         const topTol = box.standOnTop ? STAND_ON_TOP_TOLERANCE : 0
@@ -818,6 +860,7 @@ export function resolveObstacleVolumesStep(
       if (!label) label = res.label
     }
   }
+  if (!blocked) return NO_BLOCK
   const len = Math.hypot(nx, nz)
   return {
     blocked,

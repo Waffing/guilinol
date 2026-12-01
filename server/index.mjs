@@ -7,12 +7,14 @@ import {monitor} from './perf-monitor.mjs'
 import {analytics} from './admin-analytics.mjs'
 import {receive,queryPerf} from './telemetry.mjs'
 import {onRequest} from '../functions/api/[[path]].ts'
+import {withSentry} from './sentry.mjs'
 import {database, measuredConnections} from './postgres.mjs'
 import {bucket} from './bucket.mjs'
 import {cardRoutes} from './update-cards.mjs'
 import {createReadiness} from './readiness.mjs'
 import {presence, mpPresence} from './live.mjs'
 import {multiplayer} from './mp-admin.mjs'
+import {createCheatCaptureService} from './cheat-captures.mjs'
 import {npcDefaults,validNpc} from '../lib/npc.ts'
 import {resolveClientIp} from './client-ip.mjs'
 import {createPerfCache} from './perf-cache.mjs'
@@ -92,6 +94,13 @@ async function gfxAdmin(request,user){
   return json({ok:true})
 }
 const env = {...process.env, gfxAdmin,smokeAdmin,npcAdmin,mpAdmin:mp.route, perfQuery:cachedPerfQuery, DB:database(connections), FEEDBACK:bucket(process.env.S3_ENDPOINT)}
+env.loginEvent=async(ip,kind,subject)=>(await pool.query('select web_guard_event($1,$2,$3) banned',[ip,kind,subject])).rows[0].banned
+env.countProtection=category=>pool.query('select web_guard_hit($1)',[category])
+const cheatCaptures=createCheatCaptureService(pool,env,{bucket:env.FEEDBACK,resolvePlace:mp.resolvePlace})
+mp.setCheatCaptures(cheatCaptures)
+env.cheatCaptureUpload=cheatCaptures.upload
+const appealMod=await import('./appeal-triage.mjs').catch(()=>null)
+if(appealMod?.createAppealTriage)env.appealTriage=appealMod.createAppealTriage(pool)
 const origin = new URL(process.env.PUBLIC_ORIGIN).origin
 Object.assign(env,traceRoutes(pool,env))
 env.updateCards=cardRoutes(pool,env)
@@ -102,7 +111,7 @@ const mpOnline = mpPresence()
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json','cache-control':'no-store'}})
 
-const server=serve({port:Number(process.env.PORT || 3000),fetch: async (request,serverEnv) => {
+const apiFetch=async (request,serverEnv) => {
   const url = new URL(request.url)
   if (!url.pathname.startsWith('/api/')) return new Response(null,{status:404})
   if(url.pathname==='/api/smoke')return request.method==='GET'?json(await readSmoke()):json({error:'method'},405)
@@ -136,7 +145,8 @@ const server=serve({port:Number(process.env.PORT || 3000),fetch: async (request,
   try {
     const remoteAddr=serverEnv?.incoming?.socket?.remoteAddress??''
     const resolved=resolveClientIp(request.headers,remoteAddr)
-    const reqEnv={...env,clientIp:resolved.clientIp}
+    const acceptsVerifiedIp=process.env.VERIFIED_LOGIN_IP==='1' && ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(remoteAddr)
+    const reqEnv={...env,clientIp:resolved.clientIp,acceptsVerifiedIp}
     const response=url.pathname==='/api/t'?await receive(request,connections,origin,{remoteAddr}):await onRequest({env:reqEnv,request:new Request(origin+url.pathname+url.search,request)})
     status=response.status
     if(request.method!=='GET'&&status<400&&/^\/api\/(?:admin|feedback|bridge|auth\/(?:register|verify))/.test(url.pathname)){
@@ -145,7 +155,9 @@ const server=serve({port:Number(process.env.PORT || 3000),fetch: async (request,
     }
     return response
   }finally{if(!request.headers.get('user-agent')?.startsWith('kube-probe/'))metrics.request(url.pathname,status,performance.now()-start)}
-}})
+}
+// Sentry 包一层：请求级隔离 scope + 未捕获异常上报；没配 DSN 时原样直通。
+const server=serve({port:Number(process.env.PORT || 3000),fetch:(request,serverEnv)=>withSentry(request,()=>apiFetch(request,serverEnv))})
 
 // 启动后立刻探一次，别让第一个探针等到 TTL 到期
 void readiness.kick()

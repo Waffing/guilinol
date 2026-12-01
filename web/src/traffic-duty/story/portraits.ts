@@ -323,6 +323,7 @@ export function computePlayerOutfitSignature(
     hair: a.hair ?? 'm_crop',
     hairColor: a.hairColor ?? 0,
     look: a.look ?? 'basic',
+    ...(a.sculpt ? {sculpt: a.sculpt} : {}),
     top: e.top ?? DEFAULT_EQUIPPED_OUTFIT.top,
     bottom: e.bottom ?? DEFAULT_EQUIPPED_OUTFIT.bottom,
     shoes: e.shoes ?? DEFAULT_EQUIPPED_OUTFIT.shoes,

@@ -1,21 +1,28 @@
 import './about.css'
+import { readJson } from '../lib/json'
 import {photoCredits} from './photo-credits'
 import {SOURCE_URL} from './source'
 import {contributors, KIND_LABEL, type ContribKind, type Contributor} from './contributors'
 import {defaultAvatar, type Avatar} from '../../../lib/avatar'
 
+// 三条数据署名（IDOK-635：手机不再挂顶边署名条，这里是完整出处，各带许可 / 来源链接）
 const dataLines = [
-  '© OpenStreetMap contributors（ODbL）',
-  'Overture Maps / Zenodo 8174931 建筑（CC BY 4.0）',
-  'Mapzen Terrarium 高程瓦片',
+  '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors（ODbL）',
+  'Overture Maps / <a href="https://doi.org/10.5281/zenodo.8174931" target="_blank" rel="noopener">Zenodo 8174931</a> 建筑（CC BY 4.0）',
+  'Mapzen Terrarium 高程瓦片（SRTM、GMTED2010、ETOPO1 等，<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">数据来源</a>）',
 ]
 
 const FILTERS:[ContribKind|'all',string][] = [['all','全部'],['code','写代码'],['design','设计'],['feedback','提反馈']]
 
 let mask:HTMLDivElement|undefined
 
-/** 关于：Logo 与一句话介绍、贡献者（按人、按做了什么）、致谢、数据与照片署名、版本。由主界面打开。 */
-export function openAbout() {
+export interface AboutOptions {
+  /** 打开时展开「数据与署名」并滚到它（游戏内工具册页的入口用：手机上不挂顶边署名条，这里是署名的去处）。 */
+  focusCredits?: boolean
+}
+
+/** 关于：Logo 与一句话介绍、贡献者（按人、按做了什么）、致谢、数据与照片署名、版本。主界面和游戏内「工具 · 关于」都从这里打开。 */
+export function openAbout(options: AboutOptions = {}) {
   if (!mask) {
     let people = contributors
     const count = (kind:ContribKind) => people.filter(p => p.items.some(i => i.kind === kind)).length
@@ -47,7 +54,7 @@ export function openAbout() {
             ${FILTERS.map(([kind,label],i) => `<button type="button" class="ab-chip" data-kind="${kind}" aria-pressed="${i === 0}">${kind === 'all' ? '' : `<i>${KIND_LABEL[kind].seal}</i>`}${label}</button>`).join('')}
           </div>
           <ul class="ab-grid">${people.map(card).join('')}</ul>
-          <p class="ab-join">在游戏里点右上角「反馈」告诉我们哪里不像桂林——被采纳的反馈，会在这里署上你的昵称。</p>
+          <p class="ab-join">在游戏里点左上角「反馈」告诉我们哪里不像桂林——被采纳的反馈，会在这里署上你的昵称。</p>
         </section>
 
         <section class="ab-thanks">
@@ -97,7 +104,24 @@ export function openAbout() {
   mask.hidden = false
   const grid = mask.querySelector<HTMLElement>('.ab-grid')!
   grid.classList.remove('ab-replay'); void grid.offsetWidth; grid.classList.add('ab-replay')
+  if (options.focusCredits) {
+    revealCredits(mask)
+    return
+  }
   mask.querySelector<HTMLButtonElement>('.about-close')!.focus()
+}
+
+/** 展开「数据与署名」，只滚正文（.about-body 是面板里唯一的滚动区，页面和画布不动），焦点落在它的标题上。 */
+function revealCredits(root: HTMLElement) {
+  const fine = root.querySelector<HTMLDetailsElement>('.ab-fine')!
+  const body = root.querySelector<HTMLElement>('.about-body')!
+  fine.open = true
+  fine.querySelector<HTMLElement>('summary')!.focus({preventScroll: true})
+  requestAnimationFrame(() => {
+    const top = body.scrollTop + fine.getBoundingClientRect().top - body.getBoundingClientRect().top - 8
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+    body.scrollTo({top: Math.max(0, top), behavior: still ? 'auto' : 'smooth'})
+  })
 }
 
 function card(person:Contributor, index:number) {
@@ -128,7 +152,7 @@ async function loadFeedbackPeople():Promise<FeedbackPerson[]> {
   try {
     const response = await fetch('/api/contributors', {signal: AbortSignal.timeout(8000)})
     if (!response.ok) return []
-    const rows = await response.json()
+    const rows = await readJson<unknown>(response)
     return Array.isArray(rows) ? rows.filter(row => typeof row?.name === 'string' && Array.isArray(row.items)) : []
   } catch {
     return []

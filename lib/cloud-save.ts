@@ -1,5 +1,5 @@
 import {type Env,Problem,invalid,now,sessionAccount,sessionHash,unauthorized} from './auth'
-import {AVATAR_KEY} from './avatar'
+import {AVATAR_KEY,hydrateServerAvatar} from './avatar'
 
 async function readSave(request:Request) {
   const reader=request.body?.getReader()
@@ -38,7 +38,11 @@ export async function cloudSave(request:Request,env:Env) {
     invalid()
   }
   delete next[AVATAR_KEY]
-  if(existing?.[AVATAR_KEY])next[AVATAR_KEY]=existing[AVATAR_KEY]
+  if(existing?.[AVATAR_KEY]){
+    next[AVATAR_KEY]=existing[AVATAR_KEY]
+    const hydrated=hydrateServerAvatar(next)
+    if(hydrated)next[AVATAR_KEY]=hydrated
+  }
   const payload=JSON.stringify(next)
   if(new TextEncoder().encode(payload).length>65536)throw new Problem(413,'save_size','存档超过 64 KiB')
   const result=await env.DB.prepare(`INSERT INTO player_saves(user_id,schema_version,revision,payload_json,client_updated_at,updated_at)

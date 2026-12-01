@@ -167,6 +167,15 @@ def measurements(model, surface, sample_region=None, wall_corners=None):
     terrain = np.array([g for g, _ in samples])
     levels = np.array([np.nan if w is None else w for _, w in samples])
     support = terrain.copy()
+    if surface.name == 'zhongshan_road':
+        from landmarks.yangqiao import deck_faces
+        for face in deck_faces():
+            local = np.asarray(face) - [surface.x, surface.y, surface.z]
+            inside = shapely.intersects_xy(shapely.Polygon(local[:, ::2]), pts[:, 0], pts[:, 2])
+            normal = np.cross(local[1] - local[0], local[2] - local[0])
+            height = local[0, 1] - ((pts[:, ::2] - local[0, ::2]) @ normal[::2]) / normal[1]
+            valid = inside & (height <= pts[:, 1] + SINK)
+            support[valid] = np.maximum(support[valid], height[valid])
     if surface.name == 'wangcheng_teaching':
         for i, (x, y, z) in enumerate(pts):
             roof = surface.roof(x, z)
@@ -330,6 +339,44 @@ def run(directory):
                   tolerances=dict(bearingBand=BEARING_BAND, land=[-SINK,FLOAT], bridgeEnd=.30),
                   floatingCraft=[dict(landmark=name,center=[x,z],radius=r,draft=d,reason=why)
                                  for name, boats in CRAFT.items() for x,z,r,d,why in boats])
+    manifest = json.loads((world.directory/'manifest.json').read_text())
+    if 'airportProps' in manifest:
+        from airport_pavement import pavement_sources, load_osm
+        _,sources=pavement_sources(load_osm())
+        checks=[]
+        for row,line in sources['runway']:
+            if row['tags'].get('ref')!='01/19': continue
+            axis=np.subtract(line.coords[-1],line.coords[0]); axis/=np.linalg.norm(axis)
+            cross=np.array([-axis[1],axis[0]])
+            for station in np.arange(0,line.length+1,4):
+                center=np.array(line.interpolate(station).coords[0]); base=world.sample(*center,include_peaks=False)[0]
+                for offset in (-36,-20,20,36):
+                    delta=abs(world.sample(*(center+offset*cross),include_peaks=False)[0]-base)
+                    checks.append(delta)
+        failures=sum(delta>.12 for delta in checks) if checks else 1
+        result['airportRunwayCrossfall']=dict(samples=len(checks),maxDelta=max(checks,default=None),failures=failures)
+        result['failures']+=failures
+        rows = json.loads((world.directory/manifest['airportProps']['file']).read_text())
+        errors = []
+        for x,y,z,yaw,_,_,span,rise in rows['fence']:
+            for end in (-.5,.5):
+                east,south=x+end*span*np.sin(yaw),z+end*span*np.cos(yaw)
+                gap=y+end*rise-world.sample(east,south,include_peaks=False)[0]
+                if not -SINK <= gap <= FLOAT: errors.append([east,south,gap])
+        result['airportFence'] = dict(panels=len(rows['fence']),failures=len(errors),examples=errors[:20])
+        result['failures'] += len(errors)
+        from airport_props import APPROACH_MARGIN
+        from play_region import PlayRegion
+        safe=PlayRegion().geometry.buffer(-APPROACH_MARGIN)
+        errors=[]
+        for east,base,south,*_ in rows['approachLight']:
+            if not safe.covers(shapely.Point(east,south)):
+                errors.append([east,south,'outside inset'])
+                continue
+            gap=base-world.sample(east,south,include_peaks=False)[0]
+            if not -SINK <= gap <= FLOAT: errors.append([east,south,gap])
+        result['airportApproachLights']=dict(posts=len(rows['approachLight']),failures=len(errors),examples=errors[:20])
+        result['failures']+=len(errors)
     (directory/'grounding.json').write_text(json.dumps(result, separators=(',',':'))+'\n')
     return result
 

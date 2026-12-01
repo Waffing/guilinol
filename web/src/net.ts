@@ -7,35 +7,58 @@ import {onUser} from './ui/account'
 import type {MpStatus} from './ui/mp-pref'
 import {setRoster,clearRoster,type RosterPlayer} from './mp-roster'
 import {fingerprint,deviceSummary} from './fingerprint'
-import {bindTravel,travelTarget} from './mp-travel'
+import {bindTravel,prepareTravel,rejectTravel,travelTarget,type TravelReply} from './mp-travel'
+import {fault} from './telemetry'
+import {WS_MALFORMED_CLOSE_CODE,parseWsFrame} from './lib/ws-frame'
+
+import type {CaptureClientContext, CheatCapturePacket} from './cheat-capture'
 
 function publish(detail:MpStatus){window.dispatchEvent(new CustomEvent('glol:mp-status',{detail}))}
 
 type State='connecting'|'online'|'offline'|'replaced'
 export type ActivityReport={act:string;detail?:string}
+export type MobilityMode='foot'|'bike'|'bicycle'|'car'|'boat'|'drone'
+export type MobilityState={mode:MobilityMode;id?:string}
 let rosterRequester:(()=>void)|null=null
 let subCount=0
 /** 地图 / 玩家列表调用：on=true 开始收远距离名册，false 停止。引用计数，两个面板同时开也安全。
  *  计数放在模块级：地图可能比 socket 先打开，联网后要补发订阅。 */
 export function requestRoster(on:boolean){subCount=Math.max(0,subCount+(on?1:-1));rosterRequester?.()}
 
-export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,getAvatar:()=>Avatar,camera:Camera,getActivity?:()=>ActivityReport,onCombat?:(p:CombatPacket,self:string)=>void,onSetback?:(x:number,y:number,z:number)=>void) {
+export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,getAvatar:()=>Avatar,camera:Camera,getActivity?:()=>ActivityReport,onCombat?:(p:CombatPacket,self:string)=>void,onSetback?:(x:number,y:number,z:number,code?:string)=>void,getCaptureContext?:()=>CaptureClientContext,getMobility?:()=>MobilityState,onMountRejected?:(reason:string)=>void,restoreHeight?:(x:number,y:number,z:number,valid:()=>boolean)=>Promise<number>) {
   const peers=players(scene,clips,camera)
-  let travelReply:((ok:boolean)=>void)|undefined
+  let travelReply:((reply:TravelReply)=>void)|undefined
+  let arrival:'restore'|'travel'|'resume'='restore'
+  let landingPaused=false,rejoinTimer=0
+  let account:string|null|undefined
+  // 被封禁 / 票据被拒：不会有连接来改位置了，别把人一直停在「正在连接」
+  let released=false
   let travelSequence=0
   bindTravel(async(reason,x,z)=>{
-    if(state!=='online'||Math.hypot(getPose().x-x,getPose().z-z)<=200)return true
-    const target=travelTarget(reason,x,z);if(!target||travelReply)return false
-    return new Promise(resolve=>{const timeout=setTimeout(()=>travelReply?.(false),4000)
-      travelReply=ok=>{clearTimeout(timeout);travelReply=undefined;resolve(ok)}
-      send({t:'travel',seq:++travelSequence,reason:reason.split(':')[0],target})})
+    const cur=getPose(),dist=Math.hypot(cur.x-x,cur.z-z)
+    if(landingPaused && dist>24)return rejectTravel('cooldown')
+    const target=travelTarget(reason,x,z)??null
+    if(state!=='online'||dist<=24)return true
+    if(travelReply)return rejectTravel('busy')
+    if(!target&&dist>200)return rejectTravel('site')
+    const precheck=dist<=200
+    return prepareTravel(reason,x,z,()=>new Promise(resolve=>{
+      const timeout=setTimeout(()=>travelReply?.({ok:false,code:'timeout'}),4000)
+      travelReply=result=>{clearTimeout(timeout);travelReply=undefined;resolve(result)}
+      send({t:'travel',seq:++travelSequence,reason:reason.split(':')[0],target,...(precheck?{precheck:true}:{})})
+    }),delay=>{
+      const earliest=performance.now()+delay
+      landingPaused=true;stop();arrival='travel'
+      return ()=>{if(!disposed)rejoinTimer=window.setTimeout(()=>{landingPaused=false;if(account&&!disposed)void connect()},Math.ceil(Math.max(0,earliest-performance.now())))}
+    })
   })
   let socket:WebSocket|undefined,attempt=0,generation=0,timer=0,lastSent=-Infinity,lastRoster=-Infinity,lastActCheck=-Infinity,disposed=false
   let lastRosterV=0,rosterPaused=false,subTimer=0
-  let lastActKey=''
+  let lastActKey='',lastMobKey=''
+  let mobilitySeq=0
   let state:State='offline',online=0
   // AOI 之后 peers 只有身边 ~150m 的人；整座城的人来自服务端每 5s 一次的 roster（只有位置，没有朝向）
-  let myId='',far=new Map<string,RosterPlayer>()
+  let myId='',myUid=0,myName='',far=new Map<string,RosterPlayer>()
   const badge=new URLSearchParams(location.search).has('debug')?document.createElement('output'):null
   if(badge){badge.style.cssText='position:fixed;top:0;right:0;z-index:99;background:white;color:black';document.body.append(badge)}
   let sequence=0, desired=0, sent=-1
@@ -49,7 +72,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   }
   function emote(id:number){if(id===desired&&id)sent=-1;desired=id;flushEmote()}
   function status(){return {state,online}}
-  function update(next:State,count=0){state=next;online=count;bindChat(next==='online'?send:undefined);if(next!=='online'){far.clear();clearRoster();onCombat?.({id:myId,hp:combatConfig.hpMax,dn:0,remaining:0,progress:0,helper:''},myId)}if(badge)badge.textContent=`${state} · ${online}`;publish({state,online})}
+  function update(next:State,count=0,halted=false){state=next;online=count;bindChat(next==='online'?send:undefined);if(next!=='online'){far.clear();clearRoster();onCombat?.({id:myId,hp:combatConfig.hpMax,dn:0,remaining:0,progress:0,helper:''},myId)}if(badge)badge.textContent=`${state} · ${online}`;publish({state,online,joining:!!account&&arrival==='restore'&&!released,halted})}
   function send(packet:object){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(packet))}
   // 远距离名册订阅：只在打开大地图/玩家列表时开，关闭即退订；45s 续订防止被服务端按超时清理
   function applySub(){
@@ -74,26 +97,58 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     timer=window.setTimeout(()=>{void connect(quiet)},Math.round(backoff*(0.8+Math.random()*0.4)))
   }
   async function connect(quiet=false){
+    if(landingPaused||disposed)return
     // 复用在用的连接：切偏好、重复触发、取票竞态都不能再建第二条（一条 tab 只许一条 socket）
     if(socket&&(socket.readyState===WebSocket.OPEN||socket.readyState===WebSocket.CONNECTING))return
     clearTimeout(timer)
-    const version=++generation;if(!quiet)update('connecting')
+    const version=++generation;released=false;if(!quiet)update('connecting')
     try{
       const response=await fetch('/api/rt/ticket',{method:'POST',credentials:'same-origin'})
       if(version!==generation)return
-      if(response.status===401||response.status===403){update('offline');return}
+      if(response.status===403){released=true;update('offline');return}
       if(!response.ok)throw Error('ticket unavailable')
       const {ticket}=await response.json();if(version!==generation)return
       const endpoint=localStorage.getItem('guiling.ws')||`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`
       const previous=socket
       if(previous){previous.onopen=previous.onmessage=previous.onclose=previous.onerror=null;try{previous.close(1000,'replace')}catch{}}
-      const ws=new WebSocket(endpoint);socket=ws
-      ws.onopen=()=>{if(version===generation){const initial=getActivity?.();lastActKey=initial?`${initial.act}|${initial.detail??''}`:'';send({t:'join',ticket,fp:fingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3'],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...getPose()})}}
-      ws.onmessage=event=>{
+      const ws=new WebSocket(endpoint);socket=ws;welcomed=false
+      let badFrames=0
+      ws.onopen=()=>{badFrames=0;if(version===generation){const initial=getActivity?.();lastActKey=initial?`${initial.act}|${initial.detail??''}`:'';const mob=getMobility?.();lastMobKey=mob?`${mob.mode}|${mob.id??''}`:'';send({t:'join',ticket,fp:fingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1'],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival,...(arrival==='restore'?{}:getPose())})}}
+      ws.onmessage=async event=>{
         if(version!==generation)return
-        const msg=JSON.parse(event.data)
+        const parsed=parseWsFrame(event.data)
+        if(!parsed.ok){
+          badFrames++
+          console.warn('[net] malformed WS frame',{badFrames,reason:parsed.reason,snippet:parsed.snippet})
+          if(badFrames===1)fault('error','net.ts',113,new SyntaxError(parsed.reason))
+          if(badFrames>=3){try{ws.close(WS_MALFORMED_CLOSE_CODE,'malformed')}catch{}}
+          return
+        }
+        badFrames=0
+        const msg=parsed.msg as any
         switch(msg.t){
-          case 'travel_result':if(msg.seq===travelSequence)travelReply?.(msg.ok===true);break
+          case 'travel_result':if(msg.seq===travelSequence)travelReply?.(msg);break
+          case 'cheat_capture':{
+            const packet=msg as CheatCapturePacket
+            if(typeof packet.id==='string'&&typeof packet.token==='string'){
+              void import('./cheat-capture').then(module=>module.triggerCheatCapture(packet,()=>{
+                if(getCaptureContext){
+                  const snap=getCaptureContext()
+                  return {...snap,uid:snap.uid||myUid,nickname:snap.nickname||myName}
+                }
+                const pose=getPose(),act=getActivity?.()
+                return {
+                  uid:myUid,nickname:myName,
+                  activity:act?.act??'walk',activityDetail:act?.detail??'',
+                  stateLabel:act?.detail||act?.act||'步行',
+                  speedMs:pose.v??0,verticalSpeedMs:0,grounded:pose.gr!==0,
+                  foot:pose.foot!==false,bike:pose.bike??'',
+                  x:pose.x,y:pose.y,z:pose.z,
+                }
+              })).catch(()=>{})
+            }
+            break
+          }
           case 'banned':window.dispatchEvent(new CustomEvent('glol:mp-ban',{detail:msg}));break
           case 'chat':case 'chat_hist':case 'chat_del':case 'chat_mute':case 'chat_ack':receiveChat(msg);break
           case 'combat': {
@@ -103,7 +158,16 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
             if(msg.id===myId&&msg.by)peers.reveal(msg.by)
             peers.combat(msg);onCombat?.(msg,myId);break
           }
-          case 'welcome': sent=0;sentTimes=[];myId=String(msg.me?.id??'');setChatSelf(Number(msg.me?.uid)||0);onCombat?.(msg.me,myId);if(subCount>0)send({t:'roster_sub',since:lastRosterV})
+          case 'welcome': sent=0;sentTimes=[];myId=String(msg.me?.id??'');myUid=Number(msg.me?.uid)||0;myName=String(msg.me?.name??'');setChatSelf(myUid);onCombat?.(msg.me,myId);if(subCount>0)send({t:'roster_sub',since:lastRosterV})
+            if(msg.relocated){const {x,y,z,code}=msg.relocated
+              let floor=y
+              if(restoreHeight&&arrival==='restore'){
+                const valid=()=>version===generation&&ws===socket&&ws.readyState===WebSocket.OPEN
+                try{floor=await restoreHeight(x,y,z,valid)}catch{floor=y}
+                if(!valid())return
+              }
+              onSetback?.(x,floor,z,code);if(code&&code!=='resume_position')rejectTravel(code)}
+            welcomed=true;arrival='resume'
             // 续连（CDN 掐断后原地接管）：对账而不是清空重建，否则每 44 秒所有人的模型都会销毁再克隆一遍
             if(msg.me?.resumed){const keep=new Set((msg.players as {id:string}[]).map(p=>p.id))
               for(const p of peers.list())if(!keep.has(p.id))peers.remove(p.id)
@@ -113,8 +177,16 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
           case 'players':
             peers.clear();for(const player of msg.players)peers.add(player)
             attempt=0;update('online',msg.online);break
-          case 'online':update('online',msg.online);break
+          case 'online':if(welcomed)update('online',msg.online);break
           case 'roster':far=new Map();for(const [id,name,x,z,joinedAt] of msg.players as [string,string,number,number,number][])if(id!==myId)far.set(id,{id,name,x,z,yaw:0,v:0,bike:false,joinedAt,far:true});lastRoster=-Infinity;break
+          // 服务端没认可这次上车/上船/起飞：只处理当前这次请求的拒绝，退回步行并对齐到服务端位置
+          case 'vstate_ack':{
+            const local=getMobility?.()
+            if(msg.ok!==false || (msg.seq!=null && msg.seq!==mobilitySeq) || !local || `${local.mode}|${local.id??''}`!==lastMobKey)break
+            onMountRejected?.(msg.reason)
+            if([msg.x,msg.y,msg.z].every(Number.isFinite))onSetback?.(msg.x,msg.y,msg.z)
+            lastMobKey=msg.mode==='foot'?'foot|':''
+            break}
           // 服务端判定这次移动不合法（超速/飞天/非法瞬移）：把自己拉回服务端认可的位置
           case 'setback':{
             if(typeof msg.x==='number'&&typeof msg.z==='number')onSetback?.(msg.x,typeof msg.y==='number'?msg.y:0,msg.z)
@@ -148,6 +220,11 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
           case 'leave':peers.remove(msg.id);break
           case 'pos':peers.move(msg.id,msg);break
           case 'emote':peers.emote(msg.from,msg.id,msg.s);break
+          // IDOK-613: 无人机挂真人需要在场的本人确认；服务端只做定向转发。
+          case 'drone_mount_req':window.dispatchEvent(new CustomEvent('glol:drone-mount-req',{detail:{from:msg.from,name:msg.name,req:msg.req}}));break
+          case 'drone_mount_res':window.dispatchEvent(new CustomEvent('glol:drone-mount-res',{detail:{from:msg.from,req:msg.req,ok:!!msg.ok}}));break
+          // 牌局联机：服务端只转发 cards 信封，业务校验在 cards/room.ts（host 权威）。
+          case 'cards':window.dispatchEvent(new CustomEvent('glol:cards-net',{detail:msg}));break
           case 'avatar':peers.avatar(msg.id,msg.avatar);break
         }
       }
@@ -159,20 +236,31 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         // 4001 = 同账号在别处在线（可能只是上次的旧连接还没被服务端回收）→ 等几秒再连
         // 另一台设备/标签页一直在线时会持续 4001，所以从 4s 起照常指数退避，不按固定间隔轮询
         // replaced = 另一台设备接管了同一个账号：这不是故障，别自动重连（否则两台设备会互相顶）
-        if(event.code===4001&&/replaced/i.test(String(event.reason)))update('replaced')
+        if(event.code===4001&&/replaced/i.test(String(event.reason)))update('replaced',0,true)
         else if(event.code===4001){attempt=Math.max(attempt,2);retry()}
         // 4003 有两种：票据过期（第一次 1.2s 后重新取票，之后指数退避，免得票据一直被拒时每秒打一次）和被封禁（停下）
-        else if(event.code===4003){if(/banned/i.test(String(event.reason)))update('offline');else retry(attempt++===0?1200:undefined)}
+        else if(event.code===4003){if(/banned/i.test(String(event.reason))){released=true;update('offline')}else retry(attempt++===0?1200:undefined)}
         // 1006/1005/1011：连接被中间层掐断（CDN 节点、切网、息屏），服务端保留了 20 秒会话。
         // 前三次静默 250ms 直接续上；连续失败才回到正常的退避 + 显式 offline。
         else if(event.code===1006||event.code===1005||event.code===1011){const quick=attempt<3;retry(quick?250:undefined,quick)}
         else retry()}
     }catch{if(version===generation)retry()}
   }
-  function stop(){generation++;clearTimeout(timer);socket?.close(1000,'stop');socket=undefined;peers.clear();update('offline')}
+  function stop(){generation++;clearTimeout(timer);travelReply?.({ok:false});socket?.close(1000,'stop');socket=undefined;peers.clear();update('offline')}
   function avatarChanged(){if(state==='online')send({t:'avatar',avatar:getAvatar()})}
-  function tick(dt:number){if(state!=='online')return
-    flushEmote();const pose=getPose(),now=performance.now();if(now-lastSent>=50){lastSent=now;send({t:'pos',...pose})}
+  let welcomed=false
+  function syncMobility(pose:Pose){
+    if(!getMobility)return
+    const next=getMobility()
+    const key=`${next.mode}|${next.id??''}`
+    if(key===lastMobKey)return
+    lastMobKey=key
+    send({t:'vstate',seq:++mobilitySeq,mode:next.mode,...(next.id?{id:next.id}:{}),x:pose.x,y:pose.y,z:pose.z})
+  }
+  function tick(dt:number){if(state!=='online'||!welcomed)return
+    flushEmote();const pose=getPose(),now=performance.now()
+    syncMobility(pose)
+    if(now-lastSent>=50 && socket && socket.bufferedAmount<4096){lastSent=now;send({t:'pos',...pose})}
     if(getActivity&&now-lastActCheck>=500){
       lastActCheck=now
       const next=getActivity()
@@ -183,13 +271,13 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     if(now-lastRoster>=300){lastRoster=now;setRoster({me:{x:pose.x,z:pose.z,yaw:pose.yaw},at:now,players:mergeRoster()})}}
   function mergeRoster(){const live=peers.list().map(p=>({id:p.id,uid:p.uid,name:p.name,x:p.x,z:p.z,yaw:p.yaw,v:p.v,bike:!!p.bike,joinedAt:p.jt}))
     const seen=new Set(live.map(p=>p.id));return [...live,...[...far.values()].filter(p=>!seen.has(p.id))]}
-  let account:string|null|undefined
   const unsubscribe=onUser(user=>{const id=user?.id??null;if(id===account)return
-    account=id;stop();if(id){attempt=0;void connect()}})
+    account=id;stop();arrival='restore';released=false;if(id){attempt=0;void connect()}})
   window.addEventListener('glol:avatar-change',avatarChanged)
   // 切后台/关页面时干净收尾：手机浏览器经常直接冻结 WebSocket，主动关掉能立刻把服务端名额还回去，
   // 不用等心跳超时——这也是「同一账号第二次连不上」的常见来源。
   const pageHide=()=>{
+    arrival='restore'
     bindChat()
     clearTimeout(timer);generation++
     const ws=socket;socket=undefined
@@ -200,9 +288,12 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   window.addEventListener('pageshow',pageShow)
   const manual=()=>{if(!disposed){stop();attempt=0;void connect()}}
   window.addEventListener('glol:mp-reconnect',manual)
+  // 聊天里的牌局邀请卡片问人数用；只放行牌局包。
+  window.addEventListener('glol:cards-send',event=>{const p=(event as CustomEvent<{t?:string}>).detail;if(p?.t==='cards')send(p)})
   return {list:peers.list,send,emote,status,tick,who:()=>send({t:'who'}),probe:peers.probe,reconnect:manual,
-    dispose(){disposed=true;unsubscribe();stop();clearTimeout(timer)
-      bindTravel();travelReply?.(false)
+    me:()=>({id:myId,uid:myUid,name:myName}),
+    dispose(){disposed=true;unsubscribe();stop();clearTimeout(timer);clearTimeout(rejoinTimer)
+      bindTravel();travelReply?.({ok:false})
       if(socket){const ws=socket;socket=undefined;ws.onopen=ws.onmessage=ws.onclose=ws.onerror=null;try{ws.close(1000,'dispose')}catch{}}
       badge?.remove();window.removeEventListener('glol:avatar-change',avatarChanged);window.removeEventListener('glol:mp-reconnect',manual)
       window.removeEventListener('pagehide',pageHide);window.removeEventListener('pageshow',pageShow);publish({state:'off',online:0})}}

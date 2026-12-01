@@ -90,6 +90,8 @@ def tunnel_sections(profiles):
                               **({'fittedCarriageway': True} if chord in way.get('pavedChords', ()) else {}),
                               pairedWidth=way.get('stationWidth'),
                               stations=np.column_stack((distances-start, levels)).tolist()))
+            if way.get("retainCutBanks"):
+                bores[-1]["retainCutBanks"] = True
             apron_nodes = set(chord).intersection(way.get("turningAprons", ()))
             if apron_nodes:
                 bores[-1]["turningAprons"] = sorted(apron_nodes)
@@ -134,12 +136,46 @@ def bake(directory, manifest, paired_widths):
             key = (wid, section["name"], road["boundaryNodes"][0]) if wid in profiles else wid
             profiles[key] = profile
             joint.append(profile)
-    bake_profiles(directory, manifest, profiles, elements, bridge_ways.values(), landings)
+    joint_bridges = []
+    bridge_approaches = set()
+    for section in sections:
+        if not section.get("firstSectionRoadDecks"):
+            continue
+        from rail_section_bridges import grade_decks
+        bridges, abutments = grade_decks(directory, manifest, section["firstSectionRoadDecks"],
+                                         ways, profiles, preserve_paving=True)
+        if abutments.keys() & landings.keys():
+            raise ValueError("Shared bridge landing requires one joint design")
+        bridge_approaches.update(access["approachWay"] for deck in section["firstSectionRoadDecks"]
+                                 for access in deck["access"])
+        joint_bridges.extend(bridges)
+        landings.update(abutments)
+    bake_profiles(directory, manifest, profiles, elements, [*bridge_ways.values(), *joint_bridges], landings,
+                  bridge_approaches=bridge_approaches)
     from dingjiang_paving import finish_paving
     corrected = {int(wid) for section in sections for wid in section.get("priorRoadProfiles", {}).get("01", {})}
-    finish_paving(directory, manifest, [profiles[wid] for wid in sorted(set(ROAD_IDS) | corrected)] + joint, elements)
-    final_traffic_ways = [way for way, _, _ in joint]
-    final_traffic_ways.extend(profiles[wid][0] for wid in sorted(corrected))
+    paving = {wid: profiles[wid] for wid in sorted(set(ROAD_IDS) | corrected)}
+    for section in sections:
+        for key, segment in section.get("priorRoadProfiles", {}).get("01", {}).items():
+            if "pavingNodes" not in segment:
+                continue
+            wid = int(key)
+            way, line, heights = profiles[wid]
+            start_node, end_node = segment["pavingNodes"]
+            first, last = (way["nodes"].index(node) for node in (start_node, end_node))
+            chain = np.r_[0., np.cumsum(np.linalg.norm(np.diff(line.coords, axis=0), axis=1))]
+            start, stop = chain[[first, last]]
+            limits = np.asarray(segment["controls"])[[0, -1], 0]
+            if first >= last or np.max(abs(limits - [start, stop])) > .001:
+                raise ValueError(f"Pavement ties differ from the approved profile on {wid}")
+            at = np.r_[start, heights[(heights[:,0] > start+.00001) & (heights[:,0] < stop-.00001), 0], stop]
+            part = dict(way, nodes=way["nodes"][first:last+1], geometry=way["geometry"][first:last+1],
+                        curbReturns=segment.get("curbReturns", ()))
+            paving[wid] = part, LineString(points(part)), np.column_stack((at-start, np.interp(at, *heights.T)))
+    surface_profiles = [profile for profile in joint if profile[0]["id"] not in bridge_approaches]
+    finish_paving(directory, manifest, list(paving.values()) + surface_profiles, elements)
+    final_traffic_ways = [way for way, _, _ in joint] + joint_bridges
+    final_traffic_ways.extend(paving[wid][0] for wid in sorted(corrected))
     # A new bore can share a portal with an earlier graded approach. Generate
     # their profiles under their own design rules, then stitch them in one pass.
     phases = []
@@ -169,24 +205,99 @@ def bake(directory, manifest, paired_widths):
             passage = IndoorPassage(section["indoorPassage"], ways) if "indoorPassage" in section else None
             bridges, joints = grade_decks(directory, manifest, section["roadDecks"], ways, parts, passage)
         bake_profiles(directory, manifest, parts, elements, bridges, joints, additional=True,
-                      sample_traffic=not bridges)
+                      sample_traffic=not bridges, junction_planes=section.get("junctionPlanes"))
         finish_paving(directory, manifest, list(parts.values()), elements)
         if bridges or section.get("retainRoadNodeLevels"):
             final_traffic_ways.extend(way for way, _, _ in parts.values())
             final_traffic_ways.extend(bridges)
+    interior = [span for section in sections for span in section.get("raisedBridgeSpans", ())]
+    if interior:
+        from rail_section_bridges import raise_interior_spans
+        raise_interior_spans(directory, manifest, interior, ways)
+        final_traffic_ways.extend(dict(ways[span["way"]], tags=dict(ways[span["way"]]["tags"], bridge="yes"),
+                                       profileWidth=2*span["halfWidthM"]) for span in interior)
     from platform_grades import mark_platform_grades
     mark_platform_grades(directory, manifest, ways, sections)
+    from curb_returns import apply as fit_curb_returns
+    fit_curb_returns(manifest, sections)
+    mark_retained_cuts(manifest)
+    for section in sections:
+        if survey_path := section.get("landingSurvey"):
+            apply_landing_survey(manifest, json.loads(
+                (Path(__file__).with_name("rail-sections") / survey_path).read_bytes()
+            ))
     return final_traffic_ways
 
 
+def apply_landing_survey(manifest, survey):
+    """Fit surveyed lane ends to the original road and extend the native cut at a lengthened approach."""
+    roads = {(r["way"], tuple(r["nodes"])): r for r in manifest["tunnels"] if r.get("nodes")}
+    extended = []
+    for entry in survey["chords"]:
+        road = roads[entry["way"], tuple(entry["nodes"])]
+        if not np.allclose(road["portals"], entry["portalsBefore"], rtol=0, atol=1e-5):
+            raise ValueError(f"Re-survey landing on {road['way']}: approach has moved")
+        road.update(entry["profile"])
+        if entry["extendNativeCut"]:
+            extended.append(road)
+    mark_retained_cuts(dict(chunks=manifest["chunks"], tunnels=extended))
+    tiles = {tile["file"]: tile for tile in manifest["chunks"]}
+    for row in survey["paving"]:
+        paving = tiles[row["file"]].setdefault("stationPaving", {})
+        for key in ("tracksideShoulders", "crossingGrades"):
+            if key in row:
+                paving.setdefault(key, []).extend(row[key])
+
+
+def mark_retained_cuts(manifest):
+    """Remove native pavement only over the finished lanes and their joint floors."""
+    from shapely import LineString, Polygon, box
+
+    tiles = {(tile["x"], tile["z"]): tile for tile in manifest["chunks"]}
+    def add(a, b, width, footprint, y0, y1):
+        area = Polygon(footprint) if footprint else LineString([a, b]).buffer(width, cap_style="flat")
+        left, north, right, south = area.bounds
+        for x in range(math.floor(left / 256)*256, math.floor(right / 256)*256+1, 256):
+            for z in range(math.floor(north / 256)*256, math.floor(south / 256)*256+1, 256):
+                tile = tiles.get((x, z))
+                if tile is None or not area.intersects(box(x, z, x+256, z+256)):
+                    continue
+                cut = [a[0]-x, a[1]-z, b[0]-x, b[1]-z, width, y0, y1, True]
+                if footprint:
+                    cut.append([[u-x, v-z] for u, v in footprint])
+                tile.setdefault("stationPaving", {}).setdefault("retainedCuts", []).append(cut)
+
+    for road in manifest.get("tunnels", []):
+        if not road.get("retainCutBanks"):
+            continue
+        a, b = road["portals"]
+        for poly in road.get("footprint", [None]):
+            add(a[::2], b[::2], road["halfWidth"], poly, a[1], b[1])
+        for joint in road.get("joints", []):
+            if not joint or not joint["draw"]:
+                continue
+            for face in joint.get("faces", []):
+                corners = [p[::2] for p in face]
+                left, north, right, south = Polygon(corners).bounds
+                mid = (north + south)/2
+                add((left, mid), (right, mid), (south-north)/2, corners, face[0][1], face[0][1])
+
+
 def bake_profiles(directory, manifest, profiles, elements, bridge_ways=(), landings=None, *,
-                  additional=False, sample_traffic=True):
+                  additional=False, sample_traffic=True, bridge_approaches=(), junction_planes=None):
     import gzip
     import struct
     from collections import defaultdict
     from shapely import STRtree
 
-    bores = tunnel_sections(profiles)
+    # Raised approaches overlap the ends of existing ground-level streets.
+    # Stitch each level independently, including the preliminary joint rings.
+    if bridge_approaches:
+        ground = {k: p for k, p in profiles.items() if p[0]["id"] not in bridge_approaches}
+        raised = {k: p for k, p in profiles.items() if p[0]["id"] in bridge_approaches}
+        bores = tunnel_sections(ground) + tunnel_sections(raised)
+    else:
+        bores = tunnel_sections(profiles)
     replaced = set() if additional else {t['way'] for t in bores}
     manifest['tunnels'] = [t for t in manifest.get('tunnels', []) if t['way'] not in replaced] + bores
     tiles = defaultdict(list)
@@ -200,6 +311,10 @@ def bake_profiles(directory, manifest, profiles, elements, bridge_ways=(), landi
                                    round(b[1]-z,4),round(width,3),y0,y1])
     open_lines = []
     for way, line, heights in profiles.values():
+        # Raised bridge approaches own their slabs, while the ground-level
+        # station roads below and beside them retain their native pavement.
+        if way['id'] in bridge_approaches:
+            continue
         if way['tags'].get('tunnel')=='yes' and not way.get('gradeShoulders'):
             continue
         open_lines.append(line)
@@ -210,6 +325,7 @@ def bake_profiles(directory, manifest, profiles, elements, bridge_ways=(), landi
     active = set(tiles)
     near = STRtree(open_lines)
     fixed_pavement=[]
+    original_pavement = []
     parts_by_way = defaultdict(list)
     for profile in profiles.values():
         parts_by_way[profile[0]['id']].append(profile)
@@ -221,6 +337,12 @@ def bake_profiles(directory, manifest, profiles, elements, bridge_ways=(), landi
         coords = points(way)
         if len(coords)<2 or not len(near.query(LineString(coords),predicate='dwithin',distance=40)):
             continue
+        elevated = way['id'] in bridge_approaches
+        if elevated:
+            for a, b in zip(coords, coords[1:]):
+                add(np.asarray(a), np.asarray(b), half_width(way), None, None)
+            original_pavement.append(LineString(coords).buffer(half_width(way)+.1, cap_style='round'))
+        first_guard = len(fixed_pavement)
         profiled = profiles.get(way['id'])
         parts = parts_by_way[way['id']]
         if len(parts) > 1:
@@ -260,12 +382,22 @@ def bake_profiles(directory, manifest, profiles, elements, bridge_ways=(), landi
                     if part.get("flatNativeTie"):
                         paving = paving.difference(graded.buffer(half_width(part)+.1, cap_style="flat"))
                 fixed_pavement.append(paving)
-            for a,b in zip(line.coords,line.coords[1:]):
-                add(np.asarray(a),np.asarray(b),half_width(way),None,None)
+            if not elevated:
+                for a,b in zip(line.coords,line.coords[1:]):
+                    add(np.asarray(a),np.asarray(b),half_width(way),None,None)
+        if bridge_approaches and not elevated:
+            original_pavement.extend(fixed_pavement[first_guard:])
     from shapely import Polygon, constrained_delaunay_triangles, union_all
     protected_paving = STRtree(fixed_pavement)
     from station_junctions import build as build_junctions
-    build_junctions(bores,protected_paving)
+    if bridge_approaches:
+        original_guards = STRtree(original_pavement)
+        # Existing station streets retain the cuts made for the native approaches.
+        build_junctions([b for b in bores if b['way'] not in bridge_approaches], original_guards)
+        build_junctions([b for b in bores if b['way'] in bridge_approaches], protected_paving)
+    else:
+        original_guards = protected_paving
+        build_junctions(bores, protected_paving, planes=junction_planes)
     for bore in bores:
         for end,node in enumerate(bore['nodes']):
             if landings and node in landings:
@@ -273,6 +405,7 @@ def bake_profiles(directory, manifest, profiles, elements, bridge_ways=(), landi
     install_native_ties(bores, profiles)
     cuts = defaultdict(list)
     for t in bores:
+        guards = protected_paving if t['way'] in bridge_approaches else original_guards
         a,b=t['portals']
         width=t['halfWidth']
         if not t['openCut'] and profiles[t['way']][0].get('gradeShoulders'):
@@ -280,11 +413,13 @@ def bake_profiles(directory, manifest, profiles, elements, bridge_ways=(), landi
             width += .01
         if t['openCut']:
             strip=LineString([(a[0],a[2]),(b[0],b[2])]).buffer(width,cap_style='flat')
-            nearby=protected_paving.query(strip,predicate='intersects')
+            nearby=guards.query(strip,predicate='intersects')
             if len(nearby):
-                outside=strip.difference(union_all([fixed_pavement[i] for i in nearby]))
+                outside=strip.difference(union_all(guards.geometries[nearby]))
                 t['footprint']=[list(tri.exterior.coords)[:-1] for tri in
                                 constrained_delaunay_triangles(outside).geoms if tri.area>1.e-8]
+        if t['way'] in bridge_approaches:
+            continue
         low=np.floor((np.minimum(a,b)[[0,2]]-width)/256).astype(int)
         high=np.floor((np.maximum(a,b)[[0,2]]+width)/256).astype(int)
         for col in range(low[0],high[0]+1):
@@ -304,9 +439,9 @@ def bake_profiles(directory, manifest, profiles, elements, bridge_ways=(), landi
                 continue
             for wedge in joint.get('wedges', ()):
                 area = Polygon(wedge)
-                nearby = protected_paving.query(area, predicate='intersects')
+                nearby = guards.query(area, predicate='intersects')
                 if len(nearby):
-                    area = area.difference(union_all(protected_paving.geometries[nearby]))
+                    area = area.difference(union_all(guards.geometries[nearby]))
                 for face in constrained_delaunay_triangles(area).geoms:
                     left, top, right, bottom = face.bounds
                     if face.area < 1.e-8:
@@ -316,8 +451,9 @@ def bake_profiles(directory, manifest, profiles, elements, bridge_ways=(), landi
                     for col in range(math.floor(left/256),math.floor(right/256)+1):
                         for row in range(math.floor(top/256),math.floor(bottom/256)+1):
                             x,z = col*256,row*256
-                            cuts[x,z].append([left-x,middle-z,right-x,middle-z,(bottom-top)/2,
-                                              level,level,False,[[u-x,v-z] for u,v in list(face.exterior.coords)[:3]]])
+                            wedge_cut = [left-x,middle-z,right-x,middle-z,(bottom-top)/2,
+                                         level,level,False,[[u-x,v-z] for u,v in list(face.exterior.coords)[:3]]]
+                            cuts[x,z].append(wedge_cut)
     for chunk in manifest['chunks']:
         origin = chunk['x'],chunk['z']
         if origin not in active:
@@ -374,6 +510,15 @@ def bake_profiles(directory, manifest, profiles, elements, bridge_ways=(), landi
             target[take]=np.rint(raw[take]).astype('i2')
             distance[take]=lateral[take]
         ok=~protected & (wet==-32768) & np.isfinite(distance)
+        # The open-cut mesh clips the native ground and joins both walls to
+        # it. Keep its support grid under adjoining yards and foundations.
+        for bore in bores:
+            if not bore.get("retainCutBanks"):
+                continue
+            a, b = np.asarray(bore["portals"])[:, [0, 2]] - origin
+            direction = (b - a) / bore["length"]
+            along = np.clip((xx-a[0])*direction[0] + (zz-a[1])*direction[1], 0., bore["length"])
+            ok &= np.hypot(xx-a[0]-along*direction[0], zz-a[1]-along*direction[1]) > bore["halfWidth"] + 12
         ok[[0,-1],:]=False
         ok[:,[0,-1]]=False
         grid[ok]=target[ok]

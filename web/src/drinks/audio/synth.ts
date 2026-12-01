@@ -369,6 +369,56 @@ export function scheduleDrinkSound(
       tone(ctx, dest, { type: 'triangle', f0: 240, f1: 175, start: startTime + 0.09, dur: 0.15, gain: 0.24 * lv }, track)
       break
     }
+
+    case 'staff_clock_in': {
+      noiseBurst(
+        ctx,
+        dest,
+        noiseBuf,
+        { start: startTime, dur: 0.14, gain: 0.15 * lv, filterType: 'bandpass', f0: 1650, f1: 2400, q: 1.5 },
+        track,
+      )
+      const notes = [659.25, 830.61, 987.77, 1318.51]
+      notes.forEach((f, idx) => {
+        tone(ctx, dest, { type: 'triangle', f0: f, start: startTime + 0.05 + idx * 0.065, dur: 0.19, gain: 0.2 * lv, attack: 0.004 }, track)
+      })
+      break
+    }
+
+    case 'staff_step_done': {
+      tone(ctx, dest, { type: 'sine', f0: 1046.5, start: startTime, dur: 0.12, gain: 0.24 * lv, attack: 0.003 }, track)
+      tone(ctx, dest, { type: 'sine', f0: 1567.98, start: startTime + 0.07, dur: 0.22, gain: 0.28 * lv, attack: 0.003 }, track)
+      tone(ctx, dest, { type: 'triangle', f0: 2093.0, start: startTime + 0.07, dur: 0.14, gain: 0.07 * lv }, track)
+      break
+    }
+
+    case 'lemon_muddle': {
+      tone(ctx, dest, { type: 'sine', f0: 210, f1: 98, start: startTime, dur: 0.09, gain: 0.34 * lv, attack: 0.002 }, track)
+      noiseBurst(
+        ctx,
+        dest,
+        noiseBuf,
+        { start: startTime + 0.015, dur: 0.14, gain: 0.22 * lv, filterType: 'bandpass', f0: 1900, f1: 3100, q: 2.2 },
+        track,
+      )
+      break
+    }
+
+    case 'pour_perfect': {
+      tone(ctx, dest, { type: 'sine', f0: 880, start: startTime, dur: 0.14, gain: 0.22 * lv, attack: 0.003 }, track)
+      tone(ctx, dest, { type: 'sine', f0: 1318.51, start: startTime + 0.055, dur: 0.22, gain: 0.26 * lv, attack: 0.003 }, track)
+      tone(ctx, dest, { type: 'triangle', f0: 1760, start: startTime + 0.11, dur: 0.22, gain: 0.16 * lv, attack: 0.004 }, track)
+      break
+    }
+
+    case 'shift_settle': {
+      const chord = [523.25, 659.25, 783.99, 1046.5]
+      chord.forEach((f, idx) => {
+        tone(ctx, dest, { type: 'triangle', f0: f, start: startTime + idx * 0.07, dur: 0.34, gain: 0.2 * lv, attack: 0.004 }, track)
+      })
+      tone(ctx, dest, { type: 'sine', f0: 1567.98, start: startTime + 0.28, dur: 0.32, gain: 0.18 * lv, attack: 0.005 }, track)
+      break
+    }
   }
 
   return { stop, durationSec: spec.durationSec }

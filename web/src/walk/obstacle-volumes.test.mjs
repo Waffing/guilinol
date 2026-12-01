@@ -491,3 +491,54 @@ test('Jiefang bridge railings volume continuously blocks walk/vehicles across fu
     assert.ok(dCenter > 4.0, `cuboid ${c.label} too close to JIEFANG_OFFICER_SPOT (${dCenter}m)`)
   }
 })
+
+test('IDOK-313: walkable floor slabs, footOnly 2.8m doorway, and shell vertical bounds isolate 2F roof', () => {
+  const drinksVol = {
+    id: 'test_drinks_skeleton',
+    origin: SITE_ORIGIN,
+    rotationY: SITE_ROT,
+    boxes: [
+      { minX: -5.7, maxX: 5.7, minZ: -4.6, maxZ: 2.8, minY: -1.8, maxY: 0.0, walkable: true, label: 'floor:interior' },
+      { minX: -1.55, maxX: 1.95, minZ: 2.8, maxZ: 3.65, minY: -0.95, maxY: 0.0, walkable: true, label: 'step:landing' },
+      { minX: -5.7, maxX: -1.2, minZ: 2.7, maxZ: 2.9, minY: 0, maxY: 4.2, label: 'facade:glass-west' },
+      { minX: 1.6, maxX: 5.7, minZ: 2.7, maxZ: 2.9, minY: 0, maxY: 4.2, label: 'facade:glass-east' },
+      { minX: -1.2, maxX: 1.6, minZ: 2.7, maxZ: 2.9, minY: 2.75, maxY: 4.2, label: 'door:lintel' },
+    ],
+    shell: {
+      minX: -5.55,
+      maxX: 5.55,
+      minZ: -4.45,
+      maxZ: 2.8,
+      minY: -0.5,
+      maxY: 4.2,
+      ceilingY: 3.3,
+      doorways: [{ minX: -1.2, maxX: 1.6, minZ: 2.35, maxZ: 3.25, maxY: 2.75, footOnly: true, label: 'door:front' }],
+    },
+  }
+
+  const cuboids = expandVolumeToCuboids(drinksVol)
+  assert.equal(cuboids.filter(c => c.walkable).length, 2)
+
+  // 1. Pedestrian walks smoothly onto walkable landing & through 2.8m footOnly doorway into hall
+  const foot = { radius: FOOT_RADIUS, height: FOOT_HEIGHT }
+  const walkedIn = walkWaypoints(drinksVol, [
+    [0.2, 4.8],
+    [0.2, 3.2],
+    [0.2, 2.0],
+    [3.5, 1.5],
+  ], foot)
+  assert.ok(Math.hypot(walkedIn.endLx - 3.5, walkedIn.endLz - 1.5) < 0.15, `pedestrian blocked on walkable floor: (${walkedIn.endLx},${walkedIn.endLz})`)
+  assert.equal(isInsideShell(walkedIn.endLx, walkedIn.endLz, drinksVol.shell), true)
+
+  // 2. Vehicles (car/scooter) are blocked from entering the 2.8m footOnly doorway
+  const scooter = { radius: 0.34, height: 1.55, halfWidth: 0.34, halfLength: 0.82, heading: SITE_ROT }
+  const vPush = pushRepeatedly(drinksVol, 0.2, 4.6, 0, -1, 40, 0.12, scooter, 0.04)
+  assert.equal(vPush.inside, false, `vehicle penetrated footOnly doorway: endLz=${vPush.endLz}`)
+  assert.ok(vPush.hitCount > 0)
+
+  // 3. Player walking on 2F roof above shell.maxY (y = +5.0m) experiences zero invisible wall
+  const roofStart = makePos(0.2, 4.0, 5.0)
+  const roofEnd = makePos(0.2, 1.0, 5.0)
+  const roofRes = resolveObstacleVolumesStep(roofStart, roofEnd, foot, [drinksVol])
+  assert.equal(roofRes.blocked, false, '2F roof above shell.maxY should not trigger 1F shell wall')
+})

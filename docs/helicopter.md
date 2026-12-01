@@ -1,5 +1,9 @@
 # 观光直升机资产接口
 
+## 联机观光同步
+
+观光排队心跳走 HTTP，登机后机上位置上报沿用既有 WebSocket 节拍，服务端按已确认航班校验乘客身份与航线状态。修改路线、高程或航班时钟后，请在私有运维仓叠加环境中运行对应航迹烘焙与回归门禁。实乘检查：`npm run world:dev && npm run build && CHROMIUM=/usr/bin/chromium HELI_QUICK=1 HELI_RT_AUDIT=1 node scripts/heli-e2e.mjs`。
+
 机头沿本地 +Z，+Y 朝上，+X 为驾驶员左侧，单位为米。三个 GLB 共用原点及挂点。Vite 从仓库根目录的 `public/models/` 提供下列资产。
 
 | 距离 | 模型 URL | 三角面 |

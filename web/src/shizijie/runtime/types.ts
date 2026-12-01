@@ -50,9 +50,6 @@ export interface SzjSignRuntimeMetrics {
 export interface CreateSzjIndoorSceneOptions {
   readonly layout?: SzjLayout
   readonly now?: () => number
-  readonly veilFadeInMs?: number
-  readonly reenterCooldownMs?: number
-  readonly descentSpeed?: number
   readonly maxNpcs?: number
   readonly seed?: string | number
   readonly atmosPreset?: SzjAtmosPresetName
@@ -60,7 +57,11 @@ export interface CreateSzjIndoorSceneOptions {
 }
 
 export interface SzjExtendedIndoorScene extends SzjIndoorScene {
+  /** Leave at once without moving the street walker: it has already been taken somewhere else. */
+  abandon(): void
   renderFrame(): boolean
+  /** Immediately unwinds entering/inside/exiting state back to idle for unstuck or teleport recovery. */
+  abortToSurface(): { x: number; z: number; yaw: number } | null
   getPlayerSnapshot(): SzjPlayerSnapshot
   getCrowdMetrics(): SzjCrowdMetrics | null
   getAtmosMetrics(): SzjAtmosMetrics | null

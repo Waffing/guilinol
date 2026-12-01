@@ -1,8 +1,10 @@
+/* 捏人页「夜渡口 · 青石台」（IDOK-386）：全屏 3D 舞台 + 青玉玻璃面板。
+   颜色只用 theme.css 的令牌；面板不做 backdrop-filter（IDOK-297：活画布上的模糊每帧都要回读）。 */
 .creator[open] {
-  inset: 0;
   position: fixed;
-  display: grid;
-  grid-template-columns: 3fr 2fr;
+  inset: 0;
+  display: block;
+  box-sizing: border-box;
   width: 100%;
   max-width: none;
   height: 100dvh;
@@ -10,275 +12,1746 @@
   margin: 0;
   padding: 0;
   border: 0;
-  color: #2b3036;
-  background: #f7f5f0;
-  font:
-    16px/1.45 system-ui,
-    sans-serif;
+  color: var(--ui-paper);
+  background: #0b1622;
+  font: 15px/1.45 var(--ui-serif);
   overflow: hidden;
+  --stage-height: 44%;
+  --focus-x: 34%;
 }
 .creator::backdrop {
-  background: white;
+  background: transparent;
 }
 .creator button {
   font: inherit;
   color: inherit;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 .creator button:focus-visible {
-  outline: 3px solid #176d63;
+  outline: 2px solid var(--ui-jade-300);
   outline-offset: 2px;
 }
-.creator-stage {
-  position: relative;
-  min-height: 0;
-  background: linear-gradient(#dfe8e3, #c9d8d2);
-  overflow: hidden;
-  animation: creator-fade 0.6s ease-out;
-}
-.creator-stage h1 {
-  position: absolute;
-  z-index: 1;
-  top: 5%;
-  left: 7%;
-  margin: 0;
-  color: #344e48;
-  font: 600 clamp(24px, 3vw, 46px) / 1.2 serif;
-  letter-spacing: 0.08em;
-}
-.creator-stage canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  touch-action: none;
-}
-.creator-hills {
-  position: absolute;
-  bottom: 0;
-  width: 100%;
-  height: 33%;
-  background: #4c7467;
-  opacity: 0.08;
-  clip-path: polygon(
-    0 34%,
-    8% 10%,
-    12% 43%,
-    19% 31%,
-    25% 60%,
-    33% 40%,
-    43% 67%,
-    53% 53%,
-    58% 59%,
-    65% 29%,
-    72% 45%,
-    80% 14%,
-    86% 41%,
-    94% 0,
-    100% 27%,
-    100% 100%,
-    0 100%
-  );
-}
-.creator-panel {
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: clamp(16px, 4vw, 56px);
-  gap: 16px;
-  animation: creator-panel 0.3s ease-out;
-  background: #f7f5f0;
-}
-.creator nav {
-  display: flex;
-  gap: 4px;
-  border-bottom: 1px solid #ccd3cc;
-}
-.creator nav button,
-.creator .creator-actions button,
-.creator-handle {
-  border: 0;
-  background: transparent;
-  padding: 10px;
-}
-.creator nav button {
-  flex: 1;
-  white-space: nowrap;
-}
-.creator nav [aria-current='true'] {
-  border-bottom: 3px solid #20998d;
-  color: #11665c;
-  font-weight: bold;
-}
-.creator-options {
-  overflow-y: auto;
-  flex: 1;
-  min-height: 0;
-}
-.creator h2 {
-  margin: 18px 0 10px;
-  font-size: 19px;
-}
-.creator-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-.creator-grid button,
-.creator-swatches button {
-  position: relative;
-  border: 2px solid transparent;
-  border-radius: 10px;
-  background: #e8ebe5;
-  padding: 4px 4px 6px;
-  font-size: 14px;
-}
-.creator-grid i {
-  display: block;
-  aspect-ratio: 1;
-  background-size: 1200% 1100%;
-  border-radius: 7px;
-}
-.creator [aria-pressed='true'] {
-  border-color: #20998d;
-}
-.creator [aria-pressed='true']:after {
-  content: '✓';
-  position: absolute;
-  right: 3px;
-  top: 2px;
-  border-radius: 50%;
-  background: #16796e;
-  color: white;
-  font: bold 12px/18px system-ui;
-  width: 18px;
-  text-align: center;
-}
-.creator [aria-pressed='true'] {
-  animation: creator-pick 0.12s;
-}
-.creator-swatches {
-  display: flex;
-  gap: 10px;
-}
-.creator-swatches button {
-  width: 42px;
-  height: 34px;
-}
-.creator .creator-actions {
-  border-top: 1px solid #d7d9d2;
-  padding-top: 8px;
-}
-.creator .creator-actions > div {
-  display: flex;
-}
-.creator .creator-actions [data-skip] {
-  margin-left: auto;
-}
-.creator .creator-actions p:empty {
-  display: none;
-}
-.creator .creator-actions .creator-next {
-  width: 100%;
-  background: #20998d;
-  color: white;
-  border-radius: 9px;
-  font-weight: bold;
-  padding: 13px;
-}
-.creator-handle {
-  display: none;
-}
-@keyframes creator-fade {
-  from {
-    opacity: 0;
-  }
-}
-@keyframes creator-panel {
-  from {
-    opacity: 0;
-    transform: translateX(30px);
-  }
-}
-@keyframes creator-sheet {
-  from {
-    opacity: 0;
-    transform: translateY(28px);
-  }
-}
-@keyframes creator-pick {
-  from {
-    transform: scale(0.96);
-  }
-}
-@media (max-width: 680px) {
-  .creator[open] {
-    grid-template-columns: 1fr;
-    grid-template-rows: var(--stage-height, 47%) 1fr;
-  }
-  .creator-panel {
-    padding: 0 16px max(12px, env(safe-area-inset-bottom));
-    gap: 4px;
-    animation-name: creator-sheet;
-  }
-  .creator nav button {
-    padding: 6px;
-  }
-  .creator-handle {
-    display: block;
-    align-self: center;
-    width: 48px;
-    height: 16px;
-    padding: 0;
-    touch-action: none;
-  }
-  .creator-handle:after {
-    content: '';
-    display: block;
-    border-radius: 8px;
-    background: #abb7af;
-    width: 32px;
-    height: 4px;
-    margin: auto;
-  }
-  .creator-grid i {
-    max-height: 68px;
-    margin: auto;
-  }
-  .creator h2 {
-    margin: 8px 0;
-  }
-  .creator .creator-actions {
-    padding: 0;
-  }
-  .creator .creator-actions button {
-    padding: 6px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .creator * {
-    animation-name: creator-fade !important;
-    animation-duration: 0.12s !important;
-  }
-}
-.creator nav svg {
-  display: none;
-  width: 19px;
-  height: 19px;
+.creator svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-@media (max-width: 680px) {
-  .creator nav svg {
-    display: block;
-    margin: 0 auto 2px;
+
+/* --- 舞台 ------------------------------------------------------------------------------------- */
+.creator-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 60% 40% at var(--focus-x) 62%, rgba(31, 61, 65, 0.9), transparent),
+    linear-gradient(#0b1622 0%, #13262d 55%, #1f3d41 64%, #060d10 66%);
+  animation: creator-fade 1.1s ease-out both;
+}
+.creator-stage canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.creator-veil {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 75% 85% at var(--focus-x) 48%, transparent 52%, rgba(3, 8, 11, 0.62) 100%),
+    linear-gradient(180deg, rgba(3, 8, 11, 0.32), transparent 18%, transparent 78%, rgba(3, 8, 11, 0.4));
+  transition: background 0.6s;
+}
+.creator-curtain {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  background: #060c11;
+  opacity: 0;
+}
+
+/* --- 面板 ------------------------------------------------------------------------------------- */
+.creator-panel {
+  position: absolute;
+  z-index: 2;
+  top: 20px;
+  right: 20px;
+  bottom: 20px;
+  width: clamp(380px, 31vw, 436px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 26px 24px 20px;
+  border: 1px solid var(--ui-glass-line-soft);
+  border-radius: var(--ui-r-lg);
+  background:
+    linear-gradient(180deg, rgba(143, 193, 181, 0.07), transparent 120px),
+    var(--ui-glass-strong);
+  box-shadow:
+    var(--ui-shadow-2),
+    inset 0 1px 0 rgba(244, 239, 226, 0.07);
+  animation: creator-panel-in 0.6s var(--ui-ease) 0.12s both;
+  transition:
+    opacity 0.45s var(--ui-ease),
+    transform 0.45s var(--ui-ease);
+}
+.creator--leaving .creator-panel {
+  opacity: 0;
+  transform: translateX(32px);
+  pointer-events: none;
+}
+.creator-handle {
+  display: none;
+}
+.creator-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px;
+}
+.creator-head h1 {
+  margin: 0;
+  font: 600 26px/1.2 var(--ui-serif);
+  letter-spacing: 0.28em;
+  white-space: nowrap;
+}
+.creator-who {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ui-paper-dim);
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 步骤条：一枚青玉高亮滑块 */
+.creator nav {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--ui-glass-line-soft);
+  border-radius: var(--ui-r-md);
+  background: rgba(6, 14, 14, 0.38);
+}
+.creator nav button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 0 7px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--ui-paper-dim);
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+  transition:
+    background var(--ui-fast),
+    color var(--ui-fast);
+}
+.creator nav button span {
+  padding-left: 0.14em;
+}
+.creator nav svg {
+  width: 19px;
+  height: 19px;
+}
+.creator nav button:hover {
+  color: var(--ui-paper);
+  background: rgba(244, 239, 226, 0.06);
+}
+.creator nav button.is-done {
+  color: var(--ui-jade-300);
+}
+.creator nav button[aria-current='true'] {
+  color: var(--ui-ink-900);
+  background: var(--ui-jade-300);
+  box-shadow: 0 4px 16px rgba(143, 193, 181, 0.28);
+  font-weight: 600;
+}
+
+/* --- 选项区 ----------------------------------------------------------------------------------- */
+.creator-options {
+  flex: 1;
+  min-height: 0;
+  margin: 0 -10px;
+  padding: 2px 10px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(143, 193, 181, 0.3) transparent;
+  mask-image: linear-gradient(transparent, #000 8px, #000 calc(100% - 16px), transparent);
+}
+.creator-group + .creator-group {
+  margin-top: 18px;
+}
+.creator-options h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 2px 11px;
+  color: var(--ui-paper-dim);
+  font: 600 13px/1 var(--ui-serif);
+  letter-spacing: 0.32em;
+}
+.creator-options h2::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--ui-glass-line-soft), transparent);
+}
+
+/* 卡片：纸色缩略图嵌在深色玻璃框里，选中是青玉描边 + 微光 */
+.creator-grid,
+.creator-presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.creator-grid button,
+.creator-presets button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 5px 8px;
+  border: 1px solid var(--ui-glass-line-soft);
+  border-radius: var(--ui-r-md);
+  background: rgba(244, 239, 226, 0.05);
+  color: var(--ui-paper-dim);
+  font-size: 13px;
+  line-height: 1.2;
+  letter-spacing: 0.06em;
+  text-align: center;
+  transition:
+    transform 0.22s var(--ui-ease),
+    border-color var(--ui-fast),
+    background var(--ui-fast),
+    box-shadow 0.22s,
+    color var(--ui-fast);
+}
+.creator-grid button span,
+.creator-presets button > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.creator-grid i {
+  display: block;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  background-color: #e3ebe5;
+  background-size: 1200% 1100%;
+  box-shadow: inset 0 0 0 1px rgba(20, 33, 30, 0.08);
+}
+.creator-grid--body {
+  grid-template-columns: repeat(2, 1fr);
+}
+.creator-grid--body button {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 12px 5px 5px;
+  font-size: 16px;
+  letter-spacing: 0.3em;
+}
+.creator-grid--body i {
+  flex: none;
+  width: 58px;
+}
+.creator-grid--body span {
+  flex: 1;
+}
+@media (hover: hover) {
+  .creator-grid button:hover,
+  .creator-presets button:hover {
+    transform: translateY(-2px);
+    border-color: var(--ui-glass-line);
+    background: rgba(244, 239, 226, 0.09);
+    color: var(--ui-paper);
+    box-shadow: 0 8px 18px rgba(4, 10, 12, 0.35);
   }
-  .creator nav button {
+  .creator-swatches button:hover {
+    transform: scale(1.1);
+  }
+}
+.creator-grid button:active,
+.creator-presets button:active,
+.creator-swatches button:active {
+  transform: scale(0.94);
+  transition-duration: 0.06s;
+}
+.creator-grid [aria-pressed='true'],
+.creator-presets [aria-pressed='true'] {
+  border-color: var(--ui-jade-300);
+  background: rgba(143, 193, 181, 0.13);
+  color: var(--ui-paper);
+  box-shadow:
+    0 0 0 1px var(--ui-jade-300),
+    0 0 24px rgba(143, 193, 181, 0.3);
+  animation: creator-pick 0.38s var(--ui-ease);
+}
+.creator-grid [aria-pressed='true']::after,
+.creator-presets [aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4.5 8.3 2.3 2.2 4.7-5' fill='none' stroke='%2314211e' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+      center / 100% no-repeat,
+    var(--ui-jade-300);
+  box-shadow: 0 0 0 2px rgba(20, 33, 30, 0.55);
+}
+.creator-grid--body [aria-pressed='true']::after {
+  top: 50%;
+  right: 12px;
+  margin-top: -8px;
+}
+
+/* 预设：实时渲染的半身像，生成前是骨架 */
+.creator-preset-pic {
+  position: relative;
+  display: block;
+  aspect-ratio: 168 / 200;
+  overflow: hidden;
+  border-radius: 8px;
+  background:
+    radial-gradient(ellipse 80% 70% at 50% 34%, rgba(143, 193, 181, 0.22), transparent 70%),
+    linear-gradient(#1c3437, #0f1d1f);
+}
+.creator-preset-pic::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 34%;
+  background: linear-gradient(transparent, rgba(10, 20, 20, 0.5));
+}
+.creator-preset-pic:empty::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, rgba(244, 239, 226, 0.09) 50%, transparent 70%) 0 0 / 220%
+    100%;
+  animation: creator-shimmer 1.3s linear infinite;
+}
+.creator-preset-pic img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: creator-fade 0.5s ease-out;
+}
+
+/* 色板：圆形色块 + 高光 */
+.creator-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 4px 4px 2px;
+}
+.creator-swatches button {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background-image: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.38), transparent 52%);
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.28),
+    0 3px 8px rgba(0, 0, 0, 0.3);
+  transition:
+    transform 0.22s var(--ui-ease),
+    box-shadow 0.22s;
+}
+.creator-swatches [aria-pressed='true'] {
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.28),
+    0 0 0 3px #13221f,
+    0 0 0 5px var(--ui-jade-300),
+    0 0 18px rgba(143, 193, 181, 0.45);
+  animation: creator-pick 0.38s var(--ui-ease);
+}
+
+/* --- 穿搭（IDOK-703）：整套横滑 → 槽位栏 + 混搭 → 单品工艺色卡 ------------------------------------------
+   色卡与商店 IDOK-674 同源：主色铺底 + 面料纹样 + 右下撞色角 + 内圈明线；套装是上衣 / 裤 / 鞋三色带。 */
+.creator-craft {
+  position: relative;
+  display: block;
+  flex: none;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: 4px;
+  background-color: var(--craft-base, #777);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+/* 内圈明线 */
+.creator-craft::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  z-index: 1;
+  border: 1px dashed var(--craft-stitch, transparent);
+  border-radius: 2px;
+  opacity: 0.85;
+  pointer-events: none;
+}
+/* 撞色角 */
+.creator-craft::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 38%;
+  height: 38%;
+  background: var(--craft-accent, transparent);
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+/* 空槽（不戴头饰 / 不背包）：虚线框里一枚淡槽位字 */
+.creator-craft[data-fabric='none'] {
+  background: transparent;
+  box-shadow: none;
+  border: 1px dashed var(--ui-glass-line);
+}
+.creator-craft[data-fabric='none']::before,
+.creator-craft[data-fabric='none']::after {
+  display: none;
+}
+.creator-craft[data-fabric='none'][data-glyph]::before {
+  content: attr(data-glyph);
+  display: grid;
+  place-items: center;
+  inset: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--ui-paper-dim);
+  opacity: 0.6;
+  font: 600 17px/1 var(--ui-serif);
+}
+
+/* 微缩色点：槽位栏 + 角色卡 */
+.creator-craft--dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.28),
+    0 0 0 1px rgba(244, 239, 226, 0.2);
+}
+.creator-craft--dot::before {
+  display: none;
+}
+.creator-craft--dot::after {
+  width: 50%;
+  height: 50%;
+}
+.creator-craft--dot[data-fabric='none'] {
+  border-color: var(--ui-paper-dim);
+  border-radius: 50%;
+  opacity: 0.7;
+}
+.creator-craft--dot[data-fabric='none'][data-glyph]::before {
+  display: none;
+}
+
+/* 套装三色带：上半上衣（面料 + 撞色门襟竖条），下半裤 + 鞋两道色带 */
+.creator-craft--set {
+  width: 30px;
+  height: 38px;
+  border-radius: 3px;
+}
+.creator-craft--tag {
+  width: 12px;
+  height: 16px;
+  border-radius: 2px;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.28),
+    0 0 0 1px rgba(244, 239, 226, 0.2);
+}
+.creator-craft--set::before,
+.creator-craft--tag::before {
+  inset: 0 0 44% auto;
+  z-index: 0;
+  width: 22%;
+  border: 0;
+  border-radius: 0;
+  opacity: 1;
+  background: var(--craft-accent);
+}
+.creator-craft--set::after,
+.creator-craft--tag::after {
+  inset: 56% 0 0;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  background: linear-gradient(var(--set-bottom) 0 66%, var(--set-shoes) 66%);
+  box-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.22);
+}
+
+/* 15 种面料纹样 + 素面（像素级织纹，与商店色卡一致） */
+.creator-craft[data-fabric='jersey'] {
+  background-image: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.1) 0 1px, transparent 1px 3px);
+}
+.creator-craft[data-fabric='rib'] {
+  background-image: repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.17) 0 1.5px, transparent 1.5px 4px);
+}
+.creator-craft[data-fabric='fleece'] {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.16) 0.9px, transparent 1.3px);
+  background-size: 4px 4px;
+}
+.creator-craft[data-fabric='linen'] {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.12) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.09) 0 1px, transparent 1px 5px);
+}
+.creator-craft[data-fabric='twill'] {
+  background-image: repeating-linear-gradient(45deg, rgba(0, 0, 0, 0.17) 0 1.5px, transparent 1.5px 4px);
+}
+.creator-craft[data-fabric='denim'] {
+  background-image:
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.17) 0 1px, transparent 1px 3px),
+    linear-gradient(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.06));
+}
+.creator-craft[data-fabric='corduroy'] {
+  background-image: repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.22) 0 2px, rgba(255, 255, 255, 0.07) 2px 5px);
+}
+.creator-craft[data-fabric='ripstop'] {
+  background-image:
+    linear-gradient(rgba(0, 0, 0, 0.2) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.2) 1px, transparent 1px);
+  background-size: 6px 6px;
+}
+.creator-craft[data-fabric='nylon'] {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 2px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.07) 0 1px, transparent 1px 2px);
+}
+.creator-craft[data-fabric='suiting'] {
+  background-image: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.15) 0 1px, transparent 1px 7px);
+}
+.creator-craft[data-fabric='crepe'] {
+  background-image:
+    radial-gradient(rgba(0, 0, 0, 0.18) 0.8px, transparent 1.1px),
+    radial-gradient(rgba(255, 255, 255, 0.12) 0.8px, transparent 1.1px);
+  background-size: 3px 3px;
+  background-position:
+    0 0,
+    1.5px 1.5px;
+}
+.creator-craft[data-fabric='softshell'] {
+  background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.18), transparent 55%, rgba(0, 0, 0, 0.16));
+}
+.creator-craft[data-fabric='canvas'] {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.15) 0 1.5px, transparent 1.5px 4px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.1) 0 1.5px, transparent 1.5px 4px);
+}
+.creator-craft[data-fabric='check'] {
+  background-image:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.22) 1px, transparent 1px),
+    linear-gradient(rgba(255, 255, 255, 0.22) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.18) 50%, transparent 50%),
+    linear-gradient(rgba(0, 0, 0, 0.14) 50%, transparent 50%);
+  background-size: 10px 10px;
+  background-position:
+    7px 7px,
+    7px 7px,
+    0 0,
+    0 0;
+}
+.creator-craft[data-fabric='pique'] {
+  background-image:
+    radial-gradient(rgba(0, 0, 0, 0.2) 0.9px, transparent 1.2px),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.09) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.09) 0 1px, transparent 1px 4px);
+  background-size:
+    4px 4px,
+    auto,
+    auto;
+}
+.creator-craft[data-fabric='plain'] {
+  background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.14), transparent 62%);
+}
+
+/* 整套：单行横滑，出血到选项区两侧，右缘渐隐暗示还有 */
+.creator-sets {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  margin: -2px -10px 0;
+  padding: 4px 10px 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 10px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  mask-image: linear-gradient(90deg, transparent, #000 10px, #000 calc(100% - 28px), transparent);
+}
+.creator-sets::after {
+  content: '';
+  flex: none;
+  width: 20px;
+}
+.creator-sets button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 4px 14px 4px 4px;
+  border: 1px solid var(--ui-glass-line-soft);
+  border-radius: var(--ui-r-md);
+  background: rgba(244, 239, 226, 0.04);
+  color: var(--ui-paper-dim);
+  font-size: 13px;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  scroll-snap-align: start;
+  transition:
+    border-color var(--ui-fast),
+    background var(--ui-fast),
+    color var(--ui-fast),
+    box-shadow 0.22s,
+    transform 0.22s var(--ui-ease);
+}
+.creator-sets button:focus-visible {
+  outline-offset: -3px;
+}
+.creator-sets [aria-pressed='true'] {
+  border-color: var(--ui-jade-300);
+  background: rgba(143, 193, 181, 0.13);
+  color: var(--ui-paper);
+  box-shadow: inset 0 0 0 1px var(--ui-jade-300);
+  animation: creator-pick 0.38s var(--ui-ease);
+}
+
+/* 槽位栏：次一级的分段控件（步骤条才用实心青玉），右侧一枚「混搭」 */
+.creator-slotbar {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.creator-slots {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--ui-glass-line-soft);
+  border-radius: var(--ui-r-md);
+  background: rgba(6, 14, 14, 0.38);
+}
+.creator-slots button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ui-paper-dim);
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+  transition:
+    background var(--ui-fast),
+    color var(--ui-fast),
+    box-shadow var(--ui-fast);
+}
+.creator-slots button > span:nth-child(2) {
+  flex: none;
+}
+.creator-slots button:hover {
+  color: var(--ui-paper);
+  background: rgba(244, 239, 226, 0.05);
+}
+.creator-slots [aria-selected='true'] {
+  color: var(--ui-paper);
+  background: rgba(244, 239, 226, 0.09);
+  box-shadow: inset 0 0 0 1px rgba(143, 193, 181, 0.3);
+  font-weight: 600;
+}
+.creator-slots [aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  width: 16px;
+  height: 2px;
+  margin-left: -8px;
+  border-radius: 2px;
+  background: var(--ui-jade-300);
+}
+.creator-slot-count {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-paper-dim);
+  font: 500 10.5px/1 var(--ui-num);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  opacity: 0.66;
+}
+.creator-slots [aria-selected='true'] .creator-slot-count {
+  color: var(--ui-jade-300);
+  opacity: 1;
+}
+.creator-mix {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 38px;
+  padding: 0 13px 0 12px;
+  border: 1px solid var(--ui-glass-line-soft);
+  border-radius: var(--ui-r-md);
+  background: rgba(244, 239, 226, 0.05);
+  color: var(--ui-paper-dim);
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+  transition:
+    border-color var(--ui-fast),
+    background var(--ui-fast),
+    color var(--ui-fast),
+    transform var(--ui-fast);
+}
+.creator-mix svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+}
+.creator-mix:hover {
+  border-color: var(--ui-glass-line);
+  background: rgba(244, 239, 226, 0.09);
+  color: var(--ui-paper);
+}
+.creator-mix:active {
+  transform: scale(0.95);
+}
+/* 已购头饰 / 背饰多出槽位时：混搭收成图标，槽位字距收紧，一行照样放得下 */
+.creator-slotbar:is([data-slots='4'], [data-slots='5']) .creator-mix {
+  padding: 0;
+}
+.creator-slotbar:is([data-slots='4'], [data-slots='5']) .creator-mix span {
+  display: none;
+}
+.creator-slotbar:is([data-slots='4'], [data-slots='5']) .creator-slots button {
+  gap: 4px;
+  padding: 0 3px;
+  letter-spacing: 0.02em;
+}
+.creator-slotbar[data-slots='5'] .creator-slots button {
+  gap: 3px;
+  padding: 0 2px;
+  font-size: 12.5px;
+}
+.creator-slotbar[data-slots='5'] .creator-craft--dot {
+  width: 10px;
+  height: 10px;
+}
+
+/* 单品：上面大块工艺色卡，下面单品名（两行内完整显示） */
+.creator-pieces {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.creator-pieces button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 4px 7px;
+  border: 1px solid var(--ui-glass-line-soft);
+  border-radius: var(--ui-r-md);
+  background: rgba(244, 239, 226, 0.04);
+  color: var(--ui-paper-dim);
+  font-size: 12px;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  text-align: center;
+  transition:
+    transform 0.22s var(--ui-ease),
+    border-color var(--ui-fast),
+    background var(--ui-fast),
+    box-shadow 0.22s,
+    color var(--ui-fast);
+}
+.creator-pieces .creator-craft {
+  width: 100%;
+  aspect-ratio: 5 / 4;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    inset 0 -14px 20px -14px rgba(0, 0, 0, 0.42);
+}
+.creator-pieces .creator-craft[data-fabric='none'] {
+  box-shadow: none;
+}
+/* 11.5px 零字距：桌面 4 列里 6 字单品名（象山落肩潮T / 奶油白直筒裤）一行放下，不再孤字折行 */
+.creator-pieces button > span:last-child {
+  display: -webkit-box;
+  min-height: 2.6em;
+  padding: 0;
+  font-size: 11.5px;
+  letter-spacing: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.creator-pieces [aria-pressed='true'] {
+  border-color: var(--ui-jade-300);
+  background: rgba(143, 193, 181, 0.13);
+  color: var(--ui-paper);
+  box-shadow:
+    0 0 0 1px var(--ui-jade-300),
+    0 0 20px rgba(143, 193, 181, 0.26);
+  animation: creator-pick 0.38s var(--ui-ease);
+}
+.creator-pieces [aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4.5 8.3 2.3 2.2 4.7-5' fill='none' stroke='%2314211e' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+      center / 100% no-repeat,
+    var(--ui-jade-300);
+  box-shadow: 0 0 0 2px rgba(20, 33, 30, 0.55);
+}
+@media (hover: hover) {
+  .creator-sets button:hover,
+  .creator-pieces button:hover {
+    border-color: var(--ui-glass-line);
+    background: rgba(244, 239, 226, 0.08);
+    color: var(--ui-paper);
+  }
+  .creator-pieces button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 18px rgba(4, 10, 12, 0.35);
+  }
+  .creator-sets [aria-pressed='true']:hover,
+  .creator-pieces [aria-pressed='true']:hover {
+    border-color: var(--ui-jade-300);
+    background: rgba(143, 193, 181, 0.16);
+  }
+  .creator-pieces [aria-pressed='true']:hover {
+    box-shadow:
+      0 0 0 1px var(--ui-jade-300),
+      0 8px 22px rgba(143, 193, 181, 0.24);
+  }
+}
+/* 鼠标用户看得见、拖得动的细滚动条；触屏照旧隐藏 */
+@media (hover: hover) and (pointer: fine) {
+  .creator-sets {
+    padding-bottom: 9px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(143, 193, 181, 0.26) transparent;
+  }
+}
+.creator-sets button:active,
+.creator-pieces button:active {
+  transform: scale(0.96);
+  transition-duration: 0.06s;
+}
+
+/* 确认：角色卡 */
+.creator-card {
+  position: relative;
+  margin: 4px 0 0;
+  padding: 26px 22px 18px;
+  border: 1px solid var(--ui-glass-line-soft);
+  border-radius: var(--ui-r-md);
+  background:
+    radial-gradient(ellipse 90% 60% at 0 0, rgba(143, 193, 181, 0.1), transparent 70%),
+    rgba(6, 14, 14, 0.3);
+  animation: creator-rise 0.5s var(--ui-ease) both;
+}
+.creator-card h2 {
+  margin: 0 60px 0 0;
+  overflow-wrap: anywhere;
+  font: 600 32px/1.2 var(--ui-serif);
+  letter-spacing: 0.12em;
+}
+.creator-card-seal {
+  position: absolute;
+  top: 22px;
+  right: 20px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  color: var(--ui-paper);
+  background: var(--ui-seal);
+  box-shadow:
+    inset 0 0 0 2px var(--ui-seal),
+    inset 0 0 0 3.5px rgba(244, 239, 226, 0.8);
+  font: 700 13px/1.05 var(--ui-serif);
+  letter-spacing: 0;
+  writing-mode: vertical-rl;
+  transform: rotate(-6deg);
+  animation: creator-stamp 0.5s var(--ui-ease) 0.25s both;
+}
+.creator-card hr {
+  height: 1px;
+  margin: 16px 0 12px;
+  border: 0;
+  background: linear-gradient(90deg, var(--ui-jade-300), var(--ui-glass-line-soft) 40%, transparent);
+  opacity: 0.8;
+}
+.creator-card dl {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+.creator-card dl div {
+  display: grid;
+  grid-template-columns: 4.2em 1fr;
+  align-items: center;
+  padding: 7px 0;
+  border-bottom: 1px dashed rgba(244, 239, 226, 0.08);
+}
+.creator-card dl div:last-child {
+  border-bottom: 0;
+}
+.creator-card dt {
+  color: var(--ui-paper-dim);
+  font-size: 12.5px;
+  letter-spacing: 0.3em;
+}
+.creator-card dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  letter-spacing: 0.06em;
+}
+.creator-card dd i {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.3),
+    0 0 0 1px rgba(244, 239, 226, 0.36);
+}
+/* 穿搭行：整套只写套装名；自由混搭逐件竖排（色点 + 名称），长名省略不撑卡 */
+.creator-card-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.creator-card .creator-craft--dot {
+  width: 13px;
+  height: 13px;
+}
+/* 深色点（自然黑发、黑裤）在暗卡底上靠一圈提亮的纸色外描边立住（与 dd i 同一圈） */
+.creator-card .creator-craft--dot:not([data-fabric='none']),
+.creator-card .creator-craft--tag {
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.3),
+    0 0 0 1px rgba(244, 239, 226, 0.36);
+}
+.creator-card dl .creator-card-outfit {
+  align-items: start;
+}
+.creator-card-outfit dt {
+  line-height: 22px;
+}
+.creator-card-outfit ul {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.creator-card-outfit li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 22px;
+}
+
+/* --- 操作区 ----------------------------------------------------------------------------------- */
+.creator-actions {
+  display: grid;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ui-glass-line-soft);
+}
+.creator-tools {
+  display: flex;
+  gap: 6px;
+}
+.creator-tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--ui-glass-line-soft);
+  border-radius: var(--ui-r-pill);
+  background: rgba(244, 239, 226, 0.05);
+  color: var(--ui-paper-dim);
+  font-size: 13.5px;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+  transition:
+    background var(--ui-fast),
+    color var(--ui-fast),
+    transform var(--ui-fast);
+}
+.creator-tools button:hover {
+  background: rgba(244, 239, 226, 0.1);
+  color: var(--ui-paper);
+}
+.creator-tools button:active {
+  transform: scale(0.95);
+}
+.creator-tools svg {
+  width: 16px;
+  height: 16px;
+}
+.creator-tools circle {
+  fill: currentColor;
+  stroke: none;
+}
+.creator-tools [data-skip] {
+  margin-left: auto;
+  border-color: transparent;
+  background: none;
+}
+.creator [role='status'] {
+  margin: 0;
+  color: var(--ui-error);
+  font-size: 13px;
+  letter-spacing: 0.06em;
+}
+.creator [role='status']:empty {
+  display: none;
+}
+.creator .creator-next {
+  min-height: var(--ui-h-lg);
+  padding: 0 28px 0 calc(28px + 0.36em);
+  border: 1px solid var(--ui-seal);
+  border-radius: var(--ui-r-pill);
+  background: linear-gradient(180deg, var(--ui-seal-hi), var(--ui-seal));
+  color: var(--ui-paper);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.36em;
+  white-space: nowrap;
+  box-shadow:
+    0 8px 22px rgba(169, 80, 60, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition:
+    background var(--ui-fast),
+    transform var(--ui-fast),
+    box-shadow var(--ui-fast);
+}
+.creator .creator-next:hover {
+  background: var(--ui-seal-hi);
+  box-shadow:
+    0 10px 28px rgba(169, 80, 60, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+.creator .creator-next:active {
+  transform: scale(0.97);
+}
+.creator[aria-busy='true'] .creator-actions button {
+  cursor: progress;
+}
+
+/* --- 自定义捏脸（IDOK-712）：方式页签 → 部位页签 → 滑杆 -------------------------------------------------- */
+.creator-facehead {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+.creator-faceparts {
+  margin: 0 0 12px;
+}
+.creator-faceparts button {
+  letter-spacing: 0.04em;
+}
+.creator-sculpt {
+  display: grid;
+  gap: 2px;
+}
+.creator-slider {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr) 2.6em;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 0 4px;
+  color: var(--ui-paper-dim);
+  font-size: 14px;
+  letter-spacing: 0.06em;
+}
+.creator-slider.is-set {
+  color: var(--ui-paper);
+}
+.creator-slider output {
+  color: var(--ui-paper-dim);
+  font: 500 12.5px/1 var(--ui-num);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.creator-slider.is-set output {
+  color: var(--ui-jade-300);
+}
+.creator-slider input {
+  --from: 50%;
+  --to: 50%;
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: pan-y;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.creator-slider input:focus-visible {
+  outline: 2px solid var(--ui-jade-300);
+  outline-offset: -4px;
+  border-radius: 8px;
+}
+.creator-slider input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background:
+    linear-gradient(var(--ui-paper-dim), var(--ui-paper-dim)) center / 2px 100% no-repeat,
+    linear-gradient(
+      90deg,
+      rgba(244, 239, 226, 0.16) var(--from),
+      var(--ui-jade-300) var(--from) var(--to),
+      rgba(244, 239, 226, 0.16) var(--to)
+    );
+}
+.creator-slider input::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    rgba(244, 239, 226, 0.16) var(--from),
+    var(--ui-jade-300) var(--from) var(--to),
+    rgba(244, 239, 226, 0.16) var(--to)
+  );
+}
+.creator-slider input::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+  margin-top: -7px;
+  border: 2px solid var(--ui-jade-300);
+  border-radius: 50%;
+  background: #13221f;
+  box-shadow: 0 2px 8px rgba(3, 8, 11, 0.5);
+  -webkit-appearance: none;
+}
+.creator-slider input::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--ui-jade-300);
+  border-radius: 50%;
+  background: #13221f;
+}
+.creator-slider input:active::-webkit-slider-thumb {
+  background: var(--ui-jade-300);
+}
+.creator-pick {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 8px 4px;
+  color: var(--ui-paper-dim);
+  font-size: 14px;
+  letter-spacing: 0.06em;
+}
+.creator-pick > span {
+  line-height: 36px;
+}
+.creator-pick .creator-swatches {
+  gap: 10px;
+  padding: 4px;
+}
+.creator-pick .creator-swatches button {
+  width: 30px;
+  height: 30px;
+}
+.creator-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.creator-chips button,
+.creator-facetools button {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--ui-glass-line-soft);
+  border-radius: var(--ui-r-md);
+  background: rgba(244, 239, 226, 0.05);
+  color: var(--ui-paper-dim);
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  transition:
+    background var(--ui-fast),
+    border-color var(--ui-fast),
+    color var(--ui-fast);
+}
+.creator-chips [aria-pressed='true'] {
+  border-color: var(--ui-jade-300);
+  background: rgba(143, 193, 181, 0.13);
+  color: var(--ui-paper);
+  box-shadow: inset 0 0 0 1px var(--ui-jade-300);
+}
+.creator-facetools {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+.creator-facetools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  padding: 0;
+}
+.creator-facetools svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.creator-facetools circle {
+  fill: currentColor;
+  stroke: none;
+}
+.creator-facetools button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+@media (hover: hover) {
+  .creator-chips button:hover,
+  .creator-facetools button:not(:disabled):hover {
+    border-color: var(--ui-glass-line);
+    background: rgba(244, 239, 226, 0.09);
+    color: var(--ui-paper);
+  }
+}
+@media (max-width: 899px) and (orientation: portrait), (max-height: 560px) and (orientation: landscape) {
+  .creator-facehead {
+    margin: 2px 0 6px;
+  }
+  .creator-facemode button {
+    min-height: 30px;
+  }
+  .creator-faceparts {
+    margin-bottom: 4px;
+  }
+  .creator-faceparts button {
+    padding: 0 2px;
+    letter-spacing: 0;
+  }
+  .creator-slider {
+    grid-template-columns: 4.6em minmax(0, 1fr) 2.2em;
+    min-height: 40px;
     font-size: 13px;
   }
 }
 
-.creator [data-random] span { display: inline-block; }
+/* --- 手机竖屏：上舞台，下抽屉 ------------------------------------------------------------------ */
+@media (max-width: 899px) and (orientation: portrait) {
+  .creator-stage {
+    bottom: auto;
+    height: calc(var(--stage-height) + 24px);
+  }
+  .creator-veil {
+    bottom: auto;
+    height: calc(var(--stage-height) + 24px);
+  }
+  .creator-panel {
+    top: var(--stage-height);
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    gap: 8px;
+    padding: 0 14px max(12px, env(safe-area-inset-bottom));
+    border-width: 1px 0 0;
+    border-radius: 20px 20px 0 0;
+    box-shadow:
+      0 -14px 40px rgba(3, 8, 11, 0.45),
+      inset 0 1px 0 rgba(244, 239, 226, 0.08);
+    animation-name: creator-sheet-in;
+  }
+  .creator--leaving .creator-panel {
+    transform: translateY(40px);
+  }
+  .creator-handle {
+    display: block;
+    flex: none;
+    align-self: center;
+    width: 64px;
+    height: 18px;
+    margin-bottom: -2px;
+    padding: 0;
+    border: 0;
+    background: none;
+    touch-action: none;
+  }
+  .creator-handle::after {
+    content: '';
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: auto;
+    border-radius: 4px;
+    background: var(--ui-glass-line);
+  }
+  .creator-head h1 {
+    font-size: 17px;
+    letter-spacing: 0.22em;
+  }
+  .creator-who {
+    font-size: 12.5px;
+  }
+  .creator nav button {
+    gap: 3px;
+    padding: 6px 0 5px;
+    font-size: 11.5px;
+    letter-spacing: 0.08em;
+  }
+  .creator nav svg {
+    width: 17px;
+    height: 17px;
+  }
+  .creator-options h2 {
+    margin: 4px 2px 8px;
+    font-size: 12px;
+  }
+  .creator-group + .creator-group {
+    margin-top: 10px;
+  }
+  .creator-grid {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+  .creator-grid--body {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .creator-grid button {
+    padding: 4px 4px 6px;
+    gap: 4px;
+    font-size: 12px;
+    letter-spacing: 0;
+  }
+  .creator-grid [aria-pressed='true']::after,
+  .creator-presets [aria-pressed='true']::after {
+    top: 7px;
+    right: 7px;
+    width: 14px;
+    height: 14px;
+  }
+  .creator-swatches {
+    gap: 12px;
+  }
+  .creator-swatches button {
+    width: 32px;
+    height: 32px;
+  }
+  .creator-presets {
+    gap: 8px;
+  }
+  .creator-presets button {
+    font-size: 12px;
+  }
+  /* 穿搭步竖向节奏（选项区实高 ~239px）：整套标题 + 整套条 + 槽位栏 + 第 1 行单品 ≈ 213px，
+     点第 1 行不触发聚焦滚动，第 2 行露头 ~18px 暗示下方还有 */
+  .creator-sets {
+    padding-top: 2px;
+  }
+  .creator-sets button {
+    gap: 8px;
+    min-height: 36px;
+    padding: 3px 10px 3px 3px;
+    font-size: 12.5px;
+    letter-spacing: 0.04em;
+  }
+  .creator-sets .creator-craft--set {
+    width: 22px;
+    height: 28px;
+  }
+  .creator-group + .creator-wardrobe {
+    margin-top: 6px;
+  }
+  .creator-slotbar {
+    margin-bottom: 7px;
+  }
+  .creator-slots button {
+    min-height: 33px;
+  }
+  .creator-mix {
+    min-width: 42px;
+  }
+  .creator-pieces {
+    gap: 7px;
+  }
+  .creator-pieces button {
+    gap: 5px;
+    padding: 4px 4px 6px;
+  }
+  .creator-pieces .creator-craft {
+    aspect-ratio: 16 / 10;
+  }
+  .creator-pieces button > span:last-child {
+    min-height: 2.3em;
+    line-height: 1.2;
+  }
+  .creator-pieces [aria-pressed='true']::after {
+    top: 7px;
+    right: 7px;
+    width: 14px;
+    height: 14px;
+  }
+  .creator-actions {
+    gap: 8px;
+    padding-top: 10px;
+  }
+  .creator .creator-next {
+    min-height: 46px;
+  }
+}
+
+/* --- 矮屏（手机横屏等）：面板更紧凑，操作区一行 -------------------------------------------------- */
+@media (max-height: 560px) and (orientation: landscape) {
+  .creator-panel {
+    top: 10px;
+    right: 10px;
+    bottom: 10px;
+    width: clamp(330px, 44vw, 420px);
+    gap: 8px;
+    padding: 12px 14px 12px;
+  }
+  .creator-head h1 {
+    font-size: 17px;
+    letter-spacing: 0.22em;
+  }
+  .creator-who {
+    font-size: 12.5px;
+  }
+  .creator nav button {
+    flex-direction: row;
+    justify-content: center;
+    padding: 7px 0;
+    font-size: 12px;
+    letter-spacing: 0.06em;
+  }
+  .creator nav svg {
+    display: none;
+  }
+  .creator-options h2 {
+    margin: 2px 2px 8px;
+  }
+  .creator-group + .creator-group {
+    margin-top: 10px;
+  }
+  .creator-grid {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+  .creator-grid--body {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .creator-grid button {
+    font-size: 12px;
+    letter-spacing: 0;
+  }
+  .creator-presets {
+    grid-template-columns: repeat(6, 1fr);
+    gap: 6px;
+  }
+  .creator-presets button {
+    padding: 3px 3px 5px;
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+  .creator-sets {
+    padding-top: 2px;
+    padding-bottom: 4px;
+  }
+  .creator-sets button {
+    gap: 8px;
+    min-height: 40px;
+    padding: 3px 11px 3px 3px;
+    font-size: 12px;
+    letter-spacing: 0.04em;
+  }
+  .creator-sets .creator-craft--set {
+    width: 23px;
+    height: 32px;
+  }
+  .creator-slotbar {
+    margin-bottom: 8px;
+  }
+  .creator-slots button {
+    min-height: 32px;
+    font-size: 12.5px;
+  }
+  /* 5 槽位：色点 9px、字距归零省出的宽度还给槽位间距，「26」不再贴着下一枚色点 */
+  .creator-slotbar[data-slots='5'] .creator-slots {
+    gap: 4px;
+  }
+  .creator-slotbar[data-slots='5'] .creator-slots button {
+    gap: 3px;
+    font-size: 12px;
+    letter-spacing: 0;
+  }
+  .creator-slotbar[data-slots='5'] .creator-slot-count {
+    font-size: 10px;
+  }
+  .creator-slotbar[data-slots='5'] .creator-craft--dot {
+    width: 9px;
+    height: 9px;
+  }
+  .creator-pieces {
+    gap: 6px;
+  }
+  .creator-pieces button {
+    gap: 4px;
+    padding: 3px 3px 5px;
+    font-size: 11.5px;
+  }
+  .creator-pieces .creator-craft {
+    aspect-ratio: 16 / 9;
+  }
+  .creator-pieces [aria-pressed='true']::after {
+    top: 6px;
+    right: 6px;
+    width: 13px;
+    height: 13px;
+  }
+  .creator-actions {
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 8px;
+    padding-top: 8px;
+  }
+  .creator [role='status'] {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .creator-tools button {
+    padding: 0 10px;
+  }
+  .creator .creator-next {
+    min-height: 40px;
+    padding: 0 18px 0 calc(18px + 0.3em);
+    font-size: 15px;
+    letter-spacing: 0.3em;
+  }
+}
+
+/* --- 手机竖屏 / 横屏共用：确认角色卡压到 ≈185px（≤198px），选项区 214–239px 内零滚动看全 ------- */
+@media (max-width: 899px) and (orientation: portrait), (max-height: 560px) and (orientation: landscape) {
+  /* 底部渐隐带收窄到 8px，最后一行不发虚 */
+  .creator-options {
+    mask-image: linear-gradient(transparent, #000 8px, #000 calc(100% - 8px), transparent);
+  }
+  .creator-card {
+    padding: 10px 14px;
+  }
+  .creator-card h2 {
+    margin-right: 44px;
+    font-size: 19px;
+    letter-spacing: 0.1em;
+  }
+  .creator-card-seal {
+    top: 8px;
+    right: 12px;
+    width: 30px;
+    height: 30px;
+    border-radius: 5px;
+    box-shadow:
+      inset 0 0 0 1.5px var(--ui-seal),
+      inset 0 0 0 2.75px rgba(244, 239, 226, 0.8);
+    font-size: 10px;
+  }
+  .creator-card hr {
+    margin: 7px 0 5px;
+  }
+  /* 两列：体型 / 肤色并排一行（虚线不断开），其余行横跨两列 */
+  .creator-card dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 0;
+    line-height: 1.4;
+  }
+  .creator-card dl div {
+    grid-column: 1 / -1;
+    grid-template-columns: 3.2em minmax(0, 1fr);
+    padding: 3px 0;
+  }
+  .creator-card dl .creator-card-half {
+    grid-column: auto;
+  }
+  .creator-card dl .creator-card-half + .creator-card-half {
+    padding-left: 12px;
+  }
+  .creator-card dt {
+    font-size: 12px;
+    letter-spacing: 0.28em;
+  }
+  .creator-card dd {
+    gap: 6px;
+    font-size: 13px;
+    letter-spacing: 0.04em;
+  }
+  .creator-card dd i {
+    width: 12px;
+    height: 12px;
+  }
+  .creator-card .creator-craft--dot {
+    width: 11px;
+    height: 11px;
+  }
+  /* 自由混搭：上衣 / 下装 / 鞋履排成紧凑两列，三件稳稳落在两行内 */
+  .creator-card-outfit dt {
+    line-height: 18px;
+  }
+  .creator-card-outfit ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px 10px;
+  }
+  .creator-card-outfit li {
+    gap: 5px;
+    min-height: 18px;
+    font-size: 12px;
+  }
+  /* 已购头饰 / 背饰也穿上（4–5 件 = 三行）时再收一档行距，整卡仍 ≤198px */
+  .creator-card dl:has(.creator-card-outfit li:nth-child(4)) > div {
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+  .creator-card-outfit ul:has(> li:nth-child(4)) {
+    row-gap: 2px;
+  }
+}
+
+/* --- 动效 ------------------------------------------------------------------------------------- */
+@keyframes creator-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes creator-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(48px);
+  }
+}
+@keyframes creator-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(56px);
+  }
+}
+@keyframes creator-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes creator-pick {
+  40% {
+    transform: scale(0.95);
+  }
+}
+@keyframes creator-stamp {
+  from {
+    opacity: 0;
+    transform: rotate(-6deg) scale(1.6);
+  }
+  60% {
+    opacity: 1;
+    transform: rotate(-6deg) scale(0.94);
+  }
+}
+@keyframes creator-shimmer {
+  to {
+    background-position: -220% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .creator-panel,
+  .creator-card,
+  .creator-card-seal,
+  .creator [aria-pressed='true'] {
+    animation-name: creator-fade !important;
+  }
+  .creator-preset-pic:empty::before {
+    animation: none !important;
+  }
+  .creator--leaving .creator-panel {
+    transform: none;
+  }
+  .creator-grid button:hover,
+  .creator-presets button:hover,
+  .creator-pieces button:hover,
+  .creator-sets button:active,
+  .creator-pieces button:active,
+  .creator-mix:active {
+    transform: none;
+  }
+  .creator-sets {
+    scroll-behavior: auto;
+    scroll-snap-type: none;
+  }
+}

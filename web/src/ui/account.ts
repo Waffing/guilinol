@@ -1,4 +1,5 @@
 import {record} from '../telemetry'
+import {safeShowModal} from '../lib/dom-guards'
 import {socialIcon} from './social-icon'
 import './account.css'
 
@@ -6,7 +7,7 @@ import './account.css'
 // Playing requires an account (IDOK-99): the title screen asks for a login before the city boots, see requireUser().
 type Screen='login'|'register'|'verify'|'forgot'|'reset'|'profile'|'social'|'bindmail'
 export type SocialBinding={type:string;label:string;nickname:string;avatar:string;uid:string}
-export type User={id:string,uid:number,email:string,nickname:string,notify_email:boolean;email_placeholder?:boolean;social?:SocialBinding[]}
+export type User={id:string,uid:number,email:string,nickname:string,role?:string,notify_email:boolean;email_placeholder?:boolean;social?:SocialBinding[]}
 const titles:Record<Screen,string>={login:'登录',register:'注册账号',verify:'验证邮箱',forgot:'忘记密码',reset:'重置密码',profile:'我的账号',social:'第三方账号',bindmail:'绑定邮箱'}
 const submits:Record<Screen,string>={login:'登录',register:'注册账号',verify:'验证邮箱',forgot:'发送重置验证码',reset:'重置密码',profile:'保存设置',social:'确认',bindmail:'发送验证码'}
 async function api(path:string,method='GET',data?:object) {
@@ -110,8 +111,15 @@ const socialNotes:Record<string,{screen:Screen;text:string;ok?:boolean}>={
 let user:User|null=null
 const listeners=new Set<(user:User|null)=>void>()
 let cloudReady=Promise.resolve()
+export function isAdminUser(value:Pick<User,'role'>|null|undefined):boolean{return value?.role==='admin'}
+export function currentUser():User|null{return user}
+export function isCurrentUserAdmin():boolean{return isAdminUser(user)}
 const setUser=(value:User|null)=>{
   user=value
+  if(typeof document!=='undefined'&&document.body){
+    if(isAdminUser(value))document.body.dataset.userRole='admin'
+    else delete document.body.dataset.userRole
+  }
   if(value?.id || localStorage.getItem('glol.save.owner'))cloudReady=import('../game/cloud-session').then(module=>{
     if(user===value)return module.setCloudAccount(value?.id??null)
   }).catch(()=>{})
@@ -143,13 +151,13 @@ export async function openAccount(){
   const openingLogin=!user
   await refresh()
   if(openingLogin && user && !sessionUnknown)return
-  build();await socialConfigSoon();render!(user && !sessionUnknown?'profile':'login');dialog!.showModal();if(!user)record('funnel',{step:'loginOpen'})
+  build();await socialConfigSoon();render!(user && !sessionUnknown?'profile':'login');safeShowModal(dialog);if(!user)record('funnel',{step:'loginOpen'})
 }
 /** Resolve with the signed-in user, opening the login dialog first if needed; null if the player closes it without signing in. */
 async function signIn():Promise<User|null>{
   await refresh();if(user && !sessionUnknown)return user
   build();gate?.(null);await socialConfigSoon()
-  return new Promise(resolve=>{gate=resolve;render!('login');dialog!.showModal();if(!user)record('funnel',{step:'loginOpen'})})
+  return new Promise(resolve=>{gate=resolve;render!('login');safeShowModal(dialog);if(!user)record('funnel',{step:'loginOpen'})})
 }
 
 let firstSpawn=false
@@ -168,7 +176,7 @@ export async function editCharacter(){
 export function accountEntry(parent:HTMLElement){
   const entry=document.createElement('button')
   entry.type='button';entry.className='account-entry';entry.setAttribute('aria-haspopup','dialog')
-  onUser(value=>{entry.textContent=value?.nickname??'登录';entry.dataset.initial=value?initial(value.nickname):'';entry.toggleAttribute('data-guest',!value)})
+  onUser(value=>{entry.textContent=value?.nickname??'登录';registerPageUI(entry,true);entry.dataset.initial=value?initial(value.nickname):'';entry.toggleAttribute('data-guest',!value)})
   entry.textContent='登录';entry.dataset.initial='';entry.toggleAttribute('data-guest',true)
   entry.onclick=()=>void openAccount()
   parent.append(entry);return entry
@@ -194,7 +202,7 @@ if(bootSocial){
     const returningLogin=bootSocial==='login'||bootSocial==='registered'
     if(returningLogin && resumeSocialLogin())return
     build()
-    dialog!.showModal()
+    safeShowModal(dialog)
     if(bootSocial==='confirm'){
       try{await loadPendingSocial();render!('social')}
       catch(error){render!('login',error instanceof Error?error.message:'授权已过期，请重新发起')}
@@ -309,7 +317,7 @@ function build(){
     d.querySelector('.acc-tabs')?.toggleAttribute('hidden',next==='social')
     const step=next==='register'?0:next==='verify'?1:-1
     steps.forEach((li,i)=>{li.classList.toggle('on',i===step);li.classList.toggle('done',i<step)})
-    lead.textContent={login:socialOptions?.length?'登录即可进入游玩，QQ / 微信 首次登录会自动建号。':'登录后即可进入游玩。提交的反馈有回复时，也会发邮件告诉你。',register:socialOptions?.length?'QQ / 微信 一键注册；也可以只用邮箱和一个昵称。':'只需要邮箱和一个昵称，一分钟就好。',
+    lead.textContent={login:socialOptions?.length?'登录即可进入游玩，QQ / 微信 首次登录会自动建号。':'',register:socialOptions?.length?'QQ / 微信 一键注册；也可以只用邮箱和一个昵称。':'只需要邮箱和一个昵称，一分钟就好。',
       verify:`六位验证码已发到 ${email||'你的邮箱'}，10 分钟内有效。没收到可以看看垃圾邮件。`,forgot:'输入注册时用的邮箱，我们会发一个六位验证码给你。',
       reset:'输入邮箱里的验证码，再设一个新密码。',profile:'',
       social:pendingSocial?.intent==='register'?(socialPhase==='code'?`验证码已发到 ${email}，10 分钟内有效。`:'邮箱和密码都可以留空：留空就直接用这个第三方账号注册；填了就要收验证码。'):'',
@@ -451,3 +459,4 @@ function build(){
   for(const type of ['keydown','keyup'])d.addEventListener(type,event=>event.stopPropagation())
   document.body.append(d)
 }
+import {registerPageUI} from '../capture-page'

@@ -1,12 +1,16 @@
 import {type SessionAccount,type Env,checkBan,sessionAccount,Problem,cookie,deliver,equal,hash,invalid,lifetime,limit,newCode,now,passwordHash,random,requestIp,reserveMail,sessionHash,unauthorized} from '../../lib/auth'
+import {checkLoginIp,failedLoginIp} from '../../lib/auth'
 
-import {AVATAR_KEY, looks, sanitizeAvatar, starterOutfit} from '../../lib/avatar'
+import {AVATAR_KEY, hydrateServerAvatar, resolveServerAvatarWardrobe, sanitizeAvatar} from '../../lib/avatar'
 import {feedback} from '../../lib/feedback'
 import {citizen} from '../../lib/citizen'
 import {feedbackContributors} from '../../lib/contributors'
 import {bindEmail,isSocialType,socialCallback,socialConfig,socialConfirm,socialPending,socialRegister,socialStates,startSocial,userSocialIdentities} from '../../lib/social'
 import {unsubscribe} from '../../lib/feedback-mail'
 import {cloudSave} from '../../lib/cloud-save'
+import {walkFog} from '../../lib/walk-fog'
+import {cardsBoard} from '../../lib/cards-board'
+import {walkSpot} from '../../lib/walk-spot'
 import {weakPassword} from '../../lib/weak-password'
 type User = SessionAccount & {salt:string;digest:string;locked_until:number}
 const profile=(user:SessionAccount)=>({id:user.id,uid:user.uid,email:user.email,nickname:user.nickname,verified:!!user.verified,role:user.role,notify_email:!!user.notify_email,email_placeholder:!!user.email_placeholder})
@@ -31,6 +35,17 @@ async function handle(request:Request,env:Env) {
   const stmt=(sql:string,...args:(string|number)[])=>db.prepare(sql).bind(...args)
   if(method==='GET'&&path==='unsubscribe')return unsubscribe(env,url)
   if(method==='GET'&&path==='contributors')return feedbackContributors(env)
+  if(path==='mp/cheat-capture'){
+    if(method!=='POST')throw new Problem(405,'method','需要 POST')
+    if(request.headers.get('Origin')!==url.origin)throw new Problem(403,'origin','请求来源不符')
+    if(!env.cheatCaptureUpload)throw new Problem(503,'cheat_capture_disabled','取证上传暂不可用')
+    const account=await sessionAccount(db,await sessionHash(request));if(!account?.verified)unauthorized()
+    return env.cheatCaptureUpload(request,account)
+  }
+  if(path==='trace/status' && env.traceStatus){
+    if(method!=='GET')throw new Problem(405,'method','需要 GET')
+    return env.traceStatus()
+  }
   if(path==='trace/tile' && env.traceTile){
     if(method!=='GET')throw new Problem(405,'method','需要 GET')
     const account=await sessionAccount(db,await sessionHash(request));if(!account?.verified)unauthorized()
@@ -39,6 +54,9 @@ async function handle(request:Request,env:Env) {
   if(env.updateCards && /^(?:admin\/)?updates(?:\/|$)/.test(path)) return env.updateCards(request,path)
   if(/^(feedback|bridge|admin)(\/|$)/.test(path)) return feedback(request,env,path)
   if(path==='me/save')return cloudSave(request,env)
+  if(path==='walk/fog')return walkFog(request,env)
+  if(path==='cards/boards')return cardsBoard(request,env)
+  if(path==='walk/spot')return walkSpot(request,env)
   if(path==='helicopter'&&env.helicopter){
     if(method!=='POST')throw new Problem(405,'method','需要 POST')
     if(request.headers.get('Origin')!==url.origin)throw new Problem(403,'origin','请求来源不符')
@@ -62,7 +80,9 @@ async function handle(request:Request,env:Env) {
   if(path.startsWith('citizen/'))return citizen(request,env,path)
   if(!Object.hasOwn(methods,path)) throw new Problem(404,'not_found','接口不存在')
   if(!methods[path].includes(method)) throw new Problem(405,'method','不支持的请求方式')
-  if(path==='health')return json({ok:true})
+  // IDOK-502: `now` is the全服 clock authority. Clients calibrate against it (RTT/2 compensated) so
+  // every player sees the same hour and weather; it is public and read-only, like `ok`.
+  if(path==='health')return json({ok:true,now:Date.now()})
   if(method!=='GET'&&request.headers.get('Origin')!==url.origin) throw new Problem(403,'origin','请求来源不符')
   let body:Record<string,unknown>={}
   if(method!=='GET'&&path!=='auth/logout'&&path!=='rt/ticket') {
@@ -112,26 +132,21 @@ async function handle(request:Request,env:Env) {
       const row=await stmt('SELECT payload_json,revision FROM player_saves WHERE user_id=?',user.id)
         .first<{payload_json:string;revision:number}>()
       const payload=row ? JSON.parse(row.payload_json) : {}
-      if(method==='GET') return json({avatar:sanitizeAvatar(payload[AVATAR_KEY]) ?? null})
-      const avatar=sanitizeAvatar(body.avatar)
-      if(!avatar) invalid()
+      if(method==='GET') return json({avatar:hydrateServerAvatar(payload)})
+      const parsedAvatar=sanitizeAvatar(body.avatar)
+      if(!parsedAvatar) invalid()
       const timestamp=now()
-      if(body.equipStarter===true || sanitizeAvatar(payload[AVATAR_KEY])?.look!==avatar.look) {
-        const wardrobe=payload.wardrobe??{}
-        const items=looks.flatMap(look=>Object.values(starterOutfit(look)))
-        payload.wardrobe={...wardrobe,equipped:starterOutfit(avatar.look),
-          ownedItemIds:[...new Set([...(wardrobe.ownedItemIds??[]),...items])],
-          ownedPresetIds:[...new Set([...(wardrobe.ownedPresetIds??[]),...looks.map(l=>l==='basic'?'outfit_default':'starter_'+l)])]}
-      }
+      const resolved=resolveServerAvatarWardrobe(payload,parsedAvatar,body.equipped,body.equipStarter)
+      payload.wardrobe=resolved.wardrobe
       payload.schemaVersion=2
       payload.updatedAt=Date.now()
-      payload[AVATAR_KEY]=avatar
+      payload[AVATAR_KEY]=resolved.avatar
       const saved=await stmt(`INSERT INTO player_saves(user_id,schema_version,revision,payload_json,client_updated_at,updated_at)
         VALUES(?,2,1,?,?,?) ON CONFLICT(user_id) DO UPDATE SET payload_json=excluded.payload_json,
         revision=player_saves.revision+1,client_updated_at=excluded.client_updated_at,updated_at=excluded.updated_at
         WHERE player_saves.revision=?`,user.id,JSON.stringify(payload),timestamp,timestamp,row?.revision ?? 0).run()
       if(!saved.meta.changes) throw new Problem(409,'conflict','存档已更新，请重试')
-      return json({avatar})
+      return json({avatar:resolved.avatar})
     }
     const writes=[stmt('UPDATE sessions SET expires=? WHERE digest=? AND expires>?',now()+lifetime,digest,now())]
     if(method==='PATCH') {
@@ -170,19 +185,27 @@ async function handle(request:Request,env:Env) {
     return json({ok:true})
   }
   const login=path==='auth/login', reset=path==='auth/reset'
-  await limit(db,`${login?'login':'code'}:${ip}`,60,900)
+  const loginIp=login?ip:null
+  if(!login && ip) await limit(db,`code:${ip}`,60,900)
+  else if(loginIp) {
+    if(await env.loginEvent?.(loginIp,'login-attempt',await hash(email))) throw new Problem(429,'rate_limited','请求过于频繁，请稍后再试')
+    await limit(db,`login:${loginIp}`,60,900)
+    await checkLoginIp(db,loginIp)
+  }
   const user=await getUser(), token=random(32), sessionDigest=await hash(token)
   if(login) {
     const pass=password(body.password)
-    const locked=()=>new Problem(429,'locked','密码错误次数过多，请在 15 分钟后重试')
+    const locked=()=>new Problem(429,'locked','密码错误次数过多，请在 30 分钟后重试')
     if(user&&user.locked_until>now()) throw locked()
     const valid=equal(await passwordHash(pass,user?.salt??'00'.repeat(16)),user?.digest??'00'.repeat(32))
     if(!valid||!user) {
-      if(user) {
-        const result=await stmt(`UPDATE users SET failures=CASE WHEN failures>=4 THEN 0 ELSE failures+1 END,
-          locked_until=CASE WHEN failures>=4 THEN ? ELSE 0 END WHERE id=? AND locked_until<=? AND digest=? RETURNING locked_until`,now()+900,user.id,now(),user.digest).first<{locked_until:number}>()
-        if(result?.locked_until) throw locked()
+      const result=user && await stmt(`UPDATE users SET failures=CASE WHEN failures>=7 THEN 0 ELSE failures+1 END,
+        locked_until=CASE WHEN failures>=7 THEN ? ELSE 0 END WHERE id=? AND locked_until<=? AND digest=? RETURNING locked_until`,now()+1800,user.id,now(),user.digest).first<{locked_until:number}>()
+      if(loginIp) {
+        if(await env.loginEvent?.(loginIp,'login-failed',null)) throw new Problem(429,'rate_limited','请求过于频繁，请稍后再试')
+        try{await failedLoginIp(db,loginIp)}catch(error){if(error instanceof Problem)await env.countProtection?.('login-ip-lock');throw error}
       }
+      if(result?.locked_until){await env.countProtection?.('account-lock');throw locked()}
       throw new Problem(401,'credentials','邮箱或密码不正确')
     }
     checkBan(user)
@@ -220,6 +243,7 @@ export const onRequest:PagesFunction<Env>=async ({request,env})=>{
   try { return await handle(request,env) } catch(error) {
     if(!(error instanceof Problem)) console.error(error)
     const problem=error instanceof Problem?error:new Problem(500,'internal','服务暂时不可用')
+    if(problem.code==='weak_password')await env.countProtection?.('weak')
     return json({error:{code:problem.code,message:problem.message}},problem.status)
   }
 }

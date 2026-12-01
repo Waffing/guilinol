@@ -1,10 +1,99 @@
-/* Universal Shop / Wardrobe / Service Overlay (docs/style.md Phase 2 桂林街头 + docs/commerce-shops-spec.md §2.4).
- * Palette: asphalt black rgba(14,17,21,.82), osmanthus gold #ffc53d, Lijiang jade #20d6c1, alert red #ff3d4f.
- * Zero rice-paper / zero serif inside gameplay shop UI; tabular-nums for all prices/balances/specs.
+/* Universal Shop / Wardrobe / Service Overlay (docs/commerce-shops-spec.md §2.4).
+ * 两张皮共用一套结构，颜色、字体、圆角只走下面的 --shop-* 令牌：
+ *  - 默认「山水印」（docs/ui.md S2 / IDOK-542）：墨青纸面内衬印框抽屉、宣纸选中态、唯一主动作是残边朱印、
+ *    金额赭石 --ui-ochre、衬线 --ui-serif + 等宽数字 --ui-num；
+ *  - body[data-hud=street]（docs/style.md 第二期桂林街头）：柏油黑 + 桂花金 + 漓江青 + 警示红，原样保留。
+ * 两张皮都不用胶囊：舞台上的说明、试穿条、头盔开关一律方角签。价格 / 余额 / 参数一律等宽数字。
  */
 
 :root {
   --shop-sans: "PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --shop-font: var(--ui-serif);
+  --shop-num: var(--ui-num);
+  --shop-w-strong: 600;
+  --shop-w-mid: 500;
+  /* 面与字 */
+  --shop-bg: var(--ui-surface);
+  --shop-bg-card: var(--ui-fill);
+  --shop-bg-card-active: var(--ui-paper);
+  --shop-border: var(--ui-line-strong);
+  --shop-white: var(--ui-text);
+  --shop-dim: var(--ui-text-2);
+  --shop-gold: var(--ui-ochre);
+  --shop-jade: var(--ui-jade-300);
+  --shop-red: var(--ui-error);
+  --shop-ink: var(--ui-ink);
+  /* 抽屉：无外描边、无投影，分区不画线（印框见文末山水印段） */
+  --shop-edge: transparent;
+  --shop-shadow: none;
+  --shop-rule: transparent;
+  --shop-rule-soft: transparent;
+  --shop-rule-foot: transparent;
+  --shop-float: var(--ui-surface-float);
+  --shop-tab-bg: transparent;
+  --shop-opts-bg: transparent;
+  --shop-footer-bg: transparent;
+  /* 卡片与读数 */
+  --shop-card-line: var(--ui-line);
+  --shop-card-hover: var(--ui-line-hover);
+  --shop-card-on-line: var(--ui-paper);
+  --shop-swatch-line: var(--ui-line-hover);
+  --shop-track: var(--ui-line);
+  --shop-meter: var(--ui-jade-300);
+  /* 选中 / 开着：宣纸签 */
+  --shop-on-bg: var(--ui-paper);
+  --shop-on-line: var(--ui-paper);
+  --shop-on-fg: var(--ui-ink);
+  --shop-badge-bg: transparent;
+  --shop-badge-fg: var(--ui-text-2);
+  --shop-badge-line: var(--ui-line-strong);
+  --shop-banner-bg: var(--ui-paper);
+  --shop-banner-line: var(--ui-paper);
+  --shop-banner-fg: var(--ui-ink);
+  --shop-toggle-bg: transparent;
+  --shop-toggle-line: var(--ui-line-strong);
+  --shop-toggle-on-bg: var(--ui-paper);
+  --shop-toggle-on-line: var(--ui-paper);
+  --shop-toggle-on-fg: var(--ui-ink);
+  /* 状态行 */
+  --shop-msg-bg: var(--ui-surface-2);
+  --shop-msg-line: var(--ui-line-strong);
+  --shop-msg-fg: var(--ui-ok);
+  --shop-msg-warn-bg: var(--ui-seal-wash);
+  --shop-msg-warn-line: var(--ui-seal);
+  --shop-msg-warn-fg: var(--ui-error);
+  /* 按钮：版刻线框；主动作朱印（购买 / 穿戴 / 设为常用车） */
+  --shop-btn-bg: transparent;
+  --shop-btn-line: var(--ui-line-strong);
+  --shop-cta-bg: var(--ui-seal);
+  --shop-cta-line: var(--ui-seal);
+  --shop-cta-fg: var(--ui-paper);
+  --shop-equip-bg: var(--ui-seal);
+  --shop-equip-line: var(--ui-seal);
+  --shop-equip-fg: var(--ui-paper);
+  --shop-warn-bg: var(--ui-seal-wash);
+  --shop-warn-line: var(--ui-seal);
+  --shop-warn-fg: var(--ui-error);
+  --shop-sec-line: var(--ui-line-strong);
+  --shop-sec-fg: var(--ui-text);
+  /* 圆角 */
+  --shop-r-drawer: var(--ui-r-lg);
+  --shop-r-sheet: var(--ui-r-lg);
+  --shop-r-side: var(--ui-r-lg);
+  --shop-r-tag: var(--ui-r-xs);
+  --shop-r-badge: var(--ui-r-xs);
+  --shop-r-tab: var(--ui-r-xs);
+  --shop-r-card: var(--ui-r-md);
+  --shop-r-btn: var(--ui-r-ctl);
+  --shop-r-msg: var(--ui-r-xs);
+}
+
+/* 街头皮：docs/style.md 第二期原配色，一项不改 */
+body[data-hud=street] {
+  --shop-font: var(--shop-sans);
+  --shop-num: var(--shop-sans);
+  --shop-w-strong: 800;
+  --shop-w-mid: 700;
   --shop-bg: rgba(14, 17, 21, 0.82);
   --shop-bg-card: rgba(255, 255, 255, 0.06);
   --shop-bg-card-active: rgba(32, 214, 193, 0.14);
@@ -15,6 +104,63 @@
   --shop-jade: #20d6c1;
   --shop-red: #ff3d4f;
   --shop-ink: #101318;
+  --shop-edge: var(--shop-border);
+  --shop-shadow: 0 20px 56px rgba(0, 0, 0, 0.52);
+  --shop-rule: rgba(255, 255, 255, 0.09);
+  --shop-rule-soft: rgba(255, 255, 255, 0.07);
+  --shop-rule-foot: rgba(255, 255, 255, 0.1);
+  --shop-float: rgba(14, 17, 21, 0.72);
+  --shop-tab-bg: rgba(255, 255, 255, 0.05);
+  --shop-opts-bg: rgba(255, 255, 255, 0.03);
+  --shop-footer-bg: rgba(10, 12, 16, 0.88);
+  --shop-card-line: rgba(255, 255, 255, 0.1);
+  --shop-card-hover: rgba(255, 255, 255, 0.28);
+  --shop-card-on-line: var(--shop-jade);
+  --shop-swatch-line: rgba(255, 255, 255, 0.45);
+  --shop-track: rgba(255, 255, 255, 0.14);
+  --shop-meter: var(--shop-jade);
+  --shop-on-bg: var(--shop-jade);
+  --shop-on-line: var(--shop-jade);
+  --shop-on-fg: var(--shop-ink);
+  --shop-badge-bg: var(--shop-jade);
+  --shop-badge-fg: var(--shop-ink);
+  --shop-badge-line: transparent;
+  --shop-banner-bg: rgba(14, 17, 21, 0.8);
+  --shop-banner-line: rgba(32, 214, 193, 0.55);
+  --shop-banner-fg: var(--shop-jade);
+  --shop-toggle-bg: rgba(255, 255, 255, 0.08);
+  --shop-toggle-line: rgba(255, 255, 255, 0.22);
+  --shop-toggle-on-bg: rgba(32, 214, 193, 0.2);
+  --shop-toggle-on-line: rgba(32, 214, 193, 0.6);
+  --shop-toggle-on-fg: var(--shop-jade);
+  --shop-msg-bg: rgba(32, 214, 193, 0.14);
+  --shop-msg-line: rgba(32, 214, 193, 0.4);
+  --shop-msg-fg: var(--shop-jade);
+  --shop-msg-warn-bg: rgba(255, 61, 79, 0.16);
+  --shop-msg-warn-line: rgba(255, 61, 79, 0.5);
+  --shop-msg-warn-fg: #ff8c96;
+  --shop-btn-bg: rgba(255, 255, 255, 0.08);
+  --shop-btn-line: rgba(255, 255, 255, 0.18);
+  --shop-cta-bg: var(--shop-gold);
+  --shop-cta-line: var(--shop-gold);
+  --shop-cta-fg: var(--shop-ink);
+  --shop-equip-bg: var(--shop-jade);
+  --shop-equip-line: var(--shop-jade);
+  --shop-equip-fg: var(--shop-ink);
+  --shop-warn-bg: rgba(255, 61, 79, 0.22);
+  --shop-warn-line: var(--shop-red);
+  --shop-warn-fg: #ffb3ba;
+  --shop-sec-line: rgba(32, 214, 193, 0.5);
+  --shop-sec-fg: var(--shop-jade);
+  --shop-r-drawer: 18px;
+  --shop-r-sheet: 20px;
+  --shop-r-side: 16px;
+  --shop-r-tag: 6px;
+  --shop-r-badge: 5px;
+  --shop-r-tab: 10px;
+  --shop-r-card: 12px;
+  --shop-r-btn: 11px;
+  --shop-r-msg: 9px;
 }
 
 /* Hide competing HUD layers whenever a shop/wardrobe/garage overlay is active to guarantee zero overlap. */
@@ -27,6 +173,7 @@ body[data-shop-open="1"] :is(
   .hud-me,
   .render-entry,
   .render-pop,
+  .keys-card,
   .hint,
   .st-hud,
   .minimap,
@@ -44,7 +191,7 @@ body[data-shop-open="1"] :is(
   z-index: 24;
   display: none;
   pointer-events: none;
-  font-family: var(--shop-sans);
+  font-family: var(--shop-font);
   color: var(--shop-white);
   user-select: none;
   -webkit-user-select: none;
@@ -89,34 +236,171 @@ body[data-shop-open="1"] :is(
   pointer-events: none;
 }
 
+/* 舞台说明：方角签（不再是胶囊） */
 .shop-orbit-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
-  border-radius: 999px;
-  background: rgba(14, 17, 21, 0.72);
+  border-radius: var(--shop-r-tag);
+  background: var(--shop-float);
   border: 1px solid var(--shop-border);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: var(--shop-w-mid);
   color: var(--shop-dim);
 }
 
+/* 试穿中：宣纸签（街头皮仍是青边黑底） */
 .shop-preview-banner {
   align-self: center;
   pointer-events: none;
   padding: 6px 14px;
-  border-radius: 999px;
-  background: rgba(14, 17, 21, 0.8);
-  border: 1px solid rgba(32, 214, 193, 0.55);
-  color: var(--shop-jade);
+  border-radius: var(--shop-r-tag);
+  background: var(--shop-banner-bg);
+  border: 1px solid var(--shop-banner-line);
+  color: var(--shop-banner-fg);
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: var(--shop-w-mid);
   letter-spacing: 0.03em;
 }
 
 .shop-preview-banner[hidden] {
   display: none;
+}
+
+/* 展台底部（IDOK-674 R2）：试穿签 + 试搭条。试搭条自己吃指针，舞台的 setPointerCapture 会绕开它 */
+.shop-stage-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  pointer-events: none;
+}
+
+.shop-outfit-bar {
+  pointer-events: auto;
+  cursor: default;
+  touch-action: manipulation;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 5px 5px 5px 6px;
+  border-radius: var(--shop-r-tag);
+  background: var(--shop-float);
+  border: 1px solid var(--shop-border);
+}
+
+.shop-outfit-bar[hidden] {
+  display: none;
+}
+
+.shop-outfit-chips {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  overflow: hidden;
+}
+
+/* 一个槽位一枚签：工艺小色卡 + 名称；试搭中描边，未购加朱印角。
+   R4-Final：五槽同高 border-box（空槽也占满框）、行高 1 共基线，名称 4~6 字桌面端不截断 */
+.shop-outfit-chip {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px 3px 3px;
+  border-radius: var(--shop-r-tag);
+  border: 1px solid transparent;
+  color: var(--shop-dim);
+  font-size: 12px;
+  line-height: 1;
+  font-weight: var(--shop-w-mid);
+}
+
+.shop-outfit-chip:is([data-state="draft"], [data-state="unowned"]) {
+  color: var(--shop-white);
+  border-color: var(--shop-border);
+}
+
+.shop-outfit-chip[data-state="unowned"]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--shop-warn-line);
+}
+
+.shop-outfit-chip-name {
+  min-width: 0;
+  max-width: 6.5em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shop-outfit-acts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 版刻线框键；「穿上这套」青玉线（朱印只留给抽屉里的唯一主动作），有未购是警示签 */
+.shop-outfit-btn {
+  flex: none;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0 12px;
+  border-radius: var(--shop-r-tag);
+  border: 1px solid var(--shop-btn-line);
+  background: var(--shop-btn-bg);
+  color: var(--shop-white);
+  font: var(--shop-w-mid) 12.5px/1 var(--shop-font);
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.14s, color 0.14s, border-color 0.14s, transform 0.1s;
+}
+
+.shop-outfit-btn:not(:disabled):not([data-tone="warn"]):hover {
+  border-color: var(--shop-card-hover);
+}
+
+.shop-outfit-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.shop-outfit-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.shop-outfit-wear[data-tone="go"] {
+  border-color: var(--shop-jade);
+  color: var(--shop-jade);
+}
+
+.shop-outfit-wear[data-tone="warn"] {
+  border-color: var(--shop-warn-line);
+  background: var(--shop-warn-bg);
+  color: var(--shop-warn-fg);
+}
+
+.shop-outfit-btn:focus-visible {
+  outline: 2px solid var(--shop-jade);
+  outline-offset: 2px;
 }
 
 /* Right Drawer (Desktop: 380px wide) */
@@ -129,10 +413,10 @@ body[data-shop-open="1"] :is(
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  border-radius: 18px;
+  border-radius: var(--shop-r-drawer);
   background: var(--shop-bg);
-  border: 1px solid var(--shop-border);
-  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.52);
+  border: 1px solid var(--shop-edge);
+  box-shadow: var(--shop-shadow);
   overflow: hidden;
 }
 
@@ -143,7 +427,7 @@ body[data-shop-open="1"] :is(
   justify-content: space-between;
   gap: 10px;
   padding: 14px 16px 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  border-bottom: 1px solid var(--shop-rule);
 }
 
 .shop-title-wrap {
@@ -157,18 +441,19 @@ body[data-shop-open="1"] :is(
   display: inline-block;
   width: fit-content;
   font-size: 10.5px;
-  font-weight: 800;
+  font-weight: var(--shop-w-strong);
   letter-spacing: 0.08em;
-  color: var(--shop-ink);
-  background: var(--shop-jade);
-  border-radius: 5px;
+  color: var(--shop-badge-fg);
+  background: var(--shop-badge-bg);
+  box-shadow: inset 0 0 0 1px var(--shop-badge-line);
+  border-radius: var(--shop-r-badge);
   padding: 2px 6px;
 }
 
 .shop-title {
   margin: 0;
   font-size: 17px;
-  font-weight: 800;
+  font-weight: var(--shop-w-strong);
   letter-spacing: 0.02em;
   white-space: nowrap;
   overflow: hidden;
@@ -190,8 +475,9 @@ body[data-shop-open="1"] :is(
 }
 
 .shop-wallet-val {
+  font-family: var(--shop-num);
   font-size: 22px;
-  font-weight: 800;
+  font-weight: var(--shop-w-strong);
   line-height: 1.05;
   color: var(--shop-gold);
   font-variant-numeric: tabular-nums;
@@ -200,11 +486,11 @@ body[data-shop-open="1"] :is(
 .shop-tabs {
   flex: none;
   display: flex;
-  gap: 6px;
-  padding: 10px 14px 8px;
+  gap: 4px;
+  padding: 8px 14px;
   overflow-x: auto;
   scrollbar-width: none;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  border-bottom: 1px solid var(--shop-rule-soft);
 }
 
 .shop-tabs::-webkit-scrollbar {
@@ -214,12 +500,13 @@ body[data-shop-open="1"] :is(
 .shop-tab {
   flex: none;
   min-height: 34px;
-  padding: 6px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.05);
+  min-width: 34px;
+  padding: 6px 8.5px;
+  border-radius: var(--shop-r-tab);
+  border: 1px solid var(--shop-border);
+  background: var(--shop-tab-bg);
   color: var(--shop-dim);
-  font: 700 12.5px/1 var(--shop-sans);
+  font: var(--shop-w-mid) 12px/1 var(--shop-font);
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
@@ -227,9 +514,9 @@ body[data-shop-open="1"] :is(
 }
 
 .shop-tab.on {
-  background: var(--shop-jade);
-  border-color: var(--shop-jade);
-  color: var(--shop-ink);
+  background: var(--shop-on-bg);
+  border-color: var(--shop-on-line);
+  color: var(--shop-on-fg);
 }
 
 .shop-wardrobe-opts {
@@ -239,8 +526,8 @@ body[data-shop-open="1"] :is(
   justify-content: space-between;
   gap: 8px;
   padding: 7px 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid var(--shop-rule-soft);
+  background: var(--shop-opts-bg);
 }
 
 .shop-wardrobe-opts[hidden] {
@@ -248,6 +535,8 @@ body[data-shop-open="1"] :is(
 }
 
 .shop-wardrobe-summary {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 11.5px;
   color: var(--shop-dim);
   white-space: nowrap;
@@ -255,46 +544,107 @@ body[data-shop-open="1"] :is(
   text-overflow: ellipsis;
 }
 
+/* 修改外形 / 骑行自动头盔：方角版刻键，开着是宣纸签 */
+.shop-edit-character,
 .shop-helmet-toggle {
   flex: none;
-  min-height: 28px;
+  min-height: 34px;
   padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--shop-text);
-  font-size: 11.5px;
-  font-weight: 700;
+  border-radius: var(--shop-r-tag);
+  border: 1px solid var(--shop-toggle-line);
+  background: var(--shop-toggle-bg);
+  color: var(--shop-white);
+  font: var(--shop-w-mid) 11.5px/1 var(--shop-font);
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
 }
 
 .shop-helmet-toggle.on {
-  background: rgba(32, 214, 193, 0.2);
-  border-color: rgba(32, 214, 193, 0.6);
-  color: var(--shop-jade);
+  background: var(--shop-toggle-on-bg);
+  border-color: var(--shop-toggle-on-line);
+  color: var(--shop-toggle-on-fg);
 }
 
 .shop-status-msg {
   flex: none;
   margin: 8px 14px 0;
   padding: 7px 10px;
-  border-radius: 9px;
+  border-radius: var(--shop-r-msg);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: var(--shop-w-mid);
   line-height: 1.35;
-  background: rgba(32, 214, 193, 0.14);
-  border: 1px solid rgba(32, 214, 193, 0.4);
-  color: var(--shop-jade);
+  background: var(--shop-msg-bg);
+  border: 1px solid var(--shop-msg-line);
+  color: var(--shop-msg-fg);
 }
 
 .shop-status-msg[data-tone="warn"] {
-  background: rgba(255, 61, 79, 0.16);
-  border-color: rgba(255, 61, 79, 0.5);
-  color: #ff8c96;
+  background: var(--shop-msg-warn-bg);
+  border-color: var(--shop-msg-warn-line);
+  color: var(--shop-msg-warn-fg);
 }
 
 .shop-status-msg[hidden] {
   display: none;
+}
+
+/* 风格筛选：一行横滑的方角签，只在服装店 / 衣橱出现，不换行不长高。
+   R4-Final：右缘 28px 遮罩渐隐提示还能横滑（只用 mask-image）；右内边距 ≥ 渐隐宽，滑到尽头最后一枚签完全不透明 */
+.shop-style-filter {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  padding: 4px 30px 6px 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 28px), transparent);
+}
+
+.shop-style-filter::-webkit-scrollbar {
+  display: none;
+}
+
+.shop-style-filter[hidden] {
+  display: none;
+}
+
+.shop-style-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  min-width: 34px;
+  padding: 0 9px;
+  border-radius: var(--shop-r-tab);
+  border: 1px solid var(--shop-card-line);
+  background: transparent;
+  color: var(--shop-dim);
+  font: var(--shop-w-mid) 12px/1 var(--shop-font);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.shop-style-chip b {
+  font: var(--shop-w-mid) 10.5px/1 var(--shop-num);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+.shop-style-chip.on {
+  background: var(--shop-on-bg);
+  border-color: var(--shop-on-line);
+  color: var(--shop-on-fg);
+}
+
+.shop-style-chip:focus-visible {
+  outline: 2px solid var(--shop-jade);
+  outline-offset: -3px;
 }
 
 .shop-list {
@@ -314,10 +664,11 @@ body[data-shop-open="1"] :is(
   flex-direction: column;
   gap: 6px;
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: var(--shop-r-card);
   background: var(--shop-bg-card);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--shop-card-line);
   color: var(--shop-white);
+  font-family: var(--shop-font);
   text-align: left;
   cursor: pointer;
   touch-action: manipulation;
@@ -326,12 +677,12 @@ body[data-shop-open="1"] :is(
 }
 
 .shop-card:hover {
-  border-color: rgba(255, 255, 255, 0.28);
+  border-color: var(--shop-card-hover);
 }
 
 .shop-card.selected {
   background: var(--shop-bg-card-active);
-  border-color: var(--shop-jade);
+  border-color: var(--shop-card-on-line);
 }
 
 .shop-card-top {
@@ -353,12 +704,12 @@ body[data-shop-open="1"] :is(
   width: 14px;
   height: 14px;
   border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.45);
+  border: 1px solid var(--shop-swatch-line);
 }
 
 .shop-card-name {
   font-size: 14px;
-  font-weight: 800;
+  font-weight: var(--shop-w-strong);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -366,8 +717,9 @@ body[data-shop-open="1"] :is(
 
 .shop-card-price {
   flex: none;
+  font-family: var(--shop-num);
   font-size: 14px;
-  font-weight: 800;
+  font-weight: var(--shop-w-strong);
   font-variant-numeric: tabular-nums;
   color: var(--shop-gold);
 }
@@ -407,15 +759,252 @@ body[data-shop-open="1"] :is(
 .shop-spec-bar {
   height: 4px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--shop-track);
   overflow: hidden;
 }
 
 .shop-spec-bar i {
   display: block;
   height: 100%;
-  background: var(--shop-jade);
+  background: var(--shop-meter);
   border-radius: 2px;
+}
+
+/* 服装卡（IDOK-674 R2）：左工艺色卡，右名称 / 价 + 风格·面料·剪裁签 */
+.shop-card--outfit {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.shop-card-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shop-card--outfit .shop-card-name-row {
+  gap: 6px;
+}
+
+.shop-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.shop-tag {
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: var(--shop-r-tag);
+  border: 1px solid var(--shop-card-line);
+  color: var(--shop-dim);
+  white-space: nowrap;
+}
+
+.shop-tag--style {
+  color: var(--shop-white);
+  border-color: var(--shop-border);
+}
+
+.shop-card-mark {
+  flex: none;
+  font-style: normal;
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: var(--shop-r-tag);
+  border: 1px solid var(--shop-jade);
+  color: var(--shop-jade);
+}
+
+.shop-card.in-draft:not(.selected) {
+  border-color: var(--shop-jade);
+}
+
+/* 工艺色卡：主色铺底 + 面料纹样 + 右下撞色角 + 内圈明线（色值直读 catalog 的 TOP_CRAFT / BOTTOM_CRAFT） */
+.shop-craft {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--shop-r-tag);
+  overflow: hidden;
+  background-color: var(--craft-base, #777);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+
+.shop-craft::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  z-index: 1;
+  border: 1px dashed var(--craft-stitch, transparent);
+  border-radius: 1px;
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.shop-craft::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 44%;
+  height: 44%;
+  background: var(--craft-accent, transparent);
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+
+.shop-craft--mini {
+  width: 22px;
+  height: 22px;
+}
+
+.shop-craft--mini::before {
+  inset: 2px;
+}
+
+.shop-craft[data-fabric="none"] {
+  background: transparent;
+  box-shadow: none;
+  border: 1px dashed var(--shop-border);
+}
+
+.shop-craft[data-fabric="none"]::before,
+.shop-craft[data-fabric="none"]::after {
+  display: none;
+}
+
+/* R4-Final 空槽（不戴帽 / 不背包）：虚线框里居中一枚淡槽位字，空也占满同高框 */
+.shop-craft[data-fabric="none"][data-glyph]::before {
+  content: attr(data-glyph);
+  display: grid;
+  place-items: center;
+  inset: 0;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  opacity: 0.6;
+  font: var(--shop-w-mid) 16px/1 var(--shop-font);
+}
+
+.shop-craft--mini[data-fabric="none"][data-glyph]::before {
+  font-size: 11px;
+}
+
+/* 套装色卡：上半上衣（带面料与撞色竖条），下半裤 + 鞋两道色带 */
+.shop-craft--set::before {
+  inset: 0 0 48% auto;
+  width: 22%;
+  border: 0;
+  border-radius: 0;
+  opacity: 1;
+  background: var(--craft-accent);
+}
+
+.shop-craft--set::after {
+  inset: 52% 0 0;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  background: linear-gradient(var(--set-bottom) 0 64%, var(--set-shoes) 64%);
+}
+
+.shop-craft[data-fabric="jersey"] {
+  background-image: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.1) 0 1px, transparent 1px 3px);
+}
+
+.shop-craft[data-fabric="rib"] {
+  background-image: repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.17) 0 1.5px, transparent 1.5px 4px);
+}
+
+.shop-craft[data-fabric="fleece"] {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.16) 0.9px, transparent 1.3px);
+  background-size: 4px 4px;
+}
+
+.shop-craft[data-fabric="linen"] {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.12) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.09) 0 1px, transparent 1px 5px);
+}
+
+.shop-craft[data-fabric="twill"] {
+  background-image: repeating-linear-gradient(45deg, rgba(0, 0, 0, 0.17) 0 1.5px, transparent 1.5px 4px);
+}
+
+.shop-craft[data-fabric="denim"] {
+  background-image:
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.17) 0 1px, transparent 1px 3px),
+    linear-gradient(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.06));
+}
+
+.shop-craft[data-fabric="corduroy"] {
+  background-image: repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.22) 0 2px, rgba(255, 255, 255, 0.07) 2px 5px);
+}
+
+.shop-craft[data-fabric="ripstop"] {
+  background-image:
+    linear-gradient(rgba(0, 0, 0, 0.2) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.2) 1px, transparent 1px);
+  background-size: 6px 6px;
+}
+
+.shop-craft[data-fabric="nylon"] {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 2px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.07) 0 1px, transparent 1px 2px);
+}
+
+.shop-craft[data-fabric="suiting"] {
+  background-image: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.15) 0 1px, transparent 1px 7px);
+}
+
+.shop-craft[data-fabric="crepe"] {
+  background-image:
+    radial-gradient(rgba(0, 0, 0, 0.18) 0.8px, transparent 1.1px),
+    radial-gradient(rgba(255, 255, 255, 0.12) 0.8px, transparent 1.1px);
+  background-size: 3px 3px;
+  background-position: 0 0, 1.5px 1.5px;
+}
+
+.shop-craft[data-fabric="softshell"] {
+  background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.18), transparent 55%, rgba(0, 0, 0, 0.16));
+}
+
+/* R4-Final 三种独立面料纹：帆布粗平纹十字、格纹呢 10px 色块 + 浅色窗格线、珠地点阵 + 菱格 */
+.shop-craft[data-fabric="canvas"] {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.15) 0 1.5px, transparent 1.5px 4px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.1) 0 1.5px, transparent 1.5px 4px);
+}
+
+.shop-craft[data-fabric="check"] {
+  background-image:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.22) 1px, transparent 1px),
+    linear-gradient(rgba(255, 255, 255, 0.22) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.18) 50%, transparent 50%),
+    linear-gradient(rgba(0, 0, 0, 0.14) 50%, transparent 50%);
+  background-size: 10px 10px;
+  background-position: 7px 7px, 7px 7px, 0 0, 0 0;
+}
+
+.shop-craft[data-fabric="pique"] {
+  background-image:
+    radial-gradient(rgba(0, 0, 0, 0.2) 0.9px, transparent 1.2px),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.09) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.09) 0 1px, transparent 1px 4px);
+  background-size: 4px 4px, auto, auto;
+}
+
+.shop-craft[data-fabric="plain"] {
+  background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.14), transparent 62%);
 }
 
 .shop-footer {
@@ -424,23 +1013,25 @@ body[data-shop-open="1"] :is(
   align-items: center;
   gap: 8px;
   padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(10, 12, 16, 0.88);
+  border-top: 1px solid var(--shop-rule-foot);
+  background: var(--shop-footer-bg);
 }
 
 .shop-btn {
   min-height: 44px;
   padding: 0 14px;
-  border-radius: 11px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.08);
+  border-radius: var(--shop-r-btn);
+  border: 1px solid var(--shop-btn-line);
+  background: var(--shop-btn-bg);
   color: var(--shop-white);
-  font: 800 13.5px/1 var(--shop-sans);
+  font: var(--shop-w-strong) 13.5px/1 var(--shop-font);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  transition: transform 0.1s, opacity 0.12s, background 0.12s;
+  /* 只过渡按压缩放：底色 / 描边 / 字色 / 透明度跨状态（可用 ↔ 禁用 ↔ 已穿戴）必须同帧原子切换，
+     否则 color 先翻、background 还拖 120ms，出现「暗朱红底灰字 / 暗墨绿底黑字」反色闪 */
+  transition: transform 0.1s;
 }
 
 .shop-btn:active:not(:disabled) {
@@ -454,29 +1045,29 @@ body[data-shop-open="1"] :is(
 
 .shop-btn--primary {
   flex: 1 1 auto;
-  background: var(--shop-gold);
-  border-color: var(--shop-gold);
-  color: var(--shop-ink);
+  background: var(--shop-cta-bg);
+  border-color: var(--shop-cta-line);
+  color: var(--shop-cta-fg);
 }
 
 .shop-btn--equip {
   flex: 1 1 auto;
-  background: var(--shop-jade);
-  border-color: var(--shop-jade);
-  color: var(--shop-ink);
+  background: var(--shop-equip-bg);
+  border-color: var(--shop-equip-line);
+  color: var(--shop-equip-fg);
 }
 
 .shop-btn--warn {
   flex: 1 1 auto;
-  background: rgba(255, 61, 79, 0.22);
-  border-color: var(--shop-red);
-  color: #ffb3ba;
+  background: var(--shop-warn-bg);
+  border-color: var(--shop-warn-line);
+  color: var(--shop-warn-fg);
 }
 
 .shop-btn--secondary {
   flex: none;
-  border-color: rgba(32, 214, 193, 0.5);
-  color: var(--shop-jade);
+  border-color: var(--shop-sec-line);
+  color: var(--shop-sec-fg);
 }
 
 .shop-btn--close {
@@ -484,7 +1075,226 @@ body[data-shop-open="1"] :is(
   min-width: 72px;
 }
 
-/* Mobile Portrait (e.g. 390x844): top 44% 3D preview stage, bottom 56% rounded drawer, >=44x44px touch targets */
+/* R4-Final 街景皮禁用态：不再整体压 opacity（实底 + 墨字一压就成「深底黑字」），
+   改为半透深底 + 清晰青白 / 柔白字，各自独立高对比度色值 */
+body[data-hud=street] .shop-btn:disabled {
+  opacity: 1;
+  cursor: default;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: rgba(246, 244, 239, 0.72);
+}
+
+body[data-hud=street] .shop-btn--equip:disabled {
+  background: rgba(32, 214, 193, 0.16);
+  border-color: rgba(32, 214, 193, 0.55);
+  color: #c9fff6;
+}
+
+body[data-hud=street] .shop-btn--secondary:disabled {
+  border-color: rgba(32, 214, 193, 0.32);
+  color: rgba(200, 244, 236, 0.8);
+}
+
+body[data-hud=street] .shop-btn--warn:disabled {
+  background: rgba(255, 61, 79, 0.16);
+  border-color: rgba(255, 61, 79, 0.55);
+  color: #ffc2c8;
+}
+
+body[data-hud=street] .shop-outfit-btn:disabled {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: rgba(246, 244, 239, 0.7);
+}
+
+body[data-hud=street] .shop-outfit-wear:disabled {
+  background: rgba(32, 214, 193, 0.1);
+  border-color: rgba(32, 214, 193, 0.45);
+  color: #bff5ec;
+}
+
+/* ---------- 山水印（默认皮）：印框、朱印、宣纸选中。街头皮不吃这一段 ---------- */
+
+/* 抽屉内衬印框：往里缩 --ui-frame 的一道实色线，不加外描边和投影 */
+body:not([data-hud=street]) .shop-drawer::after {
+  content: "";
+  position: absolute;
+  inset: var(--ui-frame);
+  border: 1px solid var(--ui-frame-line);
+  border-radius: var(--ui-r-sm);
+  pointer-events: none;
+}
+
+/* 列表滚动条收进印框以内（卡片位置不变：外距 + 内距 = 原 14px） */
+body:not([data-hud=street]) .shop-list {
+  margin-inline: calc(var(--ui-frame) + 1px);
+  padding-inline: calc(14px - var(--ui-frame) - 1px);
+  scrollbar-width: thin;
+  scrollbar-color: var(--ui-line-strong) transparent;
+}
+
+body:not([data-hud=street]) :is(.shop-title, .shop-tab, .shop-btn, .shop-edit-character, .shop-helmet-toggle) {
+  letter-spacing: var(--ui-track-body);
+}
+
+body:not([data-hud=street]) .shop-title {
+  letter-spacing: var(--ui-track);
+}
+
+body:not([data-hud=street]) :is(.shop-badge, .shop-wallet small, .shop-wardrobe-summary) {
+  font-size: var(--ui-fs-xs);
+}
+
+/* 悬停 / 焦点 */
+body:not([data-hud=street]) .shop-tab:not(.on):hover,
+body:not([data-hud=street]) :is(.shop-edit-character, .shop-helmet-toggle:not(.on)):hover {
+  color: var(--ui-text);
+  background: var(--ui-fill);
+  border-color: var(--ui-line-hover);
+}
+
+body:not([data-hud=street]) :is(.shop-btn--secondary, .shop-btn--close):hover:not(:disabled) {
+  background: var(--ui-fill);
+  border-color: var(--ui-line-hover);
+}
+
+body:not([data-hud=street]) :is(.shop-tab, .shop-card, .shop-btn, .shop-edit-character, .shop-helmet-toggle):focus-visible {
+  outline: var(--ui-focus-w) solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
+body:not([data-hud=street]) .shop-tabs .shop-tab:focus-visible {
+  outline-offset: -3px;
+}
+
+/* 唯一主动作：残边朱印（购买 / 立即穿戴 / 设为常用车），焦点环收进印内 */
+body:not([data-hud=street]) .shop-btn:is(.shop-btn--primary, .shop-btn--equip):not(:disabled) {
+  border-color: transparent;
+  letter-spacing: var(--ui-track);
+  -webkit-mask: var(--ui-mask-bar) center/100% 100% no-repeat;
+  mask: var(--ui-mask-bar) center/100% 100% no-repeat;
+  /* 同 .shop-btn：不过渡 background，避免禁用 → 朱印切换时底色错拍 */
+  transition: transform var(--ui-fast) var(--ui-ease);
+}
+
+body:not([data-hud=street]) .shop-btn:is(.shop-btn--primary, .shop-btn--equip):not(:disabled):hover {
+  background: var(--ui-seal-hi);
+}
+
+body:not([data-hud=street]) .shop-btn:is(.shop-btn--primary, .shop-btn--equip):active:not(:disabled) {
+  background: var(--ui-seal);
+  transform: scale(var(--ui-press-seal));
+  transition-duration: var(--ui-press-t);
+  transition-timing-function: var(--ui-ease-press);
+}
+
+body:not([data-hud=street]) .shop-btn:is(.shop-btn--primary, .shop-btn--equip):focus-visible {
+  outline: 1.5px solid var(--ui-paper);
+  outline-offset: -5px;
+}
+
+/* 没得点：暂无可操作项 / 购买中 → 淡线框；正在穿戴 / 当前主力车 / 已装备 → 宣纸签（读的状态） */
+body:not([data-hud=street]) .shop-btn:disabled {
+  opacity: 1;
+  cursor: default;
+  color: var(--ui-disabled);
+  background: none;
+  border-color: var(--ui-line);
+}
+
+body:not([data-hud=street]) .shop-btn--equip:disabled {
+  color: var(--ui-ink);
+  background: var(--ui-paper);
+  border-color: var(--ui-paper);
+  border-radius: var(--ui-r-xs);
+}
+
+/* R4-Final：禁用的警示键（不能买的理由）仍是朱印淡底 + 朱字，不被上面的淡线框洗成灰字 */
+body:not([data-hud=street]) .shop-btn--warn:disabled {
+  color: var(--shop-warn-fg);
+  background: var(--shop-warn-bg);
+  border-color: var(--shop-warn-line);
+}
+
+body:not([data-hud=street]) .shop-outfit-btn:disabled {
+  opacity: 1;
+  color: var(--ui-disabled);
+  border-color: var(--ui-line);
+}
+
+/* 选中卡是宣纸：卡内字、价、读数条随纸换墨 */
+body:not([data-hud=street]) .shop-card.selected {
+  color: var(--ui-ink);
+}
+
+body:not([data-hud=street]) .shop-card.selected :is(.shop-card-desc, .shop-spec) {
+  color: var(--ui-ink-soft);
+}
+
+body:not([data-hud=street]) .shop-card.selected .shop-card-price {
+  color: color-mix(in srgb, var(--ui-ochre) 52%, var(--ui-ink));
+}
+
+body:not([data-hud=street]) .shop-card.selected .shop-card-price.owned {
+  color: var(--ui-jade-700);
+}
+
+body:not([data-hud=street]) .shop-card.selected .shop-card-price.insufficient {
+  color: var(--ui-seal);
+}
+
+body:not([data-hud=street]) .shop-card.selected .shop-swatch {
+  border-color: var(--ui-paper-line-strong);
+}
+
+body:not([data-hud=street]) .shop-card.selected .shop-spec-bar {
+  background: var(--ui-paper-line);
+}
+
+body:not([data-hud=street]) .shop-card.selected .shop-spec-bar i {
+  background: var(--ui-jade-700);
+}
+
+/* 自由试衣台（R2）在山水印下：签随宣纸换墨，悬停只在框内铺底，焦点环青玉 */
+body:not([data-hud=street]) .shop-card.selected .shop-tag {
+  color: var(--ui-ink-soft);
+  border-color: var(--ui-paper-line-strong);
+}
+
+body:not([data-hud=street]) .shop-card.selected .shop-tag--style {
+  color: var(--ui-ink);
+}
+
+body:not([data-hud=street]) .shop-card.selected .shop-card-mark {
+  color: var(--ui-jade-700);
+  border-color: var(--ui-jade-700);
+}
+
+body:not([data-hud=street]) .shop-card.selected .shop-craft {
+  box-shadow: inset 0 0 0 1px var(--ui-paper-line-strong);
+}
+
+body:not([data-hud=street]) :is(.shop-outfit-btn, .shop-style-chip) {
+  letter-spacing: var(--ui-track-body);
+}
+
+body:not([data-hud=street]) .shop-style-chip:not(.on):hover,
+body:not([data-hud=street]) .shop-outfit-btn:not(:disabled):not([data-tone="warn"]):hover {
+  background: var(--ui-fill);
+  border-color: var(--ui-line-hover);
+}
+
+body:not([data-hud=street]) .shop-style-chip:not(.on):hover {
+  color: var(--ui-text);
+}
+
+body:not([data-hud=street]) :is(.shop-outfit-btn, .shop-style-chip):focus-visible {
+  outline: var(--ui-focus-w) solid var(--ui-focus);
+}
+
+/* Mobile Portrait (e.g. 390x844): top 44% 3D preview stage, bottom 56% drawer, >=44x44px touch targets */
 @media (max-width: 899px) and (min-height: 501px) {
   .shop-stage {
     left: 0;
@@ -502,7 +1312,7 @@ body[data-shop-open="1"] :is(
     bottom: 0;
     width: auto;
     height: 56%;
-    border-radius: 20px 20px 0 0;
+    border-radius: var(--shop-r-sheet) var(--shop-r-sheet) 0 0;
     border-left: 0;
     border-right: 0;
     border-bottom: 0;
@@ -528,8 +1338,9 @@ body[data-shop-open="1"] :is(
     padding: 6px 12px;
   }
 
+  .shop-edit-character,
   .shop-helmet-toggle {
-    min-height: 36px;
+    min-height: 44px;
   }
 
   .shop-tab {
@@ -551,6 +1362,61 @@ body[data-shop-open="1"] :is(
     min-height: 44px;
     min-width: 44px;
   }
+
+  /* 试搭条压成一行：五枚色卡 + 三个 44px 键，名字收进 title */
+  .shop-stage-foot {
+    gap: 6px;
+  }
+
+  .shop-preview-banner {
+    max-width: 100%;
+    padding: 4px 10px;
+    font-size: 11.5px;
+  }
+
+  .shop-outfit-bar {
+    width: 100%;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px;
+  }
+
+  .shop-outfit-chip {
+    height: 28px;
+    gap: 0;
+    padding: 2px;
+  }
+
+  .shop-outfit-chip-name {
+    display: none;
+  }
+
+  .shop-outfit-btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+
+  .shop-style-filter {
+    padding: 2px 28px 6px 12px;
+  }
+
+  .shop-style-chip {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 10px;
+  }
+
+  .shop-craft {
+    width: 36px;
+    height: 36px;
+  }
+
+  .shop-craft--mini {
+    width: 22px;
+    height: 22px;
+  }
 }
 
 /* Mobile Landscape (e.g. 844x390): left 56% 3D stage, right 44% compact 2-col drawer, >=40x40px touch targets */
@@ -570,15 +1436,16 @@ body[data-shop-open="1"] :is(
     bottom: 0;
     left: auto;
     width: 44%;
-    border-radius: 16px 0 0 16px;
+    border-radius: var(--shop-r-side) 0 0 var(--shop-r-side);
     border-right: 0;
     border-top: 0;
     border-bottom: 0;
     padding-right: env(safe-area-inset-right);
   }
 
+  /* R4-Final 横屏：标题栏 / 页签 / 衣橱选项压竖向内边距（触控键仍 >= 40px） */
   .shop-head {
-    padding: 8px 12px 6px;
+    padding: 5px 10px 3px;
   }
 
   .shop-badge {
@@ -594,16 +1461,17 @@ body[data-shop-open="1"] :is(
   }
 
   .shop-tabs {
-    padding: 6px 10px;
+    padding: 4px 10px;
     gap: 5px;
   }
 
   .shop-wardrobe-opts {
-    padding: 5px 10px;
+    padding: 3px 10px;
   }
 
+  .shop-edit-character,
   .shop-helmet-toggle {
-    min-height: 32px;
+    min-height: 40px;
     font-size: 11px;
   }
 
@@ -618,6 +1486,10 @@ body[data-shop-open="1"] :is(
     padding: 8px 10px;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
+  }
+
+  body:not([data-hud=street]) .shop-list {
+    padding-inline: calc(10px - var(--ui-frame) - 1px);
   }
 
   .shop-card {
@@ -656,5 +1528,94 @@ body[data-shop-open="1"] :is(
     min-width: 40px;
     padding: 0 10px;
     font-size: 12.5px;
+  }
+
+  .shop-stage-foot {
+    gap: 6px;
+  }
+
+  .shop-preview-banner {
+    max-width: 100%;
+    padding: 4px 10px;
+    font-size: 11.5px;
+  }
+
+  .shop-outfit-bar {
+    gap: 6px;
+    padding: 4px;
+  }
+
+  .shop-outfit-chip {
+    height: 28px;
+    gap: 0;
+    padding: 2px;
+  }
+
+  .shop-outfit-chip-name {
+    display: none;
+  }
+
+  .shop-outfit-btn {
+    min-height: 40px;
+    min-width: 40px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  /* R4-Final 横屏：筛选行压竖向内边距，右侧留渐隐位 */
+  .shop-style-filter {
+    gap: 4px;
+    padding: 0 26px 3px 10px;
+  }
+
+  /* R4-Final 横屏：状态栏单行省略，不把列表往下挤 */
+  .shop-status-msg {
+    margin: 4px 10px 0;
+    padding: 4px 8px;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .shop-style-chip {
+    min-height: 40px;
+    min-width: 40px;
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+
+  /* 两列小卡：色卡缩到 28px，签只留前三枚保持一行 */
+  .shop-card--outfit {
+    gap: 6px;
+  }
+
+  .shop-card-body {
+    gap: 4px;
+  }
+
+  .shop-craft {
+    width: 28px;
+    height: 28px;
+  }
+
+  .shop-craft--mini {
+    width: 22px;
+    height: 22px;
+  }
+
+  .shop-card-tags {
+    flex-wrap: nowrap;
+    gap: 3px;
+    overflow: hidden;
+  }
+
+  .shop-tag {
+    font-size: 10.5px;
+    padding: 2px 4px;
+  }
+
+  .shop-tag:nth-child(n + 4) {
+    display: none;
   }
 }

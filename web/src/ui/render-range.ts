@@ -37,58 +37,73 @@ const SOURCE_LABELS: Record<RenderConfigSource, string> = {
   default: '默认',
 }
 
+// IDOK-637：档位图标是同一片视野扇面，越远实心越大；画质是同一座山，越高着墨越满（ico-range-* / ico-gfx-*）。
+const PRESET_ICONS: Record<string, string> = {fast: 'near', balanced: 'mid', far: 'far'}
+const GFX_TIERS = [
+  ['low', '低', '原画省电', '原画，最省电'],
+  ['mid', '中', '遮蔽阴影', '加环境遮蔽和阴影'],
+  ['high', '高', '柔影全清', '柔和阴影，全分辨率'],
+] as const
+const ICO = '<i class="ui-ico" aria-hidden="true"></i>'
+
 export function renderRangeControl(options: RenderRangeControlOptions): RenderRangeHandle {
   let current: RenderRangeConfig = {...options.initial}
+  const title = options.gfx ? '视野与画质' : '视野'
 
   const entry = document.createElement('button')
   entry.type = 'button'
   entry.className = 'render-entry'
   entry.setAttribute('aria-haspopup', 'dialog')
   entry.setAttribute('aria-expanded', 'false')
-  entry.title = '渲染范围设置（实时预览并自动保存）'
+  entry.title = `${title}（实时预览，自动保存）`
+  entry.innerHTML = `${ICO}<span class="render-entry-label"></span>`
+  const entryLabel = entry.querySelector<HTMLElement>('.render-entry-label')!
 
   const panel = document.createElement('section')
   panel.className = 'render-pop'
   panel.hidden = true
   panel.setAttribute('role', 'dialog')
-  panel.setAttribute('aria-label', '渲染范围设置')
+  panel.setAttribute('aria-label', title)
 
   const presetButtons = RENDER_PRESETS.map(
-    preset => `<button type="button" data-preset="${preset.id}" title="${preset.summary}"><b>${preset.label}</b><span>${preset.radius}m</span></button>`,
+    preset => `<button type="button" data-preset="${preset.id}" data-ico="${PRESET_ICONS[preset.id] ?? 'mid'}" title="${preset.summary}">${ICO}<b>${preset.label}</b><span>${preset.radius}m</span></button>`,
   ).join('')
 
   panel.innerHTML = `
     <div class="render-head">
-      <h3>渲染范围</h3>
+      <h3>${title}</h3>
       <span class="render-badge"></span>
       <button type="button" class="render-close" aria-label="关闭">×</button>
     </div>
-    <div class="render-presets" role="group" aria-label="预设档位">${presetButtons}</div>
-    <label class="render-slider">
-      <span class="render-slider-row">
-        <span>自定义半径</span>
-        <strong class="render-val"></strong>
-      </span>
-      <input type="range" min="${RENDER_RADIUS_MIN}" max="${RENDER_RADIUS_MAX}" step="${RENDER_RADIUS_STEP}" />
-      <span class="render-ticks"><span>${RENDER_RADIUS_MIN}m</span><span>${Math.round((RENDER_RADIUS_MIN + RENDER_RADIUS_MAX) / 2)}m</span><span>${RENDER_RADIUS_MAX}m</span></span>
-    </label>
-    <div class="render-foot">
-      <span class="render-stats"></span>
-      <button type="button" class="render-reset">恢复默认</button>
+    <div class="render-body">
+      <div class="render-range">
+        <div class="render-presets" role="group" aria-label="视野档位">${presetButtons}</div>
+        <label class="render-slider">
+          <span class="render-slider-row">
+            <span>自定义半径</span>
+            <strong class="render-val"></strong>
+          </span>
+          <input type="range" min="${RENDER_RADIUS_MIN}" max="${RENDER_RADIUS_MAX}" step="${RENDER_RADIUS_STEP}" />
+          <span class="render-ticks" aria-hidden="true"><span>${RENDER_RADIUS_MIN}m</span><span>${Math.round((RENDER_RADIUS_MIN + RENDER_RADIUS_MAX) / 2)}m</span><span>${RENDER_RADIUS_MAX}m</span></span>
+        </label>
+      </div>
+      <div class="render-foot">
+        <span class="render-stats"></span>
+        <button type="button" class="render-reset">${ICO}<span>恢复默认</span></button>
+      </div>
     </div>
   `
 
   const badge = panel.querySelector<HTMLElement>('.render-badge')!
-  const GFX_TIERS=[['low','低','原画 · 省电'],['mid','中','遮蔽 · 阴影'],['high','高','柔影 · 全清']] as const
   const gfxEls:HTMLButtonElement[]=[]
   if(options.gfx){
     const section=document.createElement('div');section.className='render-gfx'
-    section.innerHTML=`<span class="render-slider-row"><span>光影画质</span><strong class="render-gfx-note">卡顿时会自动降档</strong></span>
-      <div class="render-presets render-gfx-tiers" role="group" aria-label="光影画质">${GFX_TIERS.map(([id,label,summary])=>`<button type="button" data-gfx="${id}" title="${summary}"><b>${label}</b><span>${summary}</span></button>`).join('')}</div>`
+    section.innerHTML=`<span class="render-slider-row"><span>光影画质</span><strong class="render-gfx-note">卡顿会自动降档</strong></span>
+      <div class="render-presets render-gfx-tiers" role="group" aria-label="光影画质">${GFX_TIERS.map(([id,label,sub,summary])=>`<button type="button" data-gfx="${id}" title="${summary}">${ICO}<b>${label}</b><span>${sub}</span></button>`).join('')}</div>`
     gfxEls.push(...Array.from(section.querySelectorAll<HTMLButtonElement>('button')))
     for(const button of gfxEls)button.onclick=()=>{options.gfx?.select(button.dataset.gfx as 'low'|'mid'|'high');syncGfx()}
     panel.querySelector('.render-foot')!.before(section)
-  }
+  }else panel.classList.add('render-pop--solo')
   function syncGfx(){
     if(!options.gfx)return
     for(const button of gfxEls){const on=button.dataset.gfx===options.gfx.quality;button.classList.toggle('on',on);button.setAttribute('aria-pressed',String(on))}
@@ -100,12 +115,19 @@ export function renderRangeControl(options: RenderRangeControlOptions): RenderRa
   const statsEl = panel.querySelector<HTMLElement>('.render-stats')!
   const resetBtn = panel.querySelector<HTMLButtonElement>('.render-reset')!
 
+  // 滑条已走过的一段用青线填上（同设置面板的 .set-range）
+  function fill() {
+    const min = Number(slider.min), max = Number(slider.max)
+    const p = max > min ? ((Number(slider.value) - min) / (max - min)) * 100 : 0
+    slider.style.setProperty('--range-p', `${Math.max(0, Math.min(100, p)).toFixed(1)}%`)
+  }
+
   function refreshStats() {
     if (panel.hidden) return
     syncGfx()
     if (options.getStats) {
       const {target, loaded} = options.getStats(current.radius)
-      statsEl.textContent = `目标 ${target} 块 · 已载 ${loaded} 块`
+      statsEl.textContent = `已载 ${loaded}/${target} 块`
     } else {
       const preset = RENDER_PRESETS.find(item => item.id === current.preset)
       statsEl.textContent = preset ? preset.summary : '自定义加载半径'
@@ -114,11 +136,12 @@ export function renderRangeControl(options: RenderRangeControlOptions): RenderRa
 
   function syncUi() {
     const label = formatPresetLabel(current.preset, current.radius)
-    entry.textContent = `视野 · ${label}`
+    entryLabel.textContent = `视野 · ${label}`
     badge.textContent = SOURCE_LABELS[current.source]
     badge.dataset.source = current.source
-    valueEl.textContent = current.preset === 'custom' ? `${current.radius} m（自定义）` : `${current.radius} m`
+    valueEl.textContent = current.preset === 'custom' ? `自定义 ${current.radius} m` : `${current.radius} m`
     slider.value = String(current.radius)
+    fill()
     for (const button of presetEls) {
       const on = button.dataset.preset === current.preset
       button.classList.toggle('on', on)

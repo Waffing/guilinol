@@ -13,16 +13,23 @@
 
 import * as THREE from 'three'
 import {
+  BOTTOM_CRAFT,
+  BOTTOM_HEM_HEIGHT,
   DEFAULT_EQUIPPED_OUTFIT,
+  FEMALE_SKIRT,
   NPC_ONLY_OUTFIT_ITEMS,
   NPC_ONLY_OUTFIT_ITEMS_BY_ID,
   OFFICER_UNIFORM_OUTFIT,
   OUTFIT_ITEMS_BY_ID,
   resolveOutfitItemDef,
+  TOP_CRAFT,
   type EquippedOutfit,
+  type LegCut,
+  type SkirtCut,
 } from '../game/catalog'
 import type {AvatarRig} from './avatar-rig'
-import {streetShading} from './creator-ink'
+import {setBottomCraftUniforms, setTopCraftUniforms, streetShading} from './creator-ink'
+import {paintStarterDetails, settleStarterHood, starterDetailMaxIndex, starterDetailsOf, starterDetailTriangles} from './starter-details'
 
 export {
   NPC_ONLY_OUTFIT_ITEMS,
@@ -105,22 +112,26 @@ const TOP_RECIPES: Record<string, TopRecipe> = {
   top_linen_shirt: {primary: '#ece5d4', sleeve: '#ece5d4', trim: '#8d9b87', inner: '#f7f4ec'},
   top_rider_vest: {primary: '#d98a2b', sleeve: '#1c2329', trim: '#ffd257', inner: '#1c2329'},
   top_lijiang_shell: {primary: '#1e9d91', sleeve: '#1a7d74', trim: '#14191e', inner: '#28343b'},
-  top_guochao_pankou: {primary: '#1c242b', sleeve: '#1c242b', trim: '#d8b46a', inner: '#c84b3c'},
-  top_night_moto: {primary: '#161b22', sleeve: '#1f2630', trim: '#20d6c1', inner: '#2b3440'},
+  // IDOK-674: dark pieces lifted off pure black so value + hue separate them (墨蓝 / 石墨黑), matching catalog swatches.
+  top_guochao_pankou: {primary: '#252c3c', sleeve: '#252c3c', trim: '#d8b46a', inner: '#c84b3c'},
+  top_night_moto: {primary: '#24272d', sleeve: '#2b333e', trim: '#20d6c1', inner: '#2b3440'},
   top_traffic_volunteer: {primary: '#d8ee1e', sleeve: '#192332', trim: '#d8ee1e', inner: '#192332'},
   top_traffic_police_shirt: {primary: '#7ab8e6', sleeve: '#7ab8e6', trim: '#18253c', inner: '#18253c'},
+  top_cover_dusk: {primary: '#d3c19f', sleeve: '#d3c19f', trim: '#bfab86', inner: '#e8decb'},
 }
 
 const BOTTOM_RECIPES: Record<string, BottomRecipe> = {
-  bottom_default_pants: {main: '#2a2c30', belt: '#1d1e21'},
-  bottom_guilin_cargo: {main: '#2d3238', belt: '#1b1f24'},
+  // IDOK-674 dark-trouser family, each its own hue/value: 石墨黑 / 炭灰 / 墨蓝 / 灰青 / 玄青 / 夜黑.
+  bottom_default_pants: {main: '#303236', belt: '#1d1e21'},
+  bottom_guilin_cargo: {main: '#3d4044', belt: '#1b1f24'},
   bottom_linen_shorts: {main: '#a9977b', belt: '#6f5c43'},
-  bottom_rider_pants: {main: '#252a30', belt: '#ffc53d'},
-  bottom_lijiang_tech: {main: '#353d44', belt: '#20d6c1'},
-  bottom_guochao_drape: {main: '#1c2026', belt: '#b89658'},
-  bottom_night_moto: {main: '#181c22', belt: '#20d6c1'},
+  bottom_rider_pants: {main: '#323e4b', belt: '#ffc53d'},
+  bottom_lijiang_tech: {main: '#394752', belt: '#20d6c1'},
+  bottom_guochao_drape: {main: '#233036', belt: '#b89658'},
+  bottom_night_moto: {main: '#22262c', belt: '#20d6c1'},
   bottom_traffic_duty: {main: '#1b2330', belt: '#dce6ee'},
   bottom_police_trousers: {main: '#1a263a', belt: '#1b2028'},
+  bottom_cover_dusk: {main: '#34405a', belt: '#1f232b'},
 }
 
 const SHOES_RECIPES: Record<string, ShoesRecipe> = {
@@ -132,6 +143,7 @@ const SHOES_RECIPES: Record<string, ShoesRecipe> = {
   shoes_guochao_sneaker: {upper: '#2a2d31', accent: '#d8b46a', sole: '#4a3121'},
   shoes_night_moto: {upper: '#171a1f', accent: '#20d6c1', sole: '#ffc53d'},
   shoes_traffic_duty: {upper: '#16191e', accent: '#2f3844', sole: '#111418'},
+  shoes_cover_dusk: {upper: '#efebe3', accent: '#b9a27d', sole: '#f5f2ec'},
 }
 
 const STARTER_PATTERNS: Record<string, number> = {
@@ -140,7 +152,51 @@ const STARTER_PATTERNS: Record<string, number> = {
   top_starter_plaid: 2,
   top_starter_track: 3,
   top_starter_shell: 4,
-  top_starter_hoodie: 5,
+  // top_starter_hoodie (5) moved to the v7 craft shader (kangaroo pocket + rib bands).
+  top_cover_dusk: 6,
+}
+
+const _ss = THREE.MathUtils.smoothstep
+
+/**
+ * R5 open wide hem: a full-length, untapered wide leg (flare >= .12 — linen wide / drape / wide cords / linen shorts)
+ * falls straight over the shoe instead of gathering back to the sock width over the 2 cm cuff band.
+ * R7: the R6 `straight` calf fill + cuff press is gone — pressing the cuff 14% under a filled calf pinched a lantern
+ * curve at the ankle; the plain flare drop (as on the linen shorts) already hangs in one line.
+ */
+export function isOpenHemCut(cut: LegCut | undefined, shortHem: number): boolean {
+  return !!cut && shortHem <= 0 && !(cut.taper ?? 0) && (cut.flare ?? 0) >= .12
+}
+
+/**
+ * IDOK-674 smooth trouser silhouette: radial scale about the leg axis (x ±0.092, z -0.014) as a pure function of
+ * the rest position (+ the per-vertex `shoe` pin, itself shared by every welded twin), so coincident vertices of any
+ * zone (hem/sock, crotch, waist) always move together.
+ * Exactly 1 at y >= 0.88, at the centre line and below the sock (y <= 0.087), so belt, top hem and shoes never move.
+ * `shoe`: a shoe vertex (sock cuff aside) or any glb vertex welded to one — it keeps the gentle 2 cm ankle ease for
+ * every cut, so an open hem never stretches the shoe collar.
+ */
+export function legCutScale(y: number, ax: number, cut: LegCut | undefined, shortHem: number, shoe = false): number {
+  let s = 1
+  if (cut) {
+    s += (cut.flare ?? 0) * (1 - _ss(y, .30, .86))
+      + (cut.thigh ?? 0) * _ss(y, .40, .62) * (1 - _ss(y, .74, .88))
+      + (cut.knee ?? 0) * _ss(y, .40, .48) * (1 - _ss(y, .54, .62))
+      - (cut.taper ?? 0) * (1 - _ss(y, .13, .40))
+  }
+  // Bare legs under shorts are slimmer than the trouser tube; blend just under the hem instead of a hard step.
+  if (shortHem > 0) s += (.79 - s) * (1 - _ss(y, shortHem - .035, shortHem - .005))
+  // Ankle: exactly 1 at / below the shoe collar (y <= .087). Tapered / short cuts and the shoe ease in over the sock
+  // band (.087 → .108); an open wide hem holds its full width down to y = .094, so the free cuff ring hangs straight
+  // and only a near-flat underside ring (sock-shadow tinted) turns in to the shoe collar — no lantern / jogger cuff.
+  const ankleTop = !shoe && isOpenHemCut(cut, shortHem) ? .094 : .108
+  s = 1 + (s - 1) * _ss(y, .087, ankleTop) * _ss(ax, .006, .035)
+  return y >= .88 ? 1 : s
+}
+
+/** Base hex of a top (recipe primary) or bottom (recipe main) — what the figure actually renders. */
+export function garmentBaseHex(id: string): string {
+  return id.startsWith('top_') ? resolveTopRecipe(id).primary : resolveBottomRecipe(id).main
 }
 
 /** The daypack modelled into figure.glb (hidden since IDOK-133; colours kept for the recolour pass). */
@@ -251,7 +307,8 @@ export function partitionCityWalkerGeometry(skinned: THREE.SkinnedMesh): Partiti
   const skinIdxAttr = geom.getAttribute('skinIndex') as THREE.BufferAttribute | undefined
   const skinWgtAttr = geom.getAttribute('skinWeight') as THREE.BufferAttribute | undefined
   const bones = skinned.skeleton?.bones ?? []
-  const count = posAttr.count
+  // IDOK-674 R4a: baked 3D garment details sit after the glb vertices (starter-details.ts) and keep their own zones.
+  const count = Math.min(posAttr.count, (geom.userData.starterDetailBase as number | undefined) ?? posAttr.count)
   const zones = new Uint8Array(count)
   const originalColors = new Float32Array(count * 3)
   const vertHex = new Array<string>(count)
@@ -290,6 +347,7 @@ export function partitionCityWalkerGeometry(skinned: THREE.SkinnedMesh): Partiti
     s.add(b)
   }
   for (let t = 0; t < idxAttr.count; t += 3) {
+    if (idxAttr.getX(t) >= count || idxAttr.getX(t + 1) >= count || idxAttr.getX(t + 2) >= count) continue
     const ka = posKeys[idxAttr.getX(t)]
     const kb = posKeys[idxAttr.getX(t + 1)]
     const kc = posKeys[idxAttr.getX(t + 2)]
@@ -384,6 +442,7 @@ export function partitionCityWalkerGeometry(skinned: THREE.SkinnedMesh): Partiti
     const a = idxAttr.getX(t)
     const b = idxAttr.getX(t + 1)
     const c = idxAttr.getX(t + 2)
+    if (a >= count || b >= count || c >= count) continue
     if (
       zones[a] === OUTFIT_ZONE.BUILTIN_PACK ||
       zones[b] === OUTFIT_ZONE.BUILTIN_PACK ||
@@ -1292,6 +1351,31 @@ function syncVolunteerClothShader(
   }
 }
 
+const SKIRT_PATTERN: Readonly<Record<SkirtCut['pattern'], number>> = {plain: 0, pleat: 1, check: 2}
+
+/** Colour, cloth pattern and hem flare of the female skirt (+0 draws: uniforms and a position rewrite only). */
+function applySkirtCut(skirt: THREE.Mesh, cut: SkirtCut): void {
+  const mat = skirt.material as THREE.MeshStandardMaterial
+  mat.color.set(cut.color)
+  const u = skirt.userData.skirt as {uSkirt: {value: THREE.Vector4}; uSkirtLine: {value: THREE.Color}; uSkirtBand: {value: THREE.Color}} | undefined
+  if (u) {
+    u.uSkirt.value.set(SKIRT_PATTERN[cut.pattern], 24, 0, 0)
+    u.uSkirtLine.value.set(cut.line)
+    u.uSkirtBand.value.set(cut.band ?? cut.line)
+  }
+  const pos = skirt.geometry.attributes.position as THREE.BufferAttribute
+  const rest = (skirt.userData.skirtRest ??= pos.clone()) as THREE.BufferAttribute
+  if (skirt.userData.skirtFlare === cut.flare) return
+  skirt.userData.skirtFlare = cut.flare
+  // Only the hem band (rest y < 0.6) widens; the hip rings and the weights stay put.
+  for (let i = 0; i < pos.count; i++) {
+    const x = rest.getX(i), y = rest.getY(i), z = rest.getZ(i)
+    const k = y < .6 ? cut.flare : 1
+    pos.setXYZ(i, x * k, y, (z + .022) * k - .022)
+  }
+  pos.needsUpdate = true
+}
+
 /**
  * Runtime avatar wardrobe applier attached to `figure` + `AvatarRig`.
  * Handles `+0` Draw Call `COLOR_0` updates, `BUILTIN_PACK` toggling, and cached `head`/`torso` accessories.
@@ -1311,6 +1395,36 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
     skirtIndex=new THREE.Uint16BufferAttribute(visible,1)
   }
   const garmentRest = figure.userData.creatorBody && skinned ? skinned.geometry.attributes.position.clone() : null
+  // IDOK-674 R4a: 3D hood / collar pieces baked into the creator body (starter-details.ts). The current top's detail
+  // triangles ride in one fixed-capacity index [body or skirt-cut body][details][zero pad] → still one draw call.
+  const details = skinned && partition && fullIndex && figure.userData.creatorBody ? starterDetailsOf(skinned.geometry) : undefined
+  const detailIndex = details && fullIndex
+    ? details.base + details.count <= 0xffff
+      ? new THREE.Uint16BufferAttribute(new Uint16Array(fullIndex.count + starterDetailMaxIndex(details)), 1)
+      : new THREE.Uint32BufferAttribute(new Uint32Array(fullIndex.count + starterDetailMaxIndex(details)), 1)
+    : undefined
+  let detailIndexKey = ''
+  // IDOK-674: the 108-vertex sock cuff of figure_m/f (glb #f2efe8 in the shoe band).
+  const sockMask = partition
+    ? Uint8Array.from(partition.zones, (z, i) => Number(z === OUTFIT_ZONE.SHOES_ACCENT &&
+        matchPaletteHex(partition.originalColors[i * 3], partition.originalColors[i * 3 + 1], partition.originalColors[i * 3 + 2]) === '#f2efe8'))
+    : null
+  // IDOK-674 R5: shoe vertices (sock cuff aside) + every glb vertex welded to one (same 1e-5 rest key) — the open
+  // wide hem keeps them on the gentle ankle ease, so the shoe never stretches and the shoe / sock seam stays welded.
+  const shoePin = garmentRest && partition && sockMask
+    ? (() => {
+        const n = partition.zones.length
+        const key = (i: number) =>
+          `${Math.round(garmentRest.getX(i) * 1e5)},${Math.round(garmentRest.getY(i) * 1e5)},${Math.round(garmentRest.getZ(i) * 1e5)}`
+        const shoe = (i: number) => {
+          const z = partition.zones[i]
+          return !sockMask[i] && (z === OUTFIT_ZONE.SHOES_UPPER || z === OUTFIT_ZONE.SHOES_ACCENT || z === OUTFIT_ZONE.SHOES_SOLE)
+        }
+        const welded = new Set<string>()
+        for (let i = 0; i < n; i++) if (garmentRest.getY(i) < .11 && shoe(i)) welded.add(key(i))
+        return Uint8Array.from({length: n}, (_, i) => Number(garmentRest.getY(i) < .11 && welded.has(key(i))))
+      })()
+    : null
   const hatCache = new Map<string, THREE.Mesh | null>()
   const bagCache = new Map<string, THREE.Mesh | null>()
 
@@ -1367,20 +1481,33 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
     const orig = partition.originalColors
     const female = figure.userData.creatorBody === 'f'
     const position = skinned.geometry.attributes.position
+    const topDetails = !!details && starterDetailTriangles(details, outfit.top) !== null
     if (female && outfit.top === 'top_starter_chinese') cPrimary.set('#dbc8cc')
     if (female && outfit.bottom === 'bottom_starter_sport') cBottom.set('#62778a')
     if (female && outfit.top === 'top_starter_office') cPrimary.set('#e4e1d6')
     // Stored starter IDs predate the street wardrobe. Preserve them for existing saves.
+    // IDOK-674 v7 construction (undefined for volunteer / duty / officer / cover pieces, which keep their r10 looks).
+    const topCraft = TOP_CRAFT[outfit.top]
+    const bottomCraft = BOTTOM_CRAFT[outfit.bottom]
     const summerTop = outfit.top === 'top_starter_sport'
     const shortSleeve =
       summerTop ||
       outfit.top === 'top_starter_outdoor' ||
       (!female && outfit.top === 'top_starter_office') ||
-      outfit.top === 'top_traffic_police_shirt'
-    const shorts = outfit.bottom === 'bottom_starter_sport' || outfit.bottom === 'bottom_starter_outdoor' || (female && outfit.bottom === 'bottom_starter_knit')
+      outfit.top === 'top_traffic_police_shirt' ||
+      outfit.top === 'top_linen_shirt' ||
+      topCraft?.sleeve === 'short'
+    // Female skirts (FEMALE_SKIRT) cover a bare leg below the 0.56 short hem; other lengths come from the craft.
+    const shorts = outfit.bottom === 'bottom_starter_sport' || outfit.bottom === 'bottom_starter_outdoor' || (female && !!FEMALE_SKIRT[outfit.bottom])
+    const hemLength = bottomCraft?.length
     const wideLeg = female && outfit.bottom === 'bottom_starter_chinese'
-    const starterTop = outfit.top.startsWith('top_starter_') || outfit.top === 'top_default_tee'
-    const starterBottom = outfit.bottom.startsWith('bottom_starter_') || outfit.bottom === 'bottom_default_pants'
+    // Free daily pieces colour like the starters: one fabric per garment, self-fabric waistband.
+    const starterTop = outfit.top.startsWith('top_starter_') || outfit.top.startsWith('top_daily_') || outfit.top === 'top_default_tee'
+    const starterBottom = outfit.bottom.startsWith('bottom_starter_') || outfit.bottom.startsWith('bottom_daily_') || outfit.bottom === 'bottom_default_pants'
+    const legCut: LegCut | undefined = wideLeg
+      ? {...bottomCraft?.cut, flare: (bottomCraft?.cut?.flare ?? 0) + .16}
+      : bottomCraft?.cut
+    const shortHem = shorts ? .56 : hemLength ? BOTTOM_HEM_HEIGHT[hemLength] : 0
     const uniforms = (skinned.material as THREE.Material).userData?.clothing
     const effectiveVest = resolveEffectiveVestMode(outfit.top)
     const dutyBottomMode: 'none' | 'volunteer' | 'officer' =
@@ -1397,14 +1524,19 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
     )
     if (uniforms && skin) {
       if (!skinned.geometry.hasAttribute('clothZone')) {
-        const ids = Float32Array.from(zones, z => [OUTFIT_ZONE.TOP_PRIMARY,OUTFIT_ZONE.TOP_SLEEVE,OUTFIT_ZONE.TOP_TRIM,OUTFIT_ZONE.TOP_INNER].some(v=>v===z) ? 1 :
-          z===OUTFIT_ZONE.BOTTOM_MAIN || z===OUTFIT_ZONE.BOTTOM_BELT ? 2 : z===OUTFIT_ZONE.SHOES_UPPER ? 3 : 0)
+        // Full vertex count: baked 3D details (R4a) carry their own zones 4 weave / 5 rib / 6 smooth trim.
+        const ids = new Float32Array(position.count)
+        zones.forEach((z, i) => {
+          ids[i] = [OUTFIT_ZONE.TOP_PRIMARY,OUTFIT_ZONE.TOP_SLEEVE,OUTFIT_ZONE.TOP_TRIM,OUTFIT_ZONE.TOP_INNER].some(v=>v===z) ? 1 :
+            z===OUTFIT_ZONE.BOTTOM_MAIN || z===OUTFIT_ZONE.BOTTOM_BELT ? 2 : z===OUTFIT_ZONE.SHOES_UPPER ? 3 : 0
+        })
+        if (details && details.base + details.count <= ids.length) ids.set(details.built.zone, details.base)
         skinned.geometry.setAttribute('clothZone',new THREE.BufferAttribute(ids,1))
       }
       uniforms.schoolTop.value = Number(outfit.top === 'top_starter_campus')
       uniforms.skinTone.value.copy(skin)
       uniforms.sleeve.value = summerTop && !female ? .145 : shortSleeve ? .36 : 1
-      uniforms.shortHem.value = shorts ? .56 : 0
+      uniforms.shortHem.value = shortHem
       uniforms.sandal.value = Number(outfit.shoes==='shoes_starter_sport')
       // IDOK-229 present-day starter looks: printed detail in the clothing shader (no extra geometry/draws).
       const pattern = STARTER_PATTERNS[outfit.top] ?? 0
@@ -1413,7 +1545,26 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
       uniforms.patA.value.set(pattern === 2 ? '#ebe8e0' : accent)
       uniforms.patB.value.set(accent)
       uniforms.legStripe.value = Number(outfit.bottom === 'bottom_starter_track')
+      setTopCraftUniforms(uniforms, topCraft, cPrimary)
+      // R4a: the 3D collar / hood replaces the painted neck band of this top.
+      if (topDetails) uniforms.gTopA.value.x = 0
+      setBottomCraftUniforms(uniforms, bottomCraft, cBottom)
     }
+    // Sock cuff (glb #f2efe8 below the knee): blend it into the trouser hem instead of a white band + black ring.
+    const sockTone = bottomCraft && figure.userData.creatorBody
+      ? outfit.shoes === 'shoes_starter_sport' && skin
+        ? skin.clone()
+        : hemLength === 'crop' && skin
+          ? skin.clone()
+          : shortHem > 0
+            ? cShoeAcc.clone()
+            // R4a: wide legs read as a straight drop — the hem's inner band sits in shadow, not as an inward taper
+            : cBottom.clone().multiplyScalar((legCut?.flare ?? 0) >= .24 ? .34 : (legCut?.flare ?? 0) > .1 ? .45 : .8).lerp(cShoe, .12)
+      : null
+    // R5: on an open wide hem the free cuff ring hangs straight as the last band of the trouser leg (hem-shade tone);
+    // only the ring welded to the shoe collar keeps the sock / inside-shadow tone, so the flat underside reads as the
+    // dark opening of the hem.
+    const sockOpenTone = sockTone && isOpenHemCut(legCut, shortHem) ? cBottom.clone().multiplyScalar(.82) : null
     for (let i = 0; i < zones.length; i++) {
       const z = zones[i]
       if (garmentRest && (z === OUTFIT_ZONE.TOP_SLEEVE || z === OUTFIT_ZONE.TOP_PRIMARY) && Math.abs(garmentRest.getX(i)) > .37) {
@@ -1421,11 +1572,15 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
         const scale = shortSleeve ? 1 - .39*THREE.MathUtils.smoothstep(Math.abs(x),.40,.747) : 1
         position.setXYZ(i,x,1.44 + (y-1.44)*scale,-.059+(depth+.059)*scale)
       }
-      if (garmentRest && z === OUTFIT_ZONE.BOTTOM_MAIN) {
+      if (garmentRest && garmentRest.getY(i) < .88 && z !== OUTFIT_ZONE.BUILTIN_PACK) {
+        // Every zone in the leg band takes the same position-only scale, so hem / sock / crotch seams never split.
         const x = garmentRest.getX(i), y = garmentRest.getY(i), depth = garmentRest.getZ(i)
-        const scale = y < .85 ? (shorts && y < .55 ? .79 : wideLeg ? 1.16 : 1) : 1
-        const mid = Math.sign(x) * .092
-        position.setXYZ(i, mid + (x-mid)*scale, y, -.014+(depth+.014)*scale)
+        const scale = legCutScale(y, Math.abs(x), legCut, shortHem, shoePin?.[i] === 1)
+        if (scale === 1) position.setXYZ(i, x, y, depth)
+        else {
+          const mid = Math.sign(x) * .092
+          position.setXYZ(i, mid + (x-mid)*scale, y, -.014+(depth+.014)*scale)
+        }
       }
       if (z === OUTFIT_ZONE.LOCKED_SKIN || z === OUTFIT_ZONE.LOCKED_HAIR) {
         if (skin && z === OUTFIT_ZONE.LOCKED_SKIN) colAttr.setXYZ(i,skin.r,skin.g,skin.b)
@@ -1447,6 +1602,8 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
       if (skin && figure.userData.creatorBody) {
         const shirt = z === OUTFIT_ZONE.TOP_PRIMARY || z === OUTFIT_ZONE.TOP_SLEEVE || z === OUTFIT_ZONE.TOP_TRIM || z === OUTFIT_ZONE.TOP_INNER
         if (shirt && starterTop) _tmpColor.copy(cPrimary)
+        // Craft shop tops: the shader draws trims/inner/collars, so glb trim islands stop fighting it (sleeves keep their tone).
+        else if (shirt && topCraft && z !== OUTFIT_ZONE.TOP_SLEEVE) _tmpColor.copy(cPrimary)
         if (z === OUTFIT_ZONE.BOTTOM_BELT && starterBottom) _tmpColor.copy(cBottom)
       }
       if (outfit.top === 'top_traffic_volunteer') {
@@ -1477,7 +1634,13 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
           }
         }
       }
+      if (sockTone && sockMask?.[i]) _tmpColor.copy(sockOpenTone && !shoePin?.[i] ? sockOpenTone : sockTone)
       colAttr.setXYZ(i, _tmpColor.r, _tmpColor.g, _tmpColor.b)
+    }
+    if (details && topDetails) {
+      paintStarterDetails(details, outfit.top, cPrimary, new THREE.Color(resolveOutfitItemDef(outfit.top)?.accentHex ?? '#efece4'), colAttr)
+      // any bag rides on the back: the hood pile folds flat under it (rest positions stay in the bake)
+      if (settleStarterHood(details, position, outfit.bag !== 'bag_none')) position.needsUpdate = true
     }
     if (garmentRest) position.needsUpdate = true
     colAttr.needsUpdate = true
@@ -1494,11 +1657,35 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
     const hair = rig.attachments.head?.getObjectByName('creator-hair')
     if (hair) hair.visible = outfit.hat === 'hat_none'
     if(skirt && skirtIndex && fullIndex && skinned){
-      skirt.visible=outfit.bottom==='bottom_starter_outdoor'||outfit.bottom==='bottom_starter_knit'
-      // 针织开衫 (female) pairs with a brown pleated midi skirt; 短袖 T 恤 keeps the sage knee skirt.
-      ;(((skirt as THREE.Mesh).material) as THREE.MeshStandardMaterial).color.set(outfit.bottom==='bottom_starter_knit'?'#7d604c':'#72776d')
+      // The skirt mesh only exists on figure_f. 针织开衫 → brown pleated skirt, 短袖 T 恤 → sage A-line,
+      // 墨绿格纹学院裤 → its pleated check skirt.
+      const cut = FEMALE_SKIRT[outfit.bottom]
+      skirt.visible=!!cut
+      if(cut)applySkirtCut(skirt as THREE.Mesh, cut)
       skinned.geometry.setIndex(skirt.visible?skirtIndex:fullIndex)
       if(skirt.visible)skinned.geometry.setDrawRange(0,skirtIndex.count)
+    }
+    if (details && detailIndex && fullIndex && skinned && partition) {
+      const g = skinned.geometry
+      const skirtCut = !!(skirt?.visible && skirtIndex)
+      const main = skirtCut && skirtIndex ? skirtIndex : fullIndex
+      const mainCount = skirtCut && skirtIndex ? skirtIndex.count : showBuiltin ? partition.totalIndexCount : partition.bodyIndexCount
+      const tris = starterDetailTriangles(details, outfit.top)
+      if (!tris) {
+        if (g.index === detailIndex) g.setIndex(main)
+      } else {
+        const key = `${skirtCut ? 's' : 'f'}${mainCount}|${outfit.top}`
+        if (key !== detailIndexKey) {
+          const arr = detailIndex.array as Uint16Array | Uint32Array
+          for (let i = 0; i < mainCount; i++) arr[i] = main.getX(i)
+          arr.set(tris, mainCount)
+          arr.fill(0, mainCount + tris.length)
+          detailIndex.needsUpdate = true
+          detailIndexKey = key
+        }
+        if (g.index !== detailIndex) g.setIndex(detailIndex)
+        g.setDrawRange(0, mainCount + tris.length)
+      }
     }
     const headAnchor = rig.attachments.head
     if (headAnchor) {
@@ -1540,7 +1727,6 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
       ? {...previewOutfit}
       : resolveVisualOutfit(savedEquipped, {ridingEbike, autoHelmetOnRide})
     appliedOutfit = effective
-    figure.userData.starterDetails?.apply(effective)
     applyColorZones(effective)
     syncAccessories(effective)
     figure.userData.appliedOutfit = {...effective}

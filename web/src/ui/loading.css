@@ -1,101 +1,150 @@
-/* 载入（IDOK-140）——三级：进城全屏卡 / 场景雾幕 / 角落街区胶囊。只用 theme.css 的 --ui-* 变量。 */
+/* 载入（IDOK-140；S1 重做）——三级：进城全屏宣纸 / 场景雾幕 / 角落小签。只用 theme.css 的 --ui-* 变量。
+   进城是一整张宣纸：Logo、一道墨线进度、四枚阶段小印（IDOK-495）、等宽百分比、一句轮换的话。朱砂只在失败（紧急）和「重试」上出现。 */
 
 /* ── 一级 · 进城 ─────────────────────────────────────────── */
-#boot.ld-full{z-index:110;transition:opacity 420ms var(--ui-ease)}
-.ld-full .boot-card{width:min(360px,80vw)}
+#boot.ld-full{z-index:110;background:var(--ui-paper);color:var(--ui-ink);transition:opacity 360ms var(--ui-ease)}
+/* 从标题页进：宣纸在标题画面上化开（opacity 0→1），不闪一帧空白；深链直进则同一帧就铺满 */
+#boot.ld-full.enter{opacity:0}
+#boot.ld-full.out{pointer-events:none}
+.ld-full .boot-card{width:min(320px,80vw);transition:opacity 280ms var(--ui-ease),transform 360ms var(--ui-ease),filter 360ms var(--ui-ease)}
+/* 收起：背后的城已经在动。纸面淡去，卡片微微上浮、晕开半个像素——像晨雾散开，不是一刀切 */
+#boot.ld-full.out .boot-card{opacity:0;transform:translateY(calc(var(--ui-rise) * -.5));filter:blur(1.5px)}
+.ld-full .boot-logo{width:min(200px,56vw);margin-bottom:28px}
 .ld-full .boot-card h1{margin-bottom:22px}
 
 /* 填充和圆点都用 transform 推进：合成线程上跑，主线程忙着解码街区时也不会和百分比脱节 */
-.ld-full .boot-bar{position:relative;height:4px;overflow:visible;border-radius:2px;background:rgba(42,61,60,.14)}
+.ld-full .boot-bar{position:relative;height:2px;overflow:visible;border-radius:0;background:var(--ui-paper-line)}
 .ld-full .boot-bar i,.ld-full .boot-bar b{position:absolute;inset:0;transition:transform .35s var(--ui-ease)}
-.ld-full .boot-bar i{width:auto;border-radius:2px;background:linear-gradient(90deg,var(--ui-seal),var(--ui-seal-hi));
-  transform-origin:left center;transform:scaleX(var(--fraction,0))}
+.ld-full .boot-bar i{width:auto;border-radius:0;background:var(--ui-ink);transform-origin:left center;transform:scaleX(var(--fraction,0))}
 .ld-full .boot-bar b{transform:translateX(calc((var(--fraction,0) - 1) * 100%));pointer-events:none}
-.ld-full .boot-bar b:after{content:'';position:absolute;right:-4px;top:-2px;width:8px;height:8px;border-radius:50%;
-  background:var(--ui-seal);box-shadow:0 0 0 3px var(--ui-seal-wash)}
-.ld-full .boot-bar.idle i{animation:ld-breathe 2.4s ease-in-out infinite}
+.ld-full .boot-bar b:after{content:'';position:absolute;right:-3px;top:-2px;width:6px;height:6px;border-radius:var(--ui-r-xs);background:var(--ui-ink)}
+
+/* 四段节点（IDOK-495）：清单 · 地标 · 首瓦片 · 可操作。四枚 9px 小方印由发丝线串起，只用墨：
+   未开始是淡墨框；进行中墨从印底洇上来，洇到的高度就是这一段的真实进度，墨色轻轻呼吸；完成是一方实心墨印。
+   几段可以同时在走（地标与街区并行下载），各自如实显示。 */
+.ld-steps{display:flex;align-items:center;margin:14px 0 0;padding:0;list-style:none}
+.ld-steps li{display:flex;align-items:center;flex:none;min-width:0;font:400 11px/1 var(--ui-serif);letter-spacing:.12em;color:var(--ui-ink-3);
+  transition:color var(--ui-slow) var(--ui-ease)}
+.ld-steps li:not(:last-child){flex:1}
+.ld-steps li:not(:last-child):after{content:'';flex:1;min-width:10px;height:1px;margin:0 8px;background:var(--ui-paper-line);
+  transition:background var(--ui-slow) var(--ui-ease)}
+.ld-steps i{position:relative;flex:none;box-sizing:border-box;width:9px;height:9px;margin-right:6px;overflow:hidden;
+  border:1px solid var(--ui-paper-line-strong);border-radius:var(--ui-r-xs);
+  transition:border-color var(--ui-slow) var(--ui-ease),background-color var(--ui-slow) var(--ui-ease)}
+.ld-steps i:after{content:'';position:absolute;inset:1px;border-radius:1px;background:var(--ui-ink);opacity:0;
+  transform-origin:center bottom;transform:scaleY(var(--f,0));transition:transform .35s var(--ui-ease),opacity var(--ui-slow) var(--ui-ease)}
+.ld-steps span{white-space:nowrap}
+.ld-steps [data-state=active]{color:var(--ui-ink-soft)}
+.ld-steps [data-state=active] i{border-color:var(--ui-ink-soft)}
+.ld-steps [data-state=active] i:after{opacity:.5;animation:ld-ink 1.8s ease-in-out infinite alternate}
+.ld-steps [data-state=done]{color:var(--ui-ink)}
+.ld-steps [data-state=done] i{border-color:var(--ui-ink);background-color:var(--ui-ink)}
+.ld-steps [data-state=done] i:after{opacity:0}
+.ld-steps [data-state=done]:after{background:var(--ui-paper-line-strong)}
+@keyframes ld-ink{from{opacity:.3}to{opacity:.66}}
 
 .ld-row{display:flex;justify-content:space-between;align-items:baseline;margin-top:14px}
-.ld-full .boot-card .ld-row p{margin:0;font-size:13px;letter-spacing:.14em;opacity:.86}
-.ld-percent{font:600 15px/1 var(--ui-serif);color:var(--ui-seal);font-variant-numeric:tabular-nums}
-.ld-percent:not(:empty):after{content:'%';margin-left:1px;font-size:10px;opacity:.7}
-.ld-full .boot-card .ld-detail{margin:5px 0 0;min-height:1.4em;text-align:left;font-size:11px;letter-spacing:.06em;
-  font-variant-numeric:tabular-nums;opacity:.55}
+.ld-full .boot-card .ld-row p{margin:0;font-size:13px;letter-spacing:.14em;color:var(--ui-ink-soft);opacity:1}
+.ld-percent{font:600 var(--ui-fs-md)/1 var(--ui-num);color:var(--ui-ink);font-variant-numeric:tabular-nums}
+.ld-percent:not(:empty):after{content:'%';margin-left:1px;font-size:11px;color:var(--ui-ink-soft)}
+.ld-full .boot-card .ld-detail{margin:6px 0 0;min-height:1.4em;text-align:left;font-size:11px;letter-spacing:.04em;
+  font-variant-numeric:tabular-nums;color:var(--ui-ink-3);opacity:1}
+/* 慢网：一行温和的墨字，前缀一粒呼吸的墨点；不用朱砂——慢不是错 */
+.ld-full .boot-card .ld-slow{display:flex;align-items:center;gap:8px;margin:10px 0 0;font-size:var(--ui-fs-xs);line-height:1.5;letter-spacing:.08em;
+  text-align:left;color:var(--ui-ink-soft);opacity:1;animation:ld-in .4s var(--ui-ease)}
+.ld-full .boot-card .ld-slow:before{content:'';flex:none;width:4px;height:4px;border-radius:50%;background:var(--ui-ink-soft);animation:ld-ink 1.4s ease-in-out infinite alternate}
 
-.ld-tipbox{margin-top:30px;padding-top:16px;border-top:1px solid rgba(42,61,60,.12)}
-.ld-tipbox small{display:inline-block;margin-bottom:8px;padding:1px 6px 1px 8px;border:1px solid var(--ui-seal);border-radius:3px;
-  color:var(--ui-seal);font-size:10px;letter-spacing:.3em}
-.ld-full .boot-card .ld-tip{margin:0;min-height:3.4em;font-size:12px;line-height:1.7;letter-spacing:.08em;opacity:.7;
+.ld-tipbox{margin-top:36px;padding-top:16px;border-top:1px solid var(--ui-paper-line)}
+.ld-tipbox small{display:none}
+.ld-full .boot-card .ld-tip{margin:0;min-height:3.4em;font-size:var(--ui-fs-xs);line-height:1.75;letter-spacing:.06em;color:var(--ui-ink-soft);opacity:1;
   transition:opacity .4s var(--ui-ease)}
 .ld-full .boot-card .ld-tip.dim{opacity:0}
 
-.ld-full.failed .boot-bar i{background:rgba(169,80,60,.32);animation:none}
+.ld-full.failed .boot-bar i{background:var(--ui-seal)}
 .ld-full.failed .boot-bar b{display:none}
-.ld-full.failed #boot-msg{color:var(--ui-seal);opacity:1}
+.ld-full.failed #boot-msg{color:var(--ui-seal)}
 .ld-full.failed .ld-percent{display:none}
-.ld-full.failed .ld-detail{opacity:.78}
+.ld-full.failed .ld-detail{color:var(--ui-ink-soft)}
+/* 失败停在哪一段，哪一方印转朱砂 */
+.ld-full.failed .ld-steps [aria-current=step]{color:var(--ui-seal)}
+.ld-full.failed .ld-steps [aria-current=step] i{border-color:var(--ui-seal)}
+.ld-full.failed .ld-steps [aria-current=step] i:after{background:var(--ui-seal);opacity:.7;animation:none}
 
-/* 按钮：实心印章红 + 描边次按钮 */
-.ld-actions{display:flex;justify-content:center;gap:10px;margin-top:20px}
+/* 按钮：「重试」是这一屏唯一的朱砂；其余线框 */
+.ld-actions{display:flex;justify-content:center;gap:10px;margin-top:24px}
 .ld-actions[hidden]{display:none}
-.ld-btn{display:inline-flex;align-items:center;justify-content:center;height:34px;padding:0 20px;border:1px solid var(--ui-seal);
-  border-radius:var(--ui-r-pill);background:var(--ui-seal);color:var(--ui-paper);font-family:inherit;font-size:13px;font-weight:500;line-height:1;letter-spacing:.14em;
-  text-decoration:none;cursor:pointer;transition:background var(--ui-fast),border-color var(--ui-fast),color var(--ui-fast)}
+.ld-btn{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:var(--ui-h);padding:0 20px;border:1px solid var(--ui-seal);
+  border-radius:var(--ui-r-ctl);background:var(--ui-seal);color:var(--ui-paper);font:500 var(--ui-fs-sm)/1 var(--ui-serif);letter-spacing:var(--ui-track);
+  text-decoration:none;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background var(--ui-fast),border-color var(--ui-fast),color var(--ui-fast),transform var(--ui-fast)}
 .ld-btn:hover{background:var(--ui-seal-hi);border-color:var(--ui-seal-hi)}
-.ld-btn:focus-visible{outline:2px solid var(--ui-seal-light);outline-offset:2px}
-.ld-btn.ghost{background:transparent;border-color:rgba(42,61,60,.28);color:var(--ui-ink-800)}
-.ld-btn.ghost:hover{border-color:var(--ui-ink-800);background:rgba(42,61,60,.05)}
+.ld-btn:active{transform:scale(var(--ui-press))}
+.ld-btn:focus-visible{outline:2px solid var(--ui-focus);outline-offset:2px}
+.ld-btn.ghost{background:transparent;border-color:var(--ui-paper-line-strong);color:var(--ui-ink)}
+.ld-btn.ghost:hover{border-color:var(--ui-ink);background:var(--ui-paper-fill)}
 .ld-btn:disabled{opacity:.5;cursor:default}
-.ld-cancel{margin-top:18px}
+.ld-cancel{margin-top:20px}
 .ld-cancel[hidden]{display:none}
 
 /* ── 二级 · 场景雾幕 ─────────────────────────────────────── */
-.ld-veil{position:fixed;inset:0;z-index:111;display:grid;place-items:center;color:var(--ui-paper);opacity:0;
-  background:radial-gradient(ellipse at 50% 45%,rgba(214,226,224,.42),rgba(20,33,30,.66));
-  -webkit-backdrop-filter:blur(6px) saturate(.9);backdrop-filter:blur(6px) saturate(.9);transition:opacity .28s var(--ui-ease)}
+.ld-veil{position:fixed;inset:0;z-index:111;display:grid;place-items:center;color:var(--ui-text);opacity:0;
+  background:var(--ui-scrim);-webkit-backdrop-filter:var(--ui-blur-mask);backdrop-filter:var(--ui-blur-mask);transition:opacity .28s var(--ui-ease)}
 .ld-veil.in{opacity:1}
-.ld-veil section{min-width:220px;padding:22px 28px 20px;text-align:center;border:1px solid var(--ui-glass-line-soft);
-  border-radius:var(--ui-r-lg);background:var(--ui-glass-strong);box-shadow:var(--ui-shadow-2)}
-.ld-veil svg{display:block;width:44px;height:44px;margin:0 auto;fill:none;stroke:var(--ui-glass-line-soft);stroke-width:3}
-.ld-veil .arc{stroke:var(--ui-seal-light);stroke-linecap:round;transform:rotate(-90deg);transform-origin:center;
+.ld-veil section{min-width:220px;padding:24px 28px 20px;text-align:center;border-radius:var(--ui-r-lg);background:var(--ui-surface);
+  outline:1px solid var(--ui-line);outline-offset:calc(-1 * var(--ui-frame))}
+.ld-veil svg{display:block;width:40px;height:40px;margin:0 auto;fill:none;stroke:var(--ui-line);stroke-width:2.5}
+.ld-veil .arc{stroke:var(--ui-text);stroke-linecap:round;transform:rotate(-90deg);transform-origin:center;
   transition:stroke-dasharray .3s var(--ui-ease)}
-.ld-veil p{margin:14px 0 4px;font:500 14px/1.4 var(--ui-serif);letter-spacing:.2em}
-.ld-veil small{display:block;min-height:1.4em;font-size:11px;letter-spacing:.06em;font-variant-numeric:tabular-nums;opacity:.7}
+.ld-veil p{margin:14px 0 4px;font:500 var(--ui-fs-sm)/1.4 var(--ui-serif);letter-spacing:var(--ui-track-title)}
+.ld-veil small{display:block;min-height:1.4em;font-size:11px;letter-spacing:.04em;font-variant-numeric:tabular-nums;color:var(--ui-text-3)}
 .ld-veil .ld-btn{margin:14px auto 0}
-.ld-veil .ld-btn.ghost{border-color:var(--ui-glass-line);color:var(--ui-paper)}
-.ld-veil .ld-btn.ghost:hover{border-color:var(--ui-paper);background:rgba(244,239,226,.08)}
+.ld-veil .ld-btn.ghost{border-color:var(--ui-line-strong);color:var(--ui-text)}
+.ld-veil .ld-btn.ghost:hover{border-color:var(--ui-line-hover);background:var(--ui-fill)}
 .ld-veil .ld-btn[hidden]{display:none}
 .ld-place{display:none}
 
-/* 去某处：雾立刻起，地名居中；300 ms 后还没到才出现进度环 */
-.ld-veil.travel{background:radial-gradient(ellipse at 50% 55%,rgba(232,236,230,.97),rgba(205,218,214,.98));color:#3b4a45;
+/* 联机进场：没连上之前停住操作（IDOK-652） */
+.ld-veil.mp-gate{z-index:109}
+.ld-veil.mp-gate[hidden]{display:none}
+.ld-veil.mp-gate section{box-sizing:border-box;width:min(300px,86vw)}
+.mp-gate svg{animation:ld-spin 1.4s linear infinite}
+.mp-gate.halted svg{display:none}
+.mp-gate.halted p{margin-top:0}
+.mp-gate-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:16px}
+.mp-gate-actions[hidden]{display:none}
+.ld-veil .mp-gate-actions .ld-btn{margin:0;padding:0 16px;white-space:nowrap}
+
+/* 去某处：宣纸雾立刻起，地名居中；300 ms 后还没到才出现进度环 */
+.ld-veil.travel{background:color-mix(in srgb,var(--ui-paper) 97%,transparent);color:var(--ui-ink);
   -webkit-backdrop-filter:none;backdrop-filter:none;transition-duration:.45s}
-.ld-veil.travel section{border-color:transparent;background:none;box-shadow:none}
-.ld-veil.travel svg{stroke:rgba(42,61,60,.16)}
-.ld-veil.travel .arc{stroke:var(--ui-seal)}
-.ld-veil.travel .ld-btn.ghost{border-color:rgba(42,61,60,.28);color:var(--ui-ink-800)}
+.ld-veil.travel section{background:none;outline:0}
+.ld-veil.travel svg{stroke:var(--ui-paper-line)}
+.ld-veil.travel .arc{stroke:var(--ui-ink)}
+.ld-veil.travel small{color:var(--ui-ink-3)}
+.ld-veil.travel .ld-btn.ghost{border-color:var(--ui-paper-line-strong);color:var(--ui-ink)}
+.ld-veil.travel .ld-btn.ghost:hover{border-color:var(--ui-ink);background:var(--ui-paper-fill)}
 .ld-veil.travel .ld-place{display:block;font:600 36px/1.2 var(--ui-serif);letter-spacing:.42em;padding-left:.42em;
-  transform:translateY(8px);transition:transform .6s var(--ui-ease)}
+  transform:translateY(var(--ui-rise));transition:transform var(--ui-slow) var(--ui-ease)}
 .ld-veil.travel.in .ld-place{transform:none}
 .ld-veil.travel:not(.busy) svg,.ld-veil.travel:not(.busy) p,.ld-veil.travel:not(.busy) small{visibility:hidden}
-.ld-veil.travel svg{width:28px;height:28px;margin-top:18px}
-.ld-veil.travel p{font-size:12px;letter-spacing:.16em;opacity:.8}
+.ld-veil.travel svg{width:24px;height:24px;margin-top:20px}
+.ld-veil.travel p{font-size:var(--ui-fs-xs);letter-spacing:.16em;color:var(--ui-ink-soft)}
 
-/* ── 三级 · 角落 ─────────────────────────────────────────── */
-.ld-corner{position:fixed;right:16px;bottom:110px;z-index:55;display:flex;align-items:center;gap:7px;padding:6px 12px 6px 9px;
-  border:1px solid var(--ui-glass-line-soft);border-radius:var(--ui-r-pill);background:var(--ui-glass);
-  color:var(--ui-paper);font-size:11px;letter-spacing:.08em;
+/* ── 三级 · 角落（z-index:4 永不反盖展开的工具册页，统入墨青匾印框） ─── */
+.ld-corner{position:fixed;right:16px;bottom:110px;z-index:4;display:flex;align-items:center;gap:8px;padding:6px 12px 6px 10px;
+  border:0;border-radius:var(--ui-plaque-r);background:var(--ui-plaque);
+  outline:1px solid var(--ui-plaque-frame);outline-offset:calc(-1px - var(--ui-plaque-inset));
+  color:var(--ui-text-2);font-size:11px;letter-spacing:.06em;
   font-variant-numeric:tabular-nums;pointer-events:none;animation:ld-in .2s var(--ui-ease)}
 .ld-corner[hidden]{display:none}
 .ld-corner i,.ld-inline[aria-busy=true]:after{content:'';display:inline-block;width:12px;height:12px;box-sizing:border-box;
-  border:1.5px solid var(--ui-glass-line);border-top-color:var(--ui-seal-light);border-radius:50%;animation:ld-spin .9s linear infinite}
+  border:1.5px solid var(--ui-line-strong);border-top-color:var(--ui-text);border-radius:50%;animation:ld-spin .9s linear infinite}
 .ld-inline[aria-busy=true]:after{margin-left:6px;vertical-align:-2px}
-.ld-inline progress{display:block;width:100%;height:3px;margin-top:6px;accent-color:var(--ui-seal)}
+.ld-inline progress{display:block;width:100%;height:3px;margin-top:6px;accent-color:var(--ui-paper)}
 
 .ld-skeleton{position:fixed;left:50%;top:50%;z-index:60;width:220px;padding:12px 14px;transform:translate(-50%,-50%);
-  border:1px solid var(--ui-glass-line-soft);border-radius:var(--ui-r-lg);background:var(--ui-glass-solid);box-shadow:var(--ui-shadow-1)}
-.ld-skeleton i{display:block;height:9px;margin:9px 0;border-radius:var(--ui-r-sm);
-  background:linear-gradient(90deg,rgba(244,239,226,.12) 30%,rgba(244,239,226,.26) 50%,rgba(244,239,226,.12) 70%) 0 0/300% 100%;
+  border:1px solid var(--ui-line);border-radius:var(--ui-r-lg);background:var(--ui-surface)}
+.ld-skeleton i{display:block;height:8px;margin:9px 0;border-radius:var(--ui-r-xs);
+  background:linear-gradient(90deg,var(--ui-fill) 30%,var(--ui-fill-2) 50%,var(--ui-fill) 70%) 0 0/300% 100%;
   animation:ld-shimmer 1.4s linear infinite}
 .ld-skeleton i:nth-child(2){width:82%}
 .ld-skeleton i:last-child{width:56%}
@@ -103,18 +152,48 @@
 @keyframes ld-spin{to{transform:rotate(360deg)}}
 @keyframes ld-in{from{opacity:0}to{opacity:1}}
 @keyframes ld-shimmer{from{background-position:100% 0}to{background-position:0 0}}
-@keyframes ld-breathe{0%,100%{filter:brightness(1)}50%{filter:brightness(1.14)}}
 
 /* 触屏：右下是摇杆和动作键，顶部被账号/天气/小地图占满——放到左侧「视野」下面 */
 @media (pointer:coarse) and (not (any-pointer:fine)){
   .ld-corner{right:auto;bottom:auto;left:calc(12px + env(safe-area-inset-left));top:calc(192px + env(safe-area-inset-top))}
 }
+/* 竖屏：钱包「接活」牌占着左侧 188–218，角标站到它右边（IDOK-616） */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:560px) and (min-height:501px){
+  .ld-corner{left:auto;right:calc(100px + env(safe-area-inset-right));padding:6px 10px 6px 8px;letter-spacing:.02em}
+}
 @media (max-width:600px){
   .ld-veil.travel .ld-place{font-size:26px}
 }
+/* 窄屏（≤340px，约 256px 宽的卡）：节点字距、连线留白收一档，四段仍一行 */
+@media (max-width:340px){
+  .ld-steps li{letter-spacing:.06em}
+  .ld-steps li:not(:last-child):after{margin:0 5px}
+  .ld-steps i{margin-right:4px}
+}
+/* 横屏手机：进城卡收紧，Logo、进度、节点、重试按钮一屏放下 */
+@media (max-height:520px) and (orientation:landscape){
+  .ld-full .boot-logo{width:132px;margin-bottom:16px}
+  .ld-steps{margin-top:10px}
+  .ld-row{margin-top:10px}
+  .ld-tipbox{margin-top:18px;padding-top:10px}
+  .ld-full .boot-card .ld-tip{min-height:0}
+  .ld-full .boot-card .ld-slow{margin-top:6px}
+  .ld-actions{margin-top:14px}
+}
+/* 很矮的横屏（≤400px 高）：轮换的小贴士让位，进度信息优先 */
+@media (max-height:400px) and (orientation:landscape){
+  .ld-full .boot-logo{width:104px;margin-bottom:10px}
+  .ld-tipbox{display:none}
+}
 @media (prefers-reduced-motion:reduce){
   #boot.ld-full{transition:opacity 120ms!important}
+  .ld-full .boot-card{transition:none!important}
+  #boot.ld-full.out .boot-card{transform:none;filter:none}
+  .ld-steps li,.ld-steps i,.ld-steps i:after,.ld-steps li:after{transition:none}
+  .ld-steps [data-state=active] i:after,.ld-full .boot-card .ld-slow,.ld-full .boot-card .ld-slow:before{animation:none}
   .ld-veil{transition:none}
   .ld-full .boot-bar i,.ld-full .boot-bar b,.ld-veil .arc,.ld-veil.travel .ld-place{transition:none}
-  .ld-skeleton i,.ld-corner,.ld-corner i,.ld-inline:after,.ld-full .boot-bar.idle i{animation:none!important}
+  .ld-skeleton i,.ld-corner{animation:none!important}
+  .mp-gate svg{animation-duration:3s}
+  .ld-corner i,.ld-inline[aria-busy=true]:after{animation-duration:2.4s!important;animation-iteration-count:infinite!important}
 }

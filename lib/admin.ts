@@ -1,4 +1,5 @@
 import { invalid, passwordHash, Problem, random } from './auth'
+import {weakPassword} from './weak-password'
 import { labels } from './feedback-contract'
 import { isSocialType, userSocialIdentities } from './social'
 
@@ -81,9 +82,12 @@ export async function adminList(db: D1Database, path: string, params: URLSearchP
     const where=filters.length?' WHERE '+filters.join(' AND '):''
     const {results}=await db.prepare(`SELECT aa.*,
       a.nickname AS actor_nickname,a.email AS actor_email,a.email_placeholder AS actor_placeholder,
-      t.nickname AS target_nickname,t.email AS target_email,t.email_placeholder AS target_placeholder
+      t.nickname AS target_nickname,t.email AS target_email,t.email_placeholder AS target_placeholder,
+      mp.id AS mp_account_id,mp.nickname AS mp_nickname
       FROM admin_audit aa
       LEFT JOIN users a ON a.id=aa.actor_id
+      LEFT JOIN users mp ON ((aa.target_type='mp' AND aa.action IN ('mp.ban','mp.unban','mp.dismiss','mp.cheat_capture.delete')) OR (aa.target_type='uid' AND aa.action='mp.kick'))
+        AND mp.uid=CASE WHEN length(aa.target_id) BETWEEN 1 AND 15 AND ltrim(aa.target_id,'0123456789')='' THEN CAST(aa.target_id AS BIGINT) END
       LEFT JOIN users t ON aa.target_type='user' AND t.id=aa.target_id${where} ORDER BY aa.id DESC LIMIT 51`).bind(...args).all()
     return json({items:results.slice(0,50).map(row=>({...row,detail:typeof row.detail==='string'?JSON.parse(row.detail):row.detail})),
       next_cursor:results.length>50?String(results[49].id):null})
@@ -154,7 +158,9 @@ export async function adminList(db: D1Database, path: string, params: URLSearchP
   }
   if (!users) {
     const status = params.get('status'),
-      user = params.get('user')
+      user = params.get('user'),
+      email = params.get('email')?.trim().toLowerCase(),
+      role = params.get('role')
     if(status==='pending')filters.push(pendingFilter)
     else if (status) {
       if (!Object.hasOwn(labels, status)) invalid()
@@ -166,19 +172,41 @@ export async function adminList(db: D1Database, path: string, params: URLSearchP
       filters.push('f.user_id=?')
       args.push(user)
     }
+    if (email) {
+      filters.push('LOWER(u.email)=?')
+      args.push(email)
+    }
+    if (role) {
+      if (!['admin', 'user'].includes(role)) invalid()
+      filters.push('u.role=?')
+      args.push(role)
+    }
   }
-  const select = users
+  const selectBase = users
     ? `u.id,u.email,u.nickname,u.verified,u.role,u.created_at,u.signup_method,u.email_placeholder,u.banned_at,u.ban_reason,
     (SELECT count(*) FROM feedback WHERE user_id=u.id) feedback_count,
     (SELECT max(submitted_at) FROM feedback WHERE user_id=u.id) last_submitted_at FROM users u`
-    : `f.id,f.user_id,f.title,f.kind,f.status,u.email,u.nickname,f.lat,f.lon,f.multica_issue,f.pr_url,f.submitted_at,f.updated_at,
+    : `f.id,f.user_id,f.title,f.kind,f.status,u.email,u.nickname,u.role AS submitter_role,f.lat,f.lon,f.multica_issue,f.pr_url,f.submitted_at,f.updated_at,
     (SELECT count(*) FROM feedback_messages WHERE feedback_id=f.id AND author_kind='user' AND id>f.admin_read_id) unread,(SELECT count(*) FROM feedback_photos WHERE feedback_id=f.id AND ready=1) photo_count FROM feedback f JOIN users u ON u.id=f.user_id`
-  const { results } = await db
-    .prepare(
-      `SELECT ${alias}.rowid AS page_key,${select} ${filters.length ? 'WHERE ' + filters.join(' AND ') : ''} ORDER BY ${alias}.rowid DESC LIMIT 51`,
-    )
-    .bind(...args)
-    .all()
+  const selectWithAppeal = users ? selectBase : `f.ban_record_id,f.appeal_triage,${selectBase}`
+  let results: Record<string, unknown>[]
+  try {
+    results = (await db
+      .prepare(
+        `SELECT ${alias}.rowid AS page_key,${selectWithAppeal} ${filters.length ? 'WHERE ' + filters.join(' AND ') : ''} ORDER BY ${alias}.rowid DESC LIMIT 51`,
+      )
+      .bind(...args)
+      .all()).results
+  } catch (error) {
+    if (!users && /column|no such column/i.test(String((error as Error)?.message ?? error))) {
+      results = (await db
+        .prepare(
+          `SELECT ${alias}.rowid AS page_key,${selectBase} ${filters.length ? 'WHERE ' + filters.join(' AND ') : ''} ORDER BY ${alias}.rowid DESC LIMIT 51`,
+        )
+        .bind(...args)
+        .all()).results
+    } else throw error
+  }
   const page = results.slice(0,50)
   const social = new Map<unknown, Record<string,unknown>[]>()
   if (users && page.length) {
@@ -191,9 +219,15 @@ export async function adminList(db: D1Database, path: string, params: URLSearchP
       social.set(user_id,group)
     }
   }
+  const parseTriage = (raw: unknown) => {
+    if (typeof raw !== 'string') return raw ?? null
+    try { return JSON.parse(raw) } catch { return null }
+  }
   return json({
     items: page
-      .map(({ page_key, ...row }) => (users ? { ...row, verified: !!row.verified, email_placeholder: !!row.email_placeholder, social: social.get(row.id) ?? [] } : row)),
+      .map(({ page_key, ...row }) => (users
+        ? { ...row, verified: !!row.verified, email_placeholder: !!row.email_placeholder, social: social.get(row.id) ?? [] }
+        : { ...row, ban_record_id: row.ban_record_id ?? null, appeal_triage: parseTriage(row.appeal_triage) })),
     next_cursor: results.length > 50 ? String(results[49].page_key) : null,
   })
 }
@@ -349,6 +383,7 @@ export async function adminSetPassword(db: D1Database, actor: string, id: string
   if (provided && (provided.length < 8 || provided.length > 256))
     return json({ error: { code: 'invalid_input', message: '密码长度需 8–256 位' } }, 400)
   const password = provided || random(6) + random(2).toUpperCase()
+  if(provided&&weakPassword(provided))throw new Problem(400,'weak_password','密码容易猜测，请换一个更长的独特密码')
   const salt = random(16)
   await db.batch([
     db

@@ -33,6 +33,11 @@ export const ACTIVE_VIOLATIONS: readonly ActiveViolation[] = Object.freeze([
   'red_light_run',
 ])
 
+export const ALL_ACTIVE_VIOLATIONS: readonly ActiveViolation[] = Object.freeze([
+  ...ACTIVE_VIOLATIONS,
+  'sidewalk_riding',
+])
+
 export interface DutyFineTable {
   no_helmet: number
   bike_double: number
@@ -40,6 +45,7 @@ export interface DutyFineTable {
   illegal_mod: number
   wrong_way: number
   red_light_run: number
+  sidewalk_riding: number
 }
 
 export const DEFAULT_FINE_YUAN: Readonly<DutyFineTable> = Object.freeze({
@@ -49,7 +55,30 @@ export const DEFAULT_FINE_YUAN: Readonly<DutyFineTable> = Object.freeze({
   illegal_mod: 100,
   wrong_way: 50,
   red_light_run: 50,
+  sidewalk_riding: 50,
 })
+
+function normalizeFineYuan(value: number | null | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.round(value)) : fallback
+}
+
+/**
+ * 罚款标准表单一真源（controller 与罚款终端共用）：
+ *  - 未覆写项回落 `DEFAULT_FINE_YUAN`，每项取整且 ≥1 元；
+ *  - `sidewalk_riding`（走人行道）未单独覆写时跟随解析后的 `wrong_way`（逆行同档处罚）。
+ */
+export function resolveDutyFineTable(custom?: Partial<DutyFineTable> | null): DutyFineTable {
+  const wrongWay = normalizeFineYuan(custom?.wrong_way, DEFAULT_FINE_YUAN.wrong_way)
+  return {
+    no_helmet: normalizeFineYuan(custom?.no_helmet, DEFAULT_FINE_YUAN.no_helmet),
+    bike_double: normalizeFineYuan(custom?.bike_double, DEFAULT_FINE_YUAN.bike_double),
+    ebike_overload: normalizeFineYuan(custom?.ebike_overload, DEFAULT_FINE_YUAN.ebike_overload),
+    illegal_mod: normalizeFineYuan(custom?.illegal_mod, DEFAULT_FINE_YUAN.illegal_mod),
+    wrong_way: wrongWay,
+    red_light_run: normalizeFineYuan(custom?.red_light_run, DEFAULT_FINE_YUAN.red_light_run),
+    sidewalk_riding: normalizeFineYuan(custom?.sidewalk_riding, wrongWay),
+  }
+}
 
 export const PLAYER_COMMISSION_RATE = 0.1
 
@@ -66,6 +95,7 @@ export const VIOLATION_LABELS: Readonly<Record<ActiveViolation, string>> = Objec
   illegal_mod: '非法改装',
   wrong_way: '逆向行驶',
   red_light_run: '闯红灯',
+  sidewalk_riding: '走人行道',
 })
 
 export const VIOLATION_BUBBLE_LINES: Readonly<Record<ActiveViolation, readonly string[]>> = Object.freeze({
@@ -75,6 +105,7 @@ export const VIOLATION_BUBBLE_LINES: Readonly<Record<ActiveViolation, readonly s
   illegal_mod: ['这就拆除改装件恢复原厂', '合规上路才安心'],
   wrong_way: ['马上调头顺向骑行', '以后一定按道顺行'],
   red_light_run: ['宁等三分不抢一秒', '下次一定看清信号灯'],
+  sidewalk_riding: ['马上推车下人行道', '下次一定不走人行道'],
 })
 
 export const TRAFFIC_DUTY_DURATION_SEC = 600
@@ -211,7 +242,9 @@ export function isInJiefangZone(pos: Position | null): boolean {
 
 export type DutyPhase = 'idle' | 'active' | 'summary'
 
-export type ViolationBreakdown = Record<ActiveViolation, number>
+export type ViolationBreakdown = Record<Exclude<ActiveViolation, 'sidewalk_riding'>, number> & {
+  sidewalk_riding?: number
+}
 
 export interface DutyGearState {
   readonly hasWhistle: boolean
@@ -235,6 +268,9 @@ export interface ScreenMarkerSnapshot {
   visible: boolean
 }
 
+/** `citation`：开单后米纸气泡；`escape`：侧后方拦车失败时违规车“走咯！下次一定…”墨玉气泡。 */
+export type DutyBubbleKind = 'citation' | 'escape'
+
 export interface DutyBubbleSnapshot {
   id: string
   actor: Actor
@@ -248,6 +284,16 @@ export interface DutyBubbleSnapshot {
   screenX: number
   screenY: number
   visible: boolean
+  /** 气泡类型（旧调用方缺省视为 `citation`）。 */
+  kind: DutyBubbleKind
+  /** 气泡关联的违章列表（开单：已开具项；逃逸：车上未处理违章）。 */
+  violations?: ActiveViolation[]
+  /** 逃逸气泡第一行短喊（朱砂浅色），如 `走咯！`。 */
+  shout?: string
+  /** 逃逸气泡第二行承诺（纸色），如 `下次一定带头盔，也不走人行道！`。 */
+  vow?: string
+  /** 气泡总时长（秒），供 UI 计算淡出时机。 */
+  durationSec?: number
 }
 
 export interface ShiftSettlement {
@@ -368,6 +414,8 @@ export interface WhistleCiteResult {
     | 'already_cited'
     | 'not_violator'
     | 'out_of_range'
+    /** IDOK-541：剧情模式下从侧面 / 车尾拦车，违规车加速跑路。 */
+    | 'escaped'
   actor?: Actor
   violation?: ActiveViolation
   violations?: ActiveViolation[]
@@ -546,12 +594,45 @@ export interface TrafficDutyHost {
   signalRangeM?: number
   stopDurationSec?: number
   fineTable?: Partial<DutyFineTable>
+  /**
+   * 显式开启“车头正前方拦车”几何（E/F 正面 100% 靠边、Q 正面高概率停；侧面 0.80 / 车尾 0.85 跑路）。
+   * 缺省时仅在解放桥剧情执勤（剧情覆盖已在真实桥面车流落地）时自动开启；显式 `false` 强制关闭。
+   */
+  enforceFrontalIntercept?: boolean
+  /** 可选随机数生成器（默认 `Math.random`；单测可注入确定性序列）。 */
+  random?: () => number
   violationWeights?: DutyViolationWeights
   twoWheelShare?: number
   mountContainer?: HTMLElement
   arbiterWired?: boolean
+  /** Opt-in beta shortcut pill (.td-entry) & quick-teleport toggle; disabled by default in production. */
+  enableEntryShortcut?: boolean
   alwaysShowEntry?: boolean
   enableDutyKeys?: boolean
+}
+
+export interface DutyEntryShortcutPolicyInput {
+  search?: string | null
+}
+
+/**
+ * Opt-in gate for the internal beta "解放桥交警" top HUD shortcut button & one-click teleport.
+ * Kept disabled by default in both production and local dev builds so players discover the officer
+ * naturally on Jiefang Bridge; enable explicitly with `?duty-entry` / `?duty-entry=1` (or `?duty-shortcut=1`).
+ */
+export function shouldEnableDutyEntryShortcut(input: DutyEntryShortcutPolicyInput = {}): boolean {
+  const rawSearch = input?.search ?? ''
+  const query = rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch
+  const params = new URLSearchParams(query)
+  const flag =
+    params.get('duty-entry') ??
+    params.get('dutyEntry') ??
+    params.get('duty-shortcut') ??
+    params.get('dutyShortcut')
+  if (flag === null) return false
+  const norm = flag.trim().toLowerCase()
+  if (norm === '0' || norm === 'false' || norm === 'off' || norm === 'no') return false
+  return true
 }
 
 export interface TrafficDutyController {
@@ -598,7 +679,7 @@ export interface TrafficDutyController {
   canOpenStory(): boolean
   canOpenFineTerminal(): boolean
   /** Clamps player position inside Jiefang Bridge bounds during active duty and emits warning if clamped. */
-  clampPlayerPos(pos: Position): {pos: Position; clamped: boolean; warning: string | null}
+  clampPlayerPos(pos: Position, options?: {emitHostClamp?: boolean}): {pos: Position; clamped: boolean; warning: string | null}
   getInteractCandidate(walkLocks?: {
     active?: boolean
     modalOrOverlayBlocked?: boolean
@@ -623,7 +704,7 @@ export function formatDutyReportTitle(totalFineYuan: number, zoneName?: string |
   return `${prefix} · 10分钟模拟罚单 ¥${Math.max(0, Math.round(totalFineYuan))}`
 }
 
-const ACTIVE_VIOLATION_SET = new Set<string>(ACTIVE_VIOLATIONS)
+const ACTIVE_VIOLATION_SET = new Set<string>(ALL_ACTIVE_VIOLATIONS)
 
 export function isActiveViolation(value: unknown): value is ActiveViolation {
   return typeof value === 'string' && ACTIVE_VIOLATION_SET.has(value)

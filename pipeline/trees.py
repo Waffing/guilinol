@@ -128,9 +128,12 @@ def build_species_specs() -> list[dict]:
 
     # -------------------------------------------------------------------------
     # 1. banyan — 小叶榕/高山榕 (Ficus microcarpa)
-    # Multi-stem fused buttress trunk 1.5-1.9m across at base; low broad spreading crown
-    # (crown W=15.0m, crown H=9.2m, ratio 1.63x); thick secondary-trunk pillar prop roots
-    # (D=0.36-0.44m); bundled aerial root curtains of varied lengths.
+    # Multi-stem fused buttress trunk ~1.30m across at base (compact enough to stay
+    # strictly inside 2.2m arterial verges and 1.66m tree pits even at 1.24x scale);
+    # low broad spreading crown (crown W=14.7m, crown H=9.8m, ratio 1.50x);
+    # high aerial root curtains suspended strictly above >=3.0m road clearance
+    # (IDOK-608: grounded outer ±2.2m pillar prop roots removed so they never
+    # encroach onto adjacent bike lanes, motor lanes, or guardrails).
     # -------------------------------------------------------------------------
     ban_leaf = leaf('banyan')
     ban_wood = wood('banyanTrunk')
@@ -142,31 +145,27 @@ def build_species_specs() -> list[dict]:
             {'scale': [0.94, 1.05, 0.95], 'lean': 0.03, 'tint': [1.03, 1.02, 0.94]},
         ],
         'near': [
-            # Massive central core + 5 thick fused buttress root-stems (total base span ~1.68m within 1.2-2.0m!)
+            # Massive central core + 5 compact fused buttress root-stems (base span ~1.30m within 1.2-2.0m, r<=0.66m)
             {'op': 'tube', **ban_wood, 'sides': 8, 'pts': [
-                [0.0, -1.5, 0.0, 0.80], [0.0, 0.0, 0.0, 0.70], [0.04, 1.4, 0.02, 0.54], [0.06, 2.9, 0.0, 0.42],
+                [0.0, -1.5, 0.0, 0.58], [0.0, 0.0, 0.0, 0.51], [0.04, 1.4, 0.02, 0.44], [0.06, 2.9, 0.0, 0.36],
             ]},
-            {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[0.64, -1.2, 0.18, 0.32], [0.54, 0.0, 0.16, 0.30], [0.40, 1.0, 0.12, 0.23], [0.22, 2.5, 0.06, 0.18]]},
-            {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[-0.60, -1.2, 0.26, 0.30], [-0.52, 0.0, 0.22, 0.28], [-0.38, 1.0, 0.16, 0.22], [-0.18, 2.5, 0.08, 0.16]]},
-            {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[0.16, -1.2, -0.66, 0.31], [0.14, 0.0, -0.56, 0.29], [0.10, 1.0, -0.40, 0.22], [0.05, 2.5, -0.20, 0.17]]},
-            {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[-0.38, -1.2, -0.54, 0.28], [-0.32, 0.0, -0.46, 0.26], [-0.22, 0.9, -0.34, 0.20], [-0.12, 2.4, -0.16, 0.15]]},
-            {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[0.30, -1.2, 0.60, 0.29], [0.26, 0.0, 0.52, 0.27], [0.18, 0.9, 0.36, 0.21], [0.10, 2.4, 0.18, 0.16]]},
+            {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[0.47, -1.2, 0.13, 0.23], [0.41, 0.0, 0.12, 0.22], [0.30, 1.0, 0.09, 0.18], [0.17, 2.5, 0.05, 0.14]]},
+            {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[-0.45, -1.2, 0.19, 0.22], [-0.39, 0.0, 0.17, 0.21], [-0.28, 1.0, 0.12, 0.17], [-0.15, 2.5, 0.06, 0.13]]},
+            {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[0.12, -1.2, -0.49, 0.22], [0.11, 0.0, -0.42, 0.21], [0.08, 1.0, -0.31, 0.17], [0.04, 2.5, -0.16, 0.14]]},
+            {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[-0.29, -1.2, -0.40, 0.21], [-0.25, 0.0, -0.35, 0.20], [-0.18, 0.9, -0.26, 0.16], [-0.10, 2.4, -0.13, 0.12]]},
+            {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[0.23, -1.2, 0.45, 0.22], [0.20, 0.0, 0.40, 0.21], [0.14, 0.9, 0.28, 0.17], [0.08, 2.4, 0.14, 0.13]]},
             # 5 heavy horizontal-spreading limbs reaching deep into wide crown pads
             {'op': 'tube', **ban_wood, 'sides': 6, 'pts': [[0.08, 2.3, 0.02, 0.31], [2.1, 3.6, 0.70, 0.22], [3.8, 4.9, 1.25, 0.12]]},
             {'op': 'tube', **ban_wood, 'sides': 6, 'pts': [[0.02, 2.2, -0.02, 0.30], [-2.0, 3.5, -0.80, 0.21], [-3.7, 4.8, -1.40, 0.12]]},
             {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[0.04, 2.4, 0.05, 0.27], [-0.70, 3.7, 2.0, 0.19], [-1.30, 5.0, 3.55, 0.11]]},
             {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[0.06, 2.4, -0.05, 0.27], [0.90, 3.8, -1.95, 0.19], [1.65, 5.1, -3.45, 0.11]]},
             {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[0.06, 2.7, 0.0, 0.25], [0.25, 5.2, 0.15, 0.16], [0.35, 7.6, 0.1, 0.10]]},
-            # 3 thick grounded pillar prop-root secondary trunks (base D=0.38-0.46m, clear taper)
-            {'op': 'tube', **ban_wood, 'sides': 6, 'pts': [[2.25, -1.4, 0.76, 0.24], [2.20, 0.0, 0.74, 0.22], [2.14, 1.9, 0.72, 0.16], [2.10, 3.65, 0.70, 0.17]]},
-            {'op': 'tube', **ban_wood, 'sides': 6, 'pts': [[-2.15, -1.4, -0.84, 0.22], [-2.10, 0.0, -0.82, 0.20], [-2.04, 1.8, -0.80, 0.15], [-2.00, 3.55, -0.80, 0.16]]},
-            {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[-0.76, -1.4, 2.15, 0.20], [-0.74, 0.0, 2.10, 0.18], [-0.72, 1.9, 2.04, 0.14], [-0.70, 3.75, 2.00, 0.15]]},
-            # 4 clustered aerial-root curtain bundles (each bundle has 4 staggered rootlets of varied drop!)
+            # 4 high clustered aerial-root curtain bundles suspended cleanly inside the upper canopy (>=3.0m clear even at min scale)
             {'op': 'bundles', **ban_wood, 'clusters': [
-                {'p': [3.15, 4.4, 1.00], 'spread': 0.34, 'lengths': [1.5, 2.4, 3.0, 1.9], 'r': 0.044},
-                {'p': [-3.05, 4.3, -1.15], 'spread': 0.34, 'lengths': [2.7, 1.4, 2.2, 3.0], 'r': 0.044},
-                {'p': [-1.05, 4.4, 2.95], 'spread': 0.30, 'lengths': [1.7, 2.8, 1.3, 2.3], 'r': 0.040},
-                {'p': [1.35, 4.5, -2.85], 'spread': 0.30, 'lengths': [2.5, 1.6, 2.9, 2.0], 'r': 0.040},
+                {'p': [3.15, 4.8, 1.00], 'spread': 0.32, 'lengths': [1.1, 1.7, 2.1, 1.4], 'r': 0.040},
+                {'p': [-3.05, 4.7, -1.15], 'spread': 0.32, 'lengths': [1.9, 1.1, 1.6, 2.1], 'r': 0.040},
+                {'p': [-1.05, 4.8, 2.95], 'spread': 0.28, 'lengths': [1.2, 2.0, 1.0, 1.6], 'r': 0.036},
+                {'p': [1.35, 4.9, -2.85], 'spread': 0.28, 'lengths': [1.8, 1.2, 2.0, 1.5], 'r': 0.036},
             ]},
             # 9 broad overlapping organic blobs forming a low, wide dome (crown W ~14.7m, crown H ~9.8m -> W/H = 1.50!)
             {'op': 'blob', **ban_leaf, 'r': [3.85, 2.40, 3.55], 'p': [3.65, 4.95, 1.15], 'yaw': 0.3, 'seed': 17, 'subdiv': 1, 'jitter': 0.15},
@@ -180,17 +179,14 @@ def build_species_specs() -> list[dict]:
             {'op': 'blob', **ban_leaf, 'r': [3.45, 2.35, 3.35], 'p': [0.75, 9.95, 0.25], 'yaw': 0.6, 'seed': 127, 'subdiv': 1, 'jitter': 0.14},
         ],
         'mid': [
-            {'op': 'tube', **ban_wood, 'sides': 6, 'pts': [[0.0, -1.5, 0.0, 0.78], [0.04, 1.5, 0.0, 0.52], [0.06, 5.4, 0.0, 0.26]]},
-            {'op': 'tube', **ban_wood, 'sides': 4, 'pts': [[2.35, -1.2, 0.80, 0.20], [2.30, 4.8, 0.76, 0.14]]},
-            {'op': 'tube', **ban_wood, 'sides': 4, 'pts': [[-2.25, -1.2, -0.88, 0.19], [-2.20, 4.7, -0.85, 0.14]]},
+            {'op': 'tube', **ban_wood, 'sides': 6, 'pts': [[0.0, -1.5, 0.0, 0.60], [0.04, 1.5, 0.0, 0.44], [0.06, 5.4, 0.0, 0.24]]},
             {'op': 'blob', **ban_leaf, 'r': [4.8, 2.6, 4.4], 'p': [2.6, 5.6, 0.7], 'yaw': 0.3, 'seed': 17, 'subdiv': 0, 'jitter': 0.14},
             {'op': 'blob', **ban_leaf, 'r': [4.7, 2.6, 4.4], 'p': [-2.5, 5.5, -0.8], 'yaw': 1.6, 'seed': 31, 'subdiv': 0, 'jitter': 0.14},
             {'op': 'blob', **ban_leaf, 'r': [4.6, 2.5, 4.6], 'p': [-0.2, 5.8, 2.2], 'yaw': 2.3, 'seed': 47, 'subdiv': 0, 'jitter': 0.14},
             {'op': 'blob', **ban_leaf, 'r': [4.8, 2.8, 4.5], 'p': [0.1, 8.0, -0.3], 'yaw': 1.1, 'seed': 97, 'subdiv': 0, 'jitter': 0.14},
         ],
         'far': [
-            {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[0.0, -1.2, 0.0, 0.76], [0.05, 5.2, 0.0, 0.30]]},
-            {'op': 'tube', **ban_wood, 'sides': 3, 'pts': [[2.3, -1.0, 0.7, 0.19], [2.2, 4.6, 0.7, 0.14]]},
+            {'op': 'tube', **ban_wood, 'sides': 5, 'pts': [[0.0, -1.2, 0.0, 0.58], [0.05, 5.2, 0.0, 0.28]]},
             {'op': 'blob', **ban_leaf, 'r': [7.0, 3.2, 6.6], 'p': [0.0, 5.9, 0.0], 'yaw': 0.4, 'seed': 17, 'subdiv': 0, 'jitter': 0.13},
             {'op': 'blob', **ban_leaf, 'r': [5.0, 2.8, 4.8], 'p': [0.2, 8.2, 0.0], 'yaw': 1.8, 'seed': 97, 'subdiv': 0, 'jitter': 0.13},
         ],

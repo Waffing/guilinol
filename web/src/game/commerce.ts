@@ -11,6 +11,14 @@
  */
 
 import {
+  evaluateSharedEbikeCompEligibility,
+  localDayKey,
+  SHARED_EBIKE_COMPENSATION_REASON,
+  SHARED_EBIKE_COMPENSATION_YUAN,
+  type SharedEbikeCompEligibility,
+} from '../walk/shared-ebike-logic'
+import {AVATAR_KEY, AVATAR_OUTFIT_SLOTS, sanitizeAvatar, type Avatar} from '../../../lib/avatar'
+import {
   EBIKE_SERVICE_CATALOG,
   EBIKE_UPGRADES_BY_ID,
   EBIKE_VISUALS_BY_ID,
@@ -23,6 +31,7 @@ import {
   createDefaultVisualForModel,
   isPersonalEbikeModelId,
   resolvePersonalEbikeProfile,
+  type EquippedOutfit,
   type OutfitSlot,
   type PersistedEbikeUpgrades,
 } from './catalog'
@@ -43,7 +52,10 @@ import {
   getState,
   type OwnedPersonalEbike,
 } from './state'
-import {EBIKE_UPGRADE_MAX_KMH} from '../walk/tuning'
+import {
+  EBIKE_UPGRADE_MAX_KMH,
+} from '../walk/tuning'
+import {TITLE_BY_ID} from '../achievements/titles'
 
 import {rules} from '../smoke/data'
 import {RECENT_ACTION_LIMIT} from '../fishing/limits'
@@ -63,6 +75,7 @@ export type CatalogItemType =
   | 'ebike_upgrade'
   | 'ebike_visual'
   | 'ebike_service'
+  | 'title'
 
 export interface PurchaseRequest {
   shopId: string
@@ -84,6 +97,7 @@ export type PurchaseErrorCode =
   | 'VEHICLE_NOT_FOUND'
   | 'SHARED_UPGRADE_FORBIDDEN'
   | 'UPGRADE_CAP_EXCEEDED'
+  | 'TITLE_LOCKED'
   | 'PERSIST_FAILED'
 
 export interface PurchaseResult {
@@ -98,7 +112,7 @@ export interface PurchaseResult {
 }
 
 export interface RewardRequest {
-  source: 'mission_delivery' | 'mission_errand' | 'mission_taxi' | 'mission_race' | 'spot_bounty' | 'mission_first_clear'
+  source: 'mission_delivery' | 'mission_errand' | 'mission_taxi' | 'mission_race' | 'spot_bounty' | 'mission_first_clear' | 'achievement'
   refId: string
   amount: number
   firstClearOnly?: boolean
@@ -146,6 +160,39 @@ export function fishingTransaction(key:string,ref:string,change:(block:LocalSave
     return {ok:true,code:'OK',delta}
   }finally{inFlightLocks.delete(lock)}
 }
+/** 牌局结算：战绩与金币一次落盘，key 用 roundId 防重复结算。 */
+export function cardsTransaction(key: string, ref: string, change: (block: LocalSaveV1['cards']) => number | string) {
+  const lock = 'cards', base = getActiveSaveSnapshot()
+  if (inFlightLocks.has(lock)) return {ok: false, code: 'IN_FLIGHT', delta: 0}
+  if (!key || base.cards.recentActions.includes(key) || findIdempotentTx(base, key)) {
+    return {ok: false, code: 'IDEMPOTENT_REPLAY', delta: 0}
+  }
+  inFlightLocks.add(lock)
+  try {
+    const next = cloneSave(base)
+    const delta = change(next.cards)
+    if (typeof delta === 'string') return {ok: false, code: delta, delta: 0}
+    if (!Number.isSafeInteger(delta) || base.money + delta > MAX_SAFE_MONEY) return {ok: false, code: 'INVALID_AMOUNT', delta: 0}
+    if (base.money + delta < 0) return {ok: false, code: 'INSUFFICIENT_FUNDS', delta: 0}
+    next.money += delta
+    const at = Date.now(), txId = nextTxId(at)
+    next.updatedAt = at
+    if (delta !== 0) {
+      appendTx(next, {txId, at, idempotencyKey: key, kind: delta > 0 ? 'reward' : 'purchase', refId: `cards:${ref}`, delta, balanceAfter: next.money})
+    } else {
+      next.cards.recentActions = [...next.cards.recentActions, key].slice(-RECENT_ACTION_LIMIT)
+    }
+    if (!persistSaveSync(next)) return {ok: false, code: 'PERSIST_FAILED', delta: 0}
+    if (delta) {
+      _commitPersistedSlice({money: next.money, bumpWalletSeq: true})
+      emit({type: 'money:change', delta, balance: next.money, reason: 'cards', txId})
+    }
+    return {ok: true, code: 'OK', delta}
+  } finally {
+    inFlightLocks.delete(lock)
+  }
+}
+
 let txCounter = 0
 
 function nextTxId(nowMs: number): string {
@@ -217,6 +264,10 @@ export function quotePurchasePrice(
       if (!v) return null
       return calcFullServiceCost(v.batteryPct, v.durabilityPct)
     }
+    case 'title': {
+      const def = TITLE_BY_ID.get(itemId)
+      return def?.kind === 'purchase' ? def.price ?? null : null
+    }
     default:
       return null
   }
@@ -272,7 +323,11 @@ export function executePurchase(req: PurchaseRequest): PurchaseResult {
       realPrice = def.price
       nextSave.wardrobe.ownedItemIds.push(def.id)
       nextSave.wardrobe.equipped[def.slot] = def.id
-      postCommitEvents.push(() => emit({type: 'outfit:equip', equipped: {...nextSave.wardrobe.equipped}}))
+      const mirroredAvatar = syncAvatarOutfitInSave(nextSave)
+      postCommitEvents.push(() => {
+        emit({type: 'outfit:equip', equipped: {...nextSave.wardrobe.equipped}})
+        broadcastAvatarOutfitChange(mirroredAvatar)
+      })
     } else if (req.itemType === 'outfit_preset') {
       const preset = OUTFIT_PRESETS_BY_ID[req.itemId]
       if (!preset) return {ok: false, code: 'INVALID_ITEM', charged: 0, balanceAfter: baseSave.money}
@@ -290,7 +345,11 @@ export function executePurchase(req: PurchaseRequest): PurchaseResult {
         }
         nextSave.wardrobe.equipped[slot] = itemId
       }
-      postCommitEvents.push(() => emit({type: 'outfit:equip', equipped: {...nextSave.wardrobe.equipped}}))
+      const mirroredAvatar = syncAvatarOutfitInSave(nextSave)
+      postCommitEvents.push(() => {
+        emit({type: 'outfit:equip', equipped: {...nextSave.wardrobe.equipped}})
+        broadcastAvatarOutfitChange(mirroredAvatar)
+      })
     } else if (req.itemType === 'ebike_model') {
       if (!isPersonalEbikeModelId(req.itemId)) {
         return {ok: false, code: 'INVALID_ITEM', charged: 0, balanceAfter: baseSave.money}
@@ -424,6 +483,17 @@ export function executePurchase(req: PurchaseRequest): PurchaseResult {
           cost: chargedCost,
         }),
       )
+    } else if (req.itemType === 'title') {
+      // 成就面板的购买型称号：定价以称号目录为 SSOT，门槛（成就点/达成数）由引擎侧判定，
+      // 这里只挡重复购买与非法商品；真实余额扣减、落盘、事件走下面的统一六步流程。
+      const def = TITLE_BY_ID.get(req.itemId)
+      if (!def || def.kind !== 'purchase' || !Number.isSafeInteger(def.price ?? NaN)) {
+        return {ok: false, code: 'INVALID_ITEM', charged: 0, balanceAfter: baseSave.money}
+      }
+      if ((baseSave.achievements.titles ?? []).includes(req.itemId)) {
+        return {ok: true, code: 'ALREADY_OWNED', charged: 0, balanceAfter: baseSave.money}
+      }
+      realPrice = def.price ?? null
     } else {
       return {ok: false, code: 'INVALID_ITEM', charged: 0, balanceAfter: baseSave.money}
     }
@@ -559,6 +629,9 @@ export function creditReward(req: RewardRequest): RewardResult {
     if (!nextSave.economy.claimedSpotBounties.includes(req.refId)) {
       nextSave.economy.claimedSpotBounties.push(req.refId)
     }
+  } else if (req.source === 'achievement') {
+    // 成就奖励只发钱：不写任务/观景点账本，避免污染 missionsDone、completedMissionCounts 等统计。
+    // 领取标记存在 achievements.claimed 里，由成就引擎自己持久化。
   } else {
     if (!nextSave.missionsDone.includes(req.refId)) nextSave.missionsDone.push(req.refId)
     if (req.source === 'mission_first_clear' || req.firstClearOnly) {
@@ -644,6 +717,64 @@ export function applyFine(req: FineRequest): FineResult {
   return {ok: true, code: 'OK', charged, balanceAfter, txId}
 }
 
+function readStoredAvatar(): Avatar | undefined {
+  if (typeof localStorage === 'undefined') return undefined
+  try {
+    return sanitizeAvatar(JSON.parse(localStorage.getItem(AVATAR_KEY) ?? 'null'))
+  } catch {
+    return undefined
+  }
+}
+
+/** Mirrors `nextSave.wardrobe.equipped` into `nextSave[AVATAR_KEY].outfit` so cover, MP and creator edit stay in sync. */
+function syncAvatarOutfitInSave(nextSave: LocalSaveV1): Avatar | undefined {
+  const existing = sanitizeAvatar(nextSave[AVATAR_KEY]) ?? readStoredAvatar()
+  if (!existing) return undefined
+  const updated: Avatar = {...existing, outfit: {...nextSave.wardrobe.equipped}}
+  nextSave[AVATAR_KEY] = updated
+  return updated
+}
+
+function broadcastAvatarOutfitChange(updated: Avatar | undefined): void {
+  if (!updated) return
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(AVATAR_KEY, JSON.stringify(updated))
+    } catch {}
+  }
+  if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('glol:avatar-change', {detail: updated}))
+  }
+}
+
+/** Atomically equips a multi-slot owned outfit combination and syncs local avatar / MP / cover without flicker. */
+export function equipOutfit(nextEquipped: Partial<EquippedOutfit>): boolean {
+  const baseSave = getActiveSaveSnapshot()
+  const owned = new Set(baseSave.wardrobe.ownedItemIds)
+  const resolved: EquippedOutfit = {...baseSave.wardrobe.equipped}
+  let changed = false
+  for (const slot of AVATAR_OUTFIT_SLOTS) {
+    const id = nextEquipped[slot]
+    if (id === undefined) continue
+    const def = OUTFIT_ITEMS_BY_ID[id]
+    if (!def || def.slot !== slot || !owned.has(def.id)) return false
+    if (resolved[slot] !== def.id) {
+      resolved[slot] = def.id
+      changed = true
+    }
+  }
+  if (!changed) return true
+  const nextSave = cloneSave(baseSave)
+  nextSave.wardrobe.equipped = resolved
+  const mirroredAvatar = syncAvatarOutfitInSave(nextSave)
+  nextSave.updatedAt = Date.now()
+  if (!persistSaveSync(nextSave)) return false
+  _commitPersistedSlice({wardrobe: nextSave.wardrobe})
+  emit({type: 'outfit:equip', equipped: {...nextSave.wardrobe.equipped}})
+  broadcastAvatarOutfitChange(mirroredAvatar)
+  return true
+}
+
 /** Equips an owned single outfit piece immediately and persists to `glol.save.v1`. */
 export function equipOutfitItem(itemId: string): boolean {
   const def = OUTFIT_ITEMS_BY_ID[itemId]
@@ -652,10 +783,12 @@ export function equipOutfitItem(itemId: string): boolean {
   if (baseSave.wardrobe.equipped[def.slot] === def.id) return true
   const nextSave = cloneSave(baseSave)
   nextSave.wardrobe.equipped[def.slot] = def.id
+  const mirroredAvatar = syncAvatarOutfitInSave(nextSave)
   nextSave.updatedAt = Date.now()
   if (!persistSaveSync(nextSave)) return false
   _commitPersistedSlice({wardrobe: nextSave.wardrobe})
   emit({type: 'outfit:equip', equipped: {...nextSave.wardrobe.equipped}})
+  broadcastAvatarOutfitChange(mirroredAvatar)
   return true
 }
 
@@ -670,10 +803,12 @@ export function equipOutfitPreset(presetId: string): boolean {
   if (!owned) return false
   const nextSave = cloneSave(baseSave)
   nextSave.wardrobe.equipped = {...preset.items}
+  const mirroredAvatar = syncAvatarOutfitInSave(nextSave)
   nextSave.updatedAt = Date.now()
   if (!persistSaveSync(nextSave)) return false
   _commitPersistedSlice({wardrobe: nextSave.wardrobe})
   emit({type: 'outfit:equip', equipped: {...nextSave.wardrobe.equipped}})
+  broadcastAvatarOutfitChange(mirroredAvatar)
   return true
 }
 
@@ -916,6 +1051,128 @@ export function unlockSharedEbike(req: {sessionKey: string; feeYuan?: number}): 
     }
   } finally {
     sharedUnlockInFlight.delete(key)
+  }
+}
+
+export interface SharedEbikeCompensationResult {
+  ok: boolean
+  code: 'OK' | 'ALREADY_CLAIMED' | 'COOLDOWN' | 'DAILY_CAP' | 'INVALID_KEY' | 'INVALID_AMOUNT' | 'IN_FLIGHT' | 'PERSIST_FAILED'
+  credited: number
+  balanceAfter: number
+  txId?: string
+  cooldownRemainingMs?: number
+}
+
+/**
+ * Checks whether a shared e-bike bay is currently eligible for slip compensation
+ * (permanent per-bay claim + 10 min real-time cooldown + 2/day cap).
+ */
+export function canCreditSharedEbikeCompensation(bikeKey: string, nowMs = Date.now()): SharedEbikeCompEligibility {
+  const base = getActiveSaveSnapshot()
+  return evaluateSharedEbikeCompEligibility(
+    base.economy.claimedSharedEbikeComp ?? [],
+    bikeKey,
+    base.economy.sharedEbikeCompState,
+    nowMs,
+  )
+}
+
+/**
+ * Atomically credits merchant slip compensation (+¥200) to the persisted wallet ledger
+ * without polluting `missionsDone`. Enforces per-bay permanent claim + global cooldown/daily cap.
+ */
+export function creditSharedEbikeCompensation(req: {
+  bikeKey: string
+  amount?: number
+  nowMs?: number
+  bypassGate?: boolean
+}): SharedEbikeCompensationResult {
+  const base = getActiveSaveSnapshot()
+  const nowMs = req.nowMs ?? Date.now()
+  const amount = req.amount ?? SHARED_EBIKE_COMPENSATION_YUAN
+  if (!req.bikeKey || typeof req.bikeKey !== 'string') {
+    return {ok: false, code: 'INVALID_KEY', credited: 0, balanceAfter: base.money}
+  }
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    return {ok: false, code: 'INVALID_AMOUNT', credited: 0, balanceAfter: base.money}
+  }
+  const lockKey = `shared_ebike_comp:${req.bikeKey}`
+  if (inFlightLocks.has(lockKey)) {
+    return {ok: false, code: 'IN_FLIGHT', credited: 0, balanceAfter: base.money}
+  }
+
+  if (!req.bypassGate) {
+    const elig = evaluateSharedEbikeCompEligibility(
+      base.economy.claimedSharedEbikeComp ?? [],
+      req.bikeKey,
+      base.economy.sharedEbikeCompState,
+      nowMs,
+    )
+    if (!elig.allowed) {
+      const code =
+        elig.reason === 'already_claimed'
+          ? 'ALREADY_CLAIMED'
+          : elig.reason === 'cooldown'
+            ? 'COOLDOWN'
+            : elig.reason === 'daily_cap'
+              ? 'DAILY_CAP'
+              : 'INVALID_KEY'
+      return {
+        ok: false,
+        code,
+        credited: 0,
+        balanceAfter: base.money,
+        ...(elig.cooldownRemainingMs !== undefined ? {cooldownRemainingMs: elig.cooldownRemainingMs} : {}),
+      }
+    }
+  } else if ((base.economy.claimedSharedEbikeComp ?? []).includes(req.bikeKey)) {
+    return {ok: false, code: 'ALREADY_CLAIMED', credited: 0, balanceAfter: base.money}
+  }
+
+  inFlightLocks.add(lockKey)
+  try {
+    const next = cloneSave(base)
+    const balanceAfter = Math.min(MAX_SAFE_MONEY, base.money + amount)
+    const credited = balanceAfter - base.money
+    const txId = nextTxId(nowMs)
+    const today = localDayKey(nowMs)
+    const prevState = next.economy.sharedEbikeCompState ?? {lastAt: 0, dayKey: '', dayCount: 0}
+    const prevCount = prevState.dayKey === today ? prevState.dayCount : 0
+
+    next.money = balanceAfter
+    next.updatedAt = nowMs
+    if (!next.economy.claimedSharedEbikeComp.includes(req.bikeKey)) {
+      next.economy.claimedSharedEbikeComp.push(req.bikeKey)
+    }
+    next.economy.sharedEbikeCompState = {
+      lastAt: nowMs,
+      dayKey: today,
+      dayCount: prevCount + 1,
+    }
+    appendTx(next, {
+      txId,
+      idempotencyKey: `${SHARED_EBIKE_COMPENSATION_REASON}:${req.bikeKey}`,
+      kind: 'reward',
+      delta: credited,
+      balanceAfter,
+      refId: `${SHARED_EBIKE_COMPENSATION_REASON}:${req.bikeKey}`,
+      at: nowMs,
+    })
+
+    if (!persistSaveSync(next)) {
+      return {ok: false, code: 'PERSIST_FAILED', credited: 0, balanceAfter: base.money}
+    }
+    _commitPersistedSlice({money: balanceAfter, bumpWalletSeq: true})
+    emit({
+      type: 'money:change',
+      delta: credited,
+      balance: balanceAfter,
+      reason: SHARED_EBIKE_COMPENSATION_REASON,
+      txId,
+    })
+    return {ok: true, code: 'OK', credited, balanceAfter, txId}
+  } finally {
+    inFlightLocks.delete(lockKey)
   }
 }
 

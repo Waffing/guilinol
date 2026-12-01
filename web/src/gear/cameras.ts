@@ -1,7 +1,9 @@
 // 相机机身表（IDOK-182 / IDOK-188）：每台机器的传感器、可调范围、开关能力与录制档位。
+// 品牌统一为 GLI，机身只保留两类：全画幅单反（可换镜头）与 Pocket 口袋云台。
+// ID 沿用历史命名（mirrorless / pocket），展示名与品牌以这里为准，避免动到存档与 glTF 资源。
 // 所有范围都按真实机型量级写；UI 只显示这台机器支持的项，成像按这里的传感器/ISO 出噪声。
 
-export type BodyId = 'mirrorless' | 'action' | 'pocket' | 'thumb' | 'a7r2' | 'action6' | 'pocket4pro'
+export type BodyId = 'mirrorless' | 'pocket'
 
 /** 录制档位：分辨率 + 帧率 + 码率；容器固定 MP4。 */
 export interface VideoPreset {
@@ -56,8 +58,8 @@ const preset = (label: string, width: number, height: number, fps: number, bitra
 export const CAMERAS: Record<BodyId, CameraBody> = {
   mirrorless: {
     id: 'mirrorless',
-    name: '临江 M1 全画幅微单',
-    short: '微单',
+    name: 'GLI 单反',
+    short: '单反',
     tagline: '全画幅 · 可换镜头 · 专业档位齐',
     sensor: '全画幅 36×24mm',
     baseIso: 100,
@@ -79,35 +81,10 @@ export const CAMERAS: Record<BodyId, CameraBody> = {
     lens: {length: 0.07, radius: 0.032},
     color: {body: '#454b54', accent: '#e2dcd0', metal: '#d6dce3', grip: '#2c3037'},
   },
-  action: {
-    id: 'action',
-    name: '浪尖 A9 运动相机',
-    short: 'action',
-    tagline: '超广角 · 防抖 · 耐造的小方块',
-    sensor: '1/2.3 英寸 12mm 超广角',
-    baseIso: 100,
-    iso: [100, 200, 400, 800, 1600, 3200, 6400],
-    shutter: [1 / 4000, 1 / 2000, 1 / 1000, 1 / 500, 1 / 250, 1 / 120, 1 / 60, 1 / 30],
-    aperture: [],
-    focal: {min: 16, max: 16, step: 1, fixed: true},
-    zoomMax: 4,
-    wb: {min: 2500, max: 8000, step: 100},
-    ev: {min: -2, max: 2, step: 1 / 3},
-    formats: ['jpeg', 'png'],
-    raw: true,
-    macro: false,
-    wide: true,
-    level: true,
-    grid: true,
-    video: {presets: [preset('4K 60', 3840, 2160, 60, 32000000), preset('4K 30', 3840, 2160, 30, 24000000), preset('1080 120', 1920, 1080, 120, 20000000)]},
-    size: [0.065, 0.045, 0.03],
-    lens: {length: 0.008, radius: 0.013},
-    color: {body: '#4a515c', accent: '#e8e2d2', metal: '#bcc3cc', grip: '#2d323a'},
-  },
   pocket: {
     id: 'pocket',
-    name: '石阶 P3 口袋云台',
-    short: 'pocket',
+    name: 'GLI Pocket',
+    short: 'Pocket',
     tagline: '1 英寸底 · 三轴云台 · 单手稳拍',
     sensor: '1 英寸 20mm',
     baseIso: 100,
@@ -129,109 +106,9 @@ export const CAMERAS: Record<BodyId, CameraBody> = {
     lens: {length: 0.012, radius: 0.011},
     color: {body: '#4b525c', accent: '#efe8d8', metal: '#d6dce3', grip: '#30343a'},
   },
-  thumb: {
-    id: 'thumb',
-    name: '萤火 GO 拇指相机',
-    short: '拇指',
-    tagline: '拇指大 · 磁吸夹 · 贴近拍',
-    sensor: '1/2.3 英寸 12mm 鱼眼',
-    baseIso: 100,
-    iso: [100, 200, 400, 800, 1600, 3200],
-    shutter: [1 / 8000, 1 / 4000, 1 / 2000, 1 / 1000, 1 / 500, 1 / 250, 1 / 120, 1 / 60, 1 / 30],
-    aperture: [],
-    focal: {min: 12, max: 12, step: 1, fixed: true},
-    zoomMax: 2,
-    wb: {min: 2500, max: 7000, step: 100},
-    ev: {min: -2, max: 2, step: 1 / 3},
-    formats: ['jpeg', 'png'],
-    raw: false,
-    macro: true,
-    wide: true,
-    level: false,
-    grid: true,
-    video: {presets: [preset('2.7K 30', 2704, 1520, 30, 16000000), preset('1080 60', 1920, 1080, 60, 12000000)]},
-    size: [0.05, 0.03, 0.016],
-    lens: {length: 0.004, radius: 0.006},
-    color: {body: '#4a5059', accent: '#f0ead9', metal: '#c6cdd6', grip: '#2c3037'},
-  },
-  a7r2: {
-    id: 'a7r2',
-    name: '索尼 A7R II',
-    short: 'A7R II',
-    tagline: '4240 万像素 · 全画幅背照式',
-    sensor: '全画幅 35.9×24.0mm 4240 万',
-    baseIso: 100,
-    iso: [50, 100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600],
-    shutter: [...SHUTTER_FAST, ...SHUTTER_SLOW],
-    aperture: [1.8, 2, 2.8, 4, 5.6, 8, 11, 16, 22],
-    focal: {min: 24, max: 70, step: 1},
-    zoomMax: 4,
-    wb: {min: 2500, max: 9900, step: 100},
-    ev: {min: -5, max: 5, step: 1 / 3},
-    formats: ['jpeg', 'png'],
-    raw: true,
-    macro: false,
-    wide: false,
-    level: true,
-    grid: true,
-    video: {presets: [preset('4K 30', 3840, 2160, 30, 60000000), preset('4K 24', 3840, 2160, 24, 50000000), preset('1080 60', 1920, 1080, 60, 28000000), preset('1080 120', 1920, 1080, 120, 24000000)]},
-    size: [0.127, 0.096, 0.06],
-    lens: {length: 0.062, radius: 0.036},
-    color: {body: '#3d424b', accent: '#e6dcc8', metal: '#d0d6de', grip: '#25282e'},
-  },
-  action6: {
-    id: 'action6',
-    name: '大疆 Osmo Action 6',
-    short: 'Action 6',
-    tagline: '1/1.9 英寸 · 155° 超广角 · 4K120',
-    sensor: '1/1.9 英寸 155° 超广角',
-    baseIso: 100,
-    iso: [100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600],
-    shutter: [1 / 8000, 1 / 4000, 1 / 2000, 1 / 1000, 1 / 500, 1 / 250, 1 / 120, 1 / 60, 1 / 30],
-    aperture: [],
-    focal: {min: 13, max: 13, step: 1, fixed: true},
-    zoomMax: 4,
-    wb: {min: 2000, max: 10000, step: 100},
-    ev: {min: -2, max: 2, step: 1 / 3},
-    formats: ['jpeg', 'png'],
-    raw: true,
-    macro: false,
-    wide: true,
-    level: true,
-    grid: true,
-    video: {presets: [preset('4K 120', 3840, 2160, 120, 80000000), preset('4K 60', 3840, 2160, 60, 50000000), preset('2.7K 120', 2704, 1520, 120, 45000000), preset('1080 240', 1920, 1080, 240, 30000000)]},
-    size: [0.0705, 0.0485, 0.032],
-    lens: {length: 0.006, radius: 0.014},
-    color: {body: '#454c56', accent: '#e9e3d3', metal: '#c2c9d1', grip: '#2a2e34'},
-  },
-  pocket4pro: {
-    id: 'pocket4pro',
-    name: '大疆 Osmo Pocket 4 Pro',
-    short: 'Pocket 4',
-    tagline: '1 英寸 · 三轴云台 · 4K120 竖拍',
-    sensor: '1 英寸 20mm f/1.8',
-    baseIso: 100,
-    iso: [50, 100, 200, 400, 800, 1600, 3200, 6400, 12800],
-    shutter: [1 / 8000, 1 / 4000, 1 / 2000, 1 / 1000, 1 / 500, 1 / 250, 1 / 120, 1 / 60, 1 / 30, 1 / 8, 1 / 2, 1, 2],
-    aperture: [1.8, 2, 2.8, 4, 5.6, 8, 11],
-    focal: {min: 20, max: 20, step: 1, fixed: true},
-    zoomMax: 6,
-    wb: {min: 2000, max: 10000, step: 100},
-    ev: {min: -2, max: 2, step: 1 / 3},
-    formats: ['jpeg', 'png'],
-    raw: true,
-    macro: false,
-    wide: false,
-    level: true,
-    grid: true,
-    video: {presets: [preset('4K 120', 3840, 2160, 120, 90000000), preset('4K 60', 3840, 2160, 60, 55000000), preset('1080 240', 1920, 1080, 240, 32000000)]},
-    size: [0.038, 0.139, 0.032],
-    lens: {length: 0.011, radius: 0.012},
-    color: {body: '#4c525c', accent: '#f2ece0', metal: '#d6dce3', grip: '#303338'},
-  },
 }
 
-export const BODY_IDS: BodyId[] = ['mirrorless', 'action', 'pocket', 'thumb', 'a7r2', 'action6', 'pocket4pro']
+export const BODY_IDS: BodyId[] = ['mirrorless', 'pocket']
 
 export function camera(id: BodyId): CameraBody {
   return CAMERAS[id]
@@ -288,7 +165,7 @@ export function focalToFov(mm: number): number {
   return (2 * Math.atan(sensorHeight / 2 / mm) * 180) / Math.PI
 }
 
-/** 机身几何尺寸（米）：pocket 是手柄高度，微单含镜头长度 */
+/** 机身几何尺寸（米）：Pocket 是手柄高度，单反含镜头长度 */
 export function bodyBox(body: CameraBody): [number, number, number] {
   return body.size
 }
@@ -319,16 +196,5 @@ export const WIDE_FACTOR = 0.7
 
 /** 传感器面积（mm²）——噪声强度按它归一 */
 export function sensorArea(body: CameraBody): number {
-  switch (body.id) {
-    case 'mirrorless':
-    case 'a7r2':
-      return 36 * 24
-    case 'pocket':
-    case 'pocket4pro':
-      return 13.2 * 8.8
-    case 'action6':
-      return 7.6 * 5.7
-    default:
-      return 6.17 * 4.55
-  }
+  return body.id === 'mirrorless' ? 36 * 24 : 13.2 * 8.8
 }

@@ -17,6 +17,7 @@ import {cabins,closestCabin} from './doors'
 import {rotorSound} from './sound'
 import {services as schedules} from '../../../lib/helicopter-clock'
 import {remoteSeat} from './remote-seat'
+import {safeShowModal} from '../lib/dom-guards'
 
 type Phase='idle'|'board'|'start'|'ascend'|'cruise'|'descend'|'stop'|'landed'|'exit'
 type Walker=Awaited<ReturnType<typeof import('../walk').walk>>
@@ -24,6 +25,9 @@ const clamp=(value:number)=>Math.max(0,Math.min(1,value))
 const ease=(value:number)=>{const unit=clamp(value);return unit**3*(10-15*unit+6*unit**2)}
 export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walker:()=>Walker|undefined,verify:boolean){
   const model=helicopterModel(),craft=model.root,pad=new THREE.Mesh(new THREE.CylinderGeometry(helipad.radius,helipad.radius,.025,48),new THREE.MeshStandardMaterial({color:0xb5b5b5}))
+  // IDOK-527: 无人机的小地图/雷达要在场景里认出这架直升机（飞行物），给它名字和类型标签。
+  craft.name='helicopter'
+  craft.userData.aircraft='直升机'
   scene.add(craft,pad);craft.position.set(helipad.x,helipad.y,helipad.z);craft.rotation.order='YXZ';pad.position.copy(craft.position);pad.position.y-=.0125
   const wash=padDownwash(),sound=rotorSound();wash.root.position.copy(craft.position);wash.root.visible=false;scene.add(wash.root)
   const point=(name:string,out:THREE.Vector3)=>model.anchor(name).getWorldPosition(out)
@@ -68,7 +72,7 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
   const durations={board:4,exit:4}
   const setPhase=(next:Phase)=>{phase=next;clock=0;if(next==='idle')delete document.body.dataset.helicopter;else document.body.dataset.helicopter=next}
   const newRoute=routeFor
-  function show(){if(phase!=='idle'||!near&&!queue?.mine||!soloServices())return;const commerce=soloServices()!.commerce;fare=commerce.quotePurchasePrice('helicopter_tour','ticket')!;panel.querySelector('.heli-price')!.textContent=fare?`本次 ¥${fare}`:'首次免费';panel.querySelector('[role=status]')!.textContent='';panel.showModal();void command('ping')}
+  function show(){if(phase!=='idle'||!near&&!queue?.mine||!soloServices())return;const commerce=soloServices()!.commerce;fare=commerce.quotePurchasePrice('helicopter_tour','ticket')!;panel.querySelector('.heli-price')!.textContent=fare?`本次 ¥${fare}`:'首次免费';panel.querySelector('[role=status]')!.textContent='';safeShowModal(panel);void command('ping')}
   const selectedMode=()=>(panel.querySelector<HTMLInputElement>('input[name=heli-mode]:checked')?.value??'low') as TourMode
   function map(){mode=selectedMode();route=newRoute(mode);const points=[];for(let time=0;time<=route.duration;time++) {const pos=route.pose(time);points.push(`${pos.x},${pos.z}`)}const xs=[...points.map(text=>+text.split(',')[0]),...spots.map(spot=>spot.x)],zs=[...points.map(text=>+text.split(',')[1]),...spots.map(spot=>spot.z)],pad=140,minX=Math.min(...xs)-pad,minZ=Math.min(...zs)-pad;panel.querySelector('svg')!.setAttribute('viewBox',`${minX} ${minZ} ${Math.max(...xs)+pad-minX} ${Math.max(...zs)+pad-minZ}`);panel.querySelector('svg')!.innerHTML=`<polyline class="heli-path" points="${points.join(' ')}"/><circle class="heli-pad-dot" cx="${helipad.x}" cy="${helipad.z}" r="60"/>${spots.map((spot,index)=>`<g class="heli-spot"><circle cx="${spot.x}" cy="${spot.z}" r="70"/><text x="${spot.x}" y="${spot.z}">${index+1}</text></g>`).join('')}`}
   panel.querySelector('.heli-modes')!.addEventListener('change',map);panel.addEventListener('close',()=>{hint.blur()})
@@ -100,9 +104,24 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
     sound.update(craft.visible?(pose?.rpm??0):0,first&&!!sessionFlight,camera.position.distanceTo(craft.position))
     if(remoteSeat.uid){point(cabin.seat,seat);passengerOrientation(model.anchor(cabin.seat),remoteSeat.orientation);Object.assign(remoteSeat,{x:seat.x,y:seat.y-.65,z:seat.z})}
     if(phase==='idle'&&player?.active&&model.loaded&&queue?.mine?.offered&&queue.flight&&pose&&pose.phase!=='ended'){sessionFlight=queue.flight;mode=sessionFlight.mode;route=newRoute(mode);from.copy(player.heli.figure.position);player.heli.begin();setPhase(pose.phase)}
-    if(phase==='idle'){near=!!player?.heli.available()&&player.position.distanceTo(padDoor)<4.5;notice.hidden=!near||getPlayMode()!=='tour';hint.hidden=(!near&&!queue?.mine)||!soloServices()||panel.open;hint.textContent=queue?.mine?'查看排队':flight?'直升机执飞中 · 排队':'观光直升机';if(panel.open&&(!near&&!queue?.mine||!soloServices()))panel.close();model.animate(dt,pose?.rpm??0,pose?.phase==='board'?ease((pose.clock/4-.23)/.18)*(1-ease((pose.clock/4-.77)/.2)):0,camera.position.distanceTo(craft.position),pose?'cruise':'idle',false,cabin.door,pose?.load??0);return}
+    if(phase==='idle'){
+      near=!!player?.heli.available()&&player.position.distanceTo(padDoor)<4.5
+      const nextNoticeHidden=!near||getPlayMode()!=='tour'
+      if(notice.hidden!==nextNoticeHidden)notice.hidden=nextNoticeHidden
+      const nextHintHidden=(!near&&!queue?.mine)||!soloServices()||panel.open
+      if(hint.hidden!==nextHintHidden)hint.hidden=nextHintHidden
+      const nextHintText=queue?.mine?'查看排队':flight?'直升机执飞中 · 排队':'观光直升机'
+      if(hint.textContent!==nextHintText)hint.textContent=nextHintText
+      if(panel.open&&(!near&&!queue?.mine||!soloServices()))panel.close()
+      model.animate(dt,pose?.rpm??0,pose?.phase==='board'?ease((pose.clock/4-.23)/.18)*(1-ease((pose.clock/4-.77)/.2)):0,camera.position.distanceTo(craft.position),pose?'cruise':'idle',false,cabin.door,pose?.load??0)
+      return
+    }
     if(!player||!route)return
-    notice.hidden=true;hint.hidden=!stopped();hint.textContent='按 F 键下机';if(phase==='exit')clock+=dt;else if(pose){if(pose.phase==='ended'){setPhase('exit')}else{setPhase(pose.phase);clock=pose.clock}}
+    if(!notice.hidden)notice.hidden=true
+    const nextFlightHintHidden=!stopped()
+    if(hint.hidden!==nextFlightHintHidden)hint.hidden=nextFlightHintHidden
+    if(hint.textContent!=='按 F 键下机')hint.textContent='按 F 键下机'
+    if(phase==='exit')clock+=dt;else if(pose){if(pose.phase==='ended'){setPhase('exit')}else{setPhase(pose.phase);clock=pose.clock}}
     const duration=phase==='cruise'?route.duration:phase==='landed'?Infinity:(pose&&pose.phase===phase?pose.duration:(durations[phase as keyof typeof durations]??1)),fraction=clamp(clock/duration),smooth=ease(fraction)
     let rpm=1,door=0,clip='sit',orbit=true
     if(phase==='board'||phase==='exit'){
@@ -128,5 +147,9 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
     }
     if(phase==='exit'&&clock>=duration){if(queue?.mine?.offered&&queue.flight?.t0===sessionFlight?.t0){if(!busy)void command('unload',{ticket:queue.mine.ticket});return}player.heli.end(ground);first=false;sessionFlight=null;setPhase('idle')}
   }
-  return {tick,get active(){return phase!=='idle'},get lookAhead(){return phase==='cruise'?ahead:null},get phase(){return phase},get mode(){return mode},get first(){return first},...(verify?{seek:(seconds:number,azimuth?:number,pitch?:number)=>{verificationAzimuth=azimuth;verificationPitch=pitch;if(sessionFlight)verificationClock=sessionFlight.t0+seconds*1000},queue:()=>queue,positionAt:(time:number)=>queue?.flight&&aircraftPose(time,queue.flight.t0,queue.flight.mode),visible:()=>craft.visible}: {})}
+  return {tick,get active(){return phase!=='idle'},get lookAhead(){return phase==='cruise'?ahead:null},get phase(){return phase},get mode(){return mode},get first(){return first},
+    // IDOK-643: 成就引擎 —— 在飞（起飞/巡航/下降）时的机身坐标与高度。
+    get flying(){return phase==='ascend'||phase==='cruise'||phase==='descend'},
+    get position(){return {x:craft.position.x,y:craft.position.y,z:craft.position.z}},
+    ...(verify?{seek:(seconds:number,azimuth?:number,pitch?:number)=>{verificationAzimuth=azimuth;verificationPitch=pitch;if(sessionFlight)verificationClock=sessionFlight.t0+seconds*1000},queue:()=>queue,positionAt:(time:number)=>queue?.flight&&aircraftPose(time,queue.flight.t0,queue.flight.mode),visible:()=>craft.visible}: {})}
 }

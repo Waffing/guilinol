@@ -3,8 +3,11 @@
 .rc{position:fixed;inset:0;z-index:70;pointer-events:none;font:12px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;
   color:#f4efe2;text-shadow:0 1px 2px rgba(0,0,0,.55);--rc-glass:rgba(18,26,25,.62);--rc-line:rgba(244,239,226,.22)}
 .rc button{pointer-events:auto;font:inherit;color:inherit;background:var(--rc-glass);border:1px solid var(--rc-line);
-  border-radius:999px;padding:7px 13px;cursor:pointer;transition:background .15s,color .15s}
+  border-radius:var(--ui-r-sm);padding:7px 13px;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;
+  transition:background var(--ui-fast),color var(--ui-fast),transform var(--ui-fast)}
 .rc button:hover{background:rgba(40,54,52,.62)}
+.rc button:active{transform:scale(var(--ui-press));transition-duration:var(--ui-press-t);transition-timing-function:var(--ui-ease-press)}
+.rc button:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:2px}
 
 /* ---------- 专业遥控：DJI Fly 顶栏（飞行模式 / 遥控与图传信号 / GNSS / 电量与剩余时间） ---------- */
 .rc .rc-topbar{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;justify-content:space-between;
@@ -23,31 +26,66 @@
 .rc .rc-bars[data-level="2"] i:nth-child(-n+2),
 .rc .rc-bars[data-level="3"] i:nth-child(-n+3),
 .rc .rc-bars[data-level="4"] i:nth-child(-n+4){background:#f4efe2}
-.rc .rc-bars[data-kind="hd"] i{background:rgba(120,196,255,.26)}
+.rc .rc-bars[data-kind="hd"] i{background:color-mix(in srgb,var(--ui-jade-300) 28%,transparent)}
 .rc .rc-bars[data-kind="hd"][data-level="1"] i:nth-child(-n+1),
 .rc .rc-bars[data-kind="hd"][data-level="2"] i:nth-child(-n+2),
 .rc .rc-bars[data-kind="hd"][data-level="3"] i:nth-child(-n+3),
-.rc .rc-bars[data-kind="hd"][data-level="4"] i:nth-child(-n+4){background:#78c4ff}
+.rc .rc-bars[data-kind="hd"][data-level="4"] i:nth-child(-n+4){background:var(--ui-jade-300)}
 .rc .rc-gps{display:inline-flex;align-items:center;gap:5px;opacity:.9}
 .rc .rc-gps b{width:9px;height:9px;border-radius:50%;border:1.5px solid rgba(244,239,226,.85);position:relative}
 .rc .rc-gps b::after{content:"";position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px;
   border-radius:50%;background:#f4efe2}
-.rc .rc-batt{display:inline-block;width:42px;height:8px;border:1px solid var(--rc-line);border-radius:3px;overflow:hidden;
-  position:relative;background:rgba(0,0,0,.3)}
-.rc .rc-batt i{display:block;height:100%;width:100%;background:#5fd07a;transition:width .3s,background .3s}
+.rc .rc-batt{display:inline-block;width:42px;height:8px;border:1px solid var(--rc-line);border-radius:var(--ui-r-xs);overflow:hidden;
+  position:relative;background:rgba(0,0,0,.35)}
+.rc .rc-batt i{display:block;height:100%;width:100%;background:var(--ui-ok);transition:width .3s,background .3s}
 .rc .rc-time{opacity:.86;font-variant-numeric:tabular-nums}
-.rc .rc-signal[data-warn="1"]{color:#f0a08a}
-.rc .rc-status{position:absolute;left:calc(16px + env(safe-area-inset-left));top:calc(46px + env(safe-area-inset-top));
-  font-size:10.5px;letter-spacing:.04em;opacity:.8;white-space:nowrap}
+.rc .rc-signal[data-warn="1"]{color:var(--ui-error)}
+/* IDOK-526 / IDOK-542: 悬停 / GNSS / 图传 墨青小签底板，压亮背景仍清晰可读。 */
+.rc .rc-status{position:absolute;left:50%;transform:translateX(-50%);top:calc(50px + env(safe-area-inset-top));
+  padding:4px 12px;border-radius:var(--ui-plaque-r);background:var(--ui-plaque);color:var(--ui-text);
+  outline:1px solid var(--ui-plaque-frame);outline-offset:calc(-1px - var(--ui-plaque-inset));
+  font-size:10.5px;letter-spacing:.06em;white-space:nowrap;text-shadow:none}
 
-/* ---------- 专业遥控：左右侧栏（返航/降落、拍照/录像/退出） ---------- */
-.rc .rc-rail{position:absolute;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:10px;
+/* ---------- 专业遥控：左右侧栏（机库/返航/降落、拍照/录像/退出）— 顶部横排，给竖滑杆让出侧边 ---------- */
+.rc .rc-rail{position:absolute;top:calc(44px + env(safe-area-inset-top));display:flex;flex-direction:row;gap:7px;
   pointer-events:auto}
-.rc .rc-rail-l{left:calc(16px + env(safe-area-inset-left))}
-.rc .rc-rail-r{right:calc(16px + env(safe-area-inset-right))}
-.rc .rc-side{width:54px;height:54px;padding:0;border-radius:50%;display:grid;place-items:center;font-size:11px;
-  letter-spacing:.02em;opacity:.92}
-.rc .rc-side.live,.rc .rc-side[data-live="1"]{background:rgba(190,46,32,.78);border-color:rgba(255,140,120,.7)}
+.rc .rc-rail-l{left:calc(14px + env(safe-area-inset-left))}
+.rc .rc-rail-r{right:calc(14px + env(safe-area-inset-right))}
+/* IDOK-542 S3「山水印」：六个侧栏键 = 46px 方形匾（墨青底 + 内衬细框）+ 刻线小像。
+   字留在 DOM 里只是 font-size:0（verify-drone 读 .rc [data-act] 的 textContent，title 照旧给悬停说明）。
+   录像中 = 朱底；避障开 = 宣纸签，关 = 小像压暗；挡路 = 赭黄底，不闪。 */
+.rc .rc-side{position:relative;width:46px;height:46px;padding:0;border-color:transparent;border-radius:var(--ui-plaque-r);
+  display:grid;place-items:center;background:var(--ui-plaque);color:var(--ui-text);font-size:0;letter-spacing:0}
+.rc .rc-side::before{content:"";width:var(--ui-ico-lg);height:var(--ui-ico-lg);background:currentColor;
+  -webkit-mask:center/contain no-repeat;mask:center/contain no-repeat}
+.rc .rc-side::after{content:"";position:absolute;inset:var(--ui-plaque-inset);border:1px solid var(--ui-plaque-frame);
+  border-radius:1px;pointer-events:none}
+.rc .rc-side[data-act="hangar"]::before{-webkit-mask-image:url("../ui/ico-hangar.svg");mask-image:url("../ui/ico-hangar.svg")}
+.rc .rc-side[data-act="rth"]::before{-webkit-mask-image:url("../ui/ico-rth.svg");mask-image:url("../ui/ico-rth.svg")}
+.rc .rc-side[data-act="avoid"]::before{-webkit-mask-image:url("../ui/ico-avoid.svg");mask-image:url("../ui/ico-avoid.svg")}
+.rc .rc-side[data-act="photo"]::before{-webkit-mask-image:url("../ui/ico-camera.svg");mask-image:url("../ui/ico-camera.svg")}
+.rc .rc-side[data-act="record"]::before{-webkit-mask-image:url("../ui/ico-rec.svg");mask-image:url("../ui/ico-rec.svg")}
+.rc .rc-side[data-act="exit"]::before{-webkit-mask-image:url("../ui/ico-exit.svg");mask-image:url("../ui/ico-exit.svg")}
+.rc .rc-side:hover{background:var(--ui-surface-2)}
+.rc .rc-side:hover::after{border-color:var(--ui-line-hover)}
+.rc .rc-side.live,.rc .rc-side[data-live="1"]{background:var(--ui-seal);color:var(--ui-paper)}
+.rc .rc-side.live::after,.rc .rc-side[data-live="1"]::after{border-color:color-mix(in srgb,var(--ui-paper) 42%,transparent)}
+/* IDOK-529: 避障开关 + 中央返航条。 */
+.rc .rc-side.rc-avoid{color:var(--ui-text-3)}
+.rc .rc-side.rc-avoid.on{background:var(--ui-paper);color:var(--ui-ink)}
+.rc .rc-side.rc-avoid.on::after{border-color:var(--ui-paper-line-strong)}
+.rc .rc-side.rc-avoid[data-blocked="1"]{background:var(--ui-warn);color:var(--ui-ink)}
+.rc .rc-side.rc-avoid[data-blocked="1"]::after{border-color:var(--ui-paper-line-strong)}
+/* IDOK-658: 中央多了水平仪，返航条上移到取景框上半部，别压在仪表上。 */
+.rc .rc-rth-banner{position:absolute;left:50%;top:calc(30% + env(safe-area-inset-top));transform:translateX(-50%);
+  display:flex;align-items:center;gap:10px;padding:8px 16px;border:0;border-radius:var(--ui-plaque-r);
+  background:var(--ui-surface);color:var(--ui-text);outline:1px solid var(--ui-plaque-frame);
+  outline-offset:calc(-1px - var(--ui-plaque-inset));font-family:var(--ui-serif);
+  font-size:12px;letter-spacing:.1em;pointer-events:none;white-space:nowrap;text-shadow:none;box-shadow:none;z-index:3}
+.rc .rc-rth-banner[hidden]{display:none}
+.rc .rc-rth-banner b{font-weight:600;color:var(--ui-ok)}
+.rc .rc-rth-dash{width:34px;height:2px;
+  background:repeating-linear-gradient(90deg,var(--ui-ok) 0 8px,transparent 8px 14px)}
 
 /* ---------- 专业遥控：底部遥测行 + 快门 ---------- */
 .rc .rc-bottom{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:flex-end;justify-content:space-between;
@@ -55,86 +93,219 @@
   calc(18px + env(safe-area-inset-left));background:linear-gradient(0deg,rgba(8,12,12,.62),rgba(8,12,12,0));
   pointer-events:none}
 .rc .rc-bottom>*{pointer-events:auto}
-.rc .rc-tele{font-size:11px;letter-spacing:.03em;white-space:nowrap;padding:5px 10px;border-radius:7px;
-  background:rgba(10,14,13,.6);border:1px solid rgba(244,239,226,.16);
-  font-variant-numeric:tabular-nums}
-.rc .rc-bottom-mid{position:absolute;left:50%;bottom:calc(12px + env(safe-area-inset-bottom));
-  transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:7px}
-.rc .rc-modes{display:flex;gap:6px}
-.rc .rc-modes button{padding:3px 10px;font-size:10.5px;opacity:.62;background:rgba(0,0,0,.4)}
-.rc .rc-modes button.on{opacity:1;background:rgba(244,239,226,.92);color:#16201e;font-weight:600;
-  border-color:transparent;text-shadow:none}
-.rc .rc-shutter{width:62px;height:62px;padding:0;border-radius:50%;border:3px solid rgba(244,239,226,.92);
-  background:rgba(244,239,226,.12);display:grid;place-items:center}
-.rc .rc-shutter i{display:block;width:46px;height:46px;border-radius:50%;background:#f4efe2;transition:all .15s}
-.rc .rc-shutter[data-live="1"] i{width:26px;height:26px;border-radius:8px;background:#e0553f}
-.rc .rc-takeoff{padding:9px 18px;font-size:12.5px}
+.rc .rc-tele{font-size:11px;letter-spacing:.03em;white-space:nowrap;padding:6px 12px;border:0;border-radius:var(--ui-plaque-r);
+  background:var(--ui-plaque);outline:1px solid var(--ui-plaque-frame);outline-offset:calc(-1px - var(--ui-plaque-inset));
+  color:var(--ui-text);text-shadow:none;font-variant-numeric:tabular-nums}
+.rc .rc-bottom-mid{position:absolute;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));
+  transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:10px}
+.rc .rc-modes{display:flex;gap:2px;padding:2px;border-radius:var(--ui-r-sm);background:var(--ui-plaque);
+  box-shadow:inset 0 0 0 1px var(--ui-line-strong)}
+.rc .rc-modes button{padding:4px 11px;font-size:11px;border:0;border-radius:var(--ui-r-xs);color:var(--ui-text-2);background:none;text-shadow:none}
+.rc .rc-modes button:hover{color:var(--ui-text);background:var(--ui-wash-hover)}
+.rc .rc-modes button.on{background:var(--ui-paper);color:var(--ui-ink);font-weight:600}
+/* 快门 = 画面里唯一的圆朱印（--ui-mask-round 毛边）；里面一圈宣纸，录像中收成宣纸小方块。 */
+.rc .rc-shutter{width:62px;height:62px;padding:0;border:0;border-radius:50%;background:var(--ui-seal);
+  -webkit-mask:var(--ui-mask-round) center/100% 100% no-repeat;mask:var(--ui-mask-round) center/100% 100% no-repeat;
+  display:grid;place-items:center;text-shadow:none}
+.rc .rc-shutter:hover{background:var(--ui-seal-hi)}
+.rc .rc-shutter:active{transform:scale(var(--ui-press-seal))}
+.rc .rc-shutter:focus-visible{outline:1.5px solid var(--ui-paper);outline-offset:-5px}
+.rc .rc-shutter i{display:block;box-sizing:border-box;width:40px;height:40px;border-radius:50%;
+  border:2px solid var(--ui-paper);background:none;transition:width var(--ui-fast),height var(--ui-fast),border-radius var(--ui-fast),background var(--ui-fast)}
+.rc .rc-shutter[data-live="1"] i{width:20px;height:20px;border-radius:var(--ui-r-xs);background:var(--ui-paper)}
+.rc .rc-takeoff{position:relative;padding:10px 20px;border:0;border-radius:var(--ui-plaque-r);background:var(--ui-plaque);
+  color:var(--ui-text);font:600 13px/1 var(--ui-serif);letter-spacing:var(--ui-track);text-shadow:none;
+  outline:1px solid var(--ui-plaque-frame);outline-offset:calc(-1px - var(--ui-plaque-inset))}
+.rc .rc-takeoff:hover{background:var(--ui-surface-2)}
 
 .rc .rc-center{position:absolute;inset:0;display:grid;place-items:center}
-.rc .rc-reticle{width:44px;height:44px;border:1px solid rgba(244,239,226,.5);border-radius:50%;position:relative;opacity:.55}
+.rc .rc-center>*{grid-area:1/1}
+/* ---------- IDOK-658: 画面正中就是一条横线 ----------
+   左右打杆时横线跟着倾斜、急停留一点余倾再回摆归零；回到水平时线段转玉色并轻轻提示一下。 */
+.rc .rc-horizon{position:relative;width:min(46vw,260px);height:34px;display:grid;place-items:center;
+  pointer-events:none;z-index:2}
+.rc .rc-horizon-line{position:relative;width:100%;height:2px;border-radius:2px;
+  background:linear-gradient(90deg,transparent 0%,rgba(244,239,226,.94) 10%,
+    rgba(244,239,226,.94) 90%,transparent 100%);
+  box-shadow:0 0 8px rgba(244,239,226,.35),0 1px 2px rgba(0,0,0,.55);
+  transform-origin:50% 50%;transform:translateY(0px) rotate(0deg);will-change:transform}
+/* 两端短刻度 + 中心固定机身符号，不加圆盘、不加天地色块。 */
+.rc .rc-horizon-line::before,.rc .rc-horizon-line::after{content:"";position:absolute;top:-4px;
+  width:1px;height:10px;background:rgba(244,239,226,.72)}
+.rc .rc-horizon-line::before{left:9%}
+.rc .rc-horizon-line::after{right:9%}
+.rc .rc-horizon-line i{position:absolute;left:50%;top:-6px;width:2px;height:14px;
+  transform:translateX(-50%);border-radius:1px;background:var(--ui-paper);
+  box-shadow:0 0 6px rgba(244,239,226,.65),0 1px 2px rgba(0,0,0,.6)}
+.rc .rc-horizon-tag{position:absolute;top:calc(50% + 15px);left:50%;transform:translateX(-50%);
+  font:600 10px/1.5 var(--ui-serif);letter-spacing:.12em;color:var(--ui-text-2);
+  text-shadow:0 1px 4px rgba(0,0,0,.85),0 0 10px rgba(0,0,0,.6);
+  white-space:nowrap;font-variant-numeric:tabular-nums;transition:color var(--ui-fast)}
+.rc .rc-horizon[data-centered="1"] .rc-horizon-line{
+  background:linear-gradient(90deg,transparent 0%,
+    color-mix(in srgb,var(--ui-ok) 88%,#f4efe2) 10%,
+    color-mix(in srgb,var(--ui-ok) 88%,#f4efe2) 90%,transparent 100%);
+  box-shadow:0 0 10px color-mix(in srgb,var(--ui-ok) 55%,transparent),0 1px 2px rgba(0,0,0,.55)}
+.rc .rc-horizon[data-centered="1"] .rc-horizon-tag{color:var(--ui-ok)}
+.rc .rc-horizon:not([data-centered="1"]) .rc-horizon-tag{color:var(--ui-ochre)}
+.rc .rc-horizon.settle .rc-horizon-tag{animation:rc-horizon-settle 1s ease-out}
+@keyframes rc-horizon-settle{
+  0%{text-shadow:0 0 0 2px color-mix(in srgb,var(--ui-ok) 55%,transparent),0 1px 4px rgba(0,0,0,.85)}
+  100%{text-shadow:0 0 0 12px transparent,0 1px 4px rgba(0,0,0,.85)}
+}
+.rc .rc-reticle{width:44px;height:44px;border:1px solid rgba(244,239,226,.5);border-radius:50%;position:relative;opacity:.55;z-index:3}
 .rc .rc-reticle::before,.rc .rc-reticle::after{content:"";position:absolute;background:rgba(244,239,226,.6)}
 .rc .rc-reticle::before{left:50%;top:-10px;width:1px;height:8px}
 .rc .rc-reticle::after{top:50%;left:-10px;height:1px;width:8px}
 .rc .rc-gimbal{position:absolute;right:calc(16px + env(safe-area-inset-right));
-  bottom:calc(96px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:8px;pointer-events:auto;
-  font-size:10.5px;padding:5px 10px;border-radius:8px;background:rgba(0,0,0,.34);
-  border:1px solid rgba(244,239,226,.14)}
-.rc .rc-gimbal b{font-weight:600;font-variant-numeric:tabular-nums}
-.rc .rc-gimbal input{width:92px;accent-color:#f4efe2}
+  bottom:calc(196px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:7px;
+  pointer-events:auto;font-size:9.5px;letter-spacing:.14em;padding:10px 7px;border:0;border-radius:var(--ui-plaque-r);
+  background:var(--ui-plaque);outline:1px solid var(--ui-plaque-frame);outline-offset:calc(-1px - var(--ui-plaque-inset));
+  color:var(--ui-text);text-shadow:none}
+.rc .rc-gimbal b{font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.02em;font-size:10.5px}
+.rc .rc-gimbal span{opacity:.6;writing-mode:vertical-rl;text-orientation:upright}
+/* 竖向滑杆：竖向 writing-mode 让原生 range 变成上下拖，thumb 用小方块而不是横向胶囊 */
+.rc .rc-gimbal input{writing-mode:vertical-lr;direction:rtl;appearance:none;width:20px;height:104px;margin:0;
+  background:transparent;accent-color:#f4efe2;touch-action:none}
+.rc .rc-gimbal input::-webkit-slider-runnable-track{width:4px;border-radius:2px;
+  background:linear-gradient(0deg,rgba(244,239,226,.85),rgba(244,239,226,.3))}
+.rc .rc-gimbal input::-webkit-slider-thumb{appearance:none;width:16px;height:16px;margin-left:-6px;border-radius:4px;
+  background:#f4efe2;border:1px solid rgba(20,30,29,.4);box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.rc .rc-gimbal input::-moz-range-track{width:4px;border-radius:2px;background:rgba(244,239,226,.5)}
+.rc .rc-gimbal input::-moz-range-thumb{width:16px;height:16px;border-radius:4px;background:#f4efe2;border:1px solid rgba(20,30,29,.4)}
+/* IDOK-658: 云台水平 0° 的中位刻线 + 回中提示签。拖到正中间时整块控件转玉色，
+   并弹一次「云台已回中」；离开中位再回来才会重新提示。 */
+.rc .rc-gimbal-zero{position:absolute;left:2px;right:2px;height:1px;pointer-events:none;
+  background:rgba(244,239,226,.26);transition:background var(--ui-fast),box-shadow var(--ui-fast)}
+.rc .rc-gimbal-cue{position:absolute;left:50%;top:-17px;transform:translateX(-50%);
+  padding:1px 7px;border-radius:var(--ui-r-xs);border:1px solid var(--ui-line-strong);
+  background:var(--ui-plaque);color:var(--ui-text-3);font:500 9.5px/1.5 var(--ui-serif);
+  letter-spacing:.06em;white-space:nowrap;text-shadow:none;font-style:normal;opacity:.75;pointer-events:none;
+  transition:color var(--ui-fast),border-color var(--ui-fast),background var(--ui-fast),opacity var(--ui-fast)}
+.rc .rc-gimbal[data-centered="1"] .rc-gimbal-cue{color:var(--ui-ok);opacity:1;
+  border-color:color-mix(in srgb,var(--ui-ok) 58%,transparent);
+  background:color-mix(in srgb,var(--ui-ok) 14%,var(--ui-plaque))}
+.rc .rc-gimbal[data-centered="1"] .rc-gimbalval{color:var(--ui-ok)}
+.rc .rc-gimbal[data-centered="1"] .rc-gimbal-zero{background:var(--ui-ok);box-shadow:0 0 6px var(--ui-ok)}
+/* 键盘图例：实色墨青匾（去整体 opacity:.65，压在亮招牌前也清晰可读）。 */
+.rc .rc-hint{display:none;position:absolute;left:calc(16px + env(safe-area-inset-left));
+  top:calc(102px + env(safe-area-inset-top));font-size:10.5px;letter-spacing:.03em;color:var(--ui-text-2);
+  padding:6px 12px;border:0;border-radius:var(--ui-plaque-r);background:var(--ui-plaque);
+  outline:1px solid var(--ui-plaque-frame);outline-offset:calc(-1px - var(--ui-plaque-inset));text-shadow:none;
+  white-space:nowrap;max-width:calc(100vw - 32px);overflow:hidden;text-overflow:ellipsis}
+.rc.kbd .rc-hint{display:block}
+/* IDOK-526: 桌面（有鼠标）本来就用键盘飞，直接把按键图例挂出来，不必等第一次按键。 */
+@media (pointer:fine) and (min-height:521px){
+  .rc.rc-pro .rc-hint{display:block}
+}
+/* 专业遥控全程用键盘/摇杆飞，不显示鼠标指针；按钮和滑杆仍保留 pointer。 */
+.rc.rc-pro{cursor:none}
+.rc.rc-pro button,.rc.rc-pro input{cursor:pointer}
 
 .rc .rc-actions{position:absolute;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);
   display:flex;gap:8px;flex-wrap:wrap;justify-content:center;max-width:min(560px,92vw)}
-.rc .rc-actions button.live{background:rgba(190,46,32,.72);border-color:rgba(255,140,120,.6)}
+.rc .rc-actions button.live{background:var(--ui-seal);border-color:transparent;color:var(--ui-paper);text-shadow:none}
 .rc .rc-sticks{position:absolute;left:0;right:0;bottom:calc(60px + env(safe-area-inset-bottom));display:flex;
   justify-content:space-between;padding:0 22px;pointer-events:none}
 .rc.rc-pro .rc-sticks{bottom:calc(96px + env(safe-area-inset-bottom))}
-.rc .rc-stick{pointer-events:auto;width:106px;height:106px;border-radius:50%;border:1px solid var(--rc-line);
-  background:radial-gradient(circle at 50% 40%,rgba(244,239,226,.12),rgba(20,30,29,.42));position:relative;touch-action:none}
-.rc .rc-stick::before{content:"";position:absolute;inset:34%;border-radius:50%;border:1px dashed rgba(244,239,226,.25)}
+.rc .rc-stick{pointer-events:auto;width:106px;height:106px;border-radius:50%;border:1px solid var(--ui-line-strong);
+  background:
+    linear-gradient(var(--ui-jade-300),var(--ui-jade-300)) 50% 6px/1.5px 6px no-repeat,
+    linear-gradient(var(--ui-jade-300),var(--ui-jade-300)) 50% calc(100% - 6px)/1.5px 6px no-repeat,
+    linear-gradient(var(--ui-jade-300),var(--ui-jade-300)) 6px 50%/6px 1.5px no-repeat,
+    linear-gradient(var(--ui-jade-300),var(--ui-jade-300)) calc(100% - 6px) 50%/6px 1.5px no-repeat,
+    color-mix(in srgb,var(--ui-surface) 58%,transparent);
+  position:relative;touch-action:none}
+.rc .rc-stick::before{content:"";position:absolute;inset:26%;border-radius:50%;border:1px solid var(--ui-line)}
 .rc .rc-stick i{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;
-  background:rgba(244,239,226,.82);box-shadow:0 2px 8px rgba(0,0,0,.35);transition:transform .05s linear}
+  background:var(--ui-paper);box-shadow:inset 0 0 0 3px var(--ui-paper),inset 0 0 0 4px var(--ui-jade-500);transition:transform .05s linear}
 
-/* ---------- 傻瓜式：更少的信息，更大的按钮 ---------- */
+/* ---------- 空中导航：墨青匾 + 雷达 + 目标距离 ---------- */
+.rc .rc-nav{position:absolute;left:calc(14px + env(safe-area-inset-left));top:calc(144px + env(safe-area-inset-top));
+  width:136px;padding:10px 9px 9px;border:0;border-radius:var(--ui-plaque-r);display:flex;flex-direction:column;gap:8px;
+  background:var(--ui-plaque);outline:1px solid var(--ui-plaque-frame);outline-offset:calc(-1px - var(--ui-plaque-inset));
+  color:var(--ui-text);text-shadow:none;box-shadow:none;pointer-events:auto;z-index:2}
+.rc .rc-nav-head{display:flex;align-items:center;gap:5px;min-width:0}
+.rc .rc-nav-kicker{font-size:9.5px;letter-spacing:.14em;color:var(--ui-text-2);flex:none}
+.rc .rc-nav-tg{flex:1;min-width:0;padding:1px 0;border:0;background:none;color:var(--ui-text);font:inherit;font-size:10.5px;
+  font-weight:600;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.rc .rc-nav-tg:hover{color:var(--ui-ochre)}
+.rc .rc-nav-map{display:block;width:100%;height:auto;aspect-ratio:1;border-radius:50%}
+.rc .rc-nav-foot{display:flex;align-items:baseline;justify-content:space-between;gap:6px;font-size:10.5px;
+  font-variant-numeric:tabular-nums;color:var(--ui-text-2)}
+.rc .rc-nav-brg{color:var(--ui-text-3);white-space:nowrap}
+.rc .rc-nav-auto{min-height:26px;border-radius:var(--ui-r-xs);border:1px solid var(--ui-line-strong);
+  background:var(--ui-fill);color:var(--ui-text);font:500 11px/1 var(--ui-serif);letter-spacing:.08em;cursor:pointer}
+.rc .rc-nav-auto:hover{background:var(--ui-wash-hover)}
+.rc .rc-nav-auto.on{background:var(--ui-paper);border-color:var(--ui-paper);color:var(--ui-ink);font-weight:600}
+.rc .rc-nav-auto[hidden]{display:none}
+
+/* ---------- 傻瓜式：拖画面转视角（只有 mini 这种简单遥控有鼠标/手指朝向控制） ---------- */
+.rc .rc-look{position:absolute;inset:0;z-index:2;pointer-events:auto;touch-action:none;cursor:grab}
+.rc .rc-look:active,.rc[data-look] .rc-look{cursor:grabbing}
+.rc.rc-simple :is(.rc-sticks,.rc-actions,.rc-readout,.rc-top){z-index:3}
 .rc .rc-top{position:absolute;left:50%;top:calc(8px + env(safe-area-inset-top));transform:translateX(-50%);
-  display:flex;align-items:center;gap:10px;padding:5px 12px;border-radius:999px;background:var(--rc-glass);
+  display:flex;align-items:center;gap:10px;padding:5px 12px;border-radius:var(--ui-plaque-r);background:var(--rc-glass);
   border:1px solid var(--rc-line);white-space:nowrap;font-size:11.5px}
 .rc .rc-model{font-weight:600;letter-spacing:.02em}
 .rc.rc-simple .rc-actions{bottom:calc(58px + env(safe-area-inset-bottom))}
 .rc.rc-simple .rc-alt,.rc.rc-simple .rc-speed,.rc.rc-simple .rc-compass,.rc.rc-simple .rc-signal,
 .rc.rc-simple .rc-time{display:none}
 .rc .rc-readout{position:absolute;left:50%;bottom:calc(150px + env(safe-area-inset-bottom));transform:translateX(-50%);
-  font-size:11px;white-space:nowrap;padding:5px 12px;border-radius:999px;background:var(--rc-glass);
+  font-size:11px;white-space:nowrap;padding:5px 12px;border-radius:var(--ui-plaque-r);background:var(--rc-glass);
   border:1px solid var(--rc-line);font-variant-numeric:tabular-nums}
 .rc.rc-simple .rc-readout{font-size:12.5px;bottom:calc(118px + env(safe-area-inset-bottom))}
 .rc.rc-simple .rc-sticks{bottom:calc(150px + env(safe-area-inset-bottom))}
 .rc.rc-simple .rc-stick{width:132px;height:132px}
-/* 傻瓜式大按键：起飞/降落是琥珀色主键，其余 48px 触控目标 */
+/* 傻瓜式大按键：地面上「起飞」是朱印主键，飞起来后「降落」换宣纸签；其余 48px 触控目标 */
 .rc.rc-simple .rc-actions{bottom:calc(22px + env(safe-area-inset-bottom));gap:12px;align-items:center;max-width:94vw}
 .rc.rc-simple .rc-actions button{min-width:64px;min-height:48px;padding:0 18px;font-size:15px;letter-spacing:.08em}
-.rc.rc-simple .rc-actions .rc-big{min-width:92px;min-height:58px;font-size:18px;font-weight:600;
-  background:rgba(224,138,46,.82);border-color:rgba(255,200,140,.75);color:#1c1408;text-shadow:none}
-.rc.rc-simple:is([data-phase="flying"],[data-phase="returning"],[data-phase="takeoff"]) .rc-actions .rc-big{background:rgba(244,239,226,.9)}
+.rc.rc-simple .rc-actions .rc-big{min-width:92px;min-height:58px;font-size:18px;font-weight:600;font-family:var(--ui-serif);
+  border:0;border-radius:0;background:var(--ui-seal);color:var(--ui-paper);text-shadow:none;
+  -webkit-mask:var(--ui-mask-bar) center/100% 100% no-repeat;mask:var(--ui-mask-bar) center/100% 100% no-repeat}
+.rc.rc-simple .rc-actions .rc-big:hover{background:var(--ui-seal-hi)}
+.rc.rc-simple .rc-actions .rc-big:active{transform:scale(var(--ui-press-seal))}
+.rc.rc-simple .rc-actions .rc-big:focus-visible{outline:1.5px solid var(--ui-paper);outline-offset:-5px}
+.rc.rc-simple:is([data-phase="flying"],[data-phase="returning"],[data-phase="takeoff"]) .rc-actions .rc-big{
+  border-radius:var(--ui-r-sm);background:var(--ui-paper);color:var(--ui-ink);-webkit-mask:none;mask:none}
+.rc.rc-simple:is([data-phase="flying"],[data-phase="returning"],[data-phase="takeoff"]) .rc-actions .rc-big:hover{background:var(--ui-paper-hi)}
+.rc.rc-simple:is([data-phase="flying"],[data-phase="returning"],[data-phase="takeoff"]) .rc-actions .rc-big:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:2px}
 .rc.rc-simple .rc-readout{font-size:14px;bottom:calc(98px + env(safe-area-inset-bottom))}
 .rc.rc-simple .rc-sticks{bottom:calc(140px + env(safe-area-inset-bottom))}
 
-.rc .rc-toast{position:absolute;left:50%;top:calc(78px + env(safe-area-inset-top));transform:translate(-50%,-6px);
-  background:rgba(24,34,32,.86);border:1px solid var(--rc-line);border-radius:10px;padding:7px 12px;font-size:11.5px;
+.rc .rc-toast{position:absolute;left:50%;top:calc(92px + env(safe-area-inset-top));transform:translate(-50%,-6px);
+  background:var(--ui-surface);border:0;border-radius:var(--ui-plaque-r);padding:8px 14px;font:500 12px/1.3 var(--ui-serif);letter-spacing:.06em;
+  color:var(--ui-text);text-shadow:none;outline:1px solid var(--ui-plaque-frame);outline-offset:calc(-1px - var(--ui-plaque-inset));
   opacity:0;transition:opacity .2s,transform .2s;max-width:78vw;text-align:center}
 .rc .rc-toast.show{opacity:1;transform:translate(-50%,0)}
 
-/* ---------- 横屏手机 / 小屏：把侧栏和遥测收小 ---------- */
-@media (pointer:coarse) and (max-height:500px){
-  .rc .rc-side{width:44px;height:44px;font-size:10px}
-  .rc .rc-rail{gap:7px}
+/* ---------- 横屏手机 / 小屏：把侧栏和遥测收小 ----------
+   IDOK-526: keyed on height only — a desktop window squeezed to a phone-like
+   aspect ratio must get the same compact rail/stick layout, otherwise the
+   vertical gimbal slides up into 退出. */
+@media (max-height:520px){
+  .rc .rc-side{width:40px;height:40px}
+  .rc .rc-side::before{width:20px;height:20px}
+  .rc .rc-rail{gap:6px;top:calc(40px + env(safe-area-inset-top))}
   .rc .rc-status{display:none}
   .rc .rc-tele{font-size:10px;padding:3px 8px;max-width:46vw;overflow:hidden;text-overflow:ellipsis}
   .rc .rc-shutter{width:52px;height:52px}
-  .rc .rc-shutter i{width:38px;height:38px}
-  .rc .rc-shutter[data-live="1"] i{width:22px;height:22px}
+  .rc .rc-shutter i{width:34px;height:34px}
+  .rc .rc-shutter[data-live="1"] i{width:17px;height:17px}
   .rc .rc-modes button{padding:2px 8px;font-size:10px}
-  .rc .rc-gimbal{display:none}
-  /* 横屏手机底部的摇杆会顶到居中的侧栏，把侧栏收到摇杆上方（IDOK-255） */
-  .rc .rc-rail{top:auto;bottom:calc(184px + env(safe-area-inset-bottom));transform:none}
+  /* IDOK-526: vertical stick sits between the top rail and the corner joysticks, label dropped so it never
+     crosses 退出 above or the right stick below. */
+  .rc .rc-gimbal{bottom:calc(174px + env(safe-area-inset-bottom));padding:6px 4px;gap:4px}
+  .rc .rc-gimbal span{display:none}
+  .rc .rc-gimbal-cue{display:none}
+  /* 滑杆跟屏高收短：360 高的手机上也站在「退出」下面（IDOK-616） */
+  .rc .rc-gimbal input{height:clamp(44px,calc(100dvh - 292px),86px)}
+  .rc .rc-horizon{width:min(52vw,210px)}
+  .rc .rc-hint{display:none!important}
+  /* IDOK-527: 矮屏把导航盘挪到画面中上偏左（左右摇杆列都占着），并收窄一档。 */
+  .rc .rc-nav{left:calc(50% - 210px);top:calc(86px + env(safe-area-inset-top));width:104px;padding:5px;gap:4px}
+  .rc .rc-nav-kicker{display:none}
+  .rc .rc-nav-auto{min-height:20px;font-size:10px}
   .rc .rc-big,.rc .rc-takeoff{padding:7px 14px;font-size:11.5px}
   .rc .rc-actions{bottom:calc(8px + env(safe-area-inset-bottom));gap:6px}
   .rc .rc-actions button{padding:5px 10px;font-size:11px}
@@ -149,18 +320,31 @@
   .rc.rc-simple .rc-actions .rc-big{min-height:50px;min-width:78px;font-size:16px}
   .rc.rc-simple .rc-readout{bottom:calc(70px + env(safe-area-inset-bottom))}
 }
-/* 竖屏手机：遥测行移到状态行下方，云台滑杆收起，免得压住快门和右摇杆 */
+/* 竖屏手机：遥测行挪到左摇杆上方，竖滑杆沿右边缘立着，都不压快门和摇杆 */
 @media (max-width:520px) and (orientation:portrait){
-  .rc.rc-pro .rc-tele{position:fixed;left:50%;top:calc(66px + env(safe-area-inset-top));transform:translateX(-50%);
-    font-size:10.5px;bottom:auto}
-  .rc.rc-pro .rc-gimbal{display:none}
+  /* Two-line top bar needs more room than the 44px the landscape layout assumes. */
+  .rc .rc-rail{top:calc(74px + env(safe-area-inset-top))}
+  .rc .rc-topbar{padding-inline:calc(10px + env(safe-area-inset-left)) calc(10px + env(safe-area-inset-right));gap:8px}
+  .rc .rc-topbar>*{gap:7px;min-width:0}
+  .rc .rc-rail{gap:6px}
+  .rc .rc-side{width:44px;height:44px}
+  .rc .rc-status{display:none}
+  .rc .rc-hint{top:calc(130px + env(safe-area-inset-top));white-space:normal;line-height:1.45}
+  /* IDOK-527: 竖屏导航盘落在左侧栏下方，别压住按键图例。 */
+  .rc .rc-nav{top:calc(176px + env(safe-area-inset-top))}
+  .rc.rc-pro .rc-bottom{justify-content:flex-end}
+  .rc.rc-pro .rc-tele{position:fixed;left:calc(14px + env(safe-area-inset-left));
+    bottom:calc(250px + env(safe-area-inset-bottom));top:auto;transform:none;max-width:70vw}
+  .rc.rc-pro .rc-gimbal{bottom:calc(238px + env(safe-area-inset-bottom))}
+  .rc .rc-horizon{width:min(50vw,220px)}
   .rc.rc-pro .rc-sticks{bottom:calc(120px + env(safe-area-inset-bottom))}
   .rc .rc-stick{width:96px;height:96px}
 }
 /* 无人机没在遥控时：场景里的小提示 */
 .drone-hint{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);
-  padding:8px 14px;border-radius:999px;background:rgba(18,26,25,.6);color:#f4efe2;font-size:12px;
-  border:1px solid rgba(244,239,226,.24);z-index:40;pointer-events:none;white-space:nowrap}
+  padding:8px 16px;border:0;border-radius:var(--ui-plaque-r);background:var(--ui-plaque);color:var(--ui-text);
+  outline:1px solid var(--ui-plaque-frame);outline-offset:calc(-1px - var(--ui-plaque-inset));
+  font:12px/1.35 var(--ui-serif);letter-spacing:var(--ui-track-body);z-index:40;pointer-events:none;white-space:nowrap}
 body[data-home] .drone-hint{display:none}
 /* 遥控时让出 HUD：与 photo 模式同一份清单，取景框里只留 RC 自己的仪表 */
 body[data-drone="rc"] :is(output,.hint,footer,.sky-ui,.walk-ui,.dock,.toast,.spot-card,.book,.summit-pill,
@@ -172,30 +356,220 @@ body[data-drone="rc"] :is(output,.hint,footer,.sky-ui,.walk-ui,.dock,.toast,.spo
 .drone-panel{width:min(980px,100%)}
 .drone-panel .drone-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(236px,1fr));gap:12px;padding:14px 18px 6px;
   max-height:min(58vh,520px);overflow-y:auto}
-.drone-card{display:flex;flex-direction:column;gap:6px;text-align:left;padding:13px 14px;border-radius:14px;cursor:pointer;
-  background:rgba(244,239,226,.06);border:1px solid rgba(244,239,226,.16);color:var(--ui-paper,#f4efe2);
-  font:inherit;transition:background .15s,border-color .15s,transform .15s}
-.drone-card:hover{background:rgba(244,239,226,.13);border-color:rgba(244,239,226,.34);transform:translateY(-1px)}
-.drone-card.out{border-color:rgba(224,138,46,.7);background:rgba(224,138,46,.12)}
-.drone-card .drone-name{font-size:15px;font-weight:600;letter-spacing:.02em}
+/* IDOK-542 S3：机型卡 = 墨青印框卡（抬一级底 + 内衬细框），不浮起；放到身前的那架换宣纸框 + 「出动」宣纸签，
+   行动键也成宣纸签；损坏的卡框线转朱。 */
+.drone-card{position:relative;display:flex;flex-direction:column;gap:6px;text-align:left;padding:15px 16px;
+  border:0;border-radius:var(--ui-r-md);cursor:pointer;background:var(--ui-surface-2);color:var(--ui-text);
+  font:inherit;-webkit-tap-highlight-color:transparent;
+  transition:background var(--ui-fast),transform var(--ui-fast)}
+.drone-card::after{content:"";position:absolute;inset:4px;border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-xs);
+  pointer-events:none;transition:border-color var(--ui-fast)}
+.drone-card:hover{background:color-mix(in srgb,var(--ui-surface-2) 90%,var(--ui-paper))}
+.drone-card:hover::after{border-color:var(--ui-line-hover)}
+.drone-card:active{transform:scale(var(--ui-press));transition-duration:var(--ui-press-t);transition-timing-function:var(--ui-ease-press)}
+.drone-card:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:2px}
+.drone-card.out::after{border-color:var(--ui-paper)}
+.drone-card .drone-name{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;letter-spacing:.02em}
+.drone-card.out .drone-name::after{content:"出动";flex:none;padding:2px 6px;border-radius:var(--ui-r-xs);
+  background:var(--ui-paper);color:var(--ui-ink);font-size:10.5px;font-weight:600;line-height:1.2;letter-spacing:var(--ui-track-body)}
 .drone-card .drone-tag{font-size:11.5px;opacity:.72;line-height:1.4}
 .drone-card dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 8px;margin:6px 0 2px;font-size:11px}
 .drone-card dl>div{display:flex;gap:5px;min-width:0}
 .drone-card dt{opacity:.55;flex:none}
-.drone-card dd{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drone-card dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .drone-card .drone-load{font-size:10.5px;opacity:.8}
 .drone-card .drone-loads{display:flex;gap:5px;flex-wrap:wrap;margin:2px 0 4px}
-.drone-card .drone-loads i{font-style:normal;font-size:10px;padding:2px 7px;border-radius:999px;
-  border:1px solid rgba(244,239,226,.22);opacity:.72}
-.drone-card .drone-loads i.on{background:rgba(224,138,46,.3);border-color:rgba(224,138,46,.7);opacity:1}
+.drone-card .drone-loads i{font-style:normal;font-size:10px;padding:2px 7px;border-radius:var(--ui-r-xs);
+  border:1px solid var(--ui-line-strong);color:var(--ui-text-2)}
+.drone-card .drone-loads i.on{background:var(--ui-paper);border-color:var(--ui-paper);color:var(--ui-ink)}
 /* 超重档：按重量放行，飞不动的档位直接划掉并给出理由（IDOK-255）。 */
 .drone-card .drone-loads i.over{opacity:.4;text-decoration:line-through;cursor:not-allowed}
 .drone-card .drone-cargo{display:flex;align-items:center;gap:8px;margin:2px 0 4px;font-size:10.5px}
-.drone-card .drone-cargo input{flex:1;min-width:0;accent-color:#e08a2e}
-.drone-card .drone-cargo b{font-weight:600;opacity:.85}
-.drone-card .drone-note{color:#f0b4a6;font-size:10.5px;line-height:1.4;margin:2px 0 2px}
-.drone-card .drone-cta{margin-top:auto;font-size:11.5px;letter-spacing:.12em;opacity:.85}
+.drone-card .drone-cargo input{flex:1;min-width:0;accent-color:var(--ui-ochre)}
+.drone-card .drone-cargo b{font-weight:600;font-family:var(--ui-num);font-variant-numeric:tabular-nums;color:var(--ui-text-2)}
+.drone-card .drone-note{color:var(--ui-error);font-size:10.5px;line-height:1.4;margin:2px 0 2px}
+.drone-card .drone-cta{align-self:flex-start;margin-top:auto;padding:3px 9px;border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-xs);
+  font-size:11.5px;letter-spacing:.12em;color:var(--ui-text-2);transition:border-color var(--ui-fast),color var(--ui-fast)}
+.drone-card:hover .drone-cta{border-color:var(--ui-line-hover);color:var(--ui-text)}
+.drone-card.out .drone-cta{padding:3px 10px;border-color:transparent;border-radius:var(--ui-r-xs);background:var(--ui-paper);color:var(--ui-ink);font-weight:600}
+/* IDOK-529 / IDOK-530 / IDOK-542 S3：轨道和电量条叠在同一个网格格子里，实色不闪（充电中轻呼吸）。 */
+.drone-card .drone-batt{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:8px;
+  font-size:10.5px;margin-top:4px}
+.drone-card .drone-batt::before{content:"";grid-area:1/1;height:5px;border-radius:1px;background:var(--ui-line)}
+.drone-card .drone-batt i{grid-area:1/1;justify-self:start;max-width:100%;height:5px;border-radius:1px;background:var(--ui-ok)}
+.drone-card .drone-batt b{grid-area:1/2;font-weight:600;font-family:var(--ui-num);font-variant-numeric:tabular-nums;
+  color:var(--ui-text-2);letter-spacing:.02em}
+.drone-card .drone-batt.is-low i{background:var(--ui-seal-light)}
+.drone-card .drone-batt.is-low b{color:var(--ui-seal-light)}
+.drone-card .drone-batt.is-charging i{animation:drone-charge 1.6s ease-in-out infinite}
+@keyframes drone-charge{0%,100%{opacity:.55}50%{opacity:1}}
+/* IDOK-530 / IDOK-542: 损坏的卡保留电量读数，损坏/完整度状态各用一枚方角小签。 */
+.drone-damage{display:inline-flex;align-items:center;align-self:flex-start;gap:4px;margin-top:4px;font-size:10px;letter-spacing:.04em;
+  color:var(--ui-error);border:1px solid color-mix(in srgb,var(--ui-seal-light) 60%,transparent);
+  background:color-mix(in srgb,var(--ui-seal) 20%,transparent);border-radius:var(--ui-r-xs);padding:1px 7px}
+.drone-wear{display:inline-flex;align-items:center;align-self:flex-start;gap:4px;margin-top:2px;font-size:10px;letter-spacing:.04em;
+  color:var(--ui-ochre);border:1px solid color-mix(in srgb,var(--ui-ochre) 45%,transparent);
+  background:color-mix(in srgb,var(--ui-ochre) 14%,transparent);border-radius:var(--ui-r-xs);padding:1px 7px}
+.drone-wear.is-low{color:var(--ui-error);border-color:color-mix(in srgb,var(--ui-seal-light) 60%,transparent);
+  background:color-mix(in srgb,var(--ui-seal) 22%,transparent)}
+.drone-card.broken{background:color-mix(in srgb,var(--ui-seal) 10%,var(--ui-surface-2))}
+.drone-card.broken::after{border-color:color-mix(in srgb,var(--ui-seal-light) 60%,transparent)}
+.drone-card.broken .drone-cta{color:var(--ui-error)}
+/* IDOK-529 / IDOK-530 / IDOK-542 S3：走路靠近残骸的 30 秒维修匾（实色墨青，0 backdrop-filter + 内衬细框 + 细槽进度条 i/u）。 */
+.drone-repair{position:fixed;left:50%;bottom:calc(140px + env(safe-area-inset-bottom));transform:translateX(-50%);
+  z-index:24;display:flex;flex-direction:column;gap:5px;align-items:center;min-width:224px;
+  padding:10px 18px 12px;border:0;border-radius:var(--ui-plaque-r);background:var(--ui-surface);color:var(--ui-text);
+  font:inherit;font-family:var(--ui-serif);cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;
+  transition:background var(--ui-fast),transform var(--ui-fast)}
+.drone-repair::after{content:"";position:absolute;inset:var(--ui-plaque-inset);border:1px solid var(--ui-plaque-frame);
+  border-radius:1px;pointer-events:none}
+.drone-repair:hover{background:var(--ui-surface-2)}
+.drone-repair:active{transform:translateX(-50%) scale(var(--ui-press));transition-duration:var(--ui-press-t);
+  transition-timing-function:var(--ui-ease-press)}
+.drone-repair:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:2px}
+.drone-repair b{font-size:12px;font-weight:600;letter-spacing:.04em}
+.drone-repair span{font-size:10px;color:var(--ui-text-2);letter-spacing:.02em}
+.drone-repair i{display:block;width:100%;height:4px;border-radius:1px;background:var(--ui-line-strong);overflow:hidden}
+.drone-repair u{display:block;height:100%;border-radius:1px;background:var(--ui-ok);transition:width .12s linear;text-decoration:none}
+.drone-repair.on::after{border-color:color-mix(in srgb,var(--ui-ok) 72%,transparent)}
+/* IDOK-530 / IDOK-542: 顶栏的完整度 / 进水方角小签。 */
+.rc .rc-hull,.rc .rc-wet{font-size:9.5px;letter-spacing:.03em;padding:1px 6px;border-radius:var(--ui-r-xs);
+  border:1px solid var(--ui-line-strong);background:var(--ui-fill);color:var(--ui-text-2);text-shadow:none}
+.rc .rc-hull[data-warn="1"]{border-color:color-mix(in srgb,var(--ui-ochre) 68%,transparent);
+  background:color-mix(in srgb,var(--ui-ochre) 22%,transparent);color:var(--ui-ochre)}
+.rc .rc-wet{color:var(--ui-jade-300);border-color:color-mix(in srgb,var(--ui-jade-300) 45%,transparent);
+  background:color-mix(in srgb,var(--ui-jade-500) 24%,transparent)}
+.rc .rc-wet[data-warn="1"]{color:var(--ui-error);border-color:color-mix(in srgb,var(--ui-seal-light) 70%,transparent);
+  background:color-mix(in srgb,var(--ui-seal) 28%,transparent)}
+.rc .rc-wet[hidden]{display:none}
+/* IDOK-530 / IDOK-542: 返航条内的「取消返航」方角小键。 */
+.rc .rc-rth-cancel{pointer-events:auto;margin-left:4px;padding:3px 10px;border-radius:var(--ui-r-xs);
+  border:1px solid color-mix(in srgb,var(--ui-ok) 52%,transparent);background:var(--ui-surface-2);color:var(--ui-ok);
+  font:600 10.5px/1.2 var(--ui-serif);letter-spacing:.06em;cursor:pointer;text-shadow:none}
+.rc .rc-rth-cancel:hover{background:var(--ui-paper);border-color:var(--ui-paper);color:var(--ui-ink)}
+/* IDOK-613: 机库卡片里的「充电」「挂载」——方角小键，放在损坏/完整度下面。 */
+.drone-card .drone-charge,.drone-card .drone-mount{display:inline-flex;align-items:center;align-self:flex-start;gap:4px;
+  margin-top:5px;padding:2px 9px;border-radius:var(--ui-r-xs);font-size:10px;letter-spacing:.04em;font-style:normal;
+  cursor:pointer;transition:background var(--ui-fast),border-color var(--ui-fast),color var(--ui-fast)}
+.drone-card .drone-charge{color:var(--ui-ok);border:1px solid color-mix(in srgb,var(--ui-ok) 50%,transparent);
+  background:color-mix(in srgb,var(--ui-ok) 12%,transparent)}
+.drone-card .drone-charge:hover{background:color-mix(in srgb,var(--ui-ok) 22%,transparent)}
+.drone-card .drone-charge.on{color:var(--ui-ochre);border-color:color-mix(in srgb,var(--ui-ochre) 62%,transparent);
+  background:color-mix(in srgb,var(--ui-ochre) 16%,transparent);animation:drone-charge 1.4s ease-in-out infinite}
+.drone-card .drone-mount{color:var(--ui-ochre);border:1px solid color-mix(in srgb,var(--ui-ochre) 55%,transparent);
+  background:color-mix(in srgb,var(--ui-ochre) 14%,transparent)}
+.drone-card .drone-mount:hover{background:color-mix(in srgb,var(--ui-ochre) 26%,transparent)}
+.drone-card .drone-mount.on{color:var(--ui-ink);background:var(--ui-ochre);border-color:var(--ui-ochre);font-weight:600}
+.drone-card .drone-charge-lock{display:inline-flex;align-self:flex-start;margin-top:5px;padding:2px 9px;border-radius:var(--ui-r-xs);
+  font-size:10px;letter-spacing:.04em;color:var(--ui-text-3);border:1px dashed color-mix(in srgb,var(--ui-seal-light) 45%,transparent)}
+/* IDOK-530 / IDOK-613: 避障红边 —— 只留贴边 20% 的窄光带，透明度由 --rc-near-* 驱动，贴楼时不挡图传。 */
+.rc .rc-near{position:absolute;inset:0;z-index:1;pointer-events:none;opacity:0;transition:opacity .14s ease-out}
+.rc .rc-near[data-side="front"]{background:linear-gradient(to top,rgba(255,72,48,.92),rgba(255,60,40,.34) 6%,rgba(255,60,40,0) 20%);opacity:var(--rc-near-front,0)}
+.rc .rc-near[data-side="back"]{background:linear-gradient(to bottom,rgba(255,72,48,.92),rgba(255,60,40,.34) 6%,rgba(255,60,40,0) 20%);opacity:var(--rc-near-back,0)}
+.rc .rc-near[data-side="left"]{background:linear-gradient(to right,rgba(255,72,48,.92),rgba(255,60,40,.34) 6%,rgba(255,60,40,0) 20%);opacity:var(--rc-near-left,0)}
+.rc .rc-near[data-side="right"]{background:linear-gradient(to left,rgba(255,72,48,.92),rgba(255,60,40,.34) 6%,rgba(255,60,40,0) 20%);opacity:var(--rc-near-right,0)}
+.rc[data-blocked="1"] .rc-reticle{border-color:rgba(255,90,60,.9);box-shadow:0 0 0 1px rgba(255,90,60,.35),0 0 18px rgba(255,70,40,.45)}
+.rc .rc-near-veil{position:absolute;inset:0;z-index:0;pointer-events:none;box-shadow:inset 0 0 64px 6px rgba(255,60,40,.36);
+  opacity:var(--rc-near-max,0);transition:opacity .14s ease-out}
+/* 最近障碍读数：说清楚是哪一侧、还有几米，红色不再靠猜。 */
+.rc .rc-obstacle{position:absolute;left:50%;top:calc(50% + 104px);transform:translateX(-50%);z-index:4;
+  display:flex;align-items:baseline;gap:6px;padding:4px 10px;border:1px solid color-mix(in srgb,var(--ui-seal-light) 70%,transparent);
+  border-radius:var(--ui-r-xs);background:color-mix(in srgb,var(--ui-ink-950) 72%,transparent);color:var(--ui-text);
+  font:600 12px/1 var(--ui-num);font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap}
+.rc .rc-obstacle[hidden]{display:none}
+.rc .rc-obstacle b{font:600 11px/1 var(--ui-serif);color:var(--ui-text-2)}
+.rc .rc-obstacle[data-danger="1"]{border-color:var(--ui-seal-light);background:color-mix(in srgb,var(--ui-seal) 70%,var(--ui-ink-950));
+  animation:rc-obstacle-pulse .75s ease-in-out infinite}
+@keyframes rc-obstacle-pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,90,60,0)}50%{box-shadow:0 0 0 7px rgba(255,90,60,.16)}}
+/* IDOK-653: 「附近可挂载」——运载机遥控画面里常驻的墨青匾，排在导航盘右侧，不压摇杆。
+   以前列表一空就把整块 hidden 掉，玩家根本看不到「挂载」这个功能，现在空列表改显示引导。 */
+.rc .rc-mounts{position:absolute;left:calc(178px + env(safe-area-inset-left));top:calc(132px + env(safe-area-inset-top));z-index:5;
+  box-sizing:border-box;width:226px;max-height:min(306px,44vh);overflow:auto;padding:0 9px 10px;border-radius:var(--ui-plaque-r);
+  background:var(--ui-plaque);outline:1px solid var(--ui-plaque-frame);outline-offset:calc(-1px - var(--ui-plaque-inset));
+  box-shadow:inset 3px 0 0 color-mix(in srgb,var(--ui-seal) 72%,transparent),var(--ui-shadow-1);
+  color:var(--ui-text);text-shadow:none;pointer-events:auto;
+  scrollbar-width:thin;scrollbar-color:var(--ui-line-strong) transparent}
+.rc .rc-mounts[hidden]{display:none}
+.rc .rc-mounts-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:6px;
+  padding:10px 2px 8px;background:var(--ui-plaque);border-bottom:1px solid var(--ui-line-strong)}
+.rc .rc-mounts-head b{flex:1;min-width:0;font:600 11.5px/1.3 var(--ui-serif);letter-spacing:.1em;color:var(--ui-text)}
+.rc .rc-mounts-scan{flex:none;width:7px;height:7px;border-radius:50%;background:var(--ui-seal);
+  animation:rc-mount-pulse 1.9s ease-out infinite}
+@keyframes rc-mount-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ui-seal) 55%,transparent)}70%,100%{box-shadow:0 0 0 6px transparent}}
+.rc .rc-mounts-radius,.rc .rc-mounts-count{flex:none;padding:2px 6px;border-radius:var(--ui-r-xs);
+  border:1px solid var(--ui-line-strong);background:var(--ui-fill);font:500 10px/1.2 var(--ui-serif);color:var(--ui-text-2);white-space:nowrap}
+.rc .rc-mounts-count{color:var(--ui-ochre)}
+.rc .rc-mount-item,.rc .rc-mount-current{box-sizing:border-box;display:flex;width:100%;min-height:40px;align-items:center;gap:8px;
+  padding:6px 8px;margin-top:6px;border-radius:var(--ui-r-xs);border:1px solid var(--ui-line-strong);background:var(--ui-fill);
+  color:var(--ui-text);font:500 12px/1.2 var(--ui-serif);text-align:left;cursor:pointer;
+  transition:border-color var(--ui-fast),background var(--ui-fast),transform var(--ui-fast)}
+.rc .rc-mount-item:hover:not(:disabled){border-color:var(--ui-seal-light);background:var(--ui-wash-hover);transform:translateX(2px)}
+.rc .rc-mount-item:disabled{opacity:.5;cursor:not-allowed}
+.rc .rc-mount-glyph{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;
+  border:1px solid currentColor;font:600 11px/1 var(--ui-serif);font-style:normal;
+  background:color-mix(in srgb,currentColor 12%,transparent)}
+.rc .rc-mount-item[data-kind="person"] .rc-mount-glyph{color:var(--ui-ochre)}
+.rc .rc-mount-item[data-kind="ebike"] .rc-mount-glyph{color:#7fbfa8}
+.rc .rc-mount-item[data-kind="car"] .rc-mount-glyph{color:var(--ui-seal-light)}
+.rc .rc-mount-item[data-kind="cargo"] .rc-mount-glyph{color:#9db6d8}
+.rc .rc-mount-body{display:flex;flex:1;min-width:0;flex-direction:column;gap:2px}
+.rc .rc-mount-body b{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rc .rc-mount-body small{font-size:10.5px;line-height:1.3;color:var(--ui-text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rc .rc-mount-item:disabled .rc-mount-body small{color:var(--ui-seal-light)}
+.rc .rc-mount-current span{min-width:0;overflow-wrap:anywhere}
+.rc .rc-mount-current{border-color:var(--ui-ochre);cursor:default;justify-content:space-between}
+.rc .rc-mount-current button{flex:none;min-height:24px;padding:0 10px;border:0;border-radius:var(--ui-r-xs);
+  background:var(--ui-paper);color:var(--ui-ink);font:600 11px/1 var(--ui-serif);cursor:pointer}
+.rc .rc-mount-pending{margin-top:6px;padding:6px 8px;border-radius:var(--ui-r-xs);border:1px dashed var(--ui-line-strong);
+  font-size:11px;line-height:1.5;color:var(--ui-text-2)}
+.rc .rc-mount-empty{display:flex;flex-direction:column;gap:4px;margin-top:6px;padding:10px 9px;
+  border:1px dashed var(--ui-line-strong);border-radius:var(--ui-r-xs);background:color-mix(in srgb,var(--ui-fill) 55%,transparent)}
+.rc .rc-mount-empty span{font:500 11.5px/1.4 var(--ui-serif);color:var(--ui-text-2)}
+.rc .rc-mount-empty small{font-size:10.5px;line-height:1.5;color:var(--ui-text-2);opacity:.82}
+/* 「我自己」挂在最前，玉色描边一眼能认出来。 */
+.rc .rc-mount-item[data-self="1"]{border-color:color-mix(in srgb,var(--ui-ok) 62%,transparent);
+  background:color-mix(in srgb,var(--ui-ok) 10%,transparent)}
+/* 挂上本人后出现的「空中垂钓」开关：只有飞到钓区上空才亮。 */
+.rc .rc-mount-fish{display:block;box-sizing:border-box;width:100%;margin-top:7px;min-height:32px;
+  border:1px solid color-mix(in srgb,var(--ui-ok) 62%,transparent);border-radius:var(--ui-r-xs);
+  background:color-mix(in srgb,var(--ui-ok) 16%,transparent);color:var(--ui-text);
+  font:600 11.5px/1.3 var(--ui-serif);letter-spacing:.1em;cursor:pointer;pointer-events:auto;
+  text-shadow:none;transition:background var(--ui-fast),border-color var(--ui-fast)}
+.rc .rc-mount-fish:hover:not(:disabled){background:color-mix(in srgb,var(--ui-ok) 32%,transparent)}
+.rc .rc-mount-fish:disabled{opacity:.58;cursor:not-allowed;border-color:var(--ui-line-strong);background:var(--ui-wash)}
+.rc .rc-mount-fish[data-on="1"]{border-color:var(--ui-seal-light);
+  background:color-mix(in srgb,var(--ui-seal-light) 24%,transparent)}
+.rc .rc-mount-fish[hidden]{display:none}
+/* 空中垂钓时钓鱼面板要压在遥控界面（.rc z-index 70）之上，否则看不见也点不到；
+   同时把摇杆与挂载匾压淡，避免和抛竿按钮抢位置。 */
+body[data-air-fishing="on"] .fishing-ui :is(.fx-bar,.fx-where,.fx-hint,.fx-act,.fx-cue,.fx-catch,.fx-fight,.fx-wheel){z-index:85}
+body[data-air-fishing="on"] .fx-drawer{z-index:96}
+body[data-air-fishing="on"] .rc :is(.rc-sticks,.rc-mounts,.rc-hint){opacity:.42}
+@media (max-height:520px){
+  .rc .rc-mounts{left:calc(50% + 70px);top:calc(86px + env(safe-area-inset-top));width:168px;max-height:132px}
+  .rc .rc-mounts-head{padding:8px 2px 6px}
+  .rc .rc-mounts-radius{display:none}
+}
+@media (max-width:520px) and (orientation:portrait){
+  .rc .rc-mounts{left:calc(178px + env(safe-area-inset-left));top:calc(168px + env(safe-area-inset-top));
+    width:calc(100vw - 192px);max-height:200px}
+  .rc .rc-mount-current{flex-direction:column;align-items:stretch;gap:5px}
+}
+@media (prefers-reduced-motion:reduce){.rc .rc-mounts-scan,.rc .rc-horizon.settle .rc-horizon-tag{animation:none}}
+/* 联机被请求挂载时的确认卡（不属于遥控界面，独立浮层）。 */
+.drone-consent{position:fixed;left:50%;top:calc(132px + env(safe-area-inset-top));transform:translateX(-50%);z-index:95;box-sizing:border-box;
+  display:flex;flex-direction:column;gap:6px;width:min(92vw,320px);padding:14px 16px;border-radius:var(--ui-plaque-r);
+  background:var(--ui-plaque);outline:1px solid var(--ui-plaque-frame);outline-offset:calc(-1px - var(--ui-plaque-inset));
+  color:var(--ui-text);font-family:var(--ui-serif)}
+.drone-consent b{font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+.drone-consent span{font-size:11.5px;color:var(--ui-text-2)}
+.drone-consent div{display:flex;gap:8px;margin-top:4px}
+.drone-consent button{flex:1;min-height:40px;border-radius:var(--ui-r-xs);border:1px solid var(--ui-line-strong);
+  background:var(--ui-fill);color:var(--ui-text);font:500 13px/1 var(--ui-serif);letter-spacing:.08em;cursor:pointer}
+.drone-consent button[data-ok="1"]{border-color:transparent;background:var(--ui-paper);color:var(--ui-ink);font-weight:600}
 .drone-panel .drone-foot{margin:4px 18px 14px;font-size:11px;opacity:.6;line-height:1.5}
 .dock-drone[data-stage="ready"]{background:rgba(224,138,46,.32);border-color:rgba(224,138,46,.66)}
 .dock-drone[data-stage="rc"]{opacity:.6}
 @media (max-width:640px){.drone-panel .drone-grid{grid-template-columns:1fr;max-height:62vh;overflow:auto}}
+/* IDOK-548: 维修按钮只在走路时出现；遥控画面里它会压住摇杆和拍照键。 */
+body[data-drone="rc"] .drone-repair { display: none; }
