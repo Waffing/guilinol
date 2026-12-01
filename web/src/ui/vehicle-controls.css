@@ -307,8 +307,9 @@ html body .ride-hud.vc-hud[data-vc-tier="shared"] .ride-gears{display:inline-fle
   html body .ride-hud.vc-hud{bottom:calc(var(--stick-top) + 162px);max-width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))}
   .vc-hud .vc-band{flex-wrap:wrap;row-gap:4px}
 }
-/* 横屏：双行 Grid 严密包裹（消灭 100px 死黑边），下沉至 bottom 14px 留足 ≥8px 呼吸距，且「下车」与匾共用同一水平中心轴 */
-@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
+/* 横屏：双行 Grid 严密包裹（消灭 100px 死黑边），下沉至 bottom 14px 留足 ≥8px 呼吸距，且「下车」与匾共用同一水平中心轴。
+   触屏电脑 / 平板（只有触摸指针、宽 ≥700 且高 >500）同用这一套：匾贴底居中夹在摇杆与右侧拇指键之间，不再浮在屏幕正中（IDOK-739） */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px),(pointer:coarse) and (not (any-pointer:fine)) and (min-width:700px) and (min-height:501px){
   :root body[data-aboard]{
     --vc-l:calc(env(safe-area-inset-left) + (var(--j-x) + var(--j-d))*var(--k) + 8px);
     --vc-r:calc(env(safe-area-inset-right) + max(var(--b-x) + var(--b-d),var(--c-x) + var(--c-d),var(--d-x) + var(--d-d))*var(--k) + 8px);
@@ -334,6 +335,12 @@ html body .ride-hud.vc-hud[data-vc-tier="shared"] .ride-gears{display:inline-fle
   html body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"],[data-ride="car"],[data-ride="boat"]):has(.drinks-hold-hud:not([hidden])) .cb-vitals{bottom:calc(168px + env(safe-area-inset-bottom))}
   html body[data-aboard] .vehicle-action{box-sizing:border-box;left:var(--vc-l);right:var(--vc-r);bottom:calc(86px + env(safe-area-inset-bottom));margin-inline:auto;width:max-content;height:30px;padding-block:0;padding-inline:16px;line-height:30px;white-space:nowrap;transform:none}
   html body[data-aboard] .vehicle-action:active{transform:scale(var(--ui-press-seal,.94));transition-duration:var(--ui-press-t,90ms);transition-timing-function:var(--ui-ease-press,cubic-bezier(.3,0,.5,1))}
+}
+/* 触屏电脑 / 平板：walk.css 竖屏规则把「下车」放在摇杆列上方（stick-top + 96，带道具栏时权重更高），这里压回匾正上方 */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (min-width:700px) and (min-height:501px){
+  :root body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"],[data-ride="car"],[data-ride="boat"]) .vehicle-action{bottom:calc(86px + env(safe-area-inset-bottom))}
+  :root body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"],[data-ride="car"],[data-ride="boat"]):has(.cb-hp:not([hidden])) .vehicle-action{bottom:calc(104px + env(safe-area-inset-bottom))}
+  :root body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"],[data-ride="car"],[data-ride="boat"]):has(.drinks-hold-hud:not([hidden])) .vehicle-action{bottom:calc(134px + env(safe-area-inset-bottom))}
 }
 /* 捧着饮品时「下车」印被抬到 134，匾跟着让上去（桌面） */
 @media (hover:hover) and (pointer:fine){
