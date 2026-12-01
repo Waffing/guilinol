@@ -190,27 +190,40 @@ export function mountTutorial(host: HTMLElement, game: TutorialGame, close: (pla
   let solved = false
   let note = ''
 
-  const draw = (): void => {
+  const section = document.createElement('section')
+  section.className = 'cd-tut'
+  // 提示句常驻不重建：读屏只播报内容变化，节点一换就不念了。
+  const stage = document.createElement('div')
+  stage.className = 'cd-tut-stage'
+  const noteBox = document.createElement('p')
+  noteBox.className = 'cd-tut-note'
+  noteBox.setAttribute('aria-live', 'polite')
+  const nav = document.createElement('div')
+  nav.className = 'cd-tut-nav'
+  section.append(stage, noteBox, nav)
+  host.replaceChildren(section)
+
+  const draw = (focus = ''): void => {
     const step = steps[at]
     const task = !!(step.pick || step.choice)
     const last = at === steps.length - 1
-    host.innerHTML = `
-      <section class="cd-tut">
-        <div class="cd-tut-dots" role="progressbar" aria-label="教学进度" aria-valuemin="1" aria-valuemax="${steps.length}" aria-valuenow="${at + 1}">${steps.map((_, i) => `<i class="${i <= at ? 'on' : ''}"></i>`).join('')}</div>
-        <h3>${step.title}</h3>
-        ${step.text.map(v => `<p>${v}</p>`).join('')}
-        ${step.groups ? `<div class="cd-tut-groups">${step.groups.map(g => `<figure><div>${g.cards.map(c => faceHtml(game, c)).join('')}</div><figcaption>${g.note}</figcaption></figure>`).join('')}</div>` : ''}
-        ${step.pick ? `<div class="cd-tut-hand">${step.pick.hand.map((c, i) => faceHtml(game, c, picked.includes(i) ? ' on' : '', `data-pick="${i}"`)).join('')}</div>` : ''}
-        ${step.choice ? `<div class="cd-tut-choice">${step.choice.options.map((v, i) => `<button class="cd-act" data-choice="${i}">${v}</button>`).join('')}</div>` : ''}
-        <p class="cd-tut-note${solved ? ' ok' : ''}" aria-live="polite">${note}</p>
-        <div class="cd-tut-nav">
-          <button class="cd-act" data-go="exit">退出教学</button>
-          ${at ? '<button class="cd-act" data-go="back">上一步</button>' : ''}
-          ${last ? '<button class="cd-act cd-tone-primary" data-go="play">开一桌试试</button>'
-            : `<button class="cd-act cd-tone-primary" data-go="next">${task && !solved ? '跳过这题' : '下一步'}</button>`}
-        </div>
-      </section>`
-    host.scrollTop = 0
+    stage.innerHTML = `
+      <div class="cd-tut-dots" role="progressbar" aria-label="教学进度" aria-valuemin="1" aria-valuemax="${steps.length}" aria-valuenow="${at + 1}">${steps.map((_, i) => `<i class="${i <= at ? 'on' : ''}"></i>`).join('')}</div>
+      <h3>${step.title}</h3>
+      ${step.text.map(v => `<p>${v}</p>`).join('')}
+      ${step.groups ? `<div class="cd-tut-groups">${step.groups.map(g => `<figure><div>${g.cards.map(c => faceHtml(game, c)).join('')}</div><figcaption>${g.note}</figcaption></figure>`).join('')}</div>` : ''}
+      ${step.pick ? `<div class="cd-tut-hand">${step.pick.hand.map((c, i) => faceHtml(game, c, picked.includes(i) ? ' on' : '', `data-pick="${i}"`)).join('')}</div>` : ''}
+      ${step.choice ? `<div class="cd-tut-choice">${step.choice.options.map((v, i) => `<button type="button" class="cd-act" data-choice="${i}">${v}</button>`).join('')}</div>` : ''}`
+    noteBox.classList.toggle('ok', solved)
+    if (noteBox.textContent !== note) noteBox.textContent = note
+    nav.innerHTML = `
+        <button type="button" class="cd-act" data-go="exit">退出教学</button>
+        ${at ? '<button type="button" class="cd-act" data-go="back">上一步</button>' : ''}
+        ${last ? '<button type="button" class="cd-act cd-tone-primary" data-go="play">开一桌试试</button>'
+          : `<button type="button" class="cd-act cd-tone-primary" data-go="next">${task && !solved ? '跳过这题' : '下一步'}</button>`}`
+    // 做题时原地重画：焦点回到刚点的那颗按钮，不跳回顶部；翻页才回顶。
+    if (focus) section.querySelector<HTMLElement>(focus)?.focus({preventScroll: true})
+    else host.scrollTop = 0
   }
   const move = (to: number): void => {
     at = to; picked = []; solved = false; note = ''
@@ -218,14 +231,13 @@ export function mountTutorial(host: HTMLElement, game: TutorialGame, close: (pla
     draw()
   }
   draw()
-  const root = host
-  root.onclick = event => {
-    const el = (event.target as Element).closest<HTMLElement>('[data-go], [data-pick], [data-choice]')
-    if (!el || !root.querySelector('.cd-tut')) return
+  section.addEventListener('click', event => {
+    const el = (event.target as Element | null)?.closest<HTMLElement>('[data-go], [data-pick], [data-choice]')
+    if (!el) return
     const step = steps[at]
     const go = el.dataset.go
-    if (go === 'exit' || go === 'play') { root.onclick = null; close(go === 'play'); return }
-    if (go) { move(at + (go === 'back' ? -1 : 1)); return }
+    if (go === 'exit' || go === 'play') { close(go === 'play'); return }
+    if (go) { move(at + (go === 'back' ? -1 : 1)); section.querySelector<HTMLElement>('[data-go="next"], [data-go="play"]')?.focus({preventScroll: true}); return }
     if (el.dataset.choice !== undefined && step.choice) {
       solved = Number(el.dataset.choice) === step.choice.answer
       note = solved ? step.choice.ok : step.choice.no
@@ -240,6 +252,8 @@ export function mountTutorial(host: HTMLElement, game: TutorialGame, close: (pla
         if (wrong) picked = []
       }
     }
-    draw()
-  }
+    const top = host.scrollTop
+    draw(el.dataset.pick !== undefined ? `[data-pick="${el.dataset.pick}"]` : `[data-choice="${el.dataset.choice}"]`)
+    host.scrollTop = top
+  })
 }

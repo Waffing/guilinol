@@ -300,7 +300,7 @@ function askBid(state: GameState, idx: number): void {
   state.phase = 'bid'
   state.turn = idx
   if (state.seats[idx].human) {
-    state.prompt = `叫地主吗？手牌评分 ${strength(state.seats[idx].hand)}`
+    state.prompt = '叫地主吗？'
     setActions(state, {id: 'bid', label: '叫地主', tone: 'seal'}, {id: 'nobid', label: '不叫', tone: 'ghost'})
   } else {
     state.prompt = `${state.seats[idx].name}考虑叫地主`

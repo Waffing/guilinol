@@ -193,10 +193,14 @@ export function faceUrl(game: CardGameId, c: CardView): string {
 
 const escape = (s: string): string => s.replace(/[&<>"]/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[ch] ?? ch))
 
-/** 一张立体牌；带 attrs 时是可点的按钮，否则只是展示。 */
-export function faceHtml(game: CardGameId, c: CardView, extra = '', attrs = ''): string {
-  const tag = attrs ? 'button' : 'span'
-  return `<${tag} class="cd-card cd-face cd-k-${game}${extra}" ${attrs} aria-label="${escape(c.label + (c.sub ?? ''))}" style="--face:url(${faceUrl(game, c)})"></${tag}>`
+/** 一张立体牌；默认带 attrs 时是可点的按钮，传 clickable=false 可保持展示标签并保留 data-* 属性。 */
+export function faceHtml(game: CardGameId, c: CardView, extra = '', attrs = '', clickable = !!attrs): string {
+  const tag = clickable ? 'button' : 'span'
+  const role = clickable
+    ? `type="button" aria-pressed="${extra.split(/\s+/).includes('on') ? 'true' : 'false'}"`
+    : 'role="img"'
+  const extraAttrs = attrs ? ` ${attrs}` : ''
+  return `<${tag} ${role} class="cd-card cd-face cd-k-${game}${extra}"${extraAttrs} aria-label="${escape(c.label + (c.sub ?? ''))}" style="--face:url(${faceUrl(game, c)})"></${tag}>`
 }
 
 /** 面板打开时等字体就绪，避免先画成默认字体。 */
