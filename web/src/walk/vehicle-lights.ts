@@ -392,6 +392,7 @@ uniform vec3 uColor;
 uniform float uIntensity;
 uniform float uHighBeam;
 uniform float uSharpCutoff;
+uniform float uKerbCutoff;
 varying vec2 vUv;
 varying vec3 vWorldPos;
 
@@ -404,14 +405,16 @@ void main() {
   float soft = mix(0.24, 0.11, uSharpCutoff);
   float fore = smoothstep(0.0, 0.12, v);
 
-  // Low beam: plan-view spread widens with throw; asymmetric cutoff kinks ~15 deg up the kerb side so the
-  // right throws to ~98% while the oncoming lane is cut at ~68%; warm luminous carpet visible past car hood.
+  // Low beam: plan-view spread widens with throw. Cars (uKerbCutoff=1) get the asymmetric cutoff that kinks
+  // ~15 deg up the kerb side so the right throws to ~98% while the oncoming lane is cut at ~68%. Two-wheeler
+  // lamps are a single round reflector/projector with a level, symmetric cutoff (IDOK-728: shared e-bike pool
+  // read as "one side long, one side short").
   float s = mix(0.32, 1.0, sqrt(clamp(v / 0.68, 0.0, 1.0)));
   float lateral = exp(-(u * u) / (s * s) * 2.15);
-  float reachL = mix(0.68, 0.98, smoothstep(-0.08, 0.30, u));
+  float reachL = mix(0.86, mix(0.68, 0.98, smoothstep(-0.08, 0.30, u)), uKerbCutoff);
   float cutL = 1.0 - smoothstep(reachL - soft, reachL, v);
   float fill = (0.64 + 0.36 * smoothstep(0.03, 0.26, v)) * (1.0 - 0.22 * smoothstep(0.46, 0.96, v));
-  float du = (u - 0.14) / 0.32;
+  float du = (u - 0.14 * uKerbCutoff) / 0.32;
   float dv = (v - 0.40) / 0.22;
   float hot = exp(-du * du - dv * dv);
   float low = (0.88 * fill * lateral + 0.82 * hot) * cutL * fore;
@@ -518,6 +521,7 @@ export function createHeadlightBeamRig(
     uIntensity: {value: 0},
     uHighBeam: {value: 0},
     uSharpCutoff: {value: 0},
+    uKerbCutoff: {value: isCar ? 1 : 0},
   }
   shareAtmosphere({uniforms: poolUniforms})
 
