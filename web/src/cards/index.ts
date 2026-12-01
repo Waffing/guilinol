@@ -51,6 +51,10 @@ let stageSize: ResizeObserver | null = null
 let pendingInvite: RoomInvite | null = null
 let returnFocus: HTMLElement | null = null
 let inviteNote: HTMLElement | null = null
+/** 正在弹的邀请是哪一条：换了一条新邀请也要重新播报。 */
+let inviteKey = ''
+/** 面板收着时从哪儿 Tab 进的邀请卡，卡关了把焦点还回去。 */
+let inviteReturn: HTMLElement | null = null
 /** 常驻播报区：牌桌整块重画，提示语改变时只在这里念一次。 */
 let liveBox: HTMLElement | null = null
 let net: {send: (packet: object) => void; self: () => {uid: number; id: string; name: string}; peers: () => {uid: number; name: string}[]} | null = null
@@ -130,6 +134,10 @@ function ensureRoot(): void {
   inviteNote.setAttribute('aria-live', 'assertive')
   document.body.append(inviteBox, inviteNote)
   inviteBox.addEventListener('click', onInviteClick)
+  inviteBox.addEventListener('focusin', event => {
+    const from = event.relatedTarget
+    if (from instanceof HTMLElement && !inviteBox?.contains(from) && !root?.contains(from)) inviteReturn = from
+  })
   root.addEventListener('click', onClick)
   startWatchdog()
   window.addEventListener('keydown', event => {
@@ -543,21 +551,35 @@ function dropTable3D(): void {
 function renderInvite(): void {
   if (pendingInvite && !inviteBox) ensureRoot()
   if (!inviteBox) return
+  // 邀请卡挂在面板外：弹着时面板不能再宣称模态，否则读屏把邀请卡整个藏掉。
+  root?.querySelector('.cards-panel')?.setAttribute('aria-modal', pendingInvite ? 'false' : 'true')
   if (!pendingInvite) {
     const hadFocus = inviteBox.contains(document.activeElement)
     inviteBox.hidden = true
     inviteBox.innerHTML = ''
+    inviteKey = ''
     if (inviteNote) inviteNote.textContent = ''
-    // 焦点在邀请卡上时卡没了，落回面板，别掉到模态外的 body。
-    if (hadFocus && root && !root.hidden) root.querySelector<HTMLElement>('.cd-close')?.focus({preventScroll: true})
+    // 焦点在邀请卡上时卡没了：面板开着落回面板，收着还给进来前的地方，别掉到 body。
+    if (hadFocus) {
+      const back = root && !root.hidden ? root.querySelector<HTMLElement>('.cd-close') : inviteReturn?.isConnected ? inviteReturn : null
+      back?.focus({preventScroll: true})
+    }
+    inviteReturn = null
     return
   }
   const invite = pendingInvite
-  const fresh = inviteBox.hidden
+  const key = `${invite.roomId}|${invite.name}`
   inviteBox.hidden = false
-  if (fresh && inviteNote) inviteNote.textContent = `${invite.name} 邀请你打${GAMES[invite.game].name}，按 Tab 到邀请卡接受或拒绝`
+  if (key !== inviteKey && inviteNote) {
+    // 先清空、隔一帧再写：新建的节点和同文案的第二条邀请都能被念出来。
+    const note = inviteNote
+    const said = `${invite.name} 邀请你打${GAMES[invite.game].name}，按 Tab 到邀请卡接受或拒绝`
+    note.textContent = ''
+    requestAnimationFrame(() => { if (inviteKey === key) note.textContent = said })
+  }
+  inviteKey = key
   inviteBox.innerHTML = `
-    <div class="cd-invite-card" role="alertdialog" aria-label="牌局邀请">
+    <div class="cd-invite-card">
       <span class="cd-intro-kicker">牌局邀请</span>
       <h3>${escape(invite.name)} 邀请你打牌</h3>
       <p>${escape(GAMES[invite.game].name)} · 底注 ¥${invite.stake} · 房间 ${escape(invite.roomId)}</p>
@@ -578,8 +600,11 @@ function keepFocus(was: HTMLElement | null): void {
   const now = document.activeElement
   if (now instanceof HTMLElement && root.contains(now) && now.getClientRects().length) return
   const {act, id, index} = was.dataset
-  const same = act ? body.querySelector<HTMLElement>(`[data-act="${CSS.escape(act)}"]${id ? `[data-id="${CSS.escape(id)}"]` : ''}${index ? `[data-index="${CSS.escape(index)}"]` : ''}`) : null
-  const next = same ?? body.querySelector<HTMLElement>('button:not(:disabled), [href], [tabindex="0"]') ?? root.querySelector<HTMLElement>('.cd-close')
+  // 原按钮重画后可能置灰或藏起来：只认还能点、看得见的。
+  const usable = (sel: string): HTMLElement | undefined => Array.from(body!.querySelectorAll<HTMLElement>(sel))
+    .find(el => !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0)
+  const same = act ? usable(`[data-act="${CSS.escape(act)}"]${id ? `[data-id="${CSS.escape(id)}"]` : ''}${index ? `[data-index="${CSS.escape(index)}"]` : ''}`) : undefined
+  const next = same ?? usable('button, [href], [tabindex="0"]') ?? root.querySelector<HTMLElement>('.cd-close')
   next?.focus({preventScroll: true})
 }
 
