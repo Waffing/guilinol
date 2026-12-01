@@ -336,7 +336,13 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
 
   function reportRapierError(error:unknown,extra:Record<string,unknown>){
     if(!reportBudget.take())return
-    captureError(error,{...extra,...collectDiagStats()})
+    // tags 里放 label/tris：拿不到堆栈时也能按碰撞体聚合（IDOK-715 F-5）
+    const rawLabel=String(extra.label??extra.context??'')
+    const tags:Record<string,string>={subsystem:String(extra.subsystem??'rapier')}
+    if(rawLabel)tags.label=rawLabel.slice(0,180)
+    if(extra.tris!==undefined)tags.tris=String(extra.tris)
+    if(extra.verts!==undefined)tags.verts=String(extra.verts)
+    captureError(error,{...extra,...collectDiagStats()},tags)
   }
 
   function reportFallbackNoFix(subsystem:'rapier-trimesh'|'rapier-heightfield',colliderKind:Kind,extra:Record<string,unknown>){
@@ -399,9 +405,20 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
 
   function add(desc:R.ColliderDesc,kind:Kind){const coll=world.createCollider(desc);kinds.set(coll.handle,kind);return coll}
   const DEGRADED_MAX_TRIS=12000
+  // Parry 为每个 trimesh 建 BVH，单块过大在 wasm 里分配失败会直接 trap（IDOK-715 F-5）
+  const MAX_TRIS_PER_COLLIDER=250000
+  const oversizedReported=new Set<string>()
   function addTrimesh(data:TrimeshData|null,kind:Kind,label:string,translate?:readonly [number,number,number],scope?:FailureScope){
     if(!data||worldLocked||failedLabels.has(label))return null
     let builtTris=Math.floor(data.indices.length/3)
+    if(builtTris>MAX_TRIS_PER_COLLIDER){
+      breadcrumb('trimeshOversized',{label,tris:builtTris})
+      if(!oversizedReported.has(label)){
+        oversizedReported.add(label)
+        captureSignal('trimesh_oversized',{label,tris:builtTris,...collectDiagStats()})
+      }
+      return null
+    }
     if(trimeshDegraded&&builtTris>DEGRADED_MAX_TRIS){breadcrumb('trimeshSkippedDegraded',{label,tris:builtTris});return null}
     const coll=createSafeTrimeshCollider(world,R,data.vertices,data.indices,{
       flags:data.flags,
