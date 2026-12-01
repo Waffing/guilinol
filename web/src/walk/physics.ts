@@ -371,6 +371,8 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     }
   }
 
+  // wasm trap 后不要继续硬塞大块 trimesh：本会话只留小块（脚下/近处），大块直接跳过（IDOK-715 F-5 止血）
+  let trimeshTrapCount = 0, trimeshDegraded = false
   function noteColliderFailure(subsystem:string,diag:Record<string,unknown>,error:unknown,label:string,scope?:FailureScope){
     markLabelFailed(label,scope)
     console.warn(`[physics] ${subsystem} collider skipped`,{...diag,...collectDiagStats()},error)
@@ -381,6 +383,13 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       return
     }
     if(probeBodyLocked(label))return
+    if(subsystem==='rapier-trimesh'&&isRapierOomError(error)){
+      trimeshTrapCount++
+      if(!trimeshDegraded){
+        trimeshDegraded=true
+        breadcrumb('trimeshDegraded',{label,tris:diag.tris,trapCount:trimeshTrapCount,...collectDiagStats()})
+      }
+    }
     if(isRapierOomError(error)&&oomBurst.record(label)){
       for(const fn of oomBurstListeners){
         try{fn(label,oomBurst.distinctCount)}catch(err){console.warn('[physics] onOomBurst listener failed',err)}
@@ -389,9 +398,11 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   }
 
   function add(desc:R.ColliderDesc,kind:Kind){const coll=world.createCollider(desc);kinds.set(coll.handle,kind);return coll}
+  const DEGRADED_MAX_TRIS=12000
   function addTrimesh(data:TrimeshData|null,kind:Kind,label:string,translate?:readonly [number,number,number],scope?:FailureScope){
     if(!data||worldLocked||failedLabels.has(label))return null
     let builtTris=Math.floor(data.indices.length/3)
+    if(trimeshDegraded&&builtTris>DEGRADED_MAX_TRIS){breadcrumb('trimeshSkippedDegraded',{label,tris:builtTris});return null}
     const coll=createSafeTrimeshCollider(world,R,data.vertices,data.indices,{
       flags:data.flags,
       translate,

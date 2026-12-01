@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as Sentry from '@sentry/browser'
 import { isPrivateOrLocalHostname, isProductionBrowser } from '../web/src/sentry.ts'
-import { hasOwnOriginFrame, isFramelessSyntaxError, isInjectedRejectionObject } from '../web/src/lib/error-normalize.ts'
+import { hasOwnOriginFrame, isFramelessSyntaxError, isInjectedRejectionEvent, isInjectedRejectionObject, isThirdPartyWebViewError, isTransportTypeError } from '../web/src/lib/error-normalize.ts'
 import { resolveServerSentryConfig } from '../server/instrument.mjs'
 
 test('isProductionBrowser allows only https://glol.rcpd.cc and blocks localhost/LAN/preview', () => {
@@ -90,4 +90,23 @@ test('注入脚本噪音过滤：必须无本站帧才拦，带本站帧一律�
   assert.equal(isFramelessSyntaxError({exception: {values: [{type: 'SyntaxError', value: 'bad', stacktrace: {frames: [{filename: '<anonymous>'}]}}]}}), true)
   assert.equal(isFramelessSyntaxError({exception: {values: [{type: 'SyntaxError', value: 'bad', stacktrace: {frames: [{filename: '/assets/index-abc.js'}]}}]}}), false)
   assert.equal(isFramelessSyntaxError({exception: {values: [{type: 'TypeError', value: 'bad', stacktrace: {frames: []}}]}}), false)
+})
+
+test('国产安卓壳注入与传输失败归类 (IDOK-715 13/16/M/P)', () => {
+  // 壳浏览器注入
+  assert.equal(isThirdPartyWebViewError(undefined, 'TypeError: UCShellJava.sdkEventFire is not a function'), true)
+  assert.equal(isThirdPartyWebViewError(new ReferenceError('LIDNotifyId is not defined')), true)
+  assert.equal(isThirdPartyWebViewError(undefined, 'TypeError: ourOwnThing is not a function'), false)
+
+  // Sentry 归一化后的注入拒绝
+  const injected = {exception: {values: [{type: 'UnhandledRejection', value: 'Object captured as promise rejection with keys: code, message'}]}}
+  assert.equal(isInjectedRejectionEvent(injected), true)
+  assert.equal(isInjectedRejectionEvent({exception: {values: [{type: 'UnhandledRejection', value: 'Object captured as promise rejection with keys: code, message, extra'}]}}), false)
+  assert.equal(isInjectedRejectionEvent({exception: {values: [{type: 'TypeError', value: 'keys: code, message'}]}}), false)
+
+  // 纯传输失败 TypeError（降级为 warning，而不是丢弃）
+  assert.equal(isTransportTypeError({exception: {values: [{type: 'TypeError', value: 'Load failed'}]}}), true)
+  assert.equal(isTransportTypeError({exception: {values: [{type: 'TypeError', value: 'Failed to fetch'}]}}), true)
+  assert.equal(isTransportTypeError({exception: {values: [{type: 'TypeError', value: 'Cannot read properties of undefined'}]}}), false)
+  assert.equal(isTransportTypeError({exception: {values: [{type: 'RangeError', value: 'Load failed'}]}}), false)
 })
