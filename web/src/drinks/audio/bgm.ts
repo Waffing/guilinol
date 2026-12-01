@@ -3,7 +3,15 @@ import { createDrinkMasterChain, createDrinkNoiseBuffer } from './synth.ts'
 export const DRINK_BGM_TEMPO_BPM = 116
 export const DRINK_BGM_BEAT_SEC = 60 / DRINK_BGM_TEMPO_BPM
 export const DRINK_BGM_BAR_SEC = DRINK_BGM_BEAT_SEC * 4
-export const DRINK_BGM_LOOP_BARS = 4
+export const DRINK_BGM_LOOP_BARS = 8
+export const DRINK_BGM_THEME_ID = 'oh_susanna_mixue'
+
+export interface DrinksBgmNote {
+  readonly beat: number
+  readonly freq: number
+  readonly dur: number
+  readonly accent?: number
+}
 
 export interface DrinksBgmStats {
   supported: boolean
@@ -58,46 +66,130 @@ function getAudioContextCtor(): typeof AudioContext | null {
   return w.AudioContext ?? w.webkitAudioContext ?? null
 }
 
-/**
- * 4 小节明快茶饮店面氛围循环（116 BPM C 大调轻快马林巴 + 拨弦贝斯 + 柔和沙锤）：
- * 纯程序化 Web Audio 调度，无版权外链依赖；并暴露 116 BPM 节拍相位供摇杯对拍同步。
- */
-const MELODY_BARS: readonly (readonly { beat: number; freq: number; dur: number }[])[] = [
-  [
-    { beat: 0, freq: 523.25, dur: 0.2 },
-    { beat: 0.5, freq: 659.25, dur: 0.18 },
-    { beat: 1, freq: 783.99, dur: 0.24 },
-    { beat: 2, freq: 659.25, dur: 0.2 },
-    { beat: 2.5, freq: 783.99, dur: 0.18 },
-    { beat: 3, freq: 880.0, dur: 0.28 },
-  ],
-  [
-    { beat: 0, freq: 783.99, dur: 0.22 },
-    { beat: 0.5, freq: 659.25, dur: 0.18 },
-    { beat: 1, freq: 587.33, dur: 0.24 },
-    { beat: 2, freq: 659.25, dur: 0.2 },
-    { beat: 2.5, freq: 587.33, dur: 0.18 },
-    { beat: 3, freq: 523.25, dur: 0.28 },
-  ],
-  [
-    { beat: 0, freq: 698.46, dur: 0.2 },
-    { beat: 0.5, freq: 880.0, dur: 0.18 },
-    { beat: 1, freq: 783.99, dur: 0.24 },
-    { beat: 2, freq: 659.25, dur: 0.22 },
-    { beat: 2.5, freq: 587.33, dur: 0.18 },
-    { beat: 3, freq: 659.25, dur: 0.26 },
-  ],
-  [
-    { beat: 0, freq: 587.33, dur: 0.22 },
-    { beat: 0.5, freq: 659.25, dur: 0.18 },
-    { beat: 1, freq: 783.99, dur: 0.24 },
-    { beat: 2, freq: 659.25, dur: 0.2 },
-    { beat: 2.5, freq: 587.33, dur: 0.18 },
-    { beat: 3, freq: 523.25, dur: 0.34 },
-  ],
-]
+// 十二平均律音高（C 大调，明亮欢快马林巴/木琴音区）
+const N = Object.freeze({
+  C3: 130.81,
+  D3: 146.83,
+  F3: 174.61,
+  G3: 196.0,
+  B3: 246.94,
+  C4: 261.63,
+  D4: 293.66,
+  E4: 329.63,
+  F4: 349.23,
+  G4: 392.0,
+  A4: 440.0,
+  B4: 493.88,
+  C5: 523.25,
+  D5: 587.33,
+  E5: 659.25,
+  F5: 698.46,
+  G5: 783.99,
+  A5: 880.0,
+})
 
-const BASS_ROOTS = [261.63, 196.0, 174.61, 196.0] as const
+const HOOK_BAR: readonly DrinksBgmNote[] = Object.freeze([
+  // 「你 爱 我，我 爱 你，蜜 雪...」: 3 5 5·6 | 5 3 1·2
+  { beat: 0.0, freq: N.E5, dur: 0.21, accent: 1.08 },
+  { beat: 0.5, freq: N.G5, dur: 0.21, accent: 1.0 },
+  { beat: 1.0, freq: N.G5, dur: 0.34, accent: 1.1 },
+  { beat: 1.75, freq: N.A5, dur: 0.13, accent: 0.96 },
+  { beat: 2.0, freq: N.G5, dur: 0.21, accent: 1.06 },
+  { beat: 2.5, freq: N.E5, dur: 0.21, accent: 0.98 },
+  { beat: 3.0, freq: N.C5, dur: 0.33, accent: 1.02 },
+  { beat: 3.75, freq: N.D5, dur: 0.13, accent: 0.94 },
+])
+
+/**
+ * 8 小节蜜雪主题曲循环（源于 1848 年公有领域民谣《Oh! Susanna》经典主副歌编曲，116 BPM C 大调）：
+ * - 小节 0–1：主歌 A1「你爱我，我爱你，蜜雪冰城甜蜜蜜」（属和弦半终止 + 上行拾音）
+ * - 小节 2–3：主歌 A2「你爱我，我爱你，蜜雪冰城甜蜜蜜」（主和弦完满终止）
+ * - 小节 4–5：副歌 B（F 大调明亮上扬 + 回落属和弦）
+ * - 小节 6–7：主歌再现 A3（欢快收束并无痕衔接下一循环）
+ * 纯程序化 Web Audio 调度（马林巴/木琴主旋律 + 轻快波尔卡反拍和弦 + 弹性贝斯 + 柔和沙锤），零版权风险。
+ */
+export const DRINK_BGM_MELODY_BARS: readonly (readonly DrinksBgmNote[])[] = Object.freeze([
+  // Bar 0: 你爱我，我爱你，蜜雪
+  HOOK_BAR,
+  // Bar 1: 冰城甜蜜蜜（半终止停 D5）+ 欢快拾音 C5-D5
+  Object.freeze([
+    { beat: 0.0, freq: N.E5, dur: 0.21, accent: 1.05 },
+    { beat: 0.5, freq: N.E5, dur: 0.21, accent: 1.0 },
+    { beat: 1.0, freq: N.D5, dur: 0.21, accent: 1.02 },
+    { beat: 1.5, freq: N.C5, dur: 0.21, accent: 0.98 },
+    { beat: 2.0, freq: N.D5, dur: 0.62, accent: 1.08 },
+    { beat: 3.5, freq: N.C5, dur: 0.12, accent: 0.88 },
+    { beat: 3.75, freq: N.D5, dur: 0.12, accent: 0.92 },
+  ]),
+  // Bar 2: 你爱我，我爱你，蜜雪
+  HOOK_BAR,
+  // Bar 3: 冰城甜蜜蜜（主音 C5 落地）
+  Object.freeze([
+    { beat: 0.0, freq: N.E5, dur: 0.21, accent: 1.05 },
+    { beat: 0.5, freq: N.E5, dur: 0.21, accent: 1.0 },
+    { beat: 1.0, freq: N.D5, dur: 0.21, accent: 1.02 },
+    { beat: 1.5, freq: N.D5, dur: 0.21, accent: 1.0 },
+    { beat: 2.0, freq: N.C5, dur: 0.78, accent: 1.12 },
+  ]),
+  // Bar 4: 副歌 F 大调明亮起句（Oh! Susanna 4-4-6-6-6）
+  Object.freeze([
+    { beat: 0.0, freq: N.F5, dur: 0.44, accent: 1.12 },
+    { beat: 1.0, freq: N.F5, dur: 0.44, accent: 1.08 },
+    { beat: 2.0, freq: N.A5, dur: 0.44, accent: 1.14 },
+    { beat: 3.0, freq: N.A5, dur: 0.21, accent: 1.04 },
+    { beat: 3.5, freq: N.A5, dur: 0.21, accent: 1.02 },
+  ]),
+  // Bar 5: 副歌接句（5-5-3-1-2）+ 拾音 C5-D5
+  Object.freeze([
+    { beat: 0.0, freq: N.G5, dur: 0.21, accent: 1.08 },
+    { beat: 0.5, freq: N.G5, dur: 0.21, accent: 1.0 },
+    { beat: 1.0, freq: N.E5, dur: 0.21, accent: 1.02 },
+    { beat: 1.5, freq: N.C5, dur: 0.21, accent: 0.98 },
+    { beat: 2.0, freq: N.D5, dur: 0.62, accent: 1.06 },
+    { beat: 3.5, freq: N.C5, dur: 0.12, accent: 0.88 },
+    { beat: 3.75, freq: N.D5, dur: 0.12, accent: 0.92 },
+  ]),
+  // Bar 6: 你爱我，我爱你，蜜雪（再现）
+  HOOK_BAR,
+  // Bar 7: 冰城甜蜜蜜（完满收束 + 轻跳回环）
+  Object.freeze([
+    { beat: 0.0, freq: N.E5, dur: 0.21, accent: 1.05 },
+    { beat: 0.5, freq: N.E5, dur: 0.21, accent: 1.0 },
+    { beat: 1.0, freq: N.D5, dur: 0.21, accent: 1.02 },
+    { beat: 1.5, freq: N.D5, dur: 0.21, accent: 1.0 },
+    { beat: 2.0, freq: N.C5, dur: 0.68, accent: 1.12 },
+    { beat: 3.5, freq: N.C5, dur: 0.12, accent: 0.86 },
+    { beat: 3.75, freq: N.D5, dur: 0.12, accent: 0.9 },
+  ]),
+])
+
+interface BarHarmony {
+  readonly beats: readonly { readonly bass: number; readonly chord: readonly [number, number, number] }[]
+}
+
+const CHORD_C: readonly [number, number, number] = [N.C4, N.E4, N.G4]
+const CHORD_F: readonly [number, number, number] = [N.F4, N.A4, N.C5]
+const CHORD_G: readonly [number, number, number] = [N.B3, N.D4, N.G4]
+const CHORD_G7: readonly [number, number, number] = [N.B3, N.F4, N.G4]
+
+const BAR_HARMONY: readonly BarHarmony[] = [
+  // Bar 0: C
+  { beats: [{ bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }, { bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }] },
+  // Bar 1: C -> G
+  { beats: [{ bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_G }, { bass: N.D3, chord: CHORD_G }] },
+  // Bar 2: C
+  { beats: [{ bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }, { bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }] },
+  // Bar 3: C -> G7 -> C
+  { beats: [{ bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_G7 }, { bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }] },
+  // Bar 4: F
+  { beats: [{ bass: N.F3, chord: CHORD_F }, { bass: N.C4, chord: CHORD_F }, { bass: N.F3, chord: CHORD_F }, { bass: N.C4, chord: CHORD_F }] },
+  // Bar 5: C -> G
+  { beats: [{ bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_G }, { bass: N.D3, chord: CHORD_G }] },
+  // Bar 6: C
+  { beats: [{ bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }, { bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }] },
+  // Bar 7: C -> G7 -> C
+  { beats: [{ bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_G7 }, { bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }] },
+]
 
 function scheduleBgmTone(
   ctx: BaseAudioContext,
@@ -107,18 +199,34 @@ function scheduleBgmTone(
   start: number,
   dur: number,
   gain: number,
+  attackSec = 0.01,
 ): void {
   const osc = ctx.createOscillator()
   osc.type = type
   osc.frequency.setValueAtTime(freq, start)
   const g = ctx.createGain()
   g.gain.setValueAtTime(0.0001, start)
-  g.gain.linearRampToValueAtTime(gain, start + Math.min(0.015, dur * 0.25))
+  g.gain.linearRampToValueAtTime(gain, start + Math.min(attackSec, dur * 0.25))
   g.gain.exponentialRampToValueAtTime(0.0001, start + dur)
   osc.connect(g)
   g.connect(dest)
   osc.start(start)
   osc.stop(start + dur + 0.02)
+}
+
+function scheduleSoftKick(ctx: BaseAudioContext, dest: AudioNode, start: number, gain: number): void {
+  const osc = ctx.createOscillator()
+  osc.type = 'sine'
+  osc.frequency.setValueAtTime(118, start)
+  osc.frequency.exponentialRampToValueAtTime(52, start + 0.085)
+  const g = ctx.createGain()
+  g.gain.setValueAtTime(0.0001, start)
+  g.gain.linearRampToValueAtTime(gain, start + 0.005)
+  g.gain.exponentialRampToValueAtTime(0.0001, start + 0.11)
+  osc.connect(g)
+  g.connect(dest)
+  osc.start(start)
+  osc.stop(start + 0.13)
 }
 
 export function scheduleDrinksBgmLoopBar(
@@ -133,35 +241,51 @@ export function scheduleDrinksBgmLoopBar(
   const lv = Math.max(0, Math.min(1, level))
   if (lv <= 0.005) return DRINK_BGM_BAR_SEC
 
-  const melody = MELODY_BARS[idx]!
+  // 1) 主旋律：明亮清脆的马林巴 + 钢片琴泛音，突出跳动感与辨识度
+  const melody = DRINK_BGM_MELODY_BARS[idx]!
   for (const n of melody) {
     const t = startTime + n.beat * DRINK_BGM_BEAT_SEC
-    scheduleBgmTone(ctx, dest, 'triangle', n.freq, t, n.dur, 0.16 * lv)
-    scheduleBgmTone(ctx, dest, 'sine', n.freq * 2, t, n.dur * 0.55, 0.04 * lv)
+    const acc = n.accent ?? 1
+    scheduleBgmTone(ctx, dest, 'triangle', n.freq, t, n.dur, 0.19 * acc * lv, 0.007)
+    scheduleBgmTone(ctx, dest, 'sine', n.freq * 2, t, Math.min(0.14, n.dur * 0.55), 0.055 * acc * lv, 0.004)
+    scheduleBgmTone(ctx, dest, 'sine', n.freq * 3, t, Math.min(0.06, n.dur * 0.25), 0.016 * acc * lv, 0.003)
   }
 
-  const root = BASS_ROOTS[idx]!
+  // 2) 欢快波尔卡伴奏：正拍弹性贝斯 + 轻底鼓，反拍清脆三和弦拨奏 + 柔和沙锤
+  const harmony = BAR_HARMONY[idx]!
   for (let b = 0; b < 4; b++) {
-    const f = b === 2 ? root * 1.5 : root
+    const step = harmony.beats[b]!
     const t = startTime + b * DRINK_BGM_BEAT_SEC
-    scheduleBgmTone(ctx, dest, 'sine', f, t, DRINK_BGM_BEAT_SEC * 0.55, 0.14 * lv)
+    const offT = t + 0.5 * DRINK_BGM_BEAT_SEC
 
+    // 弹性贝斯（正拍）
+    scheduleBgmTone(ctx, dest, 'sine', step.bass, t, DRINK_BGM_BEAT_SEC * 0.48, 0.15 * lv, 0.008)
+    scheduleBgmTone(ctx, dest, 'triangle', step.bass * 2, t, DRINK_BGM_BEAT_SEC * 0.28, 0.032 * lv, 0.006)
+    if (b === 0 || b === 2) {
+      scheduleSoftKick(ctx, dest, t, 0.085 * lv)
+    }
+
+    // 反拍伴奏三和弦（oom-pah 欢快跳动）
+    for (const cf of step.chord) {
+      scheduleBgmTone(ctx, dest, 'triangle', cf, offT, 0.13, 0.036 * lv, 0.006)
+    }
+
+    // 反拍柔和沙锤
     const sh = ctx.createBufferSource()
     sh.buffer = noiseBuf
     sh.loop = true
     const hp = ctx.createBiquadFilter()
     hp.type = 'highpass'
-    hp.frequency.value = 4600
+    hp.frequency.value = 5000
     const sg = ctx.createGain()
-    const st = t + 0.5 * DRINK_BGM_BEAT_SEC
-    sg.gain.setValueAtTime(0.0001, st)
-    sg.gain.linearRampToValueAtTime(0.032 * lv, st + 0.008)
-    sg.gain.exponentialRampToValueAtTime(0.0001, st + 0.055)
+    sg.gain.setValueAtTime(0.0001, offT)
+    sg.gain.linearRampToValueAtTime(0.028 * lv, offT + 0.006)
+    sg.gain.exponentialRampToValueAtTime(0.0001, offT + 0.05)
     sh.connect(hp)
     hp.connect(sg)
     sg.connect(dest)
-    sh.start(st, (b * 0.25) % 1)
-    sh.stop(st + 0.07)
+    sh.start(offT, (b * 0.25) % 1)
+    sh.stop(offT + 0.065)
   }
 
   return DRINK_BGM_BAR_SEC
@@ -294,14 +418,12 @@ export function createDrinksBgmController(opts?: {
     if (gestureBound || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
     gestureBound = true
     window.addEventListener('pointerdown', onGestureUnlock, { passive: true })
-    window.addEventListener('keydown', onGestureUnlock, { passive: true })
   }
 
   function unbindGestureUnlock(): void {
     if (!gestureBound || typeof window === 'undefined' || typeof window.removeEventListener !== 'function') return
     gestureBound = false
     window.removeEventListener('pointerdown', onGestureUnlock)
-    window.removeEventListener('keydown', onGestureUnlock)
   }
 
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && syncRidePref) {

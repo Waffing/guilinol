@@ -28,6 +28,7 @@ import {
   getCrowdThinningZones,
   selectCrowdWalkers,
 } from '../../traffic/crowd-thinning.ts'
+import { resolveObstacleVolumesStep } from '../../walk/obstacle-volumes.ts'
 import {
   enterIndoorFirstPerson,
   isFirstPerson,
@@ -341,15 +342,17 @@ test('drinks/site 坐标换算：默认 wangcheng_mall 且双候选（正阳路2
   assert.equal(resolveDrinksSite('?drinksSite=zhengyang_208').id, 'zhengyang_208')
 })
 
-test('默认不挂载（生产与 DEV 裸 URL 均返回 false），仅带 ?drinks 时启用并支持 ?drinks=0 关闭，且 main.ts 不得静态顶层导入 ./drinks', () => {
-  assert.equal(shouldMountDrinksShop({ isDev: false, search: '' }), false)
-  assert.equal(shouldMountDrinksShop({ isDev: false, search: '?solo=1&mode=walk' }), false)
+test('IDOK-732 默认开启进主线（生产与 DEV 裸 URL 均返回 true），保留 ?drinks=0/false/off/no 显式关闭，且 main.ts 不得静态顶层导入 ./drinks', () => {
+  assert.equal(shouldMountDrinksShop({ isDev: false, search: '' }), true)
+  assert.equal(shouldMountDrinksShop({ isDev: false, search: '?solo=1&mode=walk' }), true)
   assert.equal(shouldMountDrinksShop({ isDev: false, search: '?drinks' }), true)
   assert.equal(shouldMountDrinksShop({ isDev: false, search: '?drinks=0' }), false)
   assert.equal(shouldMountDrinksShop({ isDev: false, search: '?drinks=false' }), false)
+  assert.equal(shouldMountDrinksShop({ isDev: false, search: '?drinks=off' }), false)
+  assert.equal(shouldMountDrinksShop({ isDev: false, search: '?drinks=no' }), false)
   assert.equal(shouldMountDrinksShop({ isDev: false, search: '?drinks=1' }), true)
   assert.equal(shouldMountDrinksShop({ isDev: false, search: '?drinks=true' }), true)
-  assert.equal(shouldMountDrinksShop({ isDev: true, search: '' }), false)
+  assert.equal(shouldMountDrinksShop({ isDev: true, search: '' }), true)
   assert.equal(shouldMountDrinksShop({ isDev: true, search: '?drinks' }), true)
   assert.equal(shouldMountDrinksShop({ isDev: true, search: '?drinks=0' }), false)
 
@@ -851,6 +854,146 @@ test('Stage 1 单一父节点锚点契约、进店自动第一人称/出门恢�
   } finally {
     if (prevStorage === undefined) delete globalThis.localStorage
     else globalThis.localStorage = prevStorage
+    dom.cleanup()
+  }
+})
+
+test('IDOK-732 端到端闭环：未应聘被员工门拦截 → 应聘开门无障碍走入工位 → 制作出餐 1 杯 → 下班后不反锁无缝走出并关门', async () => {
+  const dom = installMockDom()
+  try {
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1000)
+    const wz = DRINKS_SHOP_DOORWAY
+    const startW = shopLocalToWorld(SITE, wz.centerX, 4.2)
+    const playerPos = new THREE.Vector3(startW.x, 157.3, startW.z)
+    const { walker, syncedVolumes } = createMockWalker(playerPos)
+    const { wallet } = createMockWallet(50)
+
+    const handle = mountDrinksShop({
+      scene,
+      camera,
+      getPlayerPos: () => playerPos,
+      getWalker: () => walker,
+      getHour: () => 14.5,
+      getNightFactor: () => 0,
+      sampleGroundY: () => 157.18,
+      container: dom.body,
+      wallet,
+      showNpcBadges: false,
+      seed: 'idok-732-e2e-staff-walk',
+    })
+
+    const contract = handle.getFrameContract()
+    const footActor = { radius: 0.34, height: 1.72, halfWidth: 0, halfLength: 0, heading: 0 }
+    const walkWaypoints = (points) => {
+      assert.ok(syncedVolumes.get(DRINKS_VOLUME_ID), 'drinks obstacle volume must be synced')
+      let cur = { x: playerPos.x, y: contract.floorY + footActor.height * 0.5, z: playerPos.z }
+      for (const [lx, lz] of points) {
+        const tgtW = shopLocalToWorld(SITE, lx, lz)
+        for (let step = 0; step < 260; step++) {
+          // 真实 60fps 逐帧推进：每步同步玩家坐标、推进状态机并重新读取最新动态碰撞体
+          playerPos.set(cur.x, contract.floorY, cur.z)
+          handle.step(1 / 60)
+          const vol = syncedVolumes.get(DRINKS_VOLUME_ID)
+          assert.ok(vol, 'drinks obstacle volume must stay synced during walk')
+          const dx = tgtW.x - cur.x
+          const dz = tgtW.z - cur.z
+          const dist = Math.hypot(dx, dz)
+          if (dist < 0.05) break
+          const move = Math.min(0.06, dist)
+          const next = { x: cur.x + (dx / dist) * move, y: cur.y, z: cur.z + (dz / dist) * move }
+          const res = resolveObstacleVolumesStep(cur, next, footActor, [vol])
+          if (res.blocked && Math.hypot(next.x - cur.x, next.z - cur.z) < 1e-4) {
+            cur = next
+            break
+          }
+          cur = next
+        }
+      }
+      playerPos.set(cur.x, contract.floorY, cur.z)
+      handle.step(1 / 60)
+      return worldToShopLocal(SITE, cur.x, cur.z)
+    }
+
+    // 1. 未应聘前：顾客可进前厅，但在员工门处被 counter:staff-gate 挡住无法进入后场（贴近滞回区也不误开门）
+    assert.ok(syncedVolumes.get(DRINKS_VOLUME_ID).boxes.some(b => b.label === 'counter:staff-gate'))
+    const blockedEnd = walkWaypoints([
+      [0.2, 1.8],
+      [0.2, 0.65],
+      [-4.45, 0.65],
+      [-4.45, -1.6],
+    ])
+    assert.ok(blockedEnd.z > 0.1, `off-duty player must be blocked by staff gate, got z=${blockedEnd.z.toFixed(2)}`)
+    assert.equal(handle.getProbe().getState().staff.inBackstage, false)
+    assert.equal(handle.getProbe().getState().staff.staffGateOpen, false)
+
+    // 2. 回到门口招聘立牌，按 [F] 应聘入职 -> 员工门物理碰撞立即放行、提示切换「进入工位」
+    const workZones = handle.getProbe().getWorkZones()
+    const standeeW = shopLocalToWorld(SITE, workZones.recruitStandee.x, workZones.recruitStandee.z + 0.8)
+    playerPos.set(standeeW.x, contract.floorY, standeeW.z)
+    handle.step(0.05)
+    assert.equal(handle.getInteractCandidate()?.actionLabel, '应聘 · 蜜雪冰城')
+    assert.equal(handle.interact(), true)
+    assert.equal(handle.getProbe().getState().staff.onDuty, true)
+    assert.equal(syncedVolumes.get(DRINKS_VOLUME_ID).boxes.some(b => b.label === 'counter:staff-gate'), false)
+    assert.equal(handle.getInteractCandidate()?.actionLabel, '做茶 · 进工位')
+
+    // 3. 真实步行路径：门外 -> 门洞 -> 1.45m 走廊 -> 敞开员工门 -> 后场工位（零卡死）
+    const prepEnd = walkWaypoints([
+      [0.2, 3.6],
+      [0.2, 0.65],
+      [-4.45, 0.65],
+      [-4.45, -1.65],
+      [-1.35, -2.05],
+    ])
+    assert.ok(Math.hypot(prepEnd.x - -1.35, prepEnd.z - -2.05) < 0.25, `failed to walk into prep station: (${prepEnd.x.toFixed(2)}, ${prepEnd.z.toFixed(2)})`)
+    assert.equal(handle.getProbe().getState().staff.inBackstage, true)
+    assert.equal(handle.getInteractCandidate()?.actionLabel, '做茶')
+
+    // 4. 在工位制作并出餐 1 杯
+    assert.equal(handle.interact(), true)
+    assert.equal(handle.getProbe().getState().staff.craftingOpen, true)
+    const served = handle.getProbe().staff.completeActiveCup(4.2)
+    assert.ok(served && served.completion.report.stars === 3)
+    assert.equal(handle.getProbe().getState().staff.cupsServed, 1)
+
+    // 5. 下班打卡：人在后场时员工门保持打开绝不反锁，步行顺利离开工位回到前厅后门自动关闭
+    const summary = handle.getProbe().staff.clockOut()
+    assert.ok(summary && summary.cupsServed === 1)
+    handle.step(0.05)
+    assert.equal(handle.getProbe().getState().staff.onDuty, false)
+    assert.equal(handle.getProbe().getState().staff.inBackstage, true)
+    assert.equal(
+      syncedVolumes.get(DRINKS_VOLUME_ID).boxes.some(b => b.label === 'counter:staff-gate'),
+      false,
+      'staff gate must remain open after clockOut until player exits backstage',
+    )
+
+    const exitEnd = walkWaypoints([
+      [-4.45, -1.65],
+      [-4.45, 0.75],
+      [0.2, 1.6],
+    ])
+    assert.ok(exitEnd.z > 1.2, `player failed to exit backstage after clockOut at 60fps: (${exitEnd.x.toFixed(2)}, ${exitEnd.z.toFixed(2)})`)
+    assert.equal(handle.getProbe().getState().staff.inBackstage, false)
+    assert.equal(handle.getProbe().getState().staff.staffGateOpen, false)
+    assert.equal(
+      syncedVolumes.get(DRINKS_VOLUME_ID).boxes.some(b => b.label === 'counter:staff-gate'),
+      true,
+      'staff gate must re-close once off-duty player clears gate zone',
+    )
+
+    // 6. 走出关门后再次折返：未应聘状态仍被拦截，绝不漏人进后场
+    const reenterBlocked = walkWaypoints([
+      [-4.45, 0.75],
+      [-4.45, -1.6],
+    ])
+    assert.ok(reenterBlocked.z > 0.1, `re-entering off-duty must be blocked again, got z=${reenterBlocked.z.toFixed(2)}`)
+    assert.equal(handle.getProbe().getState().staff.inBackstage, false)
+    assert.equal(handle.getProbe().getState().staff.staffGateOpen, false)
+
+    handle.dispose()
+  } finally {
     dom.cleanup()
   }
 })

@@ -204,16 +204,15 @@ export interface DrinksMountPolicyInput {
 }
 
 /**
- * Opt-in gate: kept dormant by default in both Vite DEV and production builds unless `?drinks`
- * is explicitly present in the URL query string (`?drinks`, `?drinks=1`, `?drinks=true`, etc.).
- * Passing `?drinks=0` / `false` / `off` / `no` explicitly disables mounting.
+ * Mainline mount policy (IDOK-732): mounted by default in both Vite DEV and production builds
+ * without requiring `?drinks=1`. Passing `?drinks=0` / `false` / `off` / `no` explicitly disables mounting.
  */
 export function shouldMountDrinksShop(input: DrinksMountPolicyInput = {}): boolean {
   const rawSearch = input?.search ?? ''
   const query = rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch
   const params = new URLSearchParams(query)
   const flag = params.get('drinks')
-  if (flag === null) return false
+  if (flag === null) return true
   const norm = flag.trim().toLowerCase()
   if (norm === '0' || norm === 'false' || norm === 'off' || norm === 'no') return false
   if (norm === '' || norm === '1' || norm === 'true' || norm === 'on' || norm === 'yes') return true

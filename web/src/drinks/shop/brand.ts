@@ -28,6 +28,19 @@ export interface DrinksShopMascotSpec {
   readonly statueCrownTopM: number
   /** 皇冠尖数（三尖圆珠白皇冠）。 */
   readonly crownPoints: number
+  /** 西北转角雨棚顶 3D 大头招牌（夜间仅靠自发光分档，零灯光）。 */
+  readonly heroSign: {
+    /** 头部直径（m）。 */
+    readonly headDiameterM: number
+    /** 红色圆背板半径（m）。 */
+    readonly backboardRadiusM: number
+    /** 头部夜间暖柔白自发光色。 */
+    readonly headGlow: string
+    /** 背板沉稳红自发光色。 */
+    readonly backboardGlow: string
+    /** 背板内圈奶油灯环自发光色。 */
+    readonly ringGlow: string
+  }
   readonly colors: {
     readonly body: string
     /** 2D 徽标深炭蓝外轮廓。 */
@@ -40,6 +53,8 @@ export interface DrinksShopMascotSpec {
     readonly nose: string
     readonly mouth: string
     readonly tongue: string
+    /** 腮红。 */
+    readonly blush: string
     /** 金黄冠瓣。 */
     readonly crown: string
     /** 白底冠环。 */
@@ -132,6 +147,13 @@ export const DRINKS_SHOP_BRAND: DrinksShopBrand = deepFreeze<DrinksShopBrand>({
     nameEn: 'Snow King',
     statueCrownTopM: 2.12,
     crownPoints: 3,
+    heroSign: {
+      headDiameterM: 1.9,
+      backboardRadiusM: 1.18,
+      headGlow: '#ffeedd',
+      backboardGlow: '#9c0a16',
+      ringGlow: '#fff0d2',
+    },
     colors: {
       body: '#fbfcfe',
       outline: '#152238',
@@ -143,6 +165,7 @@ export const DRINKS_SHOP_BRAND: DrinksShopBrand = deepFreeze<DrinksShopBrand>({
       nose: '#ff7a1a',
       mouth: '#b80d26',
       tongue: '#ff8fa3',
+      blush: '#ffa6b8',
       crown: '#f5b82e',
       crownBand: '#fffaf0',
       crownGem: '#ffd65c',

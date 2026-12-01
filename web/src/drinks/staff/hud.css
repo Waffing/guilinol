@@ -284,6 +284,17 @@ body[data-drinks-settling="1"] .toast {
   background: var(--ui-paper-hi);
 }
 
+/* 进工位：赭色发丝描边次级键（呼应地面暖色引导箭头，不抢印章红主色） */
+.dsb-key--line {
+  color: var(--ui-text);
+  box-shadow: inset 0 0 0 1px var(--ui-ochre);
+}
+
+.dsb-key--line:hover {
+  color: var(--ui-text);
+  background: var(--ui-ochre-wash);
+}
+
 .dsb-key[aria-disabled="true"] {
   cursor: default;
   color: var(--ui-disabled);

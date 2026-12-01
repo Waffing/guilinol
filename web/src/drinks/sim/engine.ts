@@ -2027,11 +2027,12 @@ export function createDrinksSim(options: CreateDrinksSimOptions = {}): DrinksSim
       }
       // 静止顾客绝不被分离力推入门洞净空走廊
       const isStationary =
-        c.waypoints.length === 0 &&
+        (c.waypoints.length === 0 || c.speed === 0) &&
         (c.phase === 'browsing_menu' ||
           c.phase === 'queuing' ||
           c.phase === 'ordering' ||
           c.phase === 'waiting_pickup' ||
+          c.phase === 'picking_up' ||
           c.phase === 'seated')
       if (isStationary && inDoorClear(c.x, c.z)) {
         if (c.z <= corrMinZ + 0.35) {

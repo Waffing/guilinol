@@ -173,16 +173,17 @@ export const DRINKS_SHOP_ANCHORS: DrinksExtendedAnchors = Object.freeze<DrinksEx
     { x: 4.45, z: 2.05, yaw: Math.PI },
   ],
   seats: [
-    { id: 'seat_in_1', zone: 'indoor', x: -4.65, z: 0.35, yaw: Math.PI * 0.5 },
-    { id: 'seat_in_2', zone: 'indoor', x: -4.65, z: 1.5, yaw: Math.PI * 0.5 },
-    { id: 'seat_in_3', zone: 'indoor', x: -3.45, z: 0.95, yaw: -Math.PI * 0.5 },
+    // 东侧客席收至北窗角桌（table -4.20, 1.68），在吧台（maxZ -0.13）前留出 1.45m 宽直通员工通道
+    { id: 'seat_in_1', zone: 'indoor', x: -4.85, z: 1.32, yaw: Math.PI * 0.35 },
+    { id: 'seat_in_2', zone: 'indoor', x: -3.68, z: 1.36, yaw: -Math.PI * 0.5 },
+    { id: 'seat_in_3', zone: 'indoor', x: -4.2, z: 2.3, yaw: Math.PI },
     { id: 'seat_in_4', zone: 'indoor', x: 4.75, z: 0.45, yaw: -Math.PI * 0.5 },
     { id: 'seat_in_5', zone: 'indoor', x: 4.75, z: 1.45, yaw: -Math.PI * 0.5 },
     { id: 'seat_in_6', zone: 'indoor', x: 4.75, z: 2.25, yaw: -Math.PI * 0.5 },
   ],
   storagePos: { x: -4.4, z: -3.15, yaw: -Math.PI * 0.5 },
   patrolPoints: [
-    { x: -3.8, z: -1.55, yaw: 0 },
+    { x: -3.35, z: -1.75, yaw: 0 },
     { x: -1.45, z: -1.65, yaw: 0 },
     { x: 0.55, z: -1.65, yaw: 0 },
     { x: 3.55, z: -1.45, yaw: 0 },

@@ -21,6 +21,8 @@ export interface DrinksStaffHudOptions {
   readonly onResumeShift: () => void
   readonly onToggleBgmMute: () => void
   readonly isBgmMuted: () => boolean
+  /** 值班但尚在前厅时一键直达工位（未提供则不显示「进工位」键）。 */
+  readonly onEnterWorkstation?: () => void
 }
 
 export interface DrinksStaffHudController {
@@ -143,7 +145,9 @@ function paneFor(b: CraftBenchSnapshot): PaneId {
 }
 
 function stepLabels(r: CraftDrinkRecipe): readonly string[] {
-  return ['备料', r.pour.mode === 'soft_serve' ? '打旋' : '注液', r.finish.kind === 'skip' ? '留纹' : '调', '封口']
+  const finishLabel =
+    r.finish.kind === 'skip' ? '留纹' : r.finish.kind === 'shake' ? '摇匀' : '加顶'
+  return ['备料', r.pour.mode === 'soft_serve' ? '打旋' : '注液', finishLabel, '封口']
 }
 
 function taskLabel(b: CraftBenchSnapshot): string {
@@ -198,9 +202,11 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
   rush.hidden = true
   const keys = h('span', 'dsb-keys')
   const muteBtn = h('button', 'dsb-key', { type: 'button', 'data-staff-action': 'bgm-mute', 'aria-pressed': 'false' }, '静音')
+  const enterBtn = h('button', 'dsb-key dsb-key--line', { type: 'button', 'data-staff-action': 'enter-station' }, '进工位')
+  enterBtn.hidden = true
   const openBtn = h('button', 'dsb-key dsb-key--paper', { type: 'button', 'data-staff-action': 'open-craft' }, '做茶')
   const outBtn = h('button', 'dsb-key', { type: 'button', 'data-staff-action': 'clock-out' }, '收工')
-  keys.append(muteBtn, openBtn, outBtn)
+  keys.append(muteBtn, enterBtn, openBtn, outBtn)
   bar.append(duty, money, cups, streak, rush, keys)
 
   /* ---------- B. 宣纸挂票条 ---------- */
@@ -475,6 +481,9 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
       case 'bgm-mute':
         opts.onToggleBgmMute()
         break
+      case 'enter-station':
+        opts.onEnterWorkstation?.()
+        break
       case 'open-craft':
         opts.onOpenCraft()
         break
@@ -635,6 +644,10 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
       muted = false
     }
     setAttr(muteBtn, 'aria-pressed', muted ? 'true' : 'false')
+    setHidden(
+      enterBtn,
+      !opts.onEnterWorkstation || !snap.onDuty || snap.inBackstage || snap.craftingOpen || snap.settlingOpen,
+    )
     setHidden(openBtn, snap.craftingOpen || snap.settlingOpen)
     setText(openBtn, snap.bench ? '续做' : '做茶')
     setAttr(openBtn, 'aria-disabled', !snap.bench && snap.tickets.length === 0 ? 'true' : null)

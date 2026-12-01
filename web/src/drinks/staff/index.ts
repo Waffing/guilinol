@@ -3,6 +3,7 @@ export {
   pickPrepStationAnchor,
   isInsideBox2D,
   isInsideBackstageArea,
+  isInsideStaffGateZone,
   isInsideShopInterior,
   distanceXZ,
   type StaffZonePoint,
@@ -104,6 +105,7 @@ export {
 } from './bench-camera.ts'
 export {
   createDrinksStaffStage,
+  DRINKS_STAFF_GATE_OPEN_RAD,
   type DrinksStaffStageOptions,
   type DrinksStaffStageMetrics,
   type DrinksStaffStageController,

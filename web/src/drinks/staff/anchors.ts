@@ -128,6 +128,15 @@ export function isInsideBackstageArea(x: number, z: number, anchors: DrinksStaff
   return isInsideBox2D(x, z, anchors.backstageBounds, 0.12)
 }
 
+/**
+ * 员工通道翻板门滞回区（覆盖门体 ±0.55m）：
+ * 与 `backstageBounds` 重叠 67cm 且向门外延伸至 `z = +0.42`（玩家半径 0.34m 脱出需 `z > +0.21`），
+ * 供单向出门锁存使用，防止 60fps 逐帧走出时在 `z = -0.63` 过早关门把玩家顶回后场。
+ */
+export function isInsideStaffGateZone(x: number, z: number, anchors: DrinksStaffAnchors, pad = 0.55): boolean {
+  return isInsideBox2D(x, z, anchors.staffCounterGate, pad)
+}
+
 export function isInsideShopInterior(x: number, z: number, anchors: DrinksStaffAnchors): boolean {
   return isInsideBox2D(x, z, anchors.shopInteriorBounds, 0.05)
 }

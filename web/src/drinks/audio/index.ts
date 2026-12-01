@@ -13,10 +13,13 @@ export {
   DRINK_BGM_BEAT_SEC,
   DRINK_BGM_BAR_SEC,
   DRINK_BGM_LOOP_BARS,
+  DRINK_BGM_THEME_ID,
+  DRINK_BGM_MELODY_BARS,
   scheduleDrinksBgmLoopBar,
   computeBgmDistanceAttenuation,
   createDrinksBgmController,
   renderDrinksBgmBarOffline,
+  type DrinksBgmNote,
   type DrinksBgmStats,
   type DrinksBgmController,
 } from './bgm.ts'

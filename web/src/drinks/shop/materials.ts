@@ -88,6 +88,7 @@ export const DRINKS_PALETTE_SWATCH_IDS = [
   'downlightRing',
   'mascotCrownBand',
   'mascotCrownGem',
+  'mascotBlush',
 ] as const
 
 export type DrinksPaletteSwatchId = (typeof DRINKS_PALETTE_SWATCH_IDS)[number]
@@ -157,6 +158,7 @@ export function createDrinksPaletteSwatches(brand: DrinksShopBrand): Readonly<Re
     mascotCrownBand: s(m.crownBand, 0.14, 0, 1),
     mascotCrownGem: s(m.crownGem, 0.12, 0.2, 1.2),
     mascotCape: s(m.cape, 0.2, 0, 0.85),
+    mascotBlush: s(m.blush, 0.3, 0, 0.9),
     waffle: s(m.waffle, 0.6),
     waffleDark: s(m.waffleDark, 0.62),
     softServe: s(m.softServe, 0.28),
@@ -633,6 +635,9 @@ export type DrinksEmissiveTierId =
   | 'lightbox'
   | 'spill'
   | 'tile'
+  | 'heroHead'
+  | 'heroBackboard'
+  | 'heroRing'
 
 /**
  * - tier1：强白字标 / 雪花 / 菜单屏 / POS 屏（夜间最亮；门头红底经 emissiveMap 压成深邃酒红）
@@ -643,6 +648,8 @@ export type DrinksEmissiveTierId =
  * - spill：踢脚灯地面溢光（加色混合，日间几乎不可见）
  * - tile：后场亮白地铁砖（工作灯照明模拟，日夜均洁白不发灰）
  * - ambient / statue / glass：室内墙地设备、玻璃钢立像、玻璃幕墙的室内灯照模拟（夜间压低拉开层次）
+ * - heroHead / heroBackboard / heroRing：西北转角雨棚顶 3D 大头招牌——暖柔白头部（五官色经调色板遮罩保留可读）、
+ *   沉稳红圆背板、暖白内灯环（夜间分档提亮，不过曝不发黑）
  */
 export const DRINKS_EMISSIVE_TIERS: Readonly<Record<DrinksEmissiveTierId, { readonly day: number; readonly night: number }>> =
   Object.freeze({
@@ -658,6 +665,9 @@ export const DRINKS_EMISSIVE_TIERS: Readonly<Record<DrinksEmissiveTierId, { read
     lightbox: Object.freeze({ day: 0.22, night: 1.3 }),
     spill: Object.freeze({ day: 0.03, night: 0.95 }),
     tile: Object.freeze({ day: 0.2, night: 0.36 }),
+    heroHead: Object.freeze({ day: 0.1, night: 0.85 }),
+    heroBackboard: Object.freeze({ day: 0.16, night: 0.72 }),
+    heroRing: Object.freeze({ day: 0.5, night: 1.55 }),
   })
 
 /** 夜间门头字面漫反射压暗系数（红底沉为酒红，白字由 emissiveMap 纯白强自发光托起）。 */
@@ -699,6 +709,12 @@ export interface DrinksShopMaterialPack {
   readonly graniteMat: THREE.MeshStandardMaterial
   /** 后场亮白地铁釉面砖（世界坐标平铺 {@link DRINKS_SUBWAY_TILE_M}）。 */
   readonly tileMat: THREE.MeshStandardMaterial
+  /** 转角大头招牌：头部 / 冠 / 五官 / 围巾 / 钢托架（调色板 + 清漆，`heroHead` 档）。 */
+  readonly heroHeadMat: THREE.MeshPhysicalMaterial
+  /** 转角大头招牌红圆背板 / 角台红灯箱（`heroBackboard` 档）。 */
+  readonly heroBackboardMat: THREE.MeshStandardMaterial
+  /** 转角大头招牌奶油内灯环 / 角台灯带（`heroRing` 档）。 */
+  readonly heroRingMat: THREE.MeshStandardMaterial
   readonly atlases: {
     readonly fascia: DrinksAtlasLayout
     readonly menu: DrinksAtlasLayout
@@ -1790,6 +1806,28 @@ export function createDrinksShopMaterials(
     'tile',
     'subway-tile',
   )
+  const hero = brand.mascot.heroSign
+  const heroHeadMat = register(
+    new THREE.MeshPhysicalMaterial({
+      ...paletteParams,
+      emissive: new THREE.Color(hero.headGlow),
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.12,
+      side: THREE.DoubleSide,
+    }),
+    'heroHead',
+    'hero-head',
+  )
+  const heroBackboardMat = register(
+    new THREE.MeshStandardMaterial({ color: brand.colors.red, roughness: 0.36, metalness: 0, emissive: new THREE.Color(hero.backboardGlow) }),
+    'heroBackboard',
+    'hero-backboard',
+  )
+  const heroRingMat = register(
+    new THREE.MeshStandardMaterial({ color: brand.colors.cream, roughness: 0.3, metalness: 0, emissive: new THREE.Color(hero.ringGlow) }),
+    'heroRing',
+    'hero-ring',
+  )
 
   const emissiveTiers: Record<DrinksEmissiveTierId, THREE.MeshStandardMaterial[]> = {
     tier1: [],
@@ -1802,6 +1840,9 @@ export function createDrinksShopMaterials(
     lightbox: [],
     spill: [],
     tile: [],
+    heroHead: [],
+    heroBackboard: [],
+    heroRing: [],
   }
   for (const [mat, tier] of tierOf) emissiveTiers[tier].push(mat)
 
@@ -1844,6 +1885,9 @@ export function createDrinksShopMaterials(
     kickSpillMat,
     graniteMat,
     tileMat,
+    heroHeadMat,
+    heroBackboardMat,
+    heroRingMat,
     atlases: { fascia: fasciaAtlas, menu: menuAtlas, decal: decalAtlas, poster: posterAtlas },
     emissiveTiers,
     uv: drinksPaletteUv,
