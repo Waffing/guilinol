@@ -1,13 +1,13 @@
 import * as THREE from 'three'
 import {FLOW_DESKTOP_ACTORS,FLOW_MOBILE_ACTORS,MAX_ACTORS,MOBILE_ACTORS,Traffic,type Actor,type CityFlowOptions,type Graph} from './sim'
 import {env} from '../look/time'
-import {curbside,staticSolids,useTrafficSolids,useKnockableRiders,type Solid,contactSamples,sampleContacts} from './contact'
+import {curbside,staticSolids,useTrafficPedestrians,useTrafficSolids,useKnockableRiders,type Solid,contactSamples,sampleContacts} from './contact'
 import {releaseSourceGeometry,trafficModels,trafficMaterial,loadCarMeshes,resolveTwoWheelSpec,type TrafficViolation,type TwoWheelSubtype,type Variant} from './models'
 import {crowd,getCrowdThinningZones} from './crowd'
 import {getActiveDutyTraffic, getDutyTrafficExclusionZone} from './duty-traffic'
 import {riderPool} from './rider-pool'
 import {alignWheels} from './wheel-pose'
-import {BIKE_PIVOT,stepKnock} from './knock'
+import {BIKE_PIVOT} from './knock'
 import type {Blocker} from './overtake'
 import {interactions} from './interactions'
 import {SIGNAL_DRIVER_RANK,citySignalClock,citySignalColor,citySignalState,citySignals} from './signals'
@@ -218,6 +218,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     }
   }
   const near=(x:number,z:number,visit:(solid:Solid)=>void)=>{sim?.nearSolids(x,z,visit);getActiveDutyTraffic()?.nearSolids(x,z,visit);staticSolids(x,z,visit);heads?.near(x,z,visit);posts?.near(x,z,visit);stops?.near(x,z,visit)}
+  const nearPeds=(x:number,z:number,visit:(solid:Solid)=>void)=>{sim?.nearPedestrians(x,z,visit);getActiveDutyTraffic()?.nearPedestrians?.(x,z,visit)}
+  const nearKnockable=(x:number,z:number,visit:(solid:Solid)=>void)=>{sim?.nearSolids(x,z,visit)}
   const probeIds=new WeakMap<object,number>();let nextProbeId=0
   batch.setColorAt(0,new THREE.Color(0xffffff))
   await warm?.(batch)
@@ -228,14 +230,11 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const thrown=new Map<Actor,{slot:number,variant:Variant}>()
   const knockEuler=new THREE.Euler(0,0,0,'YXZ')
   // A thrown two-wheeler turns about its middle, not about the ground under its wheels.
-  const showThrown=(dt:number)=>{
+  const showThrown=(_dt:number)=>{
     for(const [actor,{slot,variant}] of thrown){
       const knock=actor.knock
       if(!knock){thrown.delete(actor);continue}
-      const over=stepKnock(knock,dt,sampleGround&&((x,z,y)=>sampleGround(x,z,y,false)),()=>sim!.rejoin(actor))
       const {bike}=knock
-      if(knock.phase!=='up'){actor.x=bike.x;actor.z=bike.z;actor.y=bike.ground}
-      if(over){actor.knock=undefined;thrown.delete(actor)}
       knockEuler.set(bike.pitch,bike.yaw,bike.roll,'YXZ');point.set(0,-BIKE_PIVOT,0).applyEuler(knockEuler)
       show(slot,variant,bike.x+point.x,bike.y+point.y,bike.z+point.z,bike.yaw,actor.scale,false,bike.pitch,bike.roll)
     }
@@ -246,9 +245,9 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   }
   return (dt:number,vehicle?:Blocker,player?:THREE.Vector3,_solo=false,enabled=true)=>{
     const dutyActive=Boolean(getActiveDutyTraffic())
-    useKnockableRiders(enabled&&sim?(x,z,visit)=>sim?.nearSolids(x,z,visit):undefined)
-    if(enabled)useTrafficSolids(near)
-    else if(!dutyActive)useTrafficSolids(undefined)
+    useKnockableRiders(enabled&&sim?nearKnockable:undefined)
+    if(enabled){useTrafficSolids(near);useTrafficPedestrians(nearPeds)}
+    else if(!dutyActive){useTrafficSolids(undefined);useTrafficPedestrians(undefined)}
     if(!enabled){effects.clear();people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,SLOTS);parkKey='';parkCount=0;parked.clear();curbside.clear();heads?.hide();bays?.hide();covers?.hide();posts?.hide();stops?.hide();return}
     updateParking(camera.position.x,camera.position.z)
     parked.update(dt,player??camera.position)

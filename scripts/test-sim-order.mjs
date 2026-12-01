@@ -152,7 +152,10 @@ test('smooth kinematic braking slows gradually before red light and never crosse
     speeds.push(car.speed)
   }
   assert.equal(crossedOnRed, false, 'never crosses red stop line')
-  assert.ok(car.dist <= lane1.length - 1 + 1e-6, `stopped behind stop line: dist=${car.dist}`)
+  assert.ok(
+    car.dist + car.halfLength <= lane1.stopLineDist + 0.05,
+    `front bumper stopped behind real stop line: front=${car.dist + car.halfLength}, stopLine=${lane1.stopLineDist}`,
+  )
   assert.ok(sim.stopped > 0, 'records stop ticks while held at red')
   // Check that deceleration happened smoothly over multiple intermediate speeds (not 12 -> 0 in 1 tick)
   const intermediate = speeds.filter(s => s > 1 && s < 10)

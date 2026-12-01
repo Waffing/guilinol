@@ -1,5 +1,11 @@
 import {KNOCK_SPEED,startKnock,type Knock} from './knock.ts'
-export type Solid={x:number,y:number,z:number,yaw:number,halfWidth:number,halfLength:number,height:number,holdUntil?:number,knock?:Knock}
+export type Solid={
+  x:number,y:number,z:number,yaw:number,halfWidth:number,halfLength:number,height:number,
+  holdUntil?:number,knock?:Knock,
+  speed?:number,ux?:number,uz?:number,
+  isBus?:boolean,isDwelling?:boolean,busId?:string,
+  kind?:string,waitingForSignal?:boolean,onCrosswalk?:boolean,
+}
 type Point={x:number,y:number,z:number}
 export const cellKey=(col:number,row:number)=>col*65536+row
 type Visit=(x:number,z:number,callback:(solid:Solid)=>void)=>void
@@ -28,6 +34,19 @@ export const staticSolids:Visit=(x,z,callback)=>{pickups.near(x,z,callback);curb
 let visit:Visit|undefined
 export function useTrafficSolids(source?:Visit){visit=source}
 export const visitTrafficSolids:Visit=(x,z,callback)=>{visit?.(x,z,callback)}
+let pedVisit:Visit|undefined
+export function useTrafficPedestrians(source?:Visit){pedVisit=source}
+export const visitTrafficPedestrians:Visit=(x,z,callback)=>{pedVisit?.(x,z,callback)}
+const activeBusList:Solid[]=[]
+export function syncRegisteredBusSolid(solid:Solid):void{
+  if(!activeBusList.includes(solid))activeBusList.push(solid)
+}
+export function clearRegisteredBusSolids():void{
+  activeBusList.length=0
+}
+export function getActiveBusSolids():readonly Solid[]{
+  return activeBusList
+}
 export const contactSamples:number[]=[]
 let sampling=false,sampleIndex=0
 export function sampleContacts(enabled:boolean){sampling=enabled}

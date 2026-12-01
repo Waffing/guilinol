@@ -4,15 +4,29 @@ import assert from 'node:assert/strict'
 import {existsSync, readFileSync} from 'node:fs'
 import {test} from 'node:test'
 import {gunzipSync} from 'node:zlib'
-import {SIGNAL_DRIVER_RANK, SignalClock, SignalPlan} from '../web/src/traffic/signals.ts'
+import {DEFAULT_ALL_RED_SEC, SIGNAL_DRIVER_RANK, SignalClock, SignalPlan} from '../web/src/traffic/signals.ts'
 import {Traffic} from '../web/src/traffic/sim.ts'
 
-// The arithmetic `Traffic.phase()` used before the plan existed. Kept here as the reference.
-function legacyPhase(signal, lane, time) {
-  let local = (time + signal.offset) % signal.phases.reduce((sum, phase) => sum + phase.green + phase.yellow, 0)
-  for (const phase of signal.phases) {
-    if (local < phase.green + phase.yellow) return !phase.lanes.includes(lane) ? 'red' : local < phase.green ? 'green' : 'yellow'
-    local -= phase.green + phase.yellow
+// Reference cycle arithmetic including the 2s all-red clearance between conflicting phases.
+function referencePhase(signal, lane, time) {
+  const defaultAllRed = signal.phases.length > 1 ? DEFAULT_ALL_RED_SEC : 0
+  const spans = signal.phases.map(p => {
+    const ar = Math.max(0, p.allRed ?? defaultAllRed)
+    return p.green + p.yellow + (p.green + p.yellow > 0 ? ar : 0)
+  })
+  const cycle = spans.reduce((sum, s) => sum + s, 0)
+  let local = (time + signal.offset) % cycle
+  if (local < 0) local += cycle
+  for (let i = 0; i < signal.phases.length; i++) {
+    const phase = signal.phases[i]
+    const span = spans[i]
+    if (local < span) {
+      if (!phase.lanes.includes(lane)) return 'red'
+      if (local < phase.green) return 'green'
+      if (local < phase.green + phase.yellow) return 'yellow'
+      return 'red'
+    }
+    local -= span
   }
   return 'red'
 }
@@ -35,7 +49,7 @@ test('SignalPlan.color matches the legacy sim arithmetic for every signal, lane 
     lanes.add(-1)
     for (let time = 0; time < 260; time += 0.37) {
       for (const lane of lanes) {
-        assert.equal(plan.color(signal.node, lane, time), legacyPhase(signal, lane, time), `node ${signal.node} lane ${lane} t=${time}`)
+        assert.equal(plan.color(signal.node, lane, time), referencePhase(signal, lane, time), `node ${signal.node} lane ${lane} t=${time}`)
         checked++
       }
     }
@@ -43,13 +57,16 @@ test('SignalPlan.color matches the legacy sim arithmetic for every signal, lane 
   console.log({signals: signals.length, worldSignals: world.length, checked})
 })
 
-test('SignalPlan.state reports the serving phase, its colour and the time left', () => {
+test('SignalPlan.state reports the serving phase, its colour (including 2s all-red clearance) and the time left', () => {
   const plan = new SignalPlan(synthetic)
-  assert.deepEqual({...plan.state(1, 0)}, {phase: 0, color: 'green', remaining: 18, cycle: 42})
-  assert.deepEqual({...plan.state(1, 19)}, {phase: 0, color: 'yellow', remaining: 2, cycle: 42})
-  assert.deepEqual({...plan.state(1, 21)}, {phase: 1, color: 'green', remaining: 18, cycle: 42})
-  assert.deepEqual({...plan.state(1, 42 * 5 + 40)}, {phase: 1, color: 'yellow', remaining: 2, cycle: 42})
-  assert.deepEqual({...plan.state(1, -1)}, {phase: 1, color: 'yellow', remaining: 1, cycle: 42}, 'negative time wraps')
+  assert.deepEqual({...plan.state(1, 0)}, {phase: 0, color: 'green', remaining: 18, cycle: 46})
+  assert.deepEqual({...plan.state(1, 19)}, {phase: 0, color: 'yellow', remaining: 2, cycle: 46})
+  assert.deepEqual({...plan.state(1, 21.5)}, {phase: 0, color: 'red', remaining: 1.5, cycle: 46})
+  assert.equal(plan.color(1, 10, 21.5), 'red', 'all-red clearance turns previous green phase red')
+  assert.equal(plan.color(1, 12, 21.5), 'red', 'all-red clearance keeps next phase red until clearance completes')
+  assert.deepEqual({...plan.state(1, 23)}, {phase: 1, color: 'green', remaining: 18, cycle: 46})
+  assert.deepEqual({...plan.state(1, 46 * 5 + 42)}, {phase: 1, color: 'yellow', remaining: 2, cycle: 46})
+  assert.deepEqual({...plan.state(1, -1)}, {phase: 1, color: 'red', remaining: 1, cycle: 46}, 'negative time wraps into trailing all-red')
   assert.equal(plan.state(99, 0), null)
   assert.equal(plan.color(99, 10, 0), null)
   const own = {phase: 0, color: 'green', remaining: 0, cycle: 0}
@@ -114,7 +131,7 @@ test('Traffic reads lights at time + signalShift, so every sim can follow the on
   const bare = new Traffic({nodes, lanes, signals, walks: []}, () => .5, 0)
   bare.time = 30
   assert.equal(bare.signalShift, 0)
-  assert.equal(bare.phase({id: 0, to: 1}), legacyPhase(signals[0], 0, 30), 'a sim nobody syncs behaves exactly as before')
+  assert.equal(bare.phase({id: 0, to: 1}), referencePhase(signals[0], 0, 30), 'a sim nobody syncs behaves exactly as before')
   assert.equal(bare.phase({id: 0, to: 1}, 0), 'green', 'explicit time is used as given')
   assert.equal(bare.phase({id: 1, to: 2}), 'green', 'no signal at the node → green')
   assert.equal(bare.getSignalPhase(1, 2), null)

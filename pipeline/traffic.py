@@ -72,7 +72,8 @@ def signal_schedule(lanes, nodes):
             families[-1].append(ref)
         return families
     families = min((partition(first) for first in range(len(headings))), key=len)
-    return [dict(lanes=sorted(family),green=18,yellow=3) for family in families]
+    all_red = 2 if len(families) > 1 else 0
+    return [dict(lanes=sorted(family),green=18,yellow=3,allRed=all_red) for family in families]
 
 
 def bake(output, manifest, rendered_roads=None):

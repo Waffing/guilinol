@@ -9,16 +9,21 @@
  *    绝不调用 `resolveContact`、绝不修改 `solid.holdUntil`，彻底杜绝公交与前车互相等死。
  */
 
-import { curbside, visitTrafficSolids, type Solid } from '../traffic/contact.ts'
+import {
+  clearRegisteredBusSolids,
+  getActiveBusSolids,
+  syncRegisteredBusSolid,
+  visitTrafficPedestrians,
+  visitTrafficSolids,
+  type Solid,
+} from '../traffic/contact.ts'
+import { createPolylineSample, type BusRoutePolyline } from './polyline.ts'
 import type { BusAgentState, TrafficProbePoint } from './schedule.ts'
 import { BUS_HALF_LENGTH_M, BUS_HALF_WIDTH_M, BUS_HEIGHT_M } from './types.ts'
 
 export interface BusSolidEntry {
   readonly busId: string
   readonly solid: Solid
-  curbRemove: (() => void) | null
-  lastCurbX: number
-  lastCurbZ: number
 }
 
 const busEntries = new Map<string, BusSolidEntry>()
@@ -28,9 +33,15 @@ export function setExemptBusCollision(busId: string | null): void {
   exemptBusId = busId
 }
 
-/** Update or register collision solid for a bus instance (zero per-frame allocations in cruise). */
+/**
+ * Update or register collision solid for a bus instance (zero per-frame allocations).
+ * Registers EVERY bus in all motion states (`cruising`, `approaching`, `traffic_wait`,
+ * `signal_wait`, `dwelling`) into the shared active-bus registry so street NPC traffic
+ * always perceives moving & queued buses by exact OBB hull and overtakes dwelling buses cleanly.
+ */
 export function syncBusSolid(bus: BusAgentState, groundY: number): void {
   let entry = busEntries.get(bus.id)
+  const isDwelling = bus.atStopIndex >= 0 || bus.motion === 'dwelling'
   if (!entry) {
     entry = {
       busId: bus.id,
@@ -42,45 +53,33 @@ export function syncBusSolid(bus: BusAgentState, groundY: number): void {
         halfWidth: BUS_HALF_WIDTH_M,
         halfLength: BUS_HALF_LENGTH_M,
         height: BUS_HEIGHT_M,
+        speed: bus.speed,
+        ux: bus.pose.ux,
+        uz: bus.pose.uz,
+        isBus: true,
+        isDwelling,
+        busId: bus.id,
       },
-      curbRemove: null,
-      lastCurbX: NaN,
-      lastCurbZ: NaN,
     }
     busEntries.set(bus.id, entry)
   } else {
-    entry.solid.x = bus.pose.x
-    entry.solid.y = groundY
-    entry.solid.z = bus.pose.z
-    entry.solid.yaw = bus.pose.yaw
+    const s = entry.solid
+    s.x = bus.pose.x
+    s.y = groundY
+    s.z = bus.pose.z
+    s.yaw = bus.pose.yaw
+    s.speed = bus.speed
+    s.ux = bus.pose.ux
+    s.uz = bus.pose.uz
+    s.isBus = true
+    s.isDwelling = isDwelling
   }
-
-  // Register in `curbside` only while stationary (dwelling at stop or holding at red light)
-  // so NPC cars yield/merge cleanly around stopped buses without causing moving gridlocks.
-  const stopped = bus.speed < 0.25 && (bus.motion === 'dwelling' || bus.motion === 'signal_wait')
-  if (stopped) {
-    const movedSinceReg =
-      !entry.curbRemove ||
-      Math.hypot(entry.solid.x - entry.lastCurbX, entry.solid.z - entry.lastCurbZ) > 0.6
-    if (movedSinceReg) {
-      entry.curbRemove?.()
-      entry.curbRemove = curbside.add(entry.solid)
-      entry.lastCurbX = entry.solid.x
-      entry.lastCurbZ = entry.solid.z
-    }
-  } else if (entry.curbRemove) {
-    entry.curbRemove()
-    entry.curbRemove = null
-    entry.lastCurbX = NaN
-    entry.lastCurbZ = NaN
-  }
+  syncRegisteredBusSolid(entry.solid)
 }
 
 /** Unregister all bus solids on cleanup/dispose. */
 export function clearBusSolids(): void {
-  for (const entry of busEntries.values()) {
-    entry.curbRemove?.()
-  }
+  clearRegisteredBusSolids()
   busEntries.clear()
   exemptBusId = null
 }
@@ -90,9 +89,10 @@ export function clearBusSolids(): void {
  * in both `tour` and `solo` modes, while staying exempt from the bus they are boarding/riding.
  */
 export function visitBusSolids(x: number, z: number, callback: (solid: Solid) => void): void {
-  for (const entry of busEntries.values()) {
-    if (entry.busId === exemptBusId) continue
-    const s = entry.solid
+  const active = getActiveBusSolids()
+  for (let i = 0; i < active.length; i++) {
+    const s = active[i]
+    if (s.busId === exemptBusId) continue
     const dx = s.x - x
     const dz = s.z - z
     if (dx * dx + dz * dz > 196) continue // 14m quick reject
@@ -100,50 +100,403 @@ export function visitBusSolids(x: number, z: number, callback: (solid: Solid) =>
   }
 }
 
+const _probeSamples = [
+  createPolylineSample(),
+  createPolylineSample(),
+  createPolylineSample(),
+  createPolylineSample(),
+  createPolylineSample(),
+]
+const _probeDists = [0, 6.0, 13.0, 21.0, 30.0]
+const _seenList: Solid[] = []
+const _exitSample = createPolylineSample()
+
+// Module-scoped probe state to guarantee zero closure allocations per frame (0 GC)
+let _hasCandidateNear = false
+let _curBusId = ''
+let _curPoseY = 0
+let _curPoseUx = 0
+let _curPoseUz = 1
+let _curBusSpeed = 6.0
+let _curMinGap = Infinity
+
+const _markCandidateNear = (): void => {
+  _hasCandidateNear = true
+}
+
+const _inspectVehicleOrBus = (solid: Solid): void => {
+  for (let i = 0; i < _seenList.length; i++) {
+    if (_seenList[i] === solid) return
+  }
+  _seenList.push(solid)
+  if (solid.busId === _curBusId || solid.knock) return
+  if (Math.abs(solid.y - _curPoseY) > 3.2) return
+
+  let bestAlong = 0
+  let bestLat = Infinity
+  let bestAbsLat = Infinity
+  let bestUx = _curPoseUx
+  let bestUz = _curPoseUz
+  for (let k = 0; k < 4; k++) {
+    const a = _probeSamples[k]
+    const b = _probeSamples[k + 1]
+    const segLen = _probeDists[k + 1] - _probeDists[k]
+    const sx = b.x - a.x
+    const sz = b.z - a.z
+    const sl = Math.hypot(sx, sz) || 1
+    const ux = sx / sl
+    const uz = sz / sl
+    const relX = solid.x - a.x
+    const relZ = solid.z - a.z
+    const rawT = (relX * ux + relZ * uz) / sl
+    const tc = k === 0 ? Math.max(-0.2, Math.min(1, rawT)) : k === 3 ? Math.max(0, Math.min(1.2, rawT)) : Math.max(0, Math.min(1, rawT))
+    const px = a.x + sx * Math.max(0, Math.min(1, tc))
+    const pz = a.z + sz * Math.max(0, Math.min(1, tc))
+    const dToSeg = Math.hypot(solid.x - px, solid.z - pz)
+    if (dToSeg < bestAbsLat - 1e-4 || (Math.abs(dToSeg - bestAbsLat) <= 1e-4 && rawT >= 0 && rawT <= 1)) {
+      bestAbsLat = dToSeg
+      bestLat = (solid.z - pz) * ux - (solid.x - px) * uz
+      bestAlong = _probeDists[k] + tc * segLen
+      bestUx = ux
+      bestUz = uz
+    }
+  }
+
+  const sHw = solid.halfWidth || 0.85
+  const sHl = solid.halfLength || 2.0
+  const sUx = solid.ux ?? Math.sin(solid.yaw)
+  const sUz = solid.uz ?? Math.cos(solid.yaw)
+  const dot = sUx * bestUx + sUz * bestUz
+  const absC = Math.abs(dot)
+  const absS = Math.sqrt(Math.max(0, 1 - absC * absC))
+  const projHalfAlong = sHl * absC + sHw * absS
+  const projHalfSide = sHw * absC + sHl * absS
+
+  if (bestAlong <= -0.5 || bestAlong > 30 + projHalfAlong) return
+
+  // Separate-lane oncoming traffic uses tight 3cm hull margin so 2.2m undivided streets never false-deadlock
+  const latPad = dot < -0.5 ? 0.03 : 0.10
+  const corridorHalf = BUS_HALF_WIDTH_M + projHalfSide + latPad
+  const sSpeed = solid.speed ?? 0
+
+  if (bestAbsLat <= corridorHalf) {
+    if (bestAlong < -0.15 && dot < 0.1) return
+    const gap = Math.max(0, bestAlong - projHalfAlong)
+    if (gap < _curMinGap) _curMinGap = gap
+    return
+  }
+
+  if (sSpeed > 0.45 && bestAbsLat < corridorHalf + 6.0) {
+    const vx = sUx * sSpeed
+    const vz = sUz * sSpeed
+    const vLat = vz * bestUx - vx * bestUz
+    const vAlong = vx * bestUx + vz * bestUz
+    const closingLat = bestLat > 0 ? -vLat : vLat
+    if (closingLat > 0.38) {
+      const tEnter = (bestAbsLat - corridorHalf) / closingLat
+      if (tEnter >= 0 && tEnter <= 2.2) {
+        const conflictAlong = bestAlong + vAlong * tEnter
+        const busReach = Math.max(4.0, _curBusSpeed * (tEnter + 1.4))
+        if (conflictAlong > -0.4 && conflictAlong <= busReach + projHalfAlong + 2.5) {
+          const gap = Math.max(0, conflictAlong - projHalfAlong - 0.8)
+          if (gap < _curMinGap) _curMinGap = gap
+        }
+      }
+    }
+  }
+}
+
+const _inspectPedestrian = (ped: Solid): void => {
+  for (let i = 0; i < _seenList.length; i++) {
+    if (_seenList[i] === ped) return
+  }
+  _seenList.push(ped)
+  if (ped.waitingForSignal && !ped.onCrosswalk) return
+  if (Math.abs(ped.y - _curPoseY) > 3.0) return
+
+  for (let k = 0; k < 3; k++) {
+    const a = _probeSamples[k]
+    const b = _probeSamples[k + 1]
+    const sx = b.x - a.x
+    const sz = b.z - a.z
+    const sl = Math.hypot(sx, sz) || 1
+    const ux = sx / sl
+    const uz = sz / sl
+    const relX = ped.x - a.x
+    const relZ = ped.z - a.z
+    const along = relX * ux + relZ * uz
+    if (along < -0.4 || along > sl + 0.6) continue
+    const absLat = Math.abs(relZ * ux - relX * uz)
+    const pedCorridor = BUS_HALF_WIDTH_M + (ped.onCrosswalk ? 1.15 : 0.65)
+    if (absLat <= pedCorridor) {
+      const totalAlong = _probeDists[k] + Math.max(0, along) - 0.6
+      const gap = Math.max(0, totalAlong)
+      if (gap < _curMinGap) _curMinGap = gap
+      break
+    }
+  }
+}
+
+export function probeAheadTrafficDistance(
+  busId: string,
+  pose: TrafficProbePoint,
+  bus?: BusAgentState,
+): number {
+  _hasCandidateNear = false
+  const probeMidX = pose.x + pose.ux * (BUS_HALF_LENGTH_M + 14)
+  const probeMidZ = pose.z + pose.uz * (BUS_HALF_LENGTH_M + 14)
+  visitTrafficSolids(pose.x + pose.ux * BUS_HALF_LENGTH_M, pose.z + pose.uz * BUS_HALF_LENGTH_M, _markCandidateNear)
+  if (!_hasCandidateNear) visitTrafficSolids(probeMidX, probeMidZ, _markCandidateNear)
+  if (!_hasCandidateNear) visitTrafficPedestrians(pose.x + pose.ux * BUS_HALF_LENGTH_M, pose.z + pose.uz * BUS_HALF_LENGTH_M, _markCandidateNear)
+  if (!_hasCandidateNear) {
+    const active = getActiveBusSolids()
+    for (let i = 0; i < active.length; i++) {
+      const s = active[i]
+      if (s.busId === busId) continue
+      const dx = s.x - pose.x
+      const dz = s.z - pose.z
+      if (dx * dx + dz * dz <= 42 * 42) {
+        _hasCandidateNear = true
+        break
+      }
+    }
+  }
+  if (!_hasCandidateNear) return Infinity
+
+  const poly = bus?.polyline
+  const baseFrontS = poly ? poly.wrap(bus.s + BUS_HALF_LENGTH_M) : 0
+  _curBusId = busId
+  _curPoseY = pose.y
+  _curPoseUx = pose.ux
+  _curPoseUz = pose.uz
+  _curBusSpeed = bus?.speed ?? 6.0
+  _curMinGap = Infinity
+
+  for (let k = 0; k < 5; k++) {
+    const d = _probeDists[k]
+    const sp = _probeSamples[k]
+    if (poly) {
+      poly.sample(baseFrontS + d, sp)
+    } else {
+      sp.x = pose.x + pose.ux * (BUS_HALF_LENGTH_M + d)
+      sp.y = pose.y
+      sp.z = pose.z + pose.uz * (BUS_HALF_LENGTH_M + d)
+      sp.ux = pose.ux
+      sp.uz = pose.uz
+      sp.yaw = Math.atan2(pose.ux, pose.uz)
+    }
+  }
+
+  _seenList.length = 0
+
+  visitTrafficSolids(_probeSamples[0].x, _probeSamples[0].z, _inspectVehicleOrBus)
+  visitTrafficSolids(_probeSamples[1].x, _probeSamples[1].z, _inspectVehicleOrBus)
+  visitTrafficSolids(_probeSamples[2].x, _probeSamples[2].z, _inspectVehicleOrBus)
+  visitTrafficSolids(_probeSamples[3].x, _probeSamples[3].z, _inspectVehicleOrBus)
+  visitTrafficSolids(_probeSamples[4].x, _probeSamples[4].z, _inspectVehicleOrBus)
+
+  visitTrafficPedestrians(_probeSamples[0].x, _probeSamples[0].z, _inspectPedestrian)
+  visitTrafficPedestrians(_probeSamples[2].x, _probeSamples[2].z, _inspectPedestrian)
+
+  const active = getActiveBusSolids()
+  for (let i = 0; i < active.length; i++) {
+    const s = active[i]
+    if (s.busId === busId) continue
+    _inspectVehicleOrBus(s)
+  }
+
+  return _curMinGap
+}
+
+let _exitBusId = ''
+let _exitBlocked = false
+const _checkExitSolid = (solid: Solid): void => {
+  if (_exitBlocked || solid.busId === _exitBusId || solid.knock) return
+  if ((solid.speed ?? 0) > 0.75) return
+  if (Math.abs(solid.y - _exitSample.y) > 3.2) return
+  const dx = solid.x - _exitSample.x
+  const dz = solid.z - _exitSample.z
+  const along = dx * _exitSample.ux + dz * _exitSample.uz
+  const lat = Math.abs(dz * _exitSample.ux - dx * _exitSample.uz)
+  const sUx = solid.ux ?? Math.sin(solid.yaw)
+  const sUz = solid.uz ?? Math.cos(solid.yaw)
+  if (sUx * _exitSample.ux + sUz * _exitSample.uz < 0.35) return // only same-direction exit queue
+  if (Math.abs(along) <= 7.5 && lat <= BUS_HALF_WIDTH_M + (solid.halfWidth || 0.85) + 0.15) {
+    _exitBlocked = true
+  }
+}
+
 /**
- * Read-only forward obstacle distance from a bus front bumper along `(ux, uz)`.
- * Checks both general street traffic (`visitTrafficSolids`) and other active buses.
- * Never mutates `solid.holdUntil` so ahead vehicles never freeze in a mutual standoff.
+ * Don't Block the Box check for buses: returns true if the receiving lane immediately beyond
+ * the signalized intersection (`nodeS + 6m .. nodeS + 22m`) has a stationary vehicle/bus leaving
+ * insufficient room (`< 12.5m`) for the 10.5m bus chassis to clear the junction box.
  */
-export function probeAheadTrafficDistance(busId: string, pose: TrafficProbePoint): number {
-  let minGap = Infinity
-  const lookAhead = 22
-  const frontX = pose.x + pose.ux * BUS_HALF_LENGTH_M
-  const frontZ = pose.z + pose.uz * BUS_HALF_LENGTH_M
-  const rx = -pose.uz
-  const rz = pose.ux
-
-  const inspect = (solid: Solid) => {
-    if (Math.abs(solid.y - pose.y) > 3.2) return
-    const dx = solid.x - frontX
-    const dz = solid.z - frontZ
-    const along = dx * pose.ux + dz * pose.uz
-    if (along <= -1.0 || along > lookAhead + solid.halfLength) return
-    const lateral = Math.abs(dx * rx + dz * rz)
-    // Only yield to vehicles overlapping our lane corridor (~1.45m half-width tolerance).
-    if (lateral > 1.25 + solid.halfWidth * 0.65) return
-    // Ignore opposite-direction cars passing closely on narrow roads.
-    const solidUx = Math.sin(solid.yaw)
-    const solidUz = Math.cos(solid.yaw)
-    const headingDot = solidUx * pose.ux + solidUz * pose.uz
-    if (headingDot < -0.35) return
-    const gap = Math.max(0, along - solid.halfLength)
-    if (gap < minGap) minGap = gap
+export function isBusJunctionExitBlocked(
+  busId: string,
+  polyline: BusRoutePolyline,
+  nodeS: number,
+): boolean {
+  const checkS = polyline.wrap(nodeS + 11.5)
+  polyline.sample(checkS, _exitSample)
+  _exitBusId = busId
+  _exitBlocked = false
+  visitTrafficSolids(_exitSample.x, _exitSample.z, _checkExitSolid)
+  if (!_exitBlocked) {
+    const active = getActiveBusSolids()
+    for (let i = 0; i < active.length; i++) {
+      const s = active[i]
+      if (s.busId === busId) continue
+      _checkExitSolid(s)
+      if (_exitBlocked) break
+    }
   }
+  return _exitBlocked
+}
 
-  // Probe 2 points ahead along our corridor via read-only street traffic grid.
-  const midX = frontX + pose.ux * 7.5
-  const midZ = frontZ + pose.uz * 7.5
-  const farX = frontX + pose.ux * 16.0
-  const farZ = frontZ + pose.uz * 16.0
-  visitTrafficSolids(midX, midZ, inspect)
-  visitTrafficSolids(farX, farZ, inspect)
+function _busObbDepth(
+  ax: number,
+  az: number,
+  ayaw: number,
+  bx: number,
+  bz: number,
+  byaw: number,
+  bhw: number,
+  bhl: number,
+): number {
+  const dx = ax - bx
+  const dz = az - bz
+  const reach = BUS_HALF_WIDTH_M + BUS_HALF_LENGTH_M + bhw + bhl
+  if (dx * dx + dz * dz >= reach * reach) return 0
+  const ca = Math.cos(ayaw)
+  const sa = Math.sin(ayaw)
+  const cb = Math.cos(byaw)
+  const sb = Math.sin(byaw)
+  let minD = Infinity
+  let ux = ca
+  let uz = -sa
+  let d =
+    BUS_HALF_WIDTH_M * Math.abs(ca * ux - sa * uz) +
+    BUS_HALF_LENGTH_M * Math.abs(sa * ux + ca * uz) +
+    bhw * Math.abs(cb * ux - sb * uz) +
+    bhl * Math.abs(sb * ux + cb * uz) -
+    Math.abs(dx * ux + dz * uz)
+  if (d <= 0) return 0
+  if (d < minD) minD = d
+  ux = sa
+  uz = ca
+  d =
+    BUS_HALF_WIDTH_M * Math.abs(ca * ux - sa * uz) +
+    BUS_HALF_LENGTH_M * Math.abs(sa * ux + ca * uz) +
+    bhw * Math.abs(cb * ux - sb * uz) +
+    bhl * Math.abs(sb * ux + cb * uz) -
+    Math.abs(dx * ux + dz * uz)
+  if (d <= 0) return 0
+  if (d < minD) minD = d
+  ux = cb
+  uz = -sb
+  d =
+    BUS_HALF_WIDTH_M * Math.abs(ca * ux - sa * uz) +
+    BUS_HALF_LENGTH_M * Math.abs(sa * ux + ca * uz) +
+    bhw * Math.abs(cb * ux - sb * uz) +
+    bhl * Math.abs(sb * ux + cb * uz) -
+    Math.abs(dx * ux + dz * uz)
+  if (d <= 0) return 0
+  if (d < minD) minD = d
+  ux = sb
+  uz = cb
+  d =
+    BUS_HALF_WIDTH_M * Math.abs(ca * ux - sa * uz) +
+    BUS_HALF_LENGTH_M * Math.abs(sa * ux + ca * uz) +
+    bhw * Math.abs(cb * ux - sb * uz) +
+    bhl * Math.abs(sb * ux + cb * uz) -
+    Math.abs(dx * ux + dz * uz)
+  if (d <= 0) return 0
+  if (d < minD) minD = d
+  return minD
+}
 
-  // Also check other active buses (e.g. Route 2 and Route 11 sharing Zhongshan Middle Rd).
-  for (const entry of busEntries.values()) {
-    if (entry.busId === busId) continue
-    inspect(entry.solid)
+const _guardSample = createPolylineSample()
+let _guardBusId = ''
+let _guardCurX = 0
+let _guardCurZ = 0
+let _guardCurYaw = 0
+let _guardNextX = 0
+let _guardNextY = 0
+let _guardNextZ = 0
+let _guardNextYaw = 0
+let _guardBlocked = false
+
+const _checkBusStepSolid = (solid: Solid): void => {
+  if (_guardBlocked || solid.busId === _guardBusId || solid.knock) return
+  if (Math.abs(solid.y - _guardNextY) > 3.0) return
+  const shw = solid.halfWidth || 0.85
+  const shl = solid.halfLength || 2.0
+  const nextD = _busObbDepth(_guardNextX, _guardNextZ, _guardNextYaw, solid.x, solid.z, solid.yaw, shw, shl)
+  if (nextD > 0.02) {
+    const curD = _busObbDepth(_guardCurX, _guardCurZ, _guardCurYaw, solid.x, solid.z, solid.yaw, shw, shl)
+    if (nextD > curD + 1e-4) _guardBlocked = true
   }
+}
 
-  return minGap
+function _evalBusStepBlocked(bus: BusAgentState, polyline: BusRoutePolyline, d: number, active: readonly Solid[]): boolean {
+  polyline.sample(polyline.wrap(bus.s + d), _guardSample)
+  _guardBusId = bus.id
+  _guardCurX = bus.pose.x
+  _guardCurZ = bus.pose.z
+  _guardCurYaw = bus.pose.yaw
+  _guardNextX = _guardSample.x
+  _guardNextY = _guardSample.y
+  _guardNextZ = _guardSample.z
+  _guardNextYaw = _guardSample.yaw
+  _guardBlocked = false
+  visitTrafficSolids(_guardNextX, _guardNextZ, _checkBusStepSolid)
+  if (!_guardBlocked) {
+    visitTrafficSolids(
+      _guardNextX + _guardSample.ux * BUS_HALF_LENGTH_M,
+      _guardNextZ + _guardSample.uz * BUS_HALF_LENGTH_M,
+      _checkBusStepSolid,
+    )
+  }
+  if (!_guardBlocked) {
+    for (let i = 0; i < active.length; i++) {
+      const s = active[i]
+      if (s.busId === bus.id) continue
+      _checkBusStepSolid(s)
+      if (_guardBlocked) break
+    }
+  }
+  return _guardBlocked
+}
+
+/**
+ * Post-step 2D OBB anti-overlap clamp for buses (zero heap/closure allocations):
+ * keeps `bus.speed` smooth (G7 <= 3.5 m/s²) while ensuring `bus.s` never sweeps into an NPC vehicle or bus (G3 = 0).
+ */
+export function clampBusStepAgainstTraffic(
+  bus: BusAgentState,
+  polyline: BusRoutePolyline,
+  stepDist: number,
+): number {
+  if (stepDist <= 1e-4) return stepDist
+  _hasCandidateNear = false
+  visitTrafficSolids(bus.pose.x, bus.pose.z, _markCandidateNear)
+  if (!_hasCandidateNear) {
+    visitTrafficSolids(
+      bus.pose.x + bus.pose.ux * BUS_HALF_LENGTH_M,
+      bus.pose.z + bus.pose.uz * BUS_HALF_LENGTH_M,
+      _markCandidateNear,
+    )
+  }
+  const active = getActiveBusSolids()
+  if (!_hasCandidateNear && active.length <= 1) return stepDist
+  if (!_evalBusStepBlocked(bus, polyline, stepDist, active)) return stepDist
+  if (stepDist <= 0.02 || _evalBusStepBlocked(bus, polyline, 0.005, active)) return 0
+  let lo = 0.005
+  let hi = stepDist
+  for (let it = 0; it < 3; it++) {
+    const mid = (lo + hi) * 0.5
+    if (_evalBusStepBlocked(bus, polyline, mid, active)) hi = mid
+    else lo = mid
+  }
+  return lo
 }

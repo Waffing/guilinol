@@ -113,6 +113,8 @@ export interface BakedBusStop {
 
 export interface BakedBusSignal {
   readonly node: number
+  readonly group?: number
+  readonly fromNode?: number
   readonly laneId: number
   readonly s: number
   readonly stopLineS: number

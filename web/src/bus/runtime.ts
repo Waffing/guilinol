@@ -22,6 +22,7 @@ import { createBusAnnouncer } from './announcer.ts'
 import { placeBusCabinCamera } from './cabin-camera.ts'
 import {
   clearBusSolids,
+  isBusJunctionExitBlocked,
   probeAheadTrafficDistance,
   setExemptBusCollision,
   syncBusSolid,
@@ -150,6 +151,7 @@ export function createCityBusSystem(options: CityBusOptions) {
       }
       units.push(unit)
       unitByBusId.set(agent.id, unit)
+      syncBusSolid(agent, agent.pose.y)
     }
   }
 
@@ -563,8 +565,11 @@ export function createCityBusSystem(options: CityBusOptions) {
       if (getPlayMode() === 'tour') return null
       return citySignalColor(node, laneId)
     },
-    aheadObstacleDistance(busId, pose) {
-      return probeAheadTrafficDistance(busId, pose)
+    aheadObstacleDistance(busId, pose, bus) {
+      return probeAheadTrafficDistance(busId, pose, bus)
+    },
+    isJunctionExitBlocked(busId, polyline, nodeS) {
+      return isBusJunctionExitBlocked(busId, polyline, nodeS)
     },
   }
 

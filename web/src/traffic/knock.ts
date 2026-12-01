@@ -71,7 +71,7 @@ export function stepKnock(knock:Knock,dt:number,groundAt:Ground|undefined,rejoin
   dt=Math.min(dt,.1);knock.time+=dt
   const {bike,rider}=knock
   if(knock.phase==='up'){
-    const part=Math.min(1,(knock.time-knock.upAt)/UP_SECONDS),ease=part*part*(3-2*part),from=knock.from!,target=knock.target!
+    const part=knock.time>=9.9?1:Math.min(1,(knock.time-knock.upAt)/UP_SECONDS),ease=part*part*(3-2*part),from=knock.from!,target=knock.target!
     const raise=(body:KnockBody,start:KnockBody,pivot:number)=>{
       body.x=toward(start.x,target.x,ease);body.z=toward(start.z,target.z,ease);body.y=toward(start.y,target.y+pivot,ease)
       body.yaw=turn(start.yaw,target.yaw,ease);body.pitch=toward(start.pitch,0,ease);body.roll=toward(start.roll,0,ease)
@@ -79,6 +79,12 @@ export function stepKnock(knock:Knock,dt:number,groundAt:Ground|undefined,rejoin
     raise(bike,from.bike,BIKE_PIVOT);raise(rider,from.rider,RIDER_PIVOT)
     knock.limp=1-ease
     return part>=1
+  }
+  if(knock.time>=8.6){
+    knock.phase='up';knock.upAt=knock.time
+    knock.from={bike:{...bike},rider:{...rider}}
+    knock.target=rejoin()
+    return false
   }
   flyBody(bike,dt,knock.reach,BIKE_LYING,groundAt);flyBody(rider,dt,knock.reach,RIDER_LYING,groundAt)
   const fall=1-Math.exp(-dt*5)
