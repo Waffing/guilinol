@@ -33,12 +33,22 @@ import {
   DRINKS_POSTER_SIZE_M,
   DRINKS_SUBWAY_TILE_M,
   DRINKS_ZONE_SIGN_SIZE_M,
+  aimDrinksSculptKey,
   createDrinksShopMaterials,
   drinksPaletteUv,
   type DrinksAtlasRect,
   type DrinksPaletteSwatchId,
   type DrinksShopMaterialPack,
 } from './materials.ts'
+import {
+  SCULPT_HERO_SKIRT_TOP_M,
+  SCULPT_STATUE_CROWN_TOP,
+  SCULPT_STATUE_PEDESTAL_R,
+  buildHeroSculpture,
+  buildMascotStatueParts,
+  sculptTube,
+  type SculptPart,
+} from './sculpt.ts'
 
 export interface DrinksCollider {
   minX: number
@@ -126,18 +136,25 @@ export interface DrinksBox3DSpec extends DrinksBox2D {
 }
 
 export interface DrinksHeroMascotSignSpec {
-  /** 头心 XZ。 */
+  /** 头心 XZ（落在转角对角线上）。 */
   readonly x: number
   readonly z: number
   /** 朝向（rotation.y；π/4 = 面向西北转角对角线）。 */
   readonly yaw: number
   readonly headCenterY: number
-  readonly headDiameterM: number
-  /** 底座底面（沉入雨棚顶面 {@link DRINKS_HERO_SIGN_SEAT_DEPTH_M}）。 */
+  /** 宽包子头最大宽 / 高 / 深（m；W:H ≈ 1.15、D:H ≈ 0.87）。 */
+  readonly headWidthM: number
+  readonly headHeightM: number
+  readonly headDepthM: number
+  /** 裙台 / 背板底面（沉入雨棚顶面 {@link DRINKS_HERO_SIGN_SEAT_DEPTH_M}）。 */
   readonly bottomY: number
-  /** 冠顶珠顶。 */
+  /** 全招牌最高点（= 落地甜筒权杖旋顶，高出冠顶珠 ≈0.13H，低于 2F 檐口 ≥ 0.35m）。 */
   readonly topY: number
   readonly heightM: number
+  /** 冠顶前中齿白珠顶（= 头部总成最高点）。 */
+  readonly crownTopY: number
+  /** 华夫甜筒权杖旋顶最高点。 */
+  readonly scepterTopY: number
   readonly hostCanopyTopY: number
   readonly hostCanopyUndersideY: number
   /** 2F 檐口下沿 Y（招牌顶须低于此）。 */
@@ -146,17 +163,25 @@ export interface DrinksHeroMascotSignSpec {
   readonly hostCorner: { readonly x: number; readonly z: number }
   /** 雨棚外沿。 */
   readonly canopyEdge: { readonly x: number; readonly z: number }
+  /** 雕塑局部原点（身体中轴 × 裙台底面）沿对角线距 2F 转角棱的距离（m，按构造求得：全部顶点距背板前表面 ≥ 1.4cm）。 */
+  readonly sculptureOffsetM: number
+  /** 转角红背板两翼：后表面贴 2F 西 / 北立面（留缝 gapM），顶沿向转角抬高，外露白 LED 描边 + 3D 雪花。 */
   readonly backboard: {
-    readonly centerY: number
-    readonly radiusM: number
-    /** 背板后 / 前表面沿朝向距转角棱的距离（m）。 */
-    readonly backOffsetM: number
-    readonly frontOffsetM: number
+    readonly minY: number
+    readonly maxY: number
+    /** 每翼沿立面自转角棱起的长度（m）。 */
+    readonly wingLengthM: number
+    readonly gapM: number
+    readonly thicknessM: number
   }
-  /** L 形红灯箱角台。 */
+  /** L 形红裙台（外沿收进雨棚外沿）。 */
   readonly plinth: DrinksBox3DSpec
-  /** 头部（含冠 / 鼻 / 围巾底托）。 */
+  readonly snowflakeCount: number
+  /** 头部总成（头 + 冠 + 五官）。 */
   readonly head: DrinksBox3DSpec
+  /** 半身雕塑总成（头 + 身 + 披风 + 双臂 + 权杖）。 */
+  readonly sculpture: DrinksBox3DSpec
+  readonly scepter: DrinksBox3DSpec
   readonly bounds: DrinksBox3DSpec
 }
 
@@ -331,274 +356,8 @@ function arcSlab(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 3D 玻璃钢吉祥物（256² 色板单材质合批）
+// 吉祥物雕塑（几何见 sculpt.ts，256² 色板单材质合批）+ 转角大头招牌宿主常量
 // ─────────────────────────────────────────────────────────────────────────────
-
-interface MascotPart {
-  readonly sw: DrinksPaletteSwatchId
-  readonly geo: THREE.BufferGeometry
-}
-
-function sphereDir(yaw: number, pitch: number): THREE.Vector3 {
-  return new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
-}
-
-/** 贴合球面的椭圆 / 半椭圆贴片（漫画大眼、高光、大笑嘴），零 Z-fighting 分层抬升。 */
-function sphereDecalGeometry(radius: number, angW: number, angH: number, widthSeg: number, rings: number, half: boolean): THREE.BufferGeometry {
-  const angMax = Math.max(angW, angH)
-  const geo = new THREE.SphereGeometry(1, widthSeg, rings, 0, half ? Math.PI : Math.PI * 2, 0, angMax)
-  const pos = geo.getAttribute('position') as THREE.BufferAttribute
-  const nor = geo.getAttribute('normal') as THREE.BufferAttribute
-  const kx = angW / angMax
-  const kz = angH / angMax
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i) * kx
-    const y = pos.getY(i)
-    const z = pos.getZ(i) * kz
-    const len = Math.hypot(x, y, z) || 1
-    nor.setXYZ(i, x / len, y / len, z / len)
-    pos.setXYZ(i, (x / len) * radius, (y / len) * radius, (z / len) * radius)
-  }
-  return geo
-}
-
-/** 头部细分档：室内立像沿用标准档；转角大头招牌用精细档（更圆润的头 / 贴片 + 腮红 + 加厚冠瓣）。 */
-interface MascotHeadDetail {
-  readonly widthSeg: number
-  readonly heightSeg: number
-  /** 贴片分段倍率（≥1）。 */
-  readonly decalSegScale: number
-  /** 贴片额外环数。 */
-  readonly decalExtraRings: number
-  /** 冠瓣粗细 / 高度倍率。 */
-  readonly petalScale: number
-  readonly blush: boolean
-}
-
-const MASCOT_HEAD_STANDARD: MascotHeadDetail = Object.freeze({
-  widthSeg: 20,
-  heightSeg: 14,
-  decalSegScale: 1,
-  decalExtraRings: 0,
-  petalScale: 1,
-  blush: false,
-})
-
-const MASCOT_HEAD_HERO: MascotHeadDetail = Object.freeze({
-  widthSeg: 36,
-  heightSeg: 24,
-  decalSegScale: 1.25,
-  decalExtraRings: 1,
-  petalScale: 1.2,
-  blush: true,
-})
-
-/**
- * 头部：圆头 + 蓝瞳双高光漫画大眼 + 长翘胡萝卜鼻 + 红腔粉舌大笑 + 厚实经典金冠（面向 +Z）。
- * `liftScale`：贴片分层抬升倍率——浮雕沿 Z 压扁时按 1/kz 放大分层，压扁后层距仍 ≥ 原始毫米级（零 Z-fighting）。
- */
-function pushMascotHead(
-  parts: MascotPart[],
-  R: number,
-  cy: number,
-  crownPoints: number,
-  liftScale = 1,
-  detail: MascotHeadDetail = MASCOT_HEAD_STANDARD,
-): void {
-  const center = new THREE.Vector3(0, cy, 0)
-  const at = (geo: THREE.BufferGeometry, sw: DrinksPaletteSwatchId, m: THREE.Matrix4) => {
-    geo.applyMatrix4(m)
-    parts.push({ sw, geo })
-  }
-  at(new THREE.SphereGeometry(R, detail.widthSeg, detail.heightSeg), 'mascotBody', trs(0, cy, 0))
-
-  const decal = (
-    sw: DrinksPaletteSwatchId,
-    lift: number,
-    angW: number,
-    angH: number,
-    yaw: number,
-    pitch: number,
-    half = false,
-    seg = 16,
-    rings = 3,
-  ) => {
-    const segN = Math.round(seg * detail.decalSegScale)
-    const ringN = rings > 1 ? rings + detail.decalExtraRings : rings
-    const geo = sphereDecalGeometry(R * (1 + lift * liftScale), angW, angH, segN, ringN, half)
-    const q = new THREE.Quaternion().setFromUnitVectors(UP, sphereDir(yaw, pitch))
-    at(geo, sw, new THREE.Matrix4().compose(center, q, ONE))
-  }
-  for (const side of [-1, 1]) {
-    const yaw = side * 0.3
-    const pitch = 0.1
-    decal('mascotEyeOutline', 0.004, 0.205, 0.27, yaw, pitch, false, 14, 2)
-    decal('mascotEyeWhite', 0.009, 0.185, 0.25, yaw, pitch, false, 14, 2)
-    decal('mascotIris', 0.014, 0.14, 0.205, yaw + side * 0.02, pitch - 0.025, false, 14, 2)
-    decal('mascotPupil', 0.019, 0.075, 0.11, yaw + side * 0.02, pitch - 0.04, false, 12, 2)
-    decal('mascotHighlight', 0.024, 0.05, 0.05, yaw - side * 0.035, pitch + 0.06, false, 10, 1)
-    decal('mascotHighlight', 0.024, 0.024, 0.024, yaw + side * 0.06, pitch - 0.1, false, 8, 1)
-  }
-  // 深红大笑口（半椭圆，平沿朝上）+ 口腔下缘醒目亮粉半椭圆舌（前突 ≈ 0.028R ≈ 1.4cm，防 Z-fighting）
-  decal('mascotMouth', 0.008, 0.34, 0.25, 0, -0.3, true, 16, 3)
-  decal('mascotTongue', 0.028, 0.17, 0.12, 0, -0.4, true, 12, 2)
-  // 腮红：眼下外侧小椭圆（与眼 / 嘴贴片零重叠，单层抬升）
-  if (detail.blush) {
-    for (const side of [-1, 1]) decal('mascotBlush', 0.006, 0.12, 0.075, side * 0.56, -0.22, false, 12, 2)
-  }
-
-  // 长翘亮橙胡萝卜鼻（上翘 0.2rad）
-  const noseLen = 0.62 * R
-  const axis = new THREE.Vector3(0, Math.sin(0.2), Math.cos(0.2)).normalize()
-  const base = sphereDir(0, -0.04).multiplyScalar(R * 0.9).add(center)
-  at(
-    new THREE.CylinderGeometry(0, 0.13 * R, noseLen, Math.round(12 * detail.decalSegScale), 1),
-    'mascotNose',
-    new THREE.Matrix4().compose(base.clone().addScaledVector(axis, noseLen / 2), new THREE.Quaternion().setFromUnitVectors(UP, axis), ONE),
-  )
-
-  // 厚实经典金冠：白底冠环 + 上下金边 + 正前红宝石 + 一圈宽厚金黄锥形冠瓣（正视 3 瓣）+ 顶部饱满圆珠
-  const bandBot = cy + 0.9 * R
-  const bandH = 0.12 * R
-  const bandTopR = 0.37 * R
-  const bandBotR = 0.34 * R
-  const hero = detail !== MASCOT_HEAD_STANDARD
-  const ringSeg = hero ? 24 : 16
-  at(new THREE.CylinderGeometry(bandTopR, bandBotR, bandH, ringSeg, 1), 'mascotCrownBand', trs(0, bandBot + bandH / 2, 0))
-  at(new THREE.CylinderGeometry(bandBotR + 0.012 * R, bandBotR + 0.012 * R, 0.03 * R, ringSeg, 1, true), 'mascotCrown', trs(0, bandBot + 0.015 * R, 0))
-  at(new THREE.CylinderGeometry(bandTopR + 0.012 * R, bandTopR + 0.012 * R, 0.03 * R, ringSeg, 1, true), 'mascotCrown', trs(0, bandBot + bandH - 0.015 * R, 0))
-  at(
-    new THREE.SphereGeometry(0.055 * R * (hero ? 1.25 : 1), hero ? 8 : 6, hero ? 6 : 4),
-    'mascotCape',
-    trs(0, bandBot + bandH / 2, bandTopR * 0.98, 0, 0, 0, 1, 1, 0.55),
-  )
-  const petals = Math.max(3, Math.min(5, Math.round(crownPoints) + 2))
-  const petalH = 0.25 * R * detail.petalScale
-  const petalR = 0.12 * R * detail.petalScale
-  const petalDepth = hero ? 0.7 : 0.55
-  const lean = 0.2
-  for (let i = 0; i < petals; i++) {
-    const a = (i / petals) * Math.PI * 2
-    const basePos = new THREE.Vector3(Math.sin(a) * bandTopR * 0.94, bandBot + bandH - 0.01 * R, Math.cos(a) * bandTopR * 0.94)
-    const cone = new THREE.CylinderGeometry(0, petalR, petalH, hero ? 8 : 6, 1)
-    cone.translate(0, petalH / 2, 0)
-    at(cone, 'mascotCrown', trs(basePos.x, basePos.y, basePos.z, lean, a, 0, 1, 1, petalDepth))
-    const dir = new THREE.Vector3(Math.sin(a) * Math.sin(lean), Math.cos(lean), Math.cos(a) * Math.sin(lean))
-    const tip = basePos.clone().addScaledVector(dir, petalH)
-    at(new THREE.SphereGeometry(0.068 * R * (hero ? 1.12 : 1), hero ? 8 : 7, 5), 'mascotCrownGem', trs(tip.x, tip.y, tip.z))
-  }
-}
-
-/** 站姿立像（局部单位，原点 = 圆台底座地面中心，面向 +Z）。 */
-function buildMascotStatueParts(crownPoints: number): MascotPart[] {
-  const parts: MascotPart[] = []
-  const at = (geo: THREE.BufferGeometry, sw: DrinksPaletteSwatchId, m: THREE.Matrix4) => {
-    geo.applyMatrix4(m)
-    parts.push({ sw, geo })
-  }
-  // 圆台底座 + 红色腰带
-  at(new THREE.CylinderGeometry(0.36, 0.39, 0.22, 24), 'pedestal', trs(0, 0.11, 0))
-  at(new THREE.CylinderGeometry(0.368, 0.368, 0.05, 24), 'pedestalBand', trs(0, 0.19, 0))
-  at(new THREE.CylinderGeometry(0.34, 0.36, 0.03, 24), 'pedestal', trs(0, 0.235, 0))
-  // 身躯：正面胸腹完整光滑雪白（披风只覆盖背后与两侧，前襟零裂缝）
-  at(new THREE.SphereGeometry(0.34, 18, 12), 'mascotBody', trs(0, 0.55, 0, 0, 0, 0, 1, 0.92, 0.95))
-  // 闭合正红斗篷领口：完整环绕脖颈的圆台领 + 圆润翻边 + 正前金扣
-  at(new THREE.CylinderGeometry(0.2, 0.3, 0.1, 20, 1), 'mascotCape', trs(0, 0.8, 0))
-  at(new THREE.TorusGeometry(0.29, 0.034, 6, 22), 'mascotCape', trs(0, 0.752, 0, Math.PI / 2))
-  at(new THREE.SphereGeometry(0.036, 8, 6), 'gold', trs(0, 0.77, 0.3, 0, 0, 0, 1, 1, 0.6))
-  // 背后宽大波浪斗篷下摆（θ=π 朝 -Z；两侧收口于手臂之后）
-  {
-    const cape = new THREE.CylinderGeometry(0.29, 0.44, 0.5, 24, 3, true, Math.PI - 1.6, 3.2)
-    const pos = cape.getAttribute('position') as THREE.BufferAttribute
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i)
-      const y = pos.getY(i)
-      const z = pos.getZ(i)
-      const t = (0.25 - y) / 0.5 // 0 = 领口，1 = 下摆
-      const theta = Math.atan2(x, z)
-      const wave = 1 + 0.07 * t * t * Math.sin(theta * 7)
-      pos.setXYZ(i, x * wave, y + 0.022 * t * t * Math.cos(theta * 7), z * wave)
-    }
-    cape.computeVertexNormals()
-    at(cape, 'mascotCape', trs(0, 0.53, 0))
-  }
-  // 圆润弯曲双臂 + 小手（右手稳握权杖手柄，左手扶腰）
-  const arm = (pts: Array<[number, number, number]>, hand: [number, number, number]) => {
-    const curve = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)))
-    at(new THREE.TubeGeometry(curve, 8, 0.062, 7, false), 'mascotBody', new THREE.Matrix4())
-    at(new THREE.SphereGeometry(0.07, 10, 7), 'mascotBody', trs(hand[0], hand[1], hand[2]))
-  }
-  const sx = 0.47
-  const sz = 0.16
-  arm(
-    [
-      [0.22, 0.72, 0.03],
-      [0.36, 0.66, 0.1],
-      [0.43, 0.74, 0.15],
-      [sx - 0.01, 0.86, sz],
-    ],
-    [sx, 0.88, sz],
-  )
-  arm(
-    [
-      [-0.22, 0.72, 0.03],
-      [-0.37, 0.6, 0.08],
-      [-0.36, 0.5, 0.13],
-      [-0.3, 0.46, 0.17],
-    ],
-    [-0.29, 0.46, 0.17],
-  )
-  // 头部
-  pushMascotHead(parts, 0.44, 1.22, crownPoints)
-  // 华夫甜筒权杖（金色手柄穿过右手，零悬空）
-  at(new THREE.CylinderGeometry(0.018, 0.018, 0.8, 8), 'gold', trs(sx, 0.86, sz))
-  at(new THREE.CylinderGeometry(0.11, 0.022, 0.24, 14), 'waffle', trs(sx, 1.38, sz))
-  at(new THREE.CylinderGeometry(0.113, 0.113, 0.025, 14), 'waffleDark', trs(sx, 1.49, sz))
-  at(new THREE.CylinderGeometry(0.086, 0.086, 0.02, 14), 'waffleDark', trs(sx, 1.4, sz))
-  at(new THREE.SphereGeometry(0.105, 10, 6), 'softServe', trs(sx, 1.55, sz))
-  at(new THREE.SphereGeometry(0.075, 8, 6), 'softServe', trs(sx, 1.64, sz))
-  at(new THREE.CylinderGeometry(0, 0.05, 0.09, 10), 'softServe', trs(sx, 1.725, sz))
-  return parts
-}
-
-/** 沿 Z 分段压扁（前半 `kFront`、后半 `kBack`），法线按逆转置同步修正。 */
-function squashFrontBack(geo: THREE.BufferGeometry, kFront: number, kBack: number): void {
-  const pos = geo.getAttribute('position') as THREE.BufferAttribute
-  const nor = geo.getAttribute('normal') as THREE.BufferAttribute | undefined
-  for (let i = 0; i < pos.count; i++) {
-    const z = pos.getZ(i)
-    const k = z >= 0 ? kFront : kBack
-    pos.setZ(i, z * k)
-    if (nor) {
-      const nx = nor.getX(i)
-      const ny = nor.getY(i)
-      const nz = nor.getZ(i) / k
-      const len = Math.hypot(nx, ny, nz) || 1
-      nor.setXYZ(i, nx / len, ny / len, nz / len)
-    }
-  }
-}
-
-/**
- * 转角大头招牌头部（头心为原点，面向 +Z）：精细档圆头 + 加厚金冠 + 蓝瞳大眼 / 胡萝卜鼻 / 粉舌笑口 / 腮红
- * + 贴颈红围巾领与前襟金扣 + 圆润红围巾底托。前半沿 Z 按 `kFront`、后半按 `kBack` 压扁为前凸后平的 3D 椭头，
- * 背面贴靠圆背板（零穿模 2F）；贴片抬升按 1/kFront 放大，压扁后层距仍为厘米级（远景零 Z-fighting）。
- */
-function buildHeroHeadParts(R: number, crownPoints: number, kFront: number, kBack: number): MascotPart[] {
-  const parts: MascotPart[] = []
-  pushMascotHead(parts, R, 0, crownPoints, 1.6 / kFront, MASCOT_HEAD_HERO)
-  const collar = new THREE.TorusGeometry(0.74 * R, 0.1 * R, 7, 32)
-  collar.applyMatrix4(trs(0, -0.62 * R, 0, Math.PI / 2))
-  parts.push({ sw: 'mascotCape', geo: collar })
-  const clasp = new THREE.SphereGeometry(0.1 * R, 10, 6)
-  clasp.applyMatrix4(trs(0, -0.64 * R, 0.84 * R, 0, 0, 0, 1, 1, 0.6))
-  parts.push({ sw: 'gold', geo: clasp })
-  const scarfBase = new THREE.SphereGeometry(R, 24, 10)
-  scarfBase.applyMatrix4(trs(0, -0.9 * R, -0.04 * R, 0, 0, 0, 1.06, 0.34, 0.8))
-  parts.push({ sw: 'mascotCape', geo: scarfBase })
-  for (const p of parts) squashFrontBack(p.geo, kFront, kBack)
-  return parts
-}
 
 /** 宿主雨棚实体厚度：檐底（`canopyClearWorldY`）至顶面（m）。 */
 export const DRINKS_HOST_CANOPY_SLAB_M = 0.556
@@ -613,7 +372,7 @@ const HOST_CANOPY_EDGE = Object.freeze({ x: 6.87, z: 3.96 })
 /** 2F 檐口高出雨棚顶面的距离（8.00 − 4.26）。 */
 const HOST_2F_CORNICE_ABOVE_CANOPY_M = 3.74
 
-function partsBounds(parts: readonly MascotPart[]): THREE.Box3 {
+function partsBounds(parts: readonly SculptPart[]): THREE.Box3 {
   const box = new THREE.Box3()
   for (const p of parts) {
     p.geo.computeBoundingBox()
@@ -799,7 +558,7 @@ export function buildDrinksShopMesh(options: DrinksShopBuildOptions = {}): Drink
   /** 吉祥物合批入 statueMat（或指定调色板材质），返回变换后真实世界包围盒（供契约/单测校验净空）。 */
   const emitMascot = (
     target: BatchCollector,
-    parts: readonly MascotPart[],
+    parts: readonly SculptPart[],
     frame: THREE.Matrix4,
     mat: THREE.Material = mats.statueMat,
   ): DrinksBox3DSpec => {
@@ -1434,16 +1193,44 @@ export function buildDrinksShopMesh(options: DrinksShopBuildOptions = {}): Drink
   addCafeTable(4.22, 1.45, 0.42, 0.42)
   addCafeTable(4.22, 2.35, 0.42, 0.42)
 
-  // ─── 10. 玻璃钢站姿立像（王城：室内东窗冠顶 2.12m；正阳：门前打卡）───
+  // ─── 10. 玻璃钢站姿立像（王城：室内东窗角冠顶 2.12m，3/4 朝向北窗路人与门洞；正阳：门前打卡）───
   const statueParts = buildMascotStatueParts(brand.mascot.crownPoints)
   const sb = partsBounds(statueParts)
   const statueCrown = isWang ? brand.mascot.statueCrownTopM : bp.mascot_showcase_height.valueM
-  const statueScale = statueCrown / sb.max.y
-  // 王城：东窗角 yaw 1.0 斜对门洞（鼻尖距北玻璃 ≥ 0.1m，披风避让 seat_in_2 椅背）
-  const statuePos = isWang ? { x: -5.0, z: 2.2, yaw: 1.0 } : { x: -5.25, z: 3.02, yaw: 0.28 }
-  const statueRadius = Math.max(-sb.min.x, sb.max.x, -sb.min.z, sb.max.z, 0.39) * statueScale
-  const pedestalR = 0.39 * statueScale
+  // 按冠顶（非包络顶）缩放：落地权杖旋顶略高于冠顶
+  const statueScale = statueCrown / SCULPT_STATUE_CROWN_TOP
+  let statuePos = { x: -5.25, z: 3.02, yaw: 0.28 }
+  if (isWang) {
+    // 王城：yaw 0.55 微笑 3/4 朝向北窗路人与门洞；按旋转缩放后的真实外包络贴靠东墙（minX = −5.57）与北玻璃
+    // （maxZ = 2.71）自动落位 —— 底盘外径 0.57m 恰夹在东墙与 seat_in_3 椅面（x ≥ −4.41）之间、北侧让开 seat_in_1 椅角，
+    // 中心 x ≈ −5.00 已是可行域最东偏右位（北玻璃竖框 x = −4.75 由此落在大头一侧而非正中）；
+    // 权杖握在左手（室内侧，杖头高于桌面 0.6m+），包络 maxX ≈ −4.35、minZ ≈ 1.61，远离 seat_in_3 与吧台前员工通道
+    const yaw = 0.55
+    const c = Math.cos(yaw)
+    const s = Math.sin(yaw)
+    let dxMin = Infinity
+    let dzMax = -Infinity
+    for (const p of statueParts) {
+      const pos = p.geo.getAttribute('position')
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i)
+        const z = pos.getZ(i)
+        dxMin = Math.min(dxMin, (x * c + z * s) * statueScale)
+        dzMax = Math.max(dzMax, (z * c - x * s) * statueScale)
+      }
+    }
+    statuePos = { x: -5.57 - dxMin, z: 2.71 - dzMax, yaw }
+  }
+  const statueRadius = Math.max(-sb.min.x, sb.max.x, -sb.min.z, sb.max.z, SCULPT_STATUE_PEDESTAL_R) * statueScale
+  const pedestalR = (SCULPT_STATUE_PEDESTAL_R + 0.024) * statueScale
   const statueBounds = emitMascot(base, statueParts, trs(statuePos.x, 0, statuePos.z, 0, statuePos.yaw, 0, statueScale, statueScale, statueScale))
+  // 夜景雕塑定向明暗：主光自正前上方偏左手（室内 / 门洞）侧打来（shop-local 物体空间；随 yaw 0.55 同步转向）
+  aimDrinksSculptKey(
+    mats.statueMat,
+    0.8 * Math.sin(statuePos.yaw) + 0.25 * Math.cos(statuePos.yaw),
+    0.62,
+    0.8 * Math.cos(statuePos.yaw) - 0.25 * Math.sin(statuePos.yaw),
+  )
   addCol(statuePos.x - pedestalR - 0.02, statuePos.x + pedestalR + 0.02, statuePos.z - pedestalR - 0.02, statuePos.z + pedestalR + 0.02, 'decor:mascot-statue')
   if (!isWang) {
     addCafeTable(-3.3, 4.28, 1.36, 0.56, true)
@@ -1462,8 +1249,6 @@ export function buildDrinksShopMesh(options: DrinksShopBuildOptions = {}): Drink
       typeof options.hostCanopyTopY === 'number' && Number.isFinite(options.hostCanopyTopY)
         ? options.hostCanopyTopY
         : DRINKS_HOST_CANOPY_TOP_Y
-    const R = hs.headDiameterM / 2
-    const Rb = hs.backboardRadiusM
     const yaw = Math.PI / 4
     const fx = Math.sin(yaw)
     const fz = Math.cos(yaw)
@@ -1471,102 +1256,174 @@ export function buildDrinksShopMesh(options: DrinksShopBuildOptions = {}): Drink
     const cz = HOST_2F_CORNER.z
     const freezeBox = (b: THREE.Box3): DrinksBox3DSpec =>
       Object.freeze({ minX: b.min.x, maxX: b.max.x, minY: b.min.y, maxY: b.max.y, minZ: b.min.z, maxZ: b.max.z })
+    const unionBox = (...boxes: DrinksBox3DSpec[]): DrinksBox3DSpec =>
+      Object.freeze({
+        minX: Math.min(...boxes.map(b => b.minX)),
+        maxX: Math.max(...boxes.map(b => b.maxX)),
+        minY: Math.min(...boxes.map(b => b.minY)),
+        maxY: Math.max(...boxes.map(b => b.maxY)),
+        minZ: Math.min(...boxes.map(b => b.minZ)),
+        maxZ: Math.max(...boxes.map(b => b.maxZ)),
+      })
 
-    // 底座沉入雨棚顶面 8cm（檐底在其下 ≈0.56m，地形 ±6cm 仍坐实），红灯箱角台露出 ≈0.42m
+    // 裙台 / 背板底面沉入雨棚顶面 8cm（檐底在其下 ≈0.48m，地形 ±6cm 仍坐实），红裙台露出 ≈0.48m
     heroSeatY = canopyTopY - DRINKS_HERO_SIGN_SEAT_DEPTH_M
-    const plinthTopY = heroSeatY + 0.5
-    // L 形圆角红灯箱角台：内沿贴 2F 北 / 西立柱面（留 5mm 防闪烁），外沿收进雨棚外沿 9cm
-    const plinthOutline = (grow: number): THREE.Shape => {
-      const innerX = cx + 0.005
-      const innerZ = cz + 0.005
-      const outX = HOST_CANOPY_EDGE.x - 0.09 + grow
-      const outZ = HOST_CANOPY_EDGE.z - 0.09 + grow
-      const southZ = cz - 0.87 - grow
-      const eastX = cx - 0.83 - grow
-      const rc = 0.4 + grow
-      const acx = outX - rc
-      const acz = outZ - rc
-      const shape = new THREE.Shape()
-      shape.moveTo(innerX, -southZ)
-      shape.lineTo(outX, -southZ)
-      for (let i = 0; i <= 8; i++) {
-        const a = (i / 8) * (Math.PI / 2)
-        shape.lineTo(acx + rc * Math.cos(a), -(acz + rc * Math.sin(a)))
+    const skirtTopY = heroSeatY + SCULPT_HERO_SKIRT_TOP_M
+    const gap = 0.005
+    const wingT = 0.06
+    const wingFront = gap + wingT
+    // 两翼收至 1.10m：止于 2F 转角柱 / 首格窗框前，不再半截切窗
+    const wingLen = 1.1
+    // 背板顶沿：转角处最高（V 形门楣托住大头），向两翼外端渐低
+    const wingTopCorner = 2.42
+    const wingTopEnd = 1.86
+    const wingTopAt = (s: number): number =>
+      heroSeatY + wingTopCorner - (wingTopCorner - wingTopEnd) * Math.pow(Math.min(1, Math.max(0, s) / wingLen), 1.6)
+    const outX = HOST_CANOPY_EDGE.x - 0.055
+    const outZ = HOST_CANOPY_EDGE.z - 0.055
+    const rc = 0.32
+    const acx = outX - rc
+    const acz = outZ - rc
+
+    // ① L 形圆角红裙台：内沿贴 2F 北 / 西立面（留 5mm 防闪烁），外沿收进雨棚外沿 5.5cm，两臂与背板两翼等长
+    const skirtShape = new THREE.Shape()
+    skirtShape.moveTo(cx + gap, -(cz - wingLen))
+    skirtShape.lineTo(outX, -(cz - wingLen))
+    for (let i = 0; i <= 8; i++) {
+      const a = (i / 8) * (Math.PI / 2)
+      skirtShape.lineTo(acx + rc * Math.cos(a), -(acz + rc * Math.sin(a)))
+    }
+    skirtShape.lineTo(cx - wingLen, -outZ)
+    skirtShape.lineTo(cx - wingLen, -(cz + gap))
+    skirtShape.lineTo(cx + gap, -(cz + gap))
+    skirtShape.closePath()
+    const skirtGeo = new THREE.ExtrudeGeometry(skirtShape, { depth: skirtTopY - heroSeatY, bevelEnabled: false, curveSegments: 1 })
+    skirtGeo.rotateX(-Math.PI / 2)
+    skirtGeo.translate(0, heroSeatY, 0)
+    skirtGeo.computeBoundingBox()
+    const plinthBounds = freezeBox(skirtGeo.boundingBox!)
+    heroBatch.push(skirtGeo, mats.heroBackboardMat)
+
+    // ② 转角红背板两翼：后表面贴 2F 西（x = C.x）/ 北（z = C.z）立面留 5mm，厚 6cm；Shape 平面 (s 沿立面, y)，
+    //    A 翼基 (−Z, +Y, +X)、B 翼取镜像 Shape 配单位基（两者行列式均 +1，缠绕不翻）
+    const wingShape = (s0: number, mirror: number): THREE.Shape => {
+      const sh = new THREE.Shape()
+      sh.moveTo(mirror * s0, 0)
+      sh.lineTo(mirror * wingLen, 0)
+      for (let i = 0; i <= 10; i++) {
+        const s = wingLen * (1 - i / 10)
+        sh.lineTo(mirror * s, wingTopAt(s) - heroSeatY)
       }
-      shape.lineTo(eastX, -outZ)
-      shape.lineTo(eastX, -innerZ)
-      shape.lineTo(innerX, -innerZ)
-      shape.closePath()
-      return shape
+      sh.lineTo(mirror * s0, wingTopAt(0) - heroSeatY)
+      sh.closePath()
+      return sh
     }
-    const extrudeY = (shape: THREE.Shape, y0: number, y1: number): THREE.BufferGeometry => {
-      const geo = new THREE.ExtrudeGeometry(shape, { depth: y1 - y0, bevelEnabled: false, curveSegments: 1 })
-      geo.rotateX(-Math.PI / 2)
-      geo.translate(0, y0, 0)
-      return geo
+    const wingGeo = (s0: number, mirror: number, basis: THREE.Matrix4): THREE.BufferGeometry => {
+      const g = new THREE.ExtrudeGeometry(wingShape(s0, mirror), { depth: wingT, bevelEnabled: false, curveSegments: 1 })
+      g.applyMatrix4(basis)
+      return g
     }
-    const plinthGeo = extrudeY(plinthOutline(0), heroSeatY, plinthTopY)
-    plinthGeo.computeBoundingBox()
-    const plinthBounds = freezeBox(plinthGeo.boundingBox!)
-    heroBatch.push(plinthGeo, mats.heroBackboardMat)
-    heroBatch.push(extrudeY(plinthOutline(0.015), heroSeatY + 0.27, heroSeatY + 0.36), mats.heroRingMat)
+    const basisA = (x: number, y: number, z: number): THREE.Matrix4 =>
+      new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), UP, new THREE.Vector3(1, 0, 0)).setPosition(x, y, z)
+    heroBatch.push(wingGeo(-wingFront, 1, basisA(cx + gap, heroSeatY, cz)), mats.heroBackboardMat)
+    heroBatch.push(wingGeo(-gap, -1, new THREE.Matrix4().makeTranslation(cx, heroSeatY, cz + gap)), mats.heroBackboardMat)
 
-    // 45° 圆背板：后表面距转角棱 4cm、厚 0.10，下沿坐入角台 3cm；奶油内灯环微凸于前表面
-    const boardBack = 0.04
-    const boardT = 0.1
-    const boardFront = boardBack + boardT
-    const boardCY = plinthTopY - 0.03 + Rb
-    // 前凸后平 3D 椭头：头背嵌入背板前表面 4cm，围巾底托坐入角台顶面 2cm
-    const headParts = buildHeroHeadParts(R, brand.mascot.crownPoints, 0.68, 0.36)
-    const hb = partsBounds(headParts)
-    const headOffset = boardFront - 0.04 - hb.min.z
-    const headY = plinthTopY - 0.02 - hb.min.y
-    const hx = cx + fx * headOffset
-    const hz = cz + fz * headOffset
-    const frame = trs(hx, headY, hz, 0, yaw, 0)
-    const headBounds = emitMascot(heroBatch, headParts, frame, mats.heroHeadMat)
-    const local = (y: number, d: number, rx = 0) => frame.clone().multiply(trs(0, y - headY, d - headOffset, rx))
-    const board = new THREE.CylinderGeometry(Rb, Rb, boardT, 72, 1)
-    board.applyMatrix4(local(boardCY, (boardBack + boardFront) / 2, Math.PI / 2))
-    heroBatch.push(board, mats.heroBackboardMat)
-    const ring = new THREE.TorusGeometry(Rb - 0.12, 0.035, 5, 64)
-    ring.applyMatrix4(local(boardCY, boardFront + 0.01))
-    heroBatch.push(ring, mats.heroRingMat)
-
-    // 暗钢托架：贴 2F 西 / 北立柱面的竖向底板 + 上下两道水平臂，臂端没入背板中面（零悬空、零穿 2F）
-    const armAlong = 0.47
-    const boardMid = (boardBack + boardFront) / 2
-    const armYs = [boardCY + 0.36, boardCY - 0.28]
-    const westArmZ = cz - armAlong
-    const westArmEndX = cx + (boardMid - (westArmZ - cz) * fz) / fx
-    solidGeo(heroBatch, 'steelDark', new THREE.BoxGeometry(0.02, 0.92, 0.16), trs(cx + 0.015, boardCY + 0.04, westArmZ), mats.heroHeadMat)
-    const northArmX = cx - armAlong
-    const northArmEndZ = cz + (boardMid - (northArmX - cx) * fx) / fz
-    solidGeo(heroBatch, 'steelDark', new THREE.BoxGeometry(0.16, 0.92, 0.02), trs(northArmX, boardCY + 0.04, cz + 0.015), mats.heroHeadMat)
-    for (const y of armYs) {
-      const wl = westArmEndX - (cx + 0.025)
-      solidGeo(heroBatch, 'steelDark', new THREE.BoxGeometry(wl, 0.05, 0.05), trs(cx + 0.025 + wl / 2, y, westArmZ), mats.heroHeadMat)
-      const nl = northArmEndZ - (cz + 0.025)
-      solidGeo(heroBatch, 'steelDark', new THREE.BoxGeometry(0.05, 0.05, nl), trs(northArmX, y, cz + 0.025 + nl / 2), mats.heroHeadMat)
+    // ③ 白 LED 描边：背板外露沿（A 翼端沿 → 顶沿 → 转角 → B 翼顶沿 → 端沿，一笔连续）+ 裙台外顶沿
+    const ledR = 0.02
+    const xA = cx + wingFront
+    const zB = cz + wingFront
+    const ledPath: THREE.Vector3[] = []
+    for (let i = 0; i <= 2; i++) ledPath.push(new THREE.Vector3(xA, skirtTopY + ((wingTopAt(wingLen) - skirtTopY) * i) / 2, cz - wingLen))
+    for (let i = 1; i <= 10; i++) {
+      const s = wingLen * (1 - i / 10)
+      ledPath.push(new THREE.Vector3(xA, wingTopAt(s), cz - s))
     }
+    ledPath.push(new THREE.Vector3(xA, wingTopAt(0), zB))
+    for (let i = 0; i <= 10; i++) {
+      const s = (wingLen * i) / 10
+      ledPath.push(new THREE.Vector3(cx - s, wingTopAt(s), zB))
+    }
+    for (let i = 1; i <= 2; i++) {
+      ledPath.push(new THREE.Vector3(cx - wingLen, wingTopAt(wingLen) + ((skirtTopY - wingTopAt(wingLen)) * i) / 2, zB))
+    }
+    heroBatch.push(sculptTube(ledPath, () => ledR, { radial: 5, capStart: true, capEnd: true, capRings: 2 }), mats.heroRingMat)
+    const skirtLed: THREE.Vector3[] = [new THREE.Vector3(outX, skirtTopY, cz - wingLen)]
+    for (let i = 0; i <= 8; i++) {
+      const a = (i / 8) * (Math.PI / 2)
+      skirtLed.push(new THREE.Vector3(acx + rc * Math.cos(a), skirtTopY, acz + rc * Math.sin(a)))
+    }
+    skirtLed.push(new THREE.Vector3(cx - wingLen, skirtTopY, outZ))
+    heroBatch.push(sculptTube(skirtLed, () => 0.022, { radial: 6, capStart: true, capEnd: true, capRings: 2 }), mats.heroRingMat)
+
+    // ④ 3D 白雪花（6 主辐 + 每辐 V 形枝杈），浮贴背板前表面：宽半身挡住两翼内段，雪花只落在两翼外段（s ≥ 0.6）
+    //    侧向露出区 —— 西翼一大一小错落，北翼一大（让开北臂上的落地权杖）
+    const flakeD = 0.04
+    const snowflake = (R: number, frame: THREE.Matrix4): void => {
+      const bar = (len: number, w: number, ang: number, ox: number, oy: number): void => {
+        const g = new THREE.BoxGeometry(len, w, flakeD)
+        g.applyMatrix4(new THREE.Matrix4().makeRotationZ(ang).setPosition(ox, oy, 0))
+        g.applyMatrix4(frame)
+        heroBatch.push(g, mats.heroRingMat)
+      }
+      for (let k = 0; k < 3; k++) bar(2 * R, 0.13 * R, (k * Math.PI) / 3, 0, 0)
+      for (let k = 0; k < 6; k++) {
+        const a = (k * Math.PI) / 3
+        for (const side of [-1, 1]) {
+          const b = a + side * 0.85
+          bar(0.4 * R, 0.1 * R, b, Math.cos(a) * 0.58 * R + Math.cos(b) * 0.2 * R, Math.sin(a) * 0.58 * R + Math.sin(b) * 0.2 * R)
+        }
+      }
+    }
+    const flakes: ReadonlyArray<readonly [number, THREE.Matrix4]> = [
+      [0.21, basisA(xA + flakeD / 2, heroSeatY + 1.42, cz - 0.86)],
+      [0.12, basisA(xA + flakeD / 2, heroSeatY + 1.86, cz - 0.7)],
+      [0.21, new THREE.Matrix4().makeTranslation(cx - 0.78, heroSeatY + 1.45, zB + flakeD / 2)],
+    ]
+    for (const [R, m] of flakes) snowflake(R, m)
+
+    // ⑤ 半身雕塑（局部原点 = 身体中轴 × 裙台底面，面向 +Z）：中轴落在转角对角线上，身体下沿埋入裙台；
+    //    对角偏移按构造求得 —— 全部顶点满足 d + w + |u| ≥ (gap + 厚)·√2 + 2cm（u/w = 局部 X/Z），即距背板前表面 ≥ 1.4cm；
+    //    落地权杖杆底金圆座（半径 0.10–0.11m）落在裙台北臂中外段：距北臂端 ≥ 2cm、距裙台外沿 LED 管 ≥ 1.5cm
+    const sculpt = buildHeroSculpture(hs.headWidthM, brand.mascot.crownPoints, {
+      clearM: wingFront * Math.SQRT2 + 0.02,
+      scepterFootDx: -(wingLen - 0.13),
+      scepterFootDz: outZ - cz - 0.145,
+    })
+    const diag = sculpt.cornerOffsetM
+    const sculptFrame = trs(cx + fx * diag, heroSeatY, cz + fz * diag, 0, yaw, 0)
+    const headBounds = emitMascot(heroBatch, sculpt.headParts, sculptFrame, mats.heroHeadMat)
+    const bodyBounds = emitMascot(heroBatch, sculpt.bodyParts, sculptFrame, mats.heroHeadMat)
+    const scepterBounds = emitMascot(heroBatch, sculpt.scepterParts, sculptFrame, mats.heroHeadMat)
+    const headCenter = sculpt.headCenter.clone().applyMatrix4(sculptFrame)
+    // 「泛光」主光方向（shop-local）：正面偏上，略偏雕塑左手侧（观众右）
+    aimDrinksSculptKey(mats.heroHeadMat, fx * 0.8 + Math.cos(yaw) * 0.15, 0.6, fz * 0.8 - Math.sin(yaw) * 0.15)
+    const topY = Math.max(headBounds.maxY, scepterBounds.maxY)
 
     heroDraft = {
-      x: hx,
-      z: hz,
+      x: headCenter.x,
+      z: headCenter.z,
       yaw,
-      headCenterY: headY,
-      headDiameterM: 2 * R,
+      headCenterY: headCenter.y,
+      headWidthM: sculpt.headWidthM,
+      headHeightM: sculpt.headHeightM,
+      headDepthM: sculpt.headDepthM,
       bottomY: heroSeatY,
-      topY: headBounds.maxY,
-      heightM: headBounds.maxY - heroSeatY,
+      topY,
+      heightM: topY - heroSeatY,
+      crownTopY: headBounds.maxY,
+      scepterTopY: scepterBounds.maxY,
       hostCanopyTopY: canopyTopY,
       hostCanopyUndersideY: canopyTopY - DRINKS_HOST_CANOPY_SLAB_M,
       hostCorniceY: canopyTopY + HOST_2F_CORNICE_ABOVE_CANOPY_M,
       hostCorner: Object.freeze({ ...HOST_2F_CORNER }),
       canopyEdge: Object.freeze({ ...HOST_CANOPY_EDGE }),
-      backboard: Object.freeze({ centerY: boardCY, radiusM: Rb, backOffsetM: boardBack, frontOffsetM: boardFront }),
+      sculptureOffsetM: diag,
+      backboard: Object.freeze({ minY: heroSeatY, maxY: wingTopAt(0), wingLengthM: wingLen, gapM: gap, thicknessM: wingT }),
       plinth: plinthBounds,
+      snowflakeCount: flakes.length,
       head: headBounds,
+      sculpture: unionBox(headBounds, bodyBounds, scepterBounds),
+      scepter: scepterBounds,
     }
   }
 
@@ -1619,7 +1476,7 @@ export function buildDrinksShopMesh(options: DrinksShopBuildOptions = {}): Drink
       x: statuePos.x,
       z: statuePos.z,
       yaw: statuePos.yaw,
-      crownTopY: statueBounds.maxY,
+      crownTopY: statueScale * SCULPT_STATUE_CROWN_TOP,
       radiusM: statueRadius,
       bounds: statueBounds,
     }),

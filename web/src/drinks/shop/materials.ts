@@ -37,17 +37,14 @@ export const DRINKS_PALETTE_SWATCH_IDS = [
   'kickShadow',
   'cream',
   'white',
-  // 3D 玻璃钢吉祥物
+  // 3D 玻璃钢吉祥物（纯色宝蓝眼 / 笑弧，零眼白 / 描边 / 瞳孔 / 腮红；纯白冠零金色）
   'mascotBody',
-  'mascotEyeOutline',
-  'mascotEyeWhite',
-  'mascotIris',
-  'mascotPupil',
-  'mascotHighlight',
+  'mascotEye',
+  'mascotSmile',
   'mascotNose',
-  'mascotMouth',
   'mascotTongue',
   'mascotCrown',
+  'mascotCrownGem',
   'mascotCape',
   'waffle',
   'waffleDark',
@@ -86,9 +83,6 @@ export const DRINKS_PALETTE_SWATCH_IDS = [
   'matRed',
   'matCream',
   'downlightRing',
-  'mascotCrownBand',
-  'mascotCrownGem',
-  'mascotBlush',
 ] as const
 
 export type DrinksPaletteSwatchId = (typeof DRINKS_PALETTE_SWATCH_IDS)[number]
@@ -145,25 +139,20 @@ export function createDrinksPaletteSwatches(brand: DrinksShopBrand): Readonly<Re
     kickShadow: s('#353a41', 0.7, 0, 0.2),
     cream: s(c.cream, 0.5),
     white: s(c.white, 0.4),
-    mascotBody: s(m.body, 0.12, 0, 0.9),
-    mascotEyeOutline: s(m.eyeOutline, 0.14, 0, 0.6),
-    mascotEyeWhite: s(m.eyeWhite, 0.1, 0, 1),
-    mascotIris: s(m.iris, 0.1, 0, 0.95),
-    mascotPupil: s(m.pupil, 0.1, 0, 0.5),
-    mascotHighlight: s(m.highlight, 0.06, 0, 1.5),
-    mascotNose: s(m.nose, 0.18, 0, 0.95),
-    mascotMouth: s(m.mouth, 0.22, 0, 0.8),
-    mascotTongue: s(m.tongue, 0.28, 0, 0.95),
-    mascotCrown: s(m.crown, 0.2, 0.25, 1),
-    mascotCrownBand: s(m.crownBand, 0.14, 0, 1),
-    mascotCrownGem: s(m.crownGem, 0.12, 0.2, 1.2),
-    mascotCape: s(m.cape, 0.2, 0, 0.85),
-    mascotBlush: s(m.blush, 0.3, 0, 0.9),
-    waffle: s(m.waffle, 0.6),
-    waffleDark: s(m.waffleDark, 0.62),
-    softServe: s(m.softServe, 0.28),
+    // 雕塑漆面：主体 #F9FBFE 粗糙 0.2（+ 材质清漆 0.85）；夜间眼 / 笑弧低亮、披风深红饱满、冠与主体暖白主光
+    mascotBody: s(m.body, 0.2, 0, 0.95),
+    mascotEye: s(m.eye, 0.16, 0, 0.3),
+    mascotSmile: s(m.eye, 0.2, 0, 0.3),
+    mascotNose: s(m.nose, 0.24, 0, 0.9),
+    mascotTongue: s(m.tongue, 0.26, 0, 0.6),
+    mascotCrown: s(m.crown, 0.18, 0, 1),
+    mascotCrownGem: s(m.crownGem, 0.14, 0, 1),
+    mascotCape: s(m.cape, 0.22, 0, 0.6),
+    waffle: s(m.waffle, 0.58, 0, 0.75),
+    waffleDark: s(m.waffleDark, 0.62, 0, 0.55),
+    softServe: s(m.softServe, 0.26, 0, 0.95),
     gold: s(c.gold, 0.3, 0.5, 0.8),
-    pedestal: s(m.pedestal, 0.18),
+    pedestal: s(m.pedestal, 0.2),
     pedestalBand: s(m.pedestalBand, 0.24),
     teaBarrelRed: s('#c9161f', 0.3, 0.05),
     lidBlack: s('#1b1b1d', 0.4),
@@ -648,8 +637,8 @@ export type DrinksEmissiveTierId =
  * - spill：踢脚灯地面溢光（加色混合，日间几乎不可见）
  * - tile：后场亮白地铁砖（工作灯照明模拟，日夜均洁白不发灰）
  * - ambient / statue / glass：室内墙地设备、玻璃钢立像、玻璃幕墙的室内灯照模拟（夜间压低拉开层次）
- * - heroHead / heroBackboard / heroRing：西北转角雨棚顶 3D 大头招牌——暖柔白头部（五官色经调色板遮罩保留可读）、
- *   沉稳红圆背板、暖白内灯环（夜间分档提亮，不过曝不发黑）
+ * - heroHead / heroBackboard / heroRing：西北转角雨棚顶 3D 半身雕塑招牌——暖柔白雕塑（定向明暗；蓝眼 / 笑弧低亮、
+ *   披风深红）、沉稳红裙台与双翼背板、纯白 LED 描边与 3D 雪花（夜景最亮高光层，仍低于檐底灯珠）
  */
 export const DRINKS_EMISSIVE_TIERS: Readonly<Record<DrinksEmissiveTierId, { readonly day: number; readonly night: number }>> =
   Object.freeze({
@@ -658,20 +647,68 @@ export const DRINKS_EMISSIVE_TIERS: Readonly<Record<DrinksEmissiveTierId, { read
     tier2: Object.freeze({ day: 0.5, night: 1.3 }),
     tier3: Object.freeze({ day: 0.42, night: 0.78 }),
     ambient: Object.freeze({ day: 0.05, night: 0.26 }),
-    statue: Object.freeze({ day: 0.08, night: 0.42 }),
+    // 立像 / 大头日间底亮提至 0.35 / 0.38：背阴面保持洁白烤漆通透感（不发水泥灰），夜间上限不变
+    statue: Object.freeze({ day: 0.35, night: 0.42 }),
     glass: Object.freeze({ day: 0, night: 0.22 }),
     // 夜间 2.35：檐底凸面暖白灯珠平视 / 45° 转角连排清晰可读
     lamp: Object.freeze({ day: 0.62, night: 2.35 }),
     lightbox: Object.freeze({ day: 0.22, night: 1.3 }),
     spill: Object.freeze({ day: 0.03, night: 0.95 }),
     tile: Object.freeze({ day: 0.2, night: 0.36 }),
-    heroHead: Object.freeze({ day: 0.1, night: 0.85 }),
+    // 雕塑经 {@link installDrinksSculptShading} 定向明暗（正 / 上表面暖亮、颌下 / 侧背冷灰），夜间上限提至 0.92 保主光面亮度
+    heroHead: Object.freeze({ day: 0.38, night: 0.92 }),
     heroBackboard: Object.freeze({ day: 0.16, night: 0.72 }),
     heroRing: Object.freeze({ day: 0.5, night: 1.55 }),
   })
 
 /** 夜间门头字面漫反射压暗系数（红底沉为酒红，白字由 emissiveMap 纯白强自发光托起）。 */
 const FASCIA_NIGHT_ALBEDO = 0.42
+
+/** 雕塑定向明暗着色器缓存键（立像 / 转角雕塑共用同一程序，主光方向为各自材质 uniform）。 */
+export const DRINKS_SCULPT_SHADING_KEY = 'drinks-sculpt-floodlit-v1'
+
+/**
+ * 零灯光「泛光雕塑」明暗：在自发光（emissiveMap 之后）上叠加模型空间法线驱动的柔和定向明暗——
+ * 主光面（正面 / 上表面）暖白、侧背与颌下 / 冠谷冷蓝灰，夜景仍有体积感而非一张平涂白片。
+ * 双面材质按 `faceDirection` 翻转法线（披风内侧随之正确变暗）。主光方向存于 `userData.sculptKey`。
+ */
+function installDrinksSculptShading(mat: THREE.MeshPhysicalMaterial): void {
+  const key = { value: new THREE.Vector3(0.5, 0.62, 0.6).normalize() }
+  mat.userData.sculptKey = key
+  mat.onBeforeCompile = function (shader, renderer) {
+    THREE.Material.prototype.onBeforeCompile.call(this, shader, renderer)
+    shader.uniforms.uSculptKey = key
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSculptN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vSculptN = objectNormal;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSculptN;\nuniform vec3 uSculptKey;')
+      .replace(
+        '#include <emissivemap_fragment>',
+        [
+          '#include <emissivemap_fragment>',
+          '  {',
+          '    vec3 sculptN = normalize( vSculptN ) * ( gl_FrontFacing ? 1.0 : -1.0 );',
+          '    float sculptLit = smoothstep( -0.35, 0.85, dot( sculptN, uSculptKey ) );',
+          '    float sculptUnder = mix( 0.76, 1.0, smoothstep( -0.65, 0.25, sculptN.y ) );',
+          '    vec3 sculptTint = mix( vec3( 0.7, 0.8, 1.0 ), vec3( 1.0, 0.96, 0.9 ), sculptLit );',
+          '    totalEmissiveRadiance *= mix( 0.46, 1.0, sculptLit ) * sculptUnder * sculptTint;',
+          '  }',
+        ].join('\n'),
+      )
+  }
+  mat.customProgramCacheKey = () => DRINKS_SCULPT_SHADING_KEY
+}
+
+/** 设定雕塑主光方向（shop-local；通常 = 雕塑朝向 + 上仰分量），返回是否为雕塑明暗材质。 */
+export function aimDrinksSculptKey(mat: THREE.Material, x: number, y: number, z: number): boolean {
+  const key = mat.userData.sculptKey as { value: THREE.Vector3 } | undefined
+  if (!key || !(key.value instanceof THREE.Vector3)) return false
+  key.value.set(x, y, z)
+  if (key.value.lengthSq() < 1e-12) key.value.set(0, 1, 0)
+  key.value.normalize()
+  return true
+}
 
 export interface DrinksShopMaterialOptions {
   readonly brand?: DrinksShopBrand
@@ -685,7 +722,7 @@ export interface DrinksShopMaterialPack {
   readonly paletteTextures: { readonly albedo: THREE.DataTexture; readonly pbr: THREE.DataTexture; readonly glow: THREE.DataTexture }
   /** 纯色体块（墙/柜/设备/框料/石材）——单材质合批。 */
   readonly solidMat: THREE.MeshStandardMaterial
-  /** 玻璃钢吉祥物（清漆高光，双面）。 */
+  /** 玻璃钢吉祥物（清漆高光，双面；自发光经雕塑定向明暗着色，主光方向见 {@link aimDrinksSculptKey}）。 */
   readonly statueMat: THREE.MeshPhysicalMaterial
   readonly floorMat: THREE.MeshStandardMaterial
   readonly glassMat: THREE.MeshStandardMaterial
@@ -709,11 +746,11 @@ export interface DrinksShopMaterialPack {
   readonly graniteMat: THREE.MeshStandardMaterial
   /** 后场亮白地铁釉面砖（世界坐标平铺 {@link DRINKS_SUBWAY_TILE_M}）。 */
   readonly tileMat: THREE.MeshStandardMaterial
-  /** 转角大头招牌：头部 / 冠 / 五官 / 围巾 / 钢托架（调色板 + 清漆，`heroHead` 档）。 */
+  /** 转角半身雕塑招牌：头 / 冠 / 五官 / 身躯 / 披风 / 双臂 / 甜筒权杖（调色板 + 清漆 + 雕塑定向明暗，`heroHead` 档）。 */
   readonly heroHeadMat: THREE.MeshPhysicalMaterial
-  /** 转角大头招牌红圆背板 / 角台红灯箱（`heroBackboard` 档）。 */
+  /** 转角红裙台 / 双翼红背板（`heroBackboard` 档）。 */
   readonly heroBackboardMat: THREE.MeshStandardMaterial
-  /** 转角大头招牌奶油内灯环 / 角台灯带（`heroRing` 档）。 */
+  /** 白色 LED 描边 / 3D 雪花（`heroRing` 档，夜景高光层）。 */
   readonly heroRingMat: THREE.MeshStandardMaterial
   readonly atlases: {
     readonly fascia: DrinksAtlasLayout
@@ -803,7 +840,12 @@ function drawSnowflake(ctx: CanvasRenderingContext2D, cx: number, cy: number, r:
   ctx.restore()
 }
 
-/** 吉祥物头像（实心彩色 or 线描）：圆头 + 三尖圆珠皇冠 + 大眼 + 胡萝卜鼻 + 大笑嘴。 */
+/**
+ * 吉祥物 2D 徽标（实心彩色 / 线描 / 夜间发光遮罩），与 3D 雕塑同一造型基准：
+ * 宽包子白头（W:H ≈ 1.16）+ 纯白 U 谷波浪冠（正视 3 齿 + 后 2 珠错落）+ 宝蓝竖椭圆吃豆眼（右上缺口，零眼白 / 描边）
+ * + 右弯上翘圆钝胡萝卜鼻 + 宝蓝笑弧与观者左嘴角上挑红水滴舌 + 倒 V 红披风领。
+ * 纵向包络 -1.42r … +1.04r、横向 ±r（与旧徽标同框，不越门头白框 / 刀旗 / 海报留白）。
+ */
 function drawMascotHead(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -814,38 +856,14 @@ function drawMascotHead(
   lineColor = brand.colors.red,
 ): void {
   const m = brand.mascot.colors
-  const lw = Math.max(1.5, r * 0.09)
   const line = mode === 'line'
-  // fill：日间高对比彩色；glow：夜间自发光遮罩（外轮廓 / 冠沿纯白强发光，五官描边不发光保持可读）
+  const lw = Math.max(1.5, r * 0.07)
+  // fill：日间彩色（浅底上极淡冷灰轮廓）；glow：夜间自发光遮罩（外轮廓 / 冠纯白强发光，蓝眼 / 笑弧 / 披风低亮保持可读）
   const P =
     mode === 'glow'
-      ? {
-          body: '#8a8a8a',
-          contour: '#ffffff',
-          feature: '#000000',
-          iris: '#1446a8',
-          highlight: '#ffffff',
-          nose: '#c25a12',
-          mouth: '#3d0309',
-          tongue: '#b04a62',
-          crown: '#c48a14',
-          gem: '#ffffff',
-        }
-      : {
-          body: m.body,
-          contour: m.outline,
-          feature: m.outline,
-          iris: m.iris,
-          highlight: m.highlight,
-          nose: m.nose,
-          mouth: m.mouth,
-          tongue: m.tongue,
-          crown: m.crown,
-          gem: m.crownGem,
-        }
-  const contourW = line ? lw : lw * 2
-  const featureW = line ? lw : Math.max(1.5, lw * 1.15)
-  const paint = (fill: string, stroke: string, width: number) => {
+      ? { body: '#9a9a9a', contour: '#ffffff', eye: '#0f2a6e', nose: '#b4560e', tongue: '#5c0810', crown: '#ffffff', cape: '#3d0309', capeEdge: '#d8d8d8' }
+      : { body: m.body, contour: m.outline, eye: m.eye, nose: m.nose, tongue: m.tongue, crown: m.crown, cape: m.cape, capeEdge: '#ffffff' }
+  const shape = (fill: string, stroke: string | null, width: number) => {
     if (line) {
       ctx.strokeStyle = lineColor
       ctx.lineWidth = lw
@@ -854,97 +872,162 @@ function drawMascotHead(
     }
     ctx.fillStyle = fill
     ctx.fill()
-    ctx.strokeStyle = stroke
-    ctx.lineWidth = width
-    ctx.stroke()
+    if (stroke) {
+      ctx.strokeStyle = stroke
+      ctx.lineWidth = width
+      ctx.stroke()
+    }
+  }
+  const solid = (fill: string) => {
+    ctx.fillStyle = line ? lineColor : fill
+    ctx.fill()
   }
   ctx.save()
   ctx.translate(cx, cy)
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
-  // 头（加粗深炭蓝外轮廓）
+
+  // 倒 V 红披风领（头后）+ 白胸口
   ctx.beginPath()
-  ctx.arc(0, 0, r, 0, Math.PI * 2)
-  paint(P.body, P.contour, contourW)
-  // 金黄三瓣皇冠（压在头顶，冠沿深轮廓线）+ 冠瓣圆珠
-  ctx.beginPath()
-  ctx.moveTo(-r * 0.5, -r * 0.8)
-  ctx.lineTo(-r * 0.6, -r * 1.3)
-  ctx.lineTo(-r * 0.24, -r * 1.06)
-  ctx.lineTo(0, -r * 1.48)
-  ctx.lineTo(r * 0.24, -r * 1.06)
-  ctx.lineTo(r * 0.6, -r * 1.3)
-  ctx.lineTo(r * 0.5, -r * 0.8)
-  ctx.quadraticCurveTo(0, -r * 0.7, -r * 0.5, -r * 0.8)
+  ctx.moveTo(-r * 0.7, r * 0.52)
+  ctx.quadraticCurveTo(-r * 0.98, r * 0.82, -r * 0.9, r * 1.04)
+  ctx.lineTo(r * 0.9, r * 1.04)
+  ctx.quadraticCurveTo(r * 0.98, r * 0.82, r * 0.7, r * 0.52)
   ctx.closePath()
-  paint(P.crown, P.contour, contourW * 0.8)
+  shape(P.cape, P.capeEdge, lw * 0.8)
+  ctx.beginPath()
+  ctx.moveTo(0, r * 0.7)
+  ctx.lineTo(-r * 0.36, r * 1.04)
+  ctx.lineTo(r * 0.36, r * 1.04)
+  ctx.closePath()
+  shape(P.body, null, 0)
+
+  // 宽包子头：顶圆、下颊饱满、底略平
+  ctx.beginPath()
+  ctx.moveTo(0, -r * 0.84)
+  ctx.bezierCurveTo(r * 0.6, -r * 0.84, r, -r * 0.44, r, r * 0.08)
+  ctx.bezierCurveTo(r, r * 0.6, r * 0.6, r * 0.88, 0, r * 0.88)
+  ctx.bezierCurveTo(-r * 0.6, r * 0.88, -r, r * 0.6, -r, r * 0.08)
+  ctx.bezierCurveTo(-r, -r * 0.44, -r * 0.6, -r * 0.84, 0, -r * 0.84)
+  ctx.closePath()
+  shape(P.body, P.contour, mode === 'glow' ? lw * 1.6 : lw)
+
+  // 纯白波浪冠：后两齿低珠从 U 谷间错落露出 → 冠体（侧齿尖 / 中齿尖之间为圆 U 谷）→ 前三珠
+  for (const sx of [-1, 1]) {
+    ctx.beginPath()
+    ctx.arc(sx * r * 0.225, -r * 1.0, r * 0.065, 0, Math.PI * 2)
+    shape(P.crown, P.contour, lw * 0.6)
+  }
+  const tipY = -r * 1.1
+  const topY = -r * 1.27
+  const valleyY = -r * 0.9
+  ctx.beginPath()
+  ctx.moveTo(-r * 0.38, -r * 0.66)
+  ctx.lineTo(-r * 0.45, tipY)
+  ctx.ellipse(-r * 0.225, tipY, r * 0.225, valleyY - tipY, 0, Math.PI, Math.PI / 2, true)
+  ctx.ellipse(-r * 0.225, topY, r * 0.225, valleyY - topY, 0, Math.PI / 2, 0, true)
+  ctx.ellipse(r * 0.225, topY, r * 0.225, valleyY - topY, 0, Math.PI, Math.PI / 2, true)
+  ctx.ellipse(r * 0.225, tipY, r * 0.225, valleyY - tipY, 0, Math.PI / 2, 0, true)
+  ctx.lineTo(r * 0.38, -r * 0.66)
+  ctx.quadraticCurveTo(0, -r * 0.56, -r * 0.38, -r * 0.66)
+  ctx.closePath()
+  shape(P.crown, P.contour, lw * 0.8)
   for (const [bx, by, br] of [
-    [-r * 0.6, -r * 1.36, 0.1],
-    [0, -r * 1.56, 0.12],
-    [r * 0.6, -r * 1.36, 0.1],
+    [-r * 0.45, -r * 1.15, 0.085],
+    [0, -r * 1.32, 0.1],
+    [r * 0.45, -r * 1.15, 0.085],
   ] as const) {
     ctx.beginPath()
     ctx.arc(bx, by, r * br, 0, Math.PI * 2)
-    paint(P.gem, P.contour, featureW)
+    shape(P.crown, P.contour, lw * 0.6)
   }
-  // 大号天蓝椭圆漫画眼 + 双白高光点
+
+  // 宝蓝竖椭圆吃豆眼：缺口统一朝右上（画布 y 向下：-38° … +5°），零眼白 / 描边 / 瞳孔
+  const notch0 = -0.66
+  const notch1 = 0.08
+  const notchMid = (notch0 + notch1) / 2
   for (const sx of [-1, 1]) {
+    const ex = sx * r * 0.36
+    const ey = -r * 0.08
+    const erx = r * 0.115
+    const ery = r * 0.165
     ctx.beginPath()
-    ctx.ellipse(sx * r * 0.37, -r * 0.12, r * 0.22, r * 0.3, 0, 0, Math.PI * 2)
-    paint(P.iris, P.feature, featureW)
-    if (line) continue
-    ctx.fillStyle = P.highlight
-    ctx.beginPath()
-    ctx.arc(sx * r * 0.31, -r * 0.24, r * 0.085, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.beginPath()
-    ctx.arc(sx * r * 0.43, -r * 0.0, r * 0.045, 0, Math.PI * 2)
-    ctx.fill()
-  }
-  // 亮橙胡萝卜鼻（带轮廓 + 两道刻纹）
-  ctx.beginPath()
-  ctx.moveTo(-r * 0.12, r * 0.0)
-  ctx.quadraticCurveTo(0, -r * 0.06, r * 0.12, r * 0.0)
-  ctx.lineTo(r * 0.03, r * 0.38)
-  ctx.closePath()
-  paint(P.nose, P.feature, featureW)
-  if (!line) {
-    ctx.strokeStyle = P.feature
-    ctx.lineWidth = Math.max(1, featureW * 0.6)
-    ctx.beginPath()
-    ctx.moveTo(-r * 0.07, r * 0.1)
-    ctx.lineTo(r * 0.02, r * 0.12)
-    ctx.moveTo(-r * 0.03, r * 0.22)
-    ctx.lineTo(r * 0.04, r * 0.24)
-    ctx.stroke()
-  }
-  // 深红笑口 + 粉舌（舌头裁剪在口腔内）
-  const mouthPath = () => {
-    ctx.beginPath()
-    ctx.moveTo(-r * 0.36, r * 0.44)
-    ctx.quadraticCurveTo(0, r * 0.52, r * 0.36, r * 0.44)
-    ctx.quadraticCurveTo(r * 0.3, r * 0.92, 0, r * 0.93)
-    ctx.quadraticCurveTo(-r * 0.3, r * 0.92, -r * 0.36, r * 0.44)
+    ctx.moveTo(ex + Math.cos(notchMid) * erx * 0.12, ey + Math.sin(notchMid) * ery * 0.12)
+    ctx.ellipse(ex, ey, erx, ery, 0, notch1, notch0 + Math.PI * 2, false)
     ctx.closePath()
+    solid(P.eye)
   }
-  mouthPath()
-  if (line) {
-    paint('', '', lw)
-  } else {
-    ctx.fillStyle = P.mouth
-    ctx.fill()
-    ctx.save()
-    mouthPath()
-    ctx.clip()
-    ctx.fillStyle = P.tongue
+
+  // 观者左嘴角红水滴舌（上挑外翻，压在笑弧端点之下）
+  {
+    const bx = -r * 0.3
+    const by = r * 0.4
+    const dx = -0.8
+    const dy = -0.6
+    const px = -dy
+    const py = dx
+    const len = r * 0.12
+    const tr = r * 0.052
+    const qx = bx + dx * len
+    const qy = by + dy * len
+    const ang = Math.atan2(py, px)
     ctx.beginPath()
-    ctx.ellipse(0, r * 0.86, r * 0.2, r * 0.14, 0, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.restore()
-    mouthPath()
-    ctx.strokeStyle = P.feature
-    ctx.lineWidth = featureW
-    ctx.stroke()
+    ctx.moveTo(bx + px * r * 0.022, by + py * r * 0.022)
+    ctx.quadraticCurveTo(bx + dx * len * 0.45 + px * tr * 1.05, by + dy * len * 0.45 + py * tr * 1.05, qx + px * tr, qy + py * tr)
+    ctx.arc(qx, qy, tr, ang, ang - Math.PI, true)
+    ctx.quadraticCurveTo(bx + dx * len * 0.45 - px * tr * 1.05, by + dy * len * 0.45 - py * tr * 1.05, bx - px * r * 0.022, by - py * r * 0.022)
+    ctx.closePath()
+    solid(P.tongue)
+  }
+  // 宝蓝圆头笑弧
+  ctx.beginPath()
+  ctx.moveTo(-r * 0.3, r * 0.38)
+  ctx.quadraticCurveTo(0, r * 0.76, r * 0.3, r * 0.38)
+  ctx.strokeStyle = line ? lineColor : P.eye
+  ctx.lineWidth = Math.max(1.5, r * 0.075)
+  ctx.stroke()
+
+  // 圆钝头胡萝卜鼻：自两眼间下方向观者右侧弯出并上翘（无描边）
+  {
+    const b0x = -r * 0.03
+    const b0y = r * 0.13
+    const ux = 0.926
+    const uy = -0.377
+    const nx = uy
+    const ny = -ux
+    const L = r * 0.29
+    const r0 = r * 0.085
+    const rt = r * 0.03
+    const curl = r * 0.06
+    const N = 12
+    const at = (t: number): [number, number, number, number, number] => {
+      const x = b0x + ux * L * t + nx * curl * t * t
+      const y = b0y + uy * L * t + ny * curl * t * t
+      let tx = ux * L + nx * curl * 2 * t
+      let ty = uy * L + ny * curl * 2 * t
+      const tl = Math.hypot(tx, ty) || 1
+      tx /= tl
+      ty /= tl
+      return [x, y, ty, -tx, r0 + (rt - r0) * Math.pow(t, 0.9)]
+    }
+    ctx.beginPath()
+    for (let i = 0; i <= N; i++) {
+      const [x, y, ox, oy, rad] = at(i / N)
+      if (i === 0) ctx.moveTo(x + ox * rad, y + oy * rad)
+      else ctx.lineTo(x + ox * rad, y + oy * rad)
+    }
+    const [ex, ey, eox, eoy] = at(1)
+    const tipAng = Math.atan2(eoy, eox)
+    ctx.arc(ex, ey, rt, tipAng, tipAng + Math.PI, false)
+    for (let i = N; i >= 0; i--) {
+      const [x, y, ox, oy, rad] = at(i / N)
+      ctx.lineTo(x - ox * rad, y - oy * rad)
+    }
+    const [sx0, sy0, sox, soy] = at(0)
+    const baseAng = Math.atan2(-soy, -sox)
+    ctx.arc(sx0, sy0, r0, baseAng, baseAng + Math.PI, false)
+    ctx.closePath()
+    shape(P.nose, null, 0)
   }
   ctx.restore()
 }
@@ -1671,10 +1754,11 @@ export function createDrinksShopMaterials(
 
   const solidMat = register(new THREE.MeshStandardMaterial({ ...paletteParams }), 'ambient', 'solid')
   const statueMat = register(
-    new THREE.MeshPhysicalMaterial({ ...paletteParams, clearcoat: 1, clearcoatRoughness: 0.08, side: THREE.DoubleSide }),
+    new THREE.MeshPhysicalMaterial({ ...paletteParams, clearcoat: 0.85, clearcoatRoughness: 0.1, side: THREE.DoubleSide }),
     'statue',
     'statue',
   )
+  installDrinksSculptShading(statueMat)
   const floorMat = register(
     new THREE.MeshStandardMaterial({ map: terrazzo, roughness: 0.14, metalness: 0.02, emissive: new THREE.Color(0xffffff), emissiveMap: terrazzo }),
     'ambient',
@@ -1818,13 +1902,14 @@ export function createDrinksShopMaterials(
     'heroHead',
     'hero-head',
   )
+  installDrinksSculptShading(heroHeadMat)
   const heroBackboardMat = register(
-    new THREE.MeshStandardMaterial({ color: brand.colors.red, roughness: 0.36, metalness: 0, emissive: new THREE.Color(hero.backboardGlow) }),
+    new THREE.MeshStandardMaterial({ color: hero.backboard, roughness: 0.38, metalness: 0, emissive: new THREE.Color(hero.backboardGlow) }),
     'heroBackboard',
     'hero-backboard',
   )
   const heroRingMat = register(
-    new THREE.MeshStandardMaterial({ color: brand.colors.cream, roughness: 0.3, metalness: 0, emissive: new THREE.Color(hero.ringGlow) }),
+    new THREE.MeshStandardMaterial({ color: brand.colors.white, roughness: 0.28, metalness: 0, emissive: new THREE.Color(hero.ringGlow) }),
     'heroRing',
     'hero-ring',
   )

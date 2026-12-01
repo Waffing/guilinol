@@ -20,6 +20,8 @@ import {
   DRINKS_SHOP_INTERIOR,
   DRINKS_SHOP_WORK_ZONES,
   DRINKS_SHOP_WORK_ZONE_INPUT_KEYS,
+  DRINKS_SCULPT_SHADING_KEY,
+  aimDrinksSculptKey,
   buildDrinksShopMesh,
   packDrinksAtlas,
   validateAllDrinksBlueprints,
@@ -101,8 +103,8 @@ test('双候选点位几何结构对齐营业工位/座位/门洞/候餐点，�
       if (o.isLight) lightNodes++
     })
     assert.equal(lightNodes, 0)
-    // IDOK-314 旗舰精修预算 + IDOK-732 转角大头招牌：≤ 18500 三角面
-    assert.ok(metrics.triangles > 300 && metrics.triangles <= 18500, `${candidate} polycount ${metrics.triangles}`)
+    // IDOK-314 旗舰精修预算 + IDOK-732 转角大头招牌；IDOK-732 返工：半身雕塑（宽包子头 / 波浪冠 / 披风 / 双臂 / 甜筒权杖）+ 立像精修 → ≤ 24000 三角面
+    assert.ok(metrics.triangles > 300 && metrics.triangles <= 24000, `${candidate} polycount ${metrics.triangles}`)
     assert.ok(metrics.meshes <= 30, `${candidate} expected batched draw meshes <= 30, got ${metrics.meshes}`)
     assert.equal(metrics.drawCalls, metrics.meshes)
     assert.equal(metrics.blueprintValid, true)
@@ -197,6 +199,8 @@ test('wangcheng_mall 外立面严格遵守 maxFacadeHeightM 雨棚封顶约束�
   // 室内东窗站姿立像：冠顶 2.12m、完全在室内且鼻尖距北玻璃 ≥ 4cm
   const statue = spec.mascotStatue
   assert.ok(near(statue.crownTopY, DRINKS_SHOP_BRAND.mascot.statueCrownTopM, 0.005), `statue crown ${statue.crownTopY}`)
+  // 落地权杖旋顶齐平或略高于冠顶（≤ 10cm）
+  assert.ok(statue.bounds.maxY >= statue.crownTopY - 1e-6 && statue.bounds.maxY <= statue.crownTopY + 0.1, `statue top ${statue.bounds.maxY}`)
   assert.ok(near(statue.bounds.minY, 0, 1e-3), 'statue pedestal must stand on finished floor (no floating)')
   assert.ok(statue.bounds.minX >= DRINKS_SHOP_INTERIOR.minX + 0.11, `statue clips east wall: ${statue.bounds.minX}`)
   assert.ok(statue.bounds.maxZ <= DRINKS_SHOP_INTERIOR.maxZ - 0.04, `statue clips north glass: ${statue.bounds.maxZ}`)
@@ -239,35 +243,53 @@ test('IDOK-732 西北转角雨棚顶 3D 大头招牌：坐实雨棚、不穿檐�
   built.seatHeroSign(hero.hostCanopyTopY)
   assert.ok(near(heroGroup.position.y, 0, 1e-9))
 
-  // 尺度：总高 2.75–3.15m、冠顶 7.05–7.45m（低于 2F 檐口 8.00 与弧形招牌 9.18）、头径 1.75–2.05m 且 ≥ 3.5× 旧浮雕
-  assert.ok(hero.heightM >= 2.75 && hero.heightM <= 3.15, `hero height ${hero.heightM}`)
-  assert.ok(hero.topY >= 7.05 && hero.topY <= 7.45, `hero top ${hero.topY}`)
+  // 尺度（IDOK-732 精修：宽半身 + 近竖直落地甜筒权杖）：总高 2.9–3.48m、最高点（权杖旋顶）7.10–7.65m
+  // （低于 2F 檐口 8.00 − 0.35 与弧形招牌 9.18）
+  assert.ok(hero.heightM >= 2.9 && hero.heightM <= 3.48, `hero height ${hero.heightM}`)
+  assert.ok(hero.topY >= 7.1 && hero.topY <= 7.65, `hero top ${hero.topY}`)
   assert.ok(near(hero.bounds.maxY, hero.topY, 1e-6))
-  assert.ok(hero.topY < hero.hostCorniceY - 0.5 && hero.topY < 9.18, `hero pierces cornice: ${hero.topY}`)
+  assert.ok(hero.topY <= hero.hostCorniceY - 0.35 && hero.topY < 9.18, `hero pierces cornice: ${hero.topY}`)
   assert.ok(near(hero.hostCorniceY, 8.0, 0.001))
-  assert.ok(hero.headDiameterM >= 1.75 && hero.headDiameterM <= 2.05, `head diameter ${hero.headDiameterM}`)
-  assert.equal(hero.headDiameterM, DRINKS_SHOP_BRAND.mascot.heroSign.headDiameterM)
-  const OLD_RELIEF_H = 0.62
-  assert.ok(hero.head.maxY - hero.head.minY >= 3.5 * OLD_RELIEF_H, `head assembly ${hero.head.maxY - hero.head.minY}`)
-  // 45° 朝向西北转角：头心落在转角对角线上，冠顶高出背板上沿
+  // 宽包子头：头宽 1.80–2.05m（= 品牌值），W:H ≈ 1.15、D:H 0.85–0.95；冠顶 = 头部最高点，权杖旋顶高出冠顶珠 10%–15%H 为全招牌最高点
+  assert.ok(hero.headWidthM >= 1.8 && hero.headWidthM <= 2.05, `head width ${hero.headWidthM}`)
+  assert.ok(near(hero.headWidthM, DRINKS_SHOP_BRAND.mascot.heroSign.headWidthM, 0.01))
+  const wh = hero.headWidthM / hero.headHeightM
+  const dh = hero.headDepthM / hero.headHeightM
+  assert.ok(wh >= 1.1 && wh <= 1.2, `head W:H ${wh}`)
+  assert.ok(dh >= 0.85 && dh <= 0.95, `head D:H ${dh}`)
+  const headSpan = hero.head.maxY - hero.head.minY
+  assert.ok(headSpan >= 1.12 * hero.headHeightM && headSpan <= 1.26 * hero.headHeightM, `head + crown span ${headSpan}`)
+  assert.ok(near(hero.crownTopY, hero.head.maxY, 1e-9) && near(hero.scepterTopY, hero.topY, 1e-6), 'scepter swirl is the summit')
+  const crownRise = (hero.crownTopY - hero.headCenterY) / hero.headHeightM
+  assert.ok(crownRise >= 0.6 && crownRise <= 0.8, `crown rise ${crownRise}`)
+  const scepterOver = (hero.scepterTopY - hero.crownTopY) / hero.headHeightM
+  assert.ok(scepterOver >= 0.1 && scepterOver <= 0.15, `scepter swirl over crown ${scepterOver}`)
+  assert.ok(hero.scepter.maxY - hero.scepter.minY >= 1.0, 'giant waffle-cone scepter')
+  // 45° 朝向西北转角：头心落在转角对角线上，冠顶破出背板上沿（出框）
   assert.ok(near(hero.yaw, Math.PI / 4, 1e-9))
   assert.ok(near(hero.x - C.x, hero.z - C.z, 1e-9) && hero.x > C.x, 'head centre must sit on the corner diagonal')
-  assert.ok(hero.topY > hero.backboard.centerY + hero.backboard.radiusM + 0.05, 'crown must pop above the backboard rim')
-  assert.ok(hero.backboard.backOffsetM > 0 && hero.backboard.frontOffsetM > hero.backboard.backOffsetM)
+  const bb = hero.backboard
+  assert.ok(near(bb.minY, hero.bottomY, 1e-9) && bb.maxY - bb.minY >= 2.0, `backboard span ${bb.minY}..${bb.maxY}`)
+  assert.ok(hero.crownTopY > bb.maxY + 0.3, `crown ${hero.crownTopY} must break out above the backboard ${bb.maxY}`)
+  assert.ok(near(bb.gapM, 0.005, 1e-9) && bb.thicknessM >= 0.04 && bb.wingLengthM >= 0.98 && bb.wingLengthM <= 1.12, 'corner backboard wings')
+  assert.ok(hero.sculptureOffsetM > 0, 'sculpture stands proud of the backboard')
+  assert.ok(hero.snowflakeCount >= 2 && hero.snowflakeCount <= 3, `snowflakes ${hero.snowflakeCount}`)
 
-  // L 形红灯箱角台：内沿贴 2F 立柱面、外沿收进雨棚外沿；背板 / 围巾底托坐入角台（零悬空）
+  // L 形红裙台：内沿贴 2F 立面、外沿收进雨棚外沿、两臂与背板两翼等长；半身下沿坐入裙台（零悬空）
   const p = hero.plinth
   assert.ok(near(p.minY, hero.bottomY, 1e-6))
   assert.ok(p.maxX <= E.x - 0.05 && p.maxZ <= E.z - 0.05, `plinth outer edge ${p.maxX},${p.maxZ} past canopy edge`)
-  assert.ok(near(p.minX, C.x - 0.83, 0.01) && near(p.minZ, C.z - 0.87, 0.01), 'plinth arms hug both 2F faces')
-  const boardBottom = hero.backboard.centerY - hero.backboard.radiusM
-  assert.ok(boardBottom < p.maxY && boardBottom > p.maxY - 0.06, `backboard bottom ${boardBottom} vs plinth top ${p.maxY}`)
-  assert.ok(hero.head.minY < p.maxY && hero.head.minY > p.maxY - 0.05, `scarf base ${hero.head.minY} vs plinth top ${p.maxY}`)
+  assert.ok(near(p.minX, C.x - bb.wingLengthM, 0.01) && near(p.minZ, C.z - bb.wingLengthM, 0.01), 'skirt arms hug both 2F faces')
+  const sc = hero.sculpture
+  assert.ok(sc.minY < p.maxY && sc.minY > p.maxY - 0.12, `bust base ${sc.minY} vs skirt top ${p.maxY}`)
+  assert.ok(sc.maxY >= hero.head.maxY - 1e-9 && sc.minY <= hero.scepter.minY, 'sculpture bounds cover head + scepter')
+  // 权杖金杆直通落地：杆底金圆座坐在裙台顶面（沉入 ≤ 3cm，零悬空）
+  assert.ok(hero.scepter.minY < p.maxY && hero.scepter.minY > p.maxY - 0.03, `scepter foot ${hero.scepter.minY} vs skirt top ${p.maxY}`)
 
   // 零穿模 2F：所有顶点不得进入楼体象限 x < C.x 且 z < C.z
   const quadrant = { minX: -100, maxX: C.x, minY: -100, maxY: 100, minZ: -100, maxZ: C.z }
   assert.equal(countVerticesInside(heroGroup, quadrant), 0, 'hero sign intrudes the 2F corner')
-  // 零缝：托架底板 / 角台内沿紧贴北、西立柱面（5mm 防闪烁）
+  // 零缝：红背板两翼后表面紧贴北、西立面（5mm 防闪烁）
   let westTouch = 0
   let northTouch = 0
   const v = new THREE.Vector3()
@@ -280,9 +302,9 @@ test('IDOK-732 西北转角雨棚顶 3D 大头招牌：坐实雨棚、不穿檐�
       if (v.y > hero.hostCanopyTopY + 0.5 && Math.abs(v.z - C.z) <= 0.006 && v.x < C.x - 0.2) northTouch++
     }
   })
-  assert.ok(westTouch > 0 && northTouch > 0, `brackets must sit flush on both 2F faces (${westTouch}/${northTouch})`)
+  assert.ok(westTouch > 0 && northTouch > 0, `backboard wings must sit flush on both 2F faces (${westTouch}/${northTouch})`)
 
-  // 独立材质三档、≤4 次绘制、零灯光
+  // 独立材质三档（雕塑 / 红背板裙台 / 白 LED + 雪花）、恰 3 次绘制、零灯光
   const pack = built.materials
   const heroMats = new Set([pack.heroHeadMat, pack.heroBackboardMat, pack.heroRingMat])
   let heroMeshes = 0
@@ -292,7 +314,7 @@ test('IDOK-732 西北转角雨棚顶 3D 大头招牌：坐实雨棚、不穿檐�
     heroMeshes++
     assert.ok(heroMats.has(o.material), `unexpected hero material ${o.material.name}`)
   })
-  assert.ok(heroMeshes >= 3 && heroMeshes <= 4, `hero draw calls ${heroMeshes}`)
+  assert.equal(heroMeshes, 3, `hero draw calls ${heroMeshes}`)
   assert.ok(pack.emissiveTiers.heroHead.includes(pack.heroHeadMat))
   assert.ok(pack.emissiveTiers.heroBackboard.includes(pack.heroBackboardMat))
   assert.ok(pack.emissiveTiers.heroRing.includes(pack.heroRingMat))
@@ -302,6 +324,35 @@ test('IDOK-732 西北转角雨棚顶 3D 大头招牌：坐实雨棚、不穿檐�
   const custom = buildDrinksShopMesh({ candidate: 'wangcheng_mall', hostCanopyTopY: 4.206 })
   assert.ok(near(custom.facadeSpec.heroMascotSign.bottomY, 4.126, 1e-9))
   custom.dispose()
+})
+
+test('IDOK-732 返工：零灯光「泛光雕塑」定向明暗（立像 / 大头共用着色补丁，主光朝雕塑正面偏上）', () => {
+  const built = buildDrinksShopMesh({ candidate: 'wangcheng_mall' })
+  const m = built.materials
+  for (const mat of [m.heroHeadMat, m.statueMat]) {
+    assert.equal(mat.isMeshPhysicalMaterial, true)
+    assert.equal(mat.customProgramCacheKey(), DRINKS_SCULPT_SHADING_KEY)
+    assert.ok(mat.clearcoat >= 0.8, 'glossy fibreglass clearcoat')
+    assert.equal(mat.side, THREE.DoubleSide)
+    const key = mat.userData.sculptKey.value
+    assert.ok(near(key.length(), 1, 1e-9) && key.y > 0.3, `key light ${key.x},${key.y},${key.z}`)
+    const shader = {
+      uniforms: {},
+      vertexShader: '#include <common>\nvoid main() {\n#include <begin_vertex>\n}',
+      fragmentShader: '#include <common>\nvoid main() {\n#include <emissivemap_fragment>\n}',
+    }
+    mat.onBeforeCompile(shader, undefined)
+    assert.equal(shader.uniforms.uSculptKey.value, key)
+    assert.ok(shader.vertexShader.includes('vSculptN = objectNormal'))
+    assert.ok(shader.fragmentShader.includes('uniform vec3 uSculptKey') && shader.fragmentShader.includes('totalEmissiveRadiance *='))
+  }
+  // 转角大头主光：朝雕塑正面（对角线外侧 +X+Z）偏上
+  const hk = m.heroHeadMat.userData.sculptKey.value
+  assert.ok(hk.x > 0.3 && hk.z > 0.3 && hk.y > 0.3, `hero key ${hk.x},${hk.y},${hk.z}`)
+  assert.equal(aimDrinksSculptKey(m.solidMat, 1, 0, 0), false, 'non-sculpt materials are untouched')
+  assert.equal(aimDrinksSculptKey(m.statueMat, 0, 0, 0), true)
+  assert.ok(near(m.statueMat.userData.sculptKey.value.y, 1, 1e-9), 'degenerate aim falls back to straight up')
+  built.dispose()
 })
 
 test('二轮 QA P1：浅银背板 / 檐底凸面筒灯平视可见 / 西南端红柱露出 + 海报呼吸缝', () => {
@@ -377,13 +428,17 @@ test('IDOK-314 1:1 品牌要素集中于 brand.ts 单点源（可覆盖切换，
   assert.equal(sw.deepRed.hex, DRINKS_SHOP_BRAND.colors.deepRed)
   assert.equal(sw.alumRed.hex, DRINKS_SHOP_BRAND.colors.frameRed)
   for (const [swatch, key] of [
-    ['mascotIris', 'iris'],
+    ['mascotBody', 'body'],
+    ['mascotEye', 'eye'],
+    ['mascotSmile', 'eye'],
     ['mascotNose', 'nose'],
-    ['mascotMouth', 'mouth'],
     ['mascotTongue', 'tongue'],
     ['mascotCape', 'cape'],
     ['mascotCrown', 'crown'],
+    ['mascotCrownGem', 'crownGem'],
     ['waffle', 'waffle'],
+    ['waffleDark', 'waffleDark'],
+    ['softServe', 'softServe'],
   ]) {
     assert.equal(sw[swatch].hex, DRINKS_SHOP_BRAND.mascot.colors[key], `${swatch} must come from brand.ts`)
   }
@@ -569,7 +624,8 @@ test('日 / 夜三级 emissiveIntensity 显著提升：一级白字 > 二级暖�
   assert.ok(T.tier1.night > T.tier2.night && T.tier2.night > T.tier3.night && T.tier3.night > T.ambient.night)
   assert.ok(T.tier1.day >= 0.6, 'daytime north fascia must stay vivid, not grey')
   // 转角大头招牌：暖柔白头部（夜间明显提亮但 ≤1，不过曝；日间非零不发黑）/ 沉稳红背板 / 暖白内灯环
-  assert.ok(T.heroHead.day > 0 && T.heroHead.night >= T.heroHead.day * 4 && T.heroHead.night <= 1, 'hero head soft warm glow')
+  assert.ok(T.heroHead.day >= 0.3 && T.heroHead.night > T.heroHead.day && T.heroHead.night <= 1, 'hero head soft warm glow, clean white by day')
+  assert.ok(T.statue.day >= 0.3 && T.statue.night > T.statue.day && T.statue.night <= 1, 'indoor statue clean white by day')
   assert.ok(T.heroBackboard.night > T.heroBackboard.day && T.heroBackboard.night <= 0.8, 'hero backboard red stays subdued')
   assert.ok(T.heroRing.night > T.heroHead.night && T.heroRing.night < T.lamp.night, 'hero ring warm white, below lamp beads')
 
@@ -600,11 +656,22 @@ test('日 / 夜三级 emissiveIntensity 显著提升：一级白字 > 二级暖�
     assert.ok(near(day[key], T[key].day, 1e-9) && near(night[key], T[key].night, 1e-9), `${key} tier endpoints`)
     assert.ok(dusk[key] > day[key] && dusk[key] < night[key], `${key} must interpolate`)
   }
-  // 头部五官经调色板自发光遮罩保留色相（蓝瞳 / 橙鼻非纯白），夜间仍可读
+  // 头部五官经调色板自发光遮罩保留色相（宝蓝眼 / 橙鼻非纯白），夜间仍可读
   const sw = m.swatches
-  assert.notEqual(sw.mascotIris.hex.toLowerCase(), sw.mascotBody.hex.toLowerCase())
-  assert.ok(sw.mascotPupil.glow < sw.mascotBody.glow && sw.mascotEyeOutline.glow < sw.mascotBody.glow, 'dark features stay dark at night')
-  assert.equal(sw.mascotBlush.hex, DRINKS_SHOP_BRAND.mascot.colors.blush)
+  assert.notEqual(sw.mascotEye.hex.toLowerCase(), sw.mascotBody.hex.toLowerCase())
+  assert.equal(sw.mascotEye.hex.toLowerCase(), '#1446c2', 'solid royal-blue pac-man eyes')
+  assert.equal(sw.mascotSmile.hex, sw.mascotEye.hex, 'smile arc shares the eye blue')
+  assert.ok(sw.mascotEye.glow < sw.mascotBody.glow && sw.mascotSmile.glow < sw.mascotBody.glow, 'dark features stay dark at night')
+  assert.ok(sw.mascotCape.glow < sw.mascotBody.glow, 'cape stays saturated red at night')
+  // IDOK-732 返工：纯色眼（无眼白 / 描边 / 瞳孔 / 高光）、零腮红、零金冠带
+  for (const gone of ['mascotEyeWhite', 'mascotEyeOutline', 'mascotIris', 'mascotPupil', 'mascotHighlight', 'mascotMouth', 'mascotBlush', 'mascotCrownBand']) {
+    assert.equal(sw[gone], undefined, `${gone} swatch must be removed`)
+  }
+  for (const gone of ['eyeWhite', 'eyeOutline', 'iris', 'pupil', 'highlight', 'mouth', 'blush', 'crownBand']) {
+    assert.equal(Object.hasOwn(DRINKS_SHOP_BRAND.mascot.colors, gone), false, `brand colour ${gone} must be removed`)
+  }
+  assert.equal(DRINKS_SHOP_BRAND.mascot.colors.crown.toLowerCase(), '#ffffff', 'all-white crown (zero gold)')
+  assert.equal(DRINKS_SHOP_BRAND.mascot.colors.crownGem.toLowerCase(), '#ffffff', 'white crown balls')
   assert.equal(m.getNight(), 0.5)
   built.setNight(Number.NaN)
   assert.equal(m.getNight(), 0)
