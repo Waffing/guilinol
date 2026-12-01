@@ -47,6 +47,8 @@ export {
   DRINKS_GRANITE_TILE_M,
   DRINKS_SUBWAY_TILE_M,
   DRINKS_EMISSIVE_TIERS,
+  DRINKS_SCULPT_SHADING_KEY,
+  aimDrinksSculptKey,
   type DrinksShopMaterialPack,
   type DrinksShopMaterialOptions,
   type DrinksPaletteSwatch,

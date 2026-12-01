@@ -24,42 +24,37 @@ export interface DrinksShopMascotSpec {
   /** 吉祥物中英文名（仅供标牌/调试，不参与几何）。 */
   readonly nameZh: string
   readonly nameEn: string
-  /** 室内东窗站姿立像冠顶高度（m，含圆台底座）。 */
+  /** 室内东窗站姿立像冠顶高度（m，含薄圆盘底座）。 */
   readonly statueCrownTopM: number
-  /** 皇冠尖数（三尖圆珠白皇冠）。 */
+  /** 皇冠正视可见尖数（3）；整圈齿数 = crownPoints + 2（5 齿 U 谷波浪白冠，前中最高、左右次之、后两齿低错落）。 */
   readonly crownPoints: number
-  /** 西北转角雨棚顶 3D 大头招牌（夜间仅靠自发光分档，零灯光）。 */
+  /** 西北转角雨棚顶 3D 半身雪王雕塑招牌（夜间仅靠自发光分档 + 雕塑定向明暗，零灯光）。 */
   readonly heroSign: {
-    /** 头部直径（m）。 */
-    readonly headDiameterM: number
-    /** 红色圆背板半径（m）。 */
-    readonly backboardRadiusM: number
-    /** 头部夜间暖柔白自发光色。 */
+    /** 头部最大宽度（m；宽包子头 W:H ≈ 1.15:1；半身肩腹宽 ≈ 1.13 × 头宽）。 */
+    readonly headWidthM: number
+    /** 雕塑 / 披风夜间暖柔白自发光色。 */
     readonly headGlow: string
-    /** 背板沉稳红自发光色。 */
+    /** 转角红裙台 / 红背板漆色（较披风正红压沉一档的品牌深红，正面 45° 拉开披风层次）。 */
+    readonly backboard: string
+    /** 转角红裙台 / 红背板沉稳红自发光色。 */
     readonly backboardGlow: string
-    /** 背板内圈奶油灯环自发光色。 */
+    /** 白色 LED 描边与 3D 雪花自发光色。 */
     readonly ringGlow: string
   }
   readonly colors: {
+    /** 雪白玻璃钢主体（微冷白，日间高光漆面）。 */
     readonly body: string
-    /** 2D 徽标深炭蓝外轮廓。 */
+    /** 2D 徽标浅底上的极淡冷灰轮廓（深底不描）。 */
     readonly outline: string
-    readonly eyeOutline: string
-    readonly eyeWhite: string
-    readonly iris: string
-    readonly pupil: string
-    readonly highlight: string
+    /** 纯色宝蓝竖椭圆吃豆眼（无眼白 / 无描边 / 无瞳孔）与同色笑弧。 */
+    readonly eye: string
+    /** 圆钝头胡萝卜鼻。 */
     readonly nose: string
-    readonly mouth: string
+    /** 嘴角红色水滴舌。 */
     readonly tongue: string
-    /** 腮红。 */
-    readonly blush: string
-    /** 金黄冠瓣。 */
+    /** 纯白亮面 5 齿波浪冠（零金色）。 */
     readonly crown: string
-    /** 白底冠环。 */
-    readonly crownBand: string
-    /** 冠瓣顶部饱满圆珠。 */
+    /** 冠齿顶白圆珠。 */
     readonly crownGem: string
     readonly cape: string
     readonly waffle: string
@@ -147,32 +142,27 @@ export const DRINKS_SHOP_BRAND: DrinksShopBrand = deepFreeze<DrinksShopBrand>({
     nameEn: 'Snow King',
     statueCrownTopM: 2.12,
     crownPoints: 3,
+    // 雪王 1:1 造型基准（IDOK-732 返工）：宽包子白头 + 纯白波浪冠 + 宝蓝吃豆眼 + 橙胡萝卜鼻 + 宝蓝笑弧 + 左嘴角红舌 + 倒 V 红披风
+    // IDOK-732 精修：头宽 1.84m 配宽厚半身；背板沉为 #b80c18 品牌深红，与 #e81422 亮面正红披风拉开层次；鼻提亮为明快亮橙
     heroSign: {
-      headDiameterM: 1.9,
-      backboardRadiusM: 1.18,
-      headGlow: '#ffeedd',
-      backboardGlow: '#9c0a16',
-      ringGlow: '#fff0d2',
+      headWidthM: 1.84,
+      headGlow: '#fff1e2',
+      backboard: '#b80c18',
+      backboardGlow: '#860912',
+      ringGlow: '#ffffff',
     },
     colors: {
-      body: '#fbfcfe',
-      outline: '#152238',
-      eyeOutline: '#152238',
-      eyeWhite: '#ffffff',
-      iris: '#1e6be6',
-      pupil: '#0b1644',
-      highlight: '#ffffff',
-      nose: '#ff7a1a',
-      mouth: '#b80d26',
-      tongue: '#ff8fa3',
-      blush: '#ffa6b8',
-      crown: '#f5b82e',
-      crownBand: '#fffaf0',
-      crownGem: '#ffd65c',
-      cape: '#d91620',
-      waffle: '#d6a05a',
-      waffleDark: '#a96c2e',
-      softServe: '#fff8ec',
+      body: '#f9fbfe',
+      outline: '#c9d3e4',
+      eye: '#1446c2',
+      nose: '#ff8814',
+      tongue: '#e01822',
+      crown: '#ffffff',
+      crownGem: '#ffffff',
+      cape: '#e81422',
+      waffle: '#e3a24a',
+      waffleDark: '#b06a24',
+      softServe: '#fff9f0',
       pedestal: '#ffffff',
       pedestalBand: '#e60f1e',
     },
