@@ -41,12 +41,17 @@ function rowNode(row: Row, extra = ''): HTMLElement {
   return li
 }
 
+const isBoardId = (id: string | undefined): id is BoardId => BOARDS.some(b => b.id === id)
+
 function paint(host: HTMLElement): void {
   const wrap = el('section', 'cd-board')
   const tabs = el('nav', 'cd-board-tabs')
   for (const board of BOARDS) {
-    const tab = el('button', `cd-tab${board.id === active ? ' on' : ''}`, board.name)
-    tab.onclick = () => { active = board.id; paint(host); enterRows(host) }
+    const tab = el('button', `cd-tab${board.id === active ? ' on' : ''}`, board.name) as HTMLButtonElement
+    tab.type = 'button'
+    tab.setAttribute('aria-pressed', String(board.id === active))
+    tab.dataset.act = 'board-tab'
+    tab.dataset.board = board.id
     tabs.append(tab)
   }
   wrap.append(tabs)
@@ -62,11 +67,26 @@ function paint(host: HTMLElement): void {
     else if (!me) wrap.append(el('p', 'cd-board-tip', '你还没上这个榜，赢一局就有名次。'))
   } else if (failed) {
     wrap.append(el('p', 'cd-board-tip', '排行榜加载失败。'))
-    const retry = el('button', 'cd-net-btn', '重试')
-    retry.onclick = () => { loadedAt = 0; failed = false; renderBoard(host) }
+    const retry = el('button', 'cd-net-btn', '重试') as HTMLButtonElement
+    retry.type = 'button'
+    retry.dataset.act = 'board-retry'
     wrap.append(retry)
   } else wrap.append(el('p', 'cd-board-tip', '正在取榜…'))
   wrap.append(el('p', 'cd-board-note', '按胜场排名，胜场相同局数少的在前。单机和联机都算，战绩随云存档同步，榜单约一分钟更新一次。'))
+  wrap.addEventListener('click', event => {
+    const btn = (event.target as Element | null)?.closest<HTMLElement>('[data-act]')
+    if (!btn) return
+    if (btn.dataset.act === 'board-tab' && isBoardId(btn.dataset.board)) {
+      active = btn.dataset.board
+      paint(host)
+      host.querySelector<HTMLElement>(`[data-board="${active}"]`)?.focus({preventScroll: true})
+      enterRows(host)
+    } else if (btn.dataset.act === 'board-retry') {
+      loadedAt = 0
+      failed = false
+      renderBoard(host)
+    }
+  })
   host.replaceChildren(wrap)
 }
 

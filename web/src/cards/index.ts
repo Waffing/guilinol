@@ -49,6 +49,9 @@ let table3d: Table3D | null = null
 let table3dFailed = false
 let stageSize: ResizeObserver | null = null
 let pendingInvite: RoomInvite | null = null
+let returnFocus: HTMLElement | null = null
+/** 常驻播报区：牌桌整块重画，提示语改变时只在这里念一次。 */
+let liveBox: HTMLElement | null = null
 let net: {send: (packet: object) => void; self: () => {uid: number; id: string; name: string}; peers: () => {uid: number; name: string}[]} | null = null
 
 const escape = (s: string) => s.replace(/[&<>"]/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[ch] ?? ch))
@@ -80,6 +83,21 @@ function renderHall(): string {
     </button>`).join('')}</div>`
 }
 
+function respondInvite(accept: boolean): void {
+  const had = !!pendingInvite
+  if (pendingInvite) answerInvite(pendingInvite.req, accept)
+  pendingInvite = null
+  renderInvite()
+  // 面板收着时接受邀请，入房后要能看到房间。
+  if (accept && had && (!root || root.hidden)) openCards()
+}
+
+function onInviteClick(event: Event): void {
+  const act = (event.target as Element | null)?.closest<HTMLElement>('[data-act]')?.dataset.act
+  if (act === 'invite-yes') respondInvite(true)
+  else if (act === 'invite-no') respondInvite(false)
+}
+
 function ensureRoot(): void {
   if (root) return
   root = document.createElement('div')
@@ -87,7 +105,7 @@ function ensureRoot(): void {
   root.hidden = true
   root.innerHTML = `
     <div class="cards-scrim" data-act="close"></div>
-    <section class="cards-panel" role="dialog" aria-label="桂林牌局">
+    <section class="cards-panel" role="dialog" aria-modal="true" aria-label="桂林牌局">
       <header class="cd-head">
         <button class="cd-backward" data-act="back" aria-label="返回" hidden>‹</button>
         <div class="cd-brand"><span class="cd-seal">牌</span><div><h2></h2><p></p></div></div>
@@ -95,16 +113,43 @@ function ensureRoot(): void {
         <button class="cd-close" data-act="close" aria-label="关闭牌局">×</button>
       </header>
       <div class="cards-body"></div>
-    </section>
-    <div class="cd-invite" hidden></div>`
+      <p class="cd-live" aria-live="polite"></p>
+    </section>`
   document.body.append(root)
   body = root.querySelector('.cards-body')
-  inviteBox = root.querySelector('.cd-invite')
+  liveBox = root.querySelector('.cd-live')
+  inviteBox = document.createElement('div')
+  inviteBox.className = 'cd-invite'
+  inviteBox.setAttribute('role', 'region')
+  inviteBox.setAttribute('aria-label', '牌局邀请')
+  inviteBox.setAttribute('aria-live', 'polite')
+  inviteBox.hidden = true
+  document.body.append(inviteBox)
+  inviteBox.addEventListener('click', onInviteClick)
   root.addEventListener('click', onClick)
   startWatchdog()
   window.addEventListener('keydown', event => {
-    if (event.code === 'Escape' && root && !root.hidden) { event.preventDefault(); closeCards() }
+    if (event.key === 'Tab' && root && !root.hidden) { trapFocus(event); return }
+    if (event.code !== 'Escape') return
+    if (inviteBox && !inviteBox.hidden) { event.preventDefault(); respondInvite(false); return }
+    if (root && !root.hidden) { event.preventDefault(); closeCards() }
   }, true)
+}
+
+/** 面板是模态的：Tab 只在面板和正在弹的邀请卡里转。 */
+function trapFocus(event: KeyboardEvent): void {
+  const panel = root?.querySelector<HTMLElement>('.cards-panel')
+  if (!panel) return
+  const scopes = inviteBox && !inviteBox.hidden ? [panel, inviteBox] : [panel]
+  const items = scopes.flatMap(scope => Array.from(scope.querySelectorAll<HTMLElement>('button:not(:disabled), [href], input, select, [tabindex]:not([tabindex="-1"])')))
+    .filter(el => el.getClientRects().length > 0)
+  if (!items.length) return
+  const first = items[0], last = items[items.length - 1]
+  const inside = scopes.some(scope => scope.contains(document.activeElement))
+  if (event.shiftKey ? !inside || document.activeElement === first : !inside || document.activeElement === last) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus()
+  }
 }
 
 function onClick(event: Event): void {
@@ -165,8 +210,7 @@ function onClick(event: Event): void {
     else { state = null; render() }
     return
   }
-  if (act === 'invite-yes') { if (pendingInvite) answerInvite(pendingInvite.req, true); pendingInvite = null; renderInvite(); return }
-  if (act === 'invite-no') { if (pendingInvite) answerInvite(pendingInvite.req, false); pendingInvite = null; renderInvite(); return }
+  if (act === 'invite-yes' || act === 'invite-no') { respondInvite(act === 'invite-yes'); return }
   if (act === 'resync') { resyncRoom(); return }
   if (act === 'select') {
     const index = Number(el.dataset.index)
@@ -382,7 +426,7 @@ function renderTable(): string {
   const lastPlay = (s.data as {lastPlay?: {combo: {cards: CardView[]}} | null}).lastPlay
   const onTable = s.game === 'doudizhu' ? lastPlay?.combo.cards ?? [] : s.discard.slice(-24)
   const flat = table3dFailed
-    ? `<div class="cd-discard">${onTable.map(c => faceHtml(s.game, c, ' cd-mini')).join('')}</div>` : ''
+    ? `<div class="cd-discard">${onTable.map(c => faceHtml(s.game, c, ' cd-mini', `data-cid="${escape(c.id)}"`, false)).join('')}</div>` : ''
 
   const mine = s.seats[me]
   const hints = waitHints(s, me)
@@ -421,13 +465,16 @@ function renderTable(): string {
       <h3>${escape(delta > 0 ? '你赢了' : delta < 0 ? '这局输了' : s.result.title)}</h3>
       <p>${escape(s.result.title)}，${escape(s.result.detail)}</p>
       <strong class="${delta >= 0 ? 'win' : 'lose'}">${delta >= 0 ? '+' : '-'}¥${Math.abs(delta)}</strong>
-      <ul class="cd-bill">${s.seats.map((seat, i) => `<li><span>${escape(seat.name.replace('（庄）', ''))}</span><b>${(s.result!.deltas?.[i] ?? 0) > 0 ? '+' : ''}${s.result!.deltas?.[i] ?? 0}</b></li>`).join('')}</ul>
-      <div>${!isRoomActive() || isRoomHost() ? '<button class="cd-act cd-tone-primary" data-act="start">再来一局</button>' : ''}<button class="cd-act cd-ghost" data-act="leave-room">${isRoomActive() ? '离开房间' : '返回'}</button></div>
+      ${s.result.deltas ? `<ul class="cd-bill">${s.seats.map((seat, i) => {
+        const score = s.result!.deltas![i] ?? 0
+        return `<li><span>${escape(seat.name.replace('（庄）', ''))}</span><b>${score > 0 ? '+' : ''}${score}</b></li>`
+      }).join('')}</ul>` : ''}
+      <div>${!isRoomActive() || isRoomHost() ? `<button class="cd-act cd-tone-primary" data-act="${isRoomActive() ? 'start-room' : 'start'}">再来一局</button>` : ''}<button class="cd-act cd-tone-ghost" data-act="leave-room">${isRoomActive() ? '离开房间' : '返回'}</button></div>
     </div>` : ''
-  const netTag = isRoomActive() ? `<span class="cd-net-tag">${isRoomHost() ? '房主' : '联机'} · 第 ${currentRoom()?.seq ?? 0} 手</span>` : ''
+  const netTag = isRoomActive() ? `<span class="cd-net-tag">${isRoomHost() ? '房主' : '联机'}</span>` : ''
 
   return `
-    <div class="cd-table cd-t-${s.game}${table3dFailed ? ' flat' : ''}">
+    <div class="cd-table cd-t-${s.game}${table3dFailed ? ' flat' : ''}" data-phase="${escape(s.phase)}" data-turn="${s.turn}" data-my-seat="${me}" data-can-act="${canAct && !stuck ? '1' : '0'}">
       <div class="cd-felt">
         ${flat}
         <div class="cd-notes">${notes}${netTag}</div>
@@ -483,7 +530,10 @@ function dropTable3D(): void {
 }
 
 function renderInvite(): void {
+  if (pendingInvite && !inviteBox) ensureRoot()
   if (!inviteBox) return
+  // 邀请卡挂在面板外；弹出时放开模态，读屏才找得到它。
+  root?.querySelector('.cards-panel')?.setAttribute('aria-modal', pendingInvite ? 'false' : 'true')
   if (!pendingInvite) { inviteBox.hidden = true; inviteBox.innerHTML = ''; return }
   const invite = pendingInvite
   inviteBox.hidden = false
@@ -505,8 +555,8 @@ function render(): void {
 
 function paint(): void {
   if (!root || !body || root.hidden) return
+  if (isRoomActive() || state) { page = gameId; tutorialOpen = false; boardOpen = false }
   root.querySelector('.cd-rank')?.classList.toggle('on', boardOpen)
-  if (isRoomActive() || state) { page = gameId; tutorialOpen = false }
   root.dataset.game = page
   root.classList.toggle('playing', !!state)
   const inHall = page === 'hall'
@@ -514,6 +564,17 @@ function paint(): void {
   root.querySelector('.cd-brand p')!.textContent = inHall ? '选一款开打' : SUMMARY[page as CardGameId].tagline
   root.querySelector<HTMLElement>('.cd-backward')!.hidden = inHall && !boardOpen
   const room = currentRoom()
+  root.dataset.view = state
+    ? 'table'
+    : room
+      ? 'room'
+      : boardOpen
+        ? 'board'
+        : tutorialOpen && page !== 'hall' && hasTutorial(page)
+          ? 'tutorial'
+          : inHall
+            ? 'hall'
+            : 'lobby'
   if (boardOpen && !state && !room) renderBoard(body)
   else if (tutorialOpen && page !== 'hall' && hasTutorial(page) && !state && !room) {
     const game = page
@@ -525,6 +586,8 @@ function paint(): void {
     mountTable()
     afterRender(body, state)
   } else body.innerHTML = room ? renderRoom(room) : page === 'hall' ? renderHall() : renderLobby()
+  const said = state ? body.querySelector('.cd-prompt span')?.textContent ?? '' : ''
+  if (liveBox && liveBox.textContent !== said) liveBox.textContent = said
   if (!state) { forgetTable(); dropTable3D() }
   // 只在切换页面时淡入；选底注、别人准备这类局部刷新不重播。
   const view = state ? 'table' : room ? `room:${room.id}` : boardOpen ? 'board' : tutorialOpen ? 'tutorial' : `lobby:${page}`
@@ -543,7 +606,7 @@ function settleWith(delta: number, win: boolean, roundId: string, game: CardGame
     bonus = round.bonus
     return round.delta
   })
-  if (!outcome.ok) toast(`牌局结算失败：${outcome.code}`)
+  if (!outcome.ok) toast('牌局结算没成功，金额未变动，稍后再试')
   else if (bonus) toast(`今日首胜，额外奖励 ¥${bonus}`)
   resetBoard()
   window.dispatchEvent(new CustomEvent('glol:cards-round', {detail: {game, win, delta, bonus: outcome.ok ? bonus : 0, room: isRoomActive(), code: outcome.code}}))
@@ -577,12 +640,14 @@ export function openCards(next?: CardGameId): void {
   ensureRoot()
   if (next && GAMES[next]) { gameId = page = next; state = null; boardOpen = tutorialOpen = false }
   if (!root || !body) return
+  if (root.hidden) returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
   document.body.dataset.cardsOpen = '1'
   root.hidden = false
   holdWalker(true)
   requestAnimationFrame(() => root?.classList.add('show'))
   if (timer === null) timer = window.setInterval(() => tick(0.12), 120)
   render()
+  root.querySelector<HTMLElement>('.cd-close')?.focus({preventScroll: true})
   void fontsReady().then(changed => { if (changed) { table3d?.redrawFaces(); render() } })
 }
 
@@ -596,6 +661,9 @@ export function closeCards(): void {
   delete document.body.dataset.cardsOpen
   holdWalker(false)
   if (timer !== null) { clearInterval(timer); timer = null }
+  const prev = returnFocus
+  returnFocus = null
+  if (prev && prev.isConnected) prev.focus({preventScroll: true})
 }
 
 export function isCardsOpen(): boolean { return !!root && !root.hidden }
