@@ -58,6 +58,11 @@ const VIEWPORTS = [
       hasTouch: true,
     },
   },
+  // 触屏电脑 / 平板（只有触摸指针，走手机拇指键布局）：载具匾和「下车」不得浮在屏幕中央（IDOK-739）
+  ...(duty || drinks ? [] : [
+    {name: 'touch-pc-1280x800', contextOptions: {viewport: {width: 1280, height: 800}, deviceScaleFactor: 1.5, hasTouch: true}},
+    {name: 'tablet-820x1180', contextOptions: {viewport: {width: 820, height: 1180}, deviceScaleFactor: 2, isMobile: true, hasTouch: true}},
+  ]),
   {
     name: 'desktop-1440x900',
     contextOptions: {
