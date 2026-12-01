@@ -117,9 +117,17 @@ function normalizeThrown(error: unknown): Error {
   return normalized
 }
 
-export function captureError(error: unknown, context?: Record<string, unknown>) {
+export function captureError(
+  error: unknown,
+  context?: Record<string, unknown>,
+  tags?: Record<string, string>,
+) {
   if (!sentryEnabled) return
-  Sentry.captureException(normalizeThrown(error), context ? { extra: context } : undefined)
+  // tags 会进 Sentry 的分面筛选；rapier 这类错误必须能按区块/标签聚合（IDOK-715 F-5）
+  Sentry.captureException(normalizeThrown(error), {
+    ...(context ? { extra: context } : {}),
+    ...(tags ? { tags } : {}),
+  })
 }
 
 /** 非异常信号（WebGL 上下文丢失等）。用 captureEvent 而不是 captureMessage：
