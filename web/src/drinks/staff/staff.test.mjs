@@ -17,6 +17,7 @@ import {
   CRAFT_STEP_LOCK_SEC,
   CRAFT_TEST_POUR_THRESHOLD,
   CraftBenchSession,
+  DRINKS_STAFF_GATE_OPEN_RAD,
   DrinksStaffShiftSession,
   MAX_STAFF_TICKETS,
   STAFF_IDLE_SETTLE_SEC,
@@ -496,5 +497,196 @@ test('3D 舞台/员工服/立牌/镜头偏移契约：0 光源、复用 IDOK-317
 
   controller.dispose()
   stage.dispose()
+  audio.dispose()
+})
+
+test('IDOK-732 员工通道双扇翻板门 + 地面进工位引导 + 「进工位」键：与碰撞同源开合、净宽 >= 1.75m、<= 600 三角、0 光源', async () => {
+  const parent = new THREE.Group()
+  const anchors = resolveDrinksStaffAnchors({ workZones: DRINKS_SHOP_WORK_ZONES })
+  const gate = anchors.staffCounterGate
+  const sim = createDrinksSim({
+    menu: DRINKS_MENU,
+    anchors: DRINKS_SHOP_ANCHORS,
+    seed: 'staff-gate-test',
+    open24h: true,
+  })
+  const audio = createDrinksAudio({ syncRidePref: false })
+  const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 500)
+  const controller = createDrinksStaffController({
+    parent,
+    workZones: DRINKS_SHOP_WORK_ZONES,
+    sim,
+    audio,
+    camera,
+    creditor: createMockCreditor(100).creditor,
+  })
+  const probe = controller.getProbe()
+  const metrics = () => probe.getStageMetrics()
+  const run = (sec, dt = 1 / 30) => {
+    let snap = probe.getState()
+    for (let t = 0; t < sec - 1e-9; t += dt) snap = probe.step(dt)
+    return snap
+  }
+  const front = { x: (gate.minX + gate.maxX) / 2, z: gate.maxZ + 1.2 }
+
+  // 几何预算：两扇 + 门垛单材质 vertexColors，<= 600 三角，整棵舞台零光源
+  const gateGroup = parent.getObjectByName('drinks-staff-gate')
+  const eastLeaf = parent.getObjectByName('drinks-staff-gate-leaf-east')
+  const westLeaf = parent.getObjectByName('drinks-staff-gate-leaf-west')
+  assert.ok(gateGroup && eastLeaf && westLeaf)
+  let gateTris = 0
+  const gateMats = new Set()
+  gateGroup.traverse(o => {
+    if (!o.isMesh) return
+    const g = o.geometry
+    gateTris += (g.index ? g.index.count : g.getAttribute('position').count) / 3
+    gateMats.add(o.material)
+  })
+  assert.ok(gateTris > 0 && gateTris <= 600, `gate tris ${gateTris}`)
+  assert.equal(gateMats.size, 1)
+  assert.equal([...gateMats][0].vertexColors, true)
+  let lights = 0
+  parent.traverse(o => {
+    if (o.isLight) lights++
+  })
+  assert.equal(lights, 0)
+  assert.equal(metrics().lightsCount, 0)
+
+  // 未上岗：门关闭、与吧台沿对齐（两扇同处铰轴线，中缝 <= 8cm），无地面引导
+  probe.setLocalPos(front.x, front.z)
+  run(0.5)
+  assert.equal(metrics().staffGateOpen, false)
+  assert.equal(metrics().staffGateAngleRad, 0)
+  assert.equal(metrics().staffGuideVisible, false)
+  parent.updateMatrixWorld(true)
+  const closedE = new THREE.Box3().setFromObject(eastLeaf)
+  const closedW = new THREE.Box3().setFromObject(westLeaf)
+  for (const b of [closedE, closedW]) {
+    assert.ok(Math.abs((b.min.z + b.max.z) / 2 - gate.pivotZ) < 0.005)
+    assert.ok(b.max.y <= 1.0 && b.min.y >= 0)
+  }
+  assert.ok(closedE.min.x >= gate.minX - 0.03 && closedW.max.x <= gate.maxX + 1e-3)
+  const closedGap = closedW.min.x - closedE.max.x
+  assert.ok(closedGap > 0 && closedGap <= 0.08, `closed center gap ${closedGap}`)
+
+  // 上岗（仍在前厅）：门与碰撞同帧开始打开（弹簧摆开而非瞬切），全开后地面引导呼吸显示
+  assert.equal(probe.clockIn(true), true)
+  probe.setLocalPos(front.x, front.z)
+  let snap = run(0.1)
+  assert.equal(snap.onDuty, true)
+  assert.equal(snap.inBackstage, false)
+  assert.equal(metrics().staffGateOpen, true)
+  const early = metrics().staffGateAngleRad
+  assert.ok(early > 0 && early < DRINKS_STAFF_GATE_OPEN_RAD, `swing, not snap: ${early}`)
+  run(2)
+  assert.ok(Math.abs(metrics().staffGateAngleRad - DRINKS_STAFF_GATE_OPEN_RAD) < 1e-3)
+  assert.ok(Math.abs(DRINKS_STAFF_GATE_OPEN_RAD - (95 * Math.PI) / 180) < 1e-9)
+  assert.equal(metrics().staffGuideVisible, true)
+
+  // 全开：两扇摆向后场 -Z，净宽 >= 1.75m；扇尖远离备料台 / 后场货箱，东扇不戳东墙
+  parent.updateMatrixWorld(true)
+  const openE = new THREE.Box3().setFromObject(eastLeaf)
+  const openW = new THREE.Box3().setFromObject(westLeaf)
+  const clearWidth = openW.min.x - openE.max.x
+  assert.ok(clearWidth >= 1.75, `open clear width ${clearWidth.toFixed(3)}`)
+  assert.ok(openE.max.z <= gate.pivotZ + 0.03 && openW.max.z <= gate.pivotZ + 0.03)
+  assert.ok(Math.min(openE.min.z, openW.min.z) > DRINKS_SHOP_ANCHORS.prepBar.maxZ + 1.0)
+  assert.ok(openE.min.x >= anchors.backstageBounds.minX)
+
+  // 地面引导：贴地 V 箭头自门外经门洞指向奶茶工位，止于工位环外，呼吸透明度不过曝
+  const guide = parent.getObjectByName('drinks-staff-guide')
+  assert.ok(guide && guide.children.length >= 3)
+  const tea = anchors.teaMilkStation
+  for (const c of guide.children) {
+    assert.ok(Math.abs(c.position.y - 0.016) < 1e-6)
+    assert.ok(c.material.transparent && c.material.depthWrite === false)
+    assert.ok(c.material.opacity > 0 && c.material.opacity <= 0.72 + 1e-9)
+  }
+  const first = guide.children[0]
+  const last = guide.children[guide.children.length - 1]
+  assert.ok(first.position.x > gate.minX && first.position.x < gate.maxX && first.position.z > gate.maxZ)
+  assert.ok(Math.hypot(last.position.x - tea.x, last.position.z - tea.z) >= 0.6)
+
+  // 打开制作台时引导隐去，关闭后恢复
+  assert.equal(probe.openCraft(undefined, 'pearl_milk_tea'), true)
+  run(1)
+  assert.equal(metrics().staffGuideVisible, false)
+  assert.equal(probe.closeCraft(), true)
+  run(0.5)
+  assert.equal(metrics().staffGuideVisible, true)
+
+  // 一键进工位：进入后场，门保持打开、引导淡出
+  assert.equal(await probe.enterWorkstation(), true)
+  snap = run(1.5)
+  assert.equal(snap.inBackstage, true)
+  assert.equal(metrics().staffGateOpen, true)
+  assert.equal(metrics().staffGuideVisible, false)
+
+  // 走回前厅收工：门回摆关闭（轻欠阻尼回正，不越 -12° 限位），引导不再出现
+  probe.setLocalPos(front.x, front.z)
+  run(0.1)
+  probe.clockOut()
+  assert.equal(probe.getState().onDuty, false)
+  let minAngle = Infinity
+  for (let i = 0; i < 120; i++) {
+    probe.step(1 / 30)
+    minAngle = Math.min(minAngle, metrics().staffGateAngleRad)
+    assert.equal(metrics().staffGateOpen, false)
+  }
+  assert.ok(minAngle >= (-12 * Math.PI) / 180 - 1e-9)
+  assert.equal(metrics().staffGateAngleRad, 0)
+  assert.equal(metrics().staffGuideVisible, false)
+
+  // 未上岗从前厅贴近员工门滞回区（未锁存）：绝不误开门放行顾客进入后场
+  probe.setLocalPos(front.x, 0.32)
+  snap = run(0.1)
+  assert.equal(snap.inBackstage, false)
+  assert.equal(snap.inStaffGateZone, true)
+  assert.equal(snap.staffGateOpen, false)
+  assert.equal(metrics().staffGateOpen, false)
+
+  // 重新上岗进入后场并就地收工：60fps 逐帧跨过 z=-0.63 门洞直至完全脱出 z>+0.42 期间门保持打开，彻底脱离后立即关门且再次折返不再开门
+  assert.equal(probe.clockIn(true), true)
+  assert.equal(await probe.enterWorkstation(), true)
+  probe.clockOut()
+  assert.equal(probe.getState().onDuty, false)
+  for (const z of [-0.75, -0.62, -0.44, -0.13, 0.21, 0.38]) {
+    probe.setLocalPos(front.x, z)
+    snap = probe.step(1 / 60)
+    assert.equal(snap.staffGateOpen, true, `gate must stay latched open while exiting at z=${z}`)
+    assert.equal(metrics().staffGateOpen, true, `3D gate must stay open while exiting at z=${z}`)
+  }
+  probe.setLocalPos(front.x, 0.5)
+  snap = probe.step(1 / 60)
+  assert.equal(snap.inStaffGateZone, false)
+  assert.equal(snap.staffGateOpen, false)
+  assert.equal(metrics().staffGateOpen, false)
+  // 脱离后再回头贴近门洞，保持锁定
+  probe.setLocalPos(front.x, 0.3)
+  snap = probe.step(1 / 60)
+  assert.equal(snap.inStaffGateZone, true)
+  assert.equal(snap.staffGateOpen, false)
+  assert.equal(metrics().staffGateOpen, false)
+
+  // HUD「进工位」键：同条件显示、委托点击接线、山水印 token 实色 + 细线，无渐变 / 模糊
+  const hudSrc = readFileSync(join(HERE, 'hud.ts'), 'utf8')
+  assert.match(hudSrc, /readonly onEnterWorkstation\?: \(\) => void/)
+  assert.match(hudSrc, /'dsb-key dsb-key--line', \{ type: 'button', 'data-staff-action': 'enter-station' \}, '进工位'/)
+  assert.match(hudSrc, /case 'enter-station':\s*opts\.onEnterWorkstation\?\.\(\)/)
+  assert.match(
+    hudSrc,
+    /enterBtn,\s*!opts\.onEnterWorkstation \|\| !snap\.onDuty \|\| snap\.inBackstage \|\| snap\.craftingOpen \|\| snap\.settlingOpen/,
+  )
+  const cssSrc = readFileSync(join(HERE, 'hud.css'), 'utf8')
+  const lineRules = cssSrc.match(/\.dsb-key--line[^{]*\{[^}]*\}/g) ?? []
+  assert.ok(lineRules.length >= 2)
+  for (const rule of lineRules) {
+    assert.doesNotMatch(rule, /gradient|blur|backdrop-filter|#[0-9a-f]{3,8}\b/i)
+    assert.match(rule, /var\(--ui-/)
+  }
+  const ctrlSrc = readFileSync(join(HERE, 'controller.ts'), 'utf8')
+  assert.match(ctrlSrc, /onEnterWorkstation: \(\) => \{\s*void enterWorkstation\(\)/)
+
+  controller.dispose()
   audio.dispose()
 })

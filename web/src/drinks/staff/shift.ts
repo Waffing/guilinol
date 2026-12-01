@@ -5,6 +5,7 @@ import type { DrinksSim } from '../sim/types.ts'
 import {
   distanceXZ,
   isInsideBackstageArea,
+  isInsideStaffGateZone,
   isInsideShopInterior,
   resolveDrinksStaffAnchors,
   type DrinksStaffAnchors,
@@ -47,6 +48,8 @@ export interface DrinksStaffSnapshot {
   readonly nearRecruit: boolean
   readonly recruitDistanceM: number
   readonly inBackstage: boolean
+  readonly inStaffGateZone: boolean
+  readonly staffGateOpen: boolean
   readonly inShopInterior: boolean
   readonly bgmPlaying: boolean
   readonly isRushHour: boolean
@@ -112,6 +115,8 @@ export class DrinksStaffShiftSession {
   private nearRecruit = false
   private recruitDistanceM = Infinity
   private inBackstage = false
+  private inStaffGateZone = false
+  private gateExitLatched = false
   private inShopInterior = false
 
   private cupsServed = 0
@@ -166,6 +171,10 @@ export class DrinksStaffShiftSession {
     for (const cb of this.listeners) cb(snap)
   }
 
+  private computeStaffGateOpen(): boolean {
+    return this.mode !== 'off_duty' || this.inBackstage || (this.gateExitLatched && this.inStaffGateZone)
+  }
+
   private recomputeSpatial(): void {
     this.recruitDistanceM = distanceXZ(
       this.playerX,
@@ -174,8 +183,14 @@ export class DrinksStaffShiftSession {
       this.anchors.recruitStandee.z,
     )
     this.inBackstage = isInsideBackstageArea(this.playerX, this.playerZ, this.anchors)
+    this.inStaffGateZone = isInsideStaffGateZone(this.playerX, this.playerZ, this.anchors)
     this.inShopInterior = isInsideShopInterior(this.playerX, this.playerZ, this.anchors)
     this.nearRecruit = !this.inShopInterior && this.recruitDistanceM <= this.recruitRadiusM
+    if (this.mode !== 'off_duty' || this.inBackstage) {
+      this.gateExitLatched = true
+    } else if (!this.inStaffGateZone) {
+      this.gateExitLatched = false
+    }
   }
 
   private persistPendingProgress(): void {
@@ -211,11 +226,19 @@ export class DrinksStaffShiftSession {
   updatePlayerLocalPos(x: number, z: number): void {
     const prevNear = this.nearRecruit
     const prevBack = this.inBackstage
+    const prevGateZone = this.inStaffGateZone
+    const prevGateOpen = this.computeStaffGateOpen()
     const prevShop = this.inShopInterior
     this.playerX = x
     this.playerZ = z
     this.recomputeSpatial()
-    if (prevNear !== this.nearRecruit || prevBack !== this.inBackstage || prevShop !== this.inShopInterior) {
+    if (
+      prevNear !== this.nearRecruit ||
+      prevBack !== this.inBackstage ||
+      prevGateZone !== this.inStaffGateZone ||
+      prevGateOpen !== this.computeStaffGateOpen() ||
+      prevShop !== this.inShopInterior
+    ) {
       this.notify()
     }
   }
@@ -236,6 +259,7 @@ export class DrinksStaffShiftSession {
     this.shiftSeq += 1
     this.shiftId = `ms_${this.nowMs()}_${this.shiftSeq}`
     this.mode = 'on_duty'
+    this.recomputeSpatial()
     this.shiftTimeSec = 0
     this.idleSec = 0
     this.cupsServed = 0
@@ -491,6 +515,7 @@ export class DrinksStaffShiftSession {
     this.mode = 'off_duty'
     this.shiftId = null
     this.settlement = finalized
+    this.recomputeSpatial()
     if (finalized.creditedYuan > 0) {
       this.queueSound('shift_settle')
     }
@@ -555,7 +580,7 @@ export class DrinksStaffShiftSession {
   }
 
   /** 为统一 `[F]` 仲裁提供当前最合适的交互提示词（未覆盖时返回 null，回落原进店/点单/取杯逻辑）。 */
-  getStaffInteractIntent(): { kind: 'recruit' | 'craft'; label: string } | null {
+  getStaffInteractIntent(): { kind: 'recruit' | 'craft' | 'enter_station'; label: string } | null {
     if (this.mode === 'crafting' || this.mode === 'settling') return null
     if (this.mode === 'off_duty') {
       if (!this.nearRecruit) return null
@@ -569,6 +594,16 @@ export class DrinksStaffShiftSession {
       return {
         kind: 'craft',
         label: this.activeBench ? '继续做茶' : '做茶',
+      }
+    }
+    if (this.mode === 'on_duty' && !this.inBackstage) {
+      // 应聘成功但尚未步入吧台后方：既可经东侧已打开的员工门无缝走入，也可按 [F] 一键直达工位
+      // 前缀以「做茶」开头以通过宿主 interact-arbiter.ts 白名单，直出清晰提示而非回落「进店」
+      if (this.inShopInterior || this.recruitDistanceM <= 7.5) {
+        return {
+          kind: 'enter_station',
+          label: '做茶 · 进工位',
+        }
       }
     }
     return null
@@ -595,6 +630,8 @@ export class DrinksStaffShiftSession {
       nearRecruit: this.nearRecruit,
       recruitDistanceM: Math.round(this.recruitDistanceM * 100) / 100,
       inBackstage: this.inBackstage,
+      inStaffGateZone: this.inStaffGateZone,
+      staffGateOpen: this.computeStaffGateOpen(),
       inShopInterior: this.inShopInterior,
       bgmPlaying: onDuty,
       isRushHour: isDrinksRushHour(this.getHour()),

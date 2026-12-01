@@ -47,6 +47,7 @@ import {
   buildDrinksShopMesh,
   DRINKS_CROWD_THINNING_DEFAULTS,
   DRINKS_DOOR_LANDING_STEPS,
+  DRINKS_HOST_CANOPY_SLAB_M,
   DRINKS_SHOP_ANCHORS,
   DRINKS_SHOP_DOORWAY,
   DRINKS_SHOP_INTERIOR,
@@ -201,6 +202,16 @@ export interface DrinksWalkerLike extends Walker {
   readonly figure?: THREE.Object3D
   readonly syncObstacleVolume?: (spec: ObstacleVolumeSpec) => void
   readonly removeObstacleVolume?: (id: string) => void
+  readonly enter?: (
+    x: number,
+    z: number,
+    heading: number,
+    reason: string,
+    override?: boolean,
+    signal?: AbortSignal,
+    progress?: (fraction: number, detail: string) => void,
+    targetY?: number,
+  ) => Promise<boolean>
 }
 
 export interface DrinksMountContext {
@@ -451,10 +462,13 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     candidateId === 'wangcheng_mall'
       ? Math.max(DRINKS_SHOP_DOORWAY.heightM + 0.65, canopyClearWorldY - groundY - 0.02)
       : undefined
+  // 转角大头招牌坐落基准：宿主雨棚顶面 shop-local Y（地面贴合后经 `seatHeroSign` 重新坐实）
+  const hostCanopyTopLocalY = (): number => canopyClearWorldY + DRINKS_HOST_CANOPY_SLAB_M - groundY
   const shop = buildDrinksShopMesh({
     candidate: candidateId,
     layout: sim.getLayout(),
     maxFacadeHeightM: initialMaxFacadeHeightM,
+    hostCanopyTopY: candidateId === 'wangcheng_mall' ? hostCanopyTopLocalY() : undefined,
     skin: {
       brandLabel: skin.displayName,
       subLabel: DEFAULT_MASTER_DRINKS_SKIN.signboard.subLabel,
@@ -586,6 +600,7 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     groundY = nextY
     groundSnapped = true
     rootGroup.position.set(site.worldX, groundY, site.worldZ)
+    if (candidateId === 'wangcheng_mall') shop.seatHeroSign(hostCanopyTopLocalY())
     rootGroup.updateMatrixWorld(true)
     lastSyncedObstacleKey = ''
     return true
@@ -715,17 +730,29 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     }
   }
 
+  function syncObstacleVolumeNow(): void {
+    const walker = ctx.getWalker?.()
+    if (!walker?.syncObstacleVolume) return
+    const obsKey = `${groundY.toFixed(3)}|${site.worldX.toFixed(3)}|${site.worldZ.toFixed(3)}|${site.worldYaw.toFixed(5)}|${obstacleVersion}`
+    if (obsKey !== lastSyncedObstacleKey) {
+      lastSyncedObstacleKey = obsKey
+      walker.syncObstacleVolume(getObstacleVolumeSpec())
+    }
+  }
+
   function registerObstacleContributor(id: string, contribution: DrinksObstacleContribution): void {
     if (disposed || !id) return
     obstacleContributors.set(id, contribution)
     obstacleVersion++
     lastSyncedObstacleKey = ''
+    syncObstacleVolumeNow()
   }
 
   function unregisterObstacleContributor(id: string): void {
     if (!obstacleContributors.delete(id)) return
     obstacleVersion++
     lastSyncedObstacleKey = ''
+    syncObstacleVolumeNow()
   }
 
   function performSip(): DrinkSipResult {
@@ -798,6 +825,34 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     })
   }
 
+  async function movePlayerToWorkstation(): Promise<boolean> {
+    if (disposed) return false
+    // 先确保员工门在物理碰撞中打开放行
+    registerObstacleContributor('drinks_staff_gate', { staffGateOpen: true })
+    const spot = shop.workZones.teaMilkStation
+    // 站在备料吧台前安全通道内（z = -2.05），朝向 -Z（后场制杯操作台）
+    const targetLocalX = spot.x
+    const targetLocalZ = Math.max(-2.45, Math.min(-1.55, spot.z + 0.3))
+    const world = shopLocalToWorld(site, targetLocalX, targetLocalZ)
+    const facePrepYaw = site.worldYaw
+    const walker = ctx.getWalker?.()
+    if (walker?.enter) {
+      const ok = await walker.enter(world.x, world.z, facePrepYaw, 'drinks-staff-station', true, undefined, undefined, groundY)
+      if (ok) {
+        updateVisualAndUi(0, true)
+      }
+      return ok
+    }
+    if (ctx.walkTo) {
+      const ok = await ctx.walkTo(world.x, world.z, facePrepYaw, 'drinks-staff-station')
+      if (ok) {
+        updateVisualAndUi(0, true)
+      }
+      return ok
+    }
+    return true
+  }
+
   const staff = createDrinksStaffController({
     parent: staffSlot,
     workZones: shop.workZones,
@@ -816,11 +871,14 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
           pickupHud.setVisible(false)
         }
       }
-      registerObstacleContributor('drinks_staff_gate', { staffGateOpen: onDuty })
       setPlayerStaffMode(onDuty)
     },
+    onStaffGateOpenChange(open) {
+      registerObstacleContributor('drinks_staff_gate', { staffGateOpen: open })
+    },
+    onEnterWorkstation: movePlayerToWorkstation,
   })
-  // 默认顾客不可穿行东侧吧台员工通道门禁；应聘值班后自动开门
+  // 默认顾客不可穿行东侧吧台员工通道门禁；应聘值班后（或仍在吧台后场待离岗时）自动开门放行
   registerObstacleContributor('drinks_staff_gate', { staffGateOpen: false })
 
   function findReadyPlayerOrder(): OrderSnapshot | null {
@@ -931,13 +989,7 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     const snappedNow = !groundSnapped && trySnapGroundY()
 
     // Decoupled from LOD visibility: always keep walkable floor/wall obstacle volume synced while walker exists
-    if (walker?.syncObstacleVolume) {
-      const obsKey = `${groundY.toFixed(3)}|${site.worldX.toFixed(3)}|${site.worldZ.toFixed(3)}|${site.worldYaw.toFixed(5)}|${obstacleVersion}`
-      if (obsKey !== lastSyncedObstacleKey) {
-        lastSyncedObstacleKey = obsKey
-        walker.syncObstacleVolume(getObstacleVolumeSpec())
-      }
-    }
+    syncObstacleVolumeNow()
 
     // Doorway auto first-person: active on foot inside 1F vertical span when not in photo/home/other-shop modal
     const indoorViewEnabled =

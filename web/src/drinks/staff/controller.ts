@@ -31,6 +31,8 @@ export interface DrinksStaffControllerOptions {
   readonly container?: HTMLElement | null
   readonly creditor?: StaffRewardCreditor
   readonly onDutyChange?: (onDuty: boolean) => void
+  readonly onStaffGateOpenChange?: (open: boolean) => void
+  readonly onEnterWorkstation?: () => Promise<boolean> | boolean
 }
 
 export interface DrinksStaffProbe {
@@ -39,6 +41,7 @@ export interface DrinksStaffProbe {
   getStageMetrics(): DrinksStaffStageMetrics
   getUniformTriangles(): number
   clockIn(force?: boolean): boolean
+  enterWorkstation(): Promise<boolean>
   openCraft(ticketId?: string, preferredDrinkId?: DrinkId): boolean
   closeCraft(): boolean
   tapPrepSlot(slotIndex: number): boolean
@@ -60,8 +63,9 @@ export interface DrinksStaffController {
   readonly stage: DrinksStaffStageController
   readonly benchCamera: DrinksBenchCameraController
   readonly hud: DrinksStaffHudController | null
-  getInteractIntent(): { kind: 'recruit' | 'craft'; label: string } | null
+  getInteractIntent(): { kind: 'recruit' | 'craft' | 'enter_station'; label: string } | null
   interact(): boolean
+  enterWorkstation(): Promise<boolean>
   setHudVisible(visible: boolean): void
   update(opts: {
     dtSec: number
@@ -122,6 +126,7 @@ export function createDrinksStaffController(opts: DrinksStaffControllerOptions):
   let hud: DrinksStaffHudController | null = null
   let input: DrinksStaffInputController | null = null
   let lastOnDuty = false
+  let lastGateOpen = false
   let lastFigure: THREE.Object3D | null = null
   let hudAllowed = true
   let disposed = false
@@ -131,6 +136,35 @@ export function createDrinksStaffController(opts: DrinksStaffControllerOptions):
     for (const sid of sounds) {
       opts.audio.play(sid)
     }
+  }
+
+  function syncGateState(snap: DrinksStaffSnapshot): void {
+    // 与翻板门视觉同源（值班中、在后场或下班出门滞回期间保持放行，绝不在 60fps 走出门洞时把玩家弹回后场）
+    const wantOpen = snap.staffGateOpen
+    if (wantOpen !== lastGateOpen) {
+      lastGateOpen = wantOpen
+      opts.onStaffGateOpenChange?.(wantOpen)
+    }
+  }
+
+  async function enterWorkstation(): Promise<boolean> {
+    if (disposed) return false
+    const snap = session.getSnapshot()
+    if (!snap.onDuty) return false
+    syncGateState(snap)
+    if (opts.onEnterWorkstation) {
+      const ok = await opts.onEnterWorkstation()
+      if (ok) {
+        const spot = session.anchors.teaMilkStation
+        session.updatePlayerLocalPos(spot.x, spot.z)
+        syncGateState(session.getSnapshot())
+      }
+      return Boolean(ok)
+    }
+    const spot = session.anchors.teaMilkStation
+    session.updatePlayerLocalPos(spot.x, spot.z)
+    syncGateState(session.getSnapshot())
+    return true
   }
 
   function syncRuntimeFromSnapshot(snap: DrinksStaffSnapshot): void {
@@ -146,12 +180,12 @@ export function createDrinksStaffController(opts: DrinksStaffControllerOptions):
       } else {
         uniform.unequip()
         stage.resetCharacterPose(lastFigure)
-        bgm.stop()
       }
       opts.onDutyChange?.(snap.onDuty)
     } else if (snap.onDuty && lastFigure && !uniform.isEquipped()) {
       uniform.equip(lastFigure)
     }
+    syncGateState(snap)
     flushSounds()
     hud?.setVisible(hudAllowed)
     hud?.sync(snap)
@@ -165,9 +199,11 @@ export function createDrinksStaffController(opts: DrinksStaffControllerOptions):
       getSnapshot: () => session.getSnapshot(),
       getBeatPhase: () => bgm.getBeatPhase(),
       onSelectTicket: ticketId => {
+        if (!session.getSnapshot().inBackstage) void enterWorkstation()
         session.openCraftBench(ticketId)
       },
       onOpenCraft: () => {
+        if (!session.getSnapshot().inBackstage) void enterWorkstation()
         session.openCraftBench()
       },
       onCloseCraft: () => {
@@ -199,6 +235,9 @@ export function createDrinksStaffController(opts: DrinksStaffControllerOptions):
         hud?.sync(session.getSnapshot())
       },
       isBgmMuted: () => bgm.isMuted(),
+      onEnterWorkstation: () => {
+        void enterWorkstation()
+      },
     })
 
     input = bindDrinksStaffInput({
@@ -209,7 +248,7 @@ export function createDrinksStaffController(opts: DrinksStaffControllerOptions):
     })
   }
 
-  function getInteractIntent(): { kind: 'recruit' | 'craft'; label: string } | null {
+  function getInteractIntent(): { kind: 'recruit' | 'craft' | 'enter_station'; label: string } | null {
     if (disposed) return null
     return session.getStaffInteractIntent()
   }
@@ -222,6 +261,11 @@ export function createDrinksStaffController(opts: DrinksStaffControllerOptions):
       const ok = session.clockIn()
       flushSounds()
       return ok
+    }
+    if (intent.kind === 'enter_station') {
+      void enterWorkstation()
+      flushSounds()
+      return true
     }
     if (intent.kind === 'craft') {
       const ok = session.openCraftBench()
@@ -252,19 +296,29 @@ export function createDrinksStaffController(opts: DrinksStaffControllerOptions):
     flushSounds()
 
     const snap = session.getSnapshot()
+    syncGateState(snap)
     if (snap.onDuty && lastFigure && !uniform.isEquipped()) {
       uniform.equip(lastFigure)
     }
 
-    // 进店或值班期间自动淡入店面 116 BPM BGM；离店淡出静音
-    const shouldBgmBeAudible = snap.onDuty || params.insideShop
+    // 门店前（<25m）温和外放蜜雪主题曲，进店/值班淡入满响，出街随距离衰减至 26m 静音
+    const inFullPresence = snap.onDuty || params.insideShop
+    const inStorefrontRange = Number.isFinite(params.distanceM) && params.distanceM < 25
+    const shouldBgmBeAudible = inFullPresence || inStorefrontRange
     if (shouldBgmBeAudible && !bgm.isPlaying()) {
       bgm.start()
     } else if (!shouldBgmBeAudible && bgm.isPlaying()) {
       bgm.stop()
     }
     bgm.setDistance(params.distanceM)
-    bgm.setShopPresence(shouldBgmBeAudible, 0.75)
+    if (inFullPresence) {
+      bgm.setShopPresence(true, 0.75)
+    } else if (inStorefrontRange) {
+      bgm.setShopPresence(false, 0.85)
+      bgm.setFadeTarget(0.58, 0.85)
+    } else {
+      bgm.setShopPresence(false, 0.75)
+    }
     bgm.step(params.dtSec)
 
     benchCamera.setActive(snap.craftingOpen)
@@ -285,6 +339,7 @@ export function createDrinksStaffController(opts: DrinksStaffControllerOptions):
       flushSounds()
       return ok
     },
+    enterWorkstation,
     openCraft(ticketId?: string, preferredDrinkId?: DrinkId) {
       const ok = session.openCraftBench(ticketId, preferredDrinkId ? { preferredDrinkId } : undefined)
       flushSounds()
@@ -355,6 +410,7 @@ export function createDrinksStaffController(opts: DrinksStaffControllerOptions):
     hud,
     getInteractIntent,
     interact,
+    enterWorkstation,
     setHudVisible(visible: boolean) {
       hudAllowed = Boolean(visible)
       hud?.setVisible(hudAllowed)

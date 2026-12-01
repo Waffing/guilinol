@@ -48,6 +48,16 @@ function countVerticesInside(root, vol) {
   return count
 }
 
+const isHeroSign = o => o.name.endsWith('.hero-sign')
+
+/** 门店本体包围盒（排除雨棚顶转角大头招牌子组，招牌另有专项净空断言）。 */
+function shopBodyBox(group) {
+  group.updateMatrixWorld(true)
+  const box = new THREE.Box3()
+  for (const child of group.children) if (!isHeroSign(child)) box.expandByObject(child)
+  return box
+}
+
 test('双候选蓝图每条尺寸均含有效「实拍可见」「推算」「无资料」标签与来源且数值对齐 layout', () => {
   const reports = validateAllDrinksBlueprints()
   const layout = createDefaultDrinksLayout()
@@ -91,8 +101,8 @@ test('双候选点位几何结构对齐营业工位/座位/门洞/候餐点，�
       if (o.isLight) lightNodes++
     })
     assert.equal(lightNodes, 0)
-    // IDOK-314 旗舰精修预算：≤ 13500 三角面
-    assert.ok(metrics.triangles > 300 && metrics.triangles <= 13500, `${candidate} polycount ${metrics.triangles}`)
+    // IDOK-314 旗舰精修预算 + IDOK-732 转角大头招牌：≤ 18500 三角面
+    assert.ok(metrics.triangles > 300 && metrics.triangles <= 18500, `${candidate} polycount ${metrics.triangles}`)
     assert.ok(metrics.meshes <= 30, `${candidate} expected batched draw meshes <= 30, got ${metrics.meshes}`)
     assert.equal(metrics.drawCalls, metrics.meshes)
     assert.equal(metrics.blueprintValid, true)
@@ -102,7 +112,8 @@ test('双候选点位几何结构对齐营业工位/座位/门洞/候餐点，�
     assert.equal(built.barStationContract, DRINKS_BAR_STATION_CONTRACT)
 
     const layout = built.layout
-    const box = new THREE.Box3().setFromObject(built.group)
+    const box = shopBodyBox(built.group)
+    assert.equal(built.group.children.some(isHeroSign), candidate === 'wangcheng_mall', `${candidate} hero sign presence`)
     assert.ok(box.max.x - box.min.x >= layout.width, `${candidate} width must contain layout`)
     if (candidate === 'wangcheng_mall') {
       assert.ok(box.max.y >= 3.4 && box.max.y <= 3.95, `${candidate} expected embedded 1F height 3.4..3.95m, got ${box.max.y}`)
@@ -163,37 +174,19 @@ test('双候选点位几何结构对齐营业工位/座位/门洞/候餐点，�
   }
 })
 
-test('wangcheng_mall 外立面严格遵守 maxFacadeHeightM 雨棚封顶约束（含 3D 浮雕冠顶）', () => {
+test('wangcheng_mall 外立面严格遵守 maxFacadeHeightM 雨棚封顶约束（门头去浮雕，大头招牌独立坐落雨棚顶）', () => {
   const capped = buildDrinksShopMesh({ candidate: 'wangcheng_mall', maxFacadeHeightM: 3.55 })
-  const box = new THREE.Box3().setFromObject(capped.group)
+  const box = shopBodyBox(capped.group)
   assert.ok(capped.facadeTopY <= 3.55 + 1e-6)
   assert.ok(box.max.y <= 3.58, `facade top ${box.max.y} exceeded canopy cap 3.55`)
   assert.ok(box.min.x >= -6.0 && box.max.x <= 6.0 && box.max.z <= 4.0, 'capped facade must not expand outward')
-  const relief = capped.facadeSpec.reliefHead
-  assert.ok(relief, 'north fascia must carry 3D relief head')
-  assert.ok(relief.crownTopY <= capped.facadeTopY + EPS, `relief crown ${relief.crownTopY} > facadeTopY ${capped.facadeTopY}`)
-  assert.ok(relief.maxZ < 4.0, `relief nose ${relief.maxZ} protrudes past landing`)
-  assert.ok(relief.bottomY >= capped.doorway.heightM - 0.2, 'relief must not hang into the door/glass zone')
-  // 浮雕严格收进门头面板白框：上下各 ≥5cm、总高 ≤ 80% 门头高、出挑 ≤ 0.16m、居中、距 NW 尖角 ≥ 0.75m
-  const assertReliefInFascia = (fs, label) => {
-    const r = fs.reliefHead
-    const fasciaH = fs.fasciaTopY - fs.fasciaBottomY
-    const midY = (fs.fasciaTopY + fs.fasciaBottomY) / 2
-    assert.ok(r.bottomY >= fs.fasciaBottomY + 0.05 - EPS, `${label} relief bottom ${r.bottomY} too close to fascia bottom ${fs.fasciaBottomY}`)
-    assert.ok(r.crownTopY <= fs.fasciaTopY - 0.05 + EPS, `${label} relief crown ${r.crownTopY} too close to fascia top ${fs.fasciaTopY}`)
-    assert.ok(r.crownTopY - r.bottomY <= fasciaH * 0.8 + EPS, `${label} relief height ${r.crownTopY - r.bottomY} > 80% of ${fasciaH}`)
-    assert.ok(near((r.crownTopY + r.bottomY) / 2, midY, 0.01), `${label} relief not vertically centred on fascia`)
-    assert.ok(r.depthM > 0.05 && r.depthM <= 0.16 + EPS, `${label} relief depth ${r.depthM}`)
-    assert.ok(near(r.maxZ - fs.fasciaFrontZ, r.depthM, 1e-6))
-    assert.ok(r.bounds.maxX <= 5.96 - 0.75 && r.bounds.minX >= 3.0, `${label} relief x-range ${r.bounds.minX}..${r.bounds.maxX}`)
-  }
-  assertReliefInFascia(capped.facadeSpec, 'capped')
+  assert.equal(capped.facadeSpec.reliefHead, null, 'north fascia relief head is replaced by the corner hero sign')
+  assert.ok(capped.facadeSpec.heroMascotSign, 'wangcheng must carry the corner hero sign')
   capped.dispose()
 
   const full = buildDrinksShopMesh({ candidate: 'wangcheng_mall' })
   const spec = full.facadeSpec
-  assertReliefInFascia(spec, 'full')
-  assert.ok(spec.reliefHead.crownTopY <= full.facadeTopY + EPS)
+  assert.equal(spec.reliefHead, null)
   assert.ok(spec.fasciaBottomY >= full.doorway.heightM, 'fascia must sit above the 2.75m door head')
   assert.equal(spec.eastSeamWidthM, 0.18)
   // 檐底改为 ≈0.85m 间距嵌入式筒灯（北 + 西两排）
@@ -211,6 +204,104 @@ test('wangcheng_mall 外立面严格遵守 maxFacadeHeightM 雨棚封顶约束�
     assert.equal(inside2(s.x, s.z, statue.bounds), false, `statue overlaps ${s.id}`)
   }
   full.dispose()
+})
+
+test('IDOK-732 西北转角雨棚顶 3D 大头招牌：坐实雨棚、不穿檐底 / 2F / 檐口，尺度与 45° 朝向达标', () => {
+  const zy = buildDrinksShopMesh({ candidate: 'poi_zhengyang208' })
+  assert.equal(zy.facadeSpec.heroMascotSign, null)
+  zy.seatHeroSign(4.3)
+  zy.dispose()
+
+  const built = buildDrinksShopMesh({ candidate: 'wangcheng_mall' })
+  const hero = built.facadeSpec.heroMascotSign
+  assert.ok(hero, 'wangcheng hero sign spec missing')
+  assert.ok(Object.isFrozen(hero))
+  const C = hero.hostCorner
+  const E = hero.canopyEdge
+  const heroGroup = built.group.children.find(isHeroSign)
+  assert.ok(heroGroup, 'hero sign must live in its own group (outside the cutaway group)')
+
+  // 坐实：底座沉入雨棚顶 6–8cm（缺省 y≈4.18），最低顶点即底座，远离 3.70 檐底
+  assert.equal(hero.hostCanopyTopY, meshModule.DRINKS_HOST_CANOPY_TOP_Y)
+  const sink = hero.hostCanopyTopY - hero.bottomY
+  assert.ok(sink >= 0.06 - EPS && sink <= 0.08 + EPS, `seat sink ${sink}`)
+  assert.ok(near(hero.bottomY, 4.18, 0.005), `seat y ${hero.bottomY}`)
+  assert.ok(near(hero.bounds.minY, hero.bottomY, 1e-6), `lowest vertex ${hero.bounds.minY} must be the seat ${hero.bottomY}`)
+  assert.ok(near(hero.hostCanopyUndersideY, hero.hostCanopyTopY - meshModule.DRINKS_HOST_CANOPY_SLAB_M, 1e-9))
+  // 地形 ±6cm：静态仍沉入雨棚且不触檐底；运行期 seatHeroSign 恒沉入 8cm
+  for (const dTop of [-0.06, 0.06]) {
+    const top = hero.hostCanopyTopY + dTop
+    assert.ok(hero.bottomY < top - 0.015 && hero.bottomY > top - meshModule.DRINKS_HOST_CANOPY_SLAB_M + 0.3, `static seat at dTop=${dTop}`)
+    built.seatHeroSign(top)
+    assert.ok(near(top - (hero.bottomY + heroGroup.position.y), meshModule.DRINKS_HERO_SIGN_SEAT_DEPTH_M, 1e-9), `reseat dTop=${dTop}`)
+  }
+  built.seatHeroSign(Number.NaN)
+  built.seatHeroSign(hero.hostCanopyTopY)
+  assert.ok(near(heroGroup.position.y, 0, 1e-9))
+
+  // 尺度：总高 2.75–3.15m、冠顶 7.05–7.45m（低于 2F 檐口 8.00 与弧形招牌 9.18）、头径 1.75–2.05m 且 ≥ 3.5× 旧浮雕
+  assert.ok(hero.heightM >= 2.75 && hero.heightM <= 3.15, `hero height ${hero.heightM}`)
+  assert.ok(hero.topY >= 7.05 && hero.topY <= 7.45, `hero top ${hero.topY}`)
+  assert.ok(near(hero.bounds.maxY, hero.topY, 1e-6))
+  assert.ok(hero.topY < hero.hostCorniceY - 0.5 && hero.topY < 9.18, `hero pierces cornice: ${hero.topY}`)
+  assert.ok(near(hero.hostCorniceY, 8.0, 0.001))
+  assert.ok(hero.headDiameterM >= 1.75 && hero.headDiameterM <= 2.05, `head diameter ${hero.headDiameterM}`)
+  assert.equal(hero.headDiameterM, DRINKS_SHOP_BRAND.mascot.heroSign.headDiameterM)
+  const OLD_RELIEF_H = 0.62
+  assert.ok(hero.head.maxY - hero.head.minY >= 3.5 * OLD_RELIEF_H, `head assembly ${hero.head.maxY - hero.head.minY}`)
+  // 45° 朝向西北转角：头心落在转角对角线上，冠顶高出背板上沿
+  assert.ok(near(hero.yaw, Math.PI / 4, 1e-9))
+  assert.ok(near(hero.x - C.x, hero.z - C.z, 1e-9) && hero.x > C.x, 'head centre must sit on the corner diagonal')
+  assert.ok(hero.topY > hero.backboard.centerY + hero.backboard.radiusM + 0.05, 'crown must pop above the backboard rim')
+  assert.ok(hero.backboard.backOffsetM > 0 && hero.backboard.frontOffsetM > hero.backboard.backOffsetM)
+
+  // L 形红灯箱角台：内沿贴 2F 立柱面、外沿收进雨棚外沿；背板 / 围巾底托坐入角台（零悬空）
+  const p = hero.plinth
+  assert.ok(near(p.minY, hero.bottomY, 1e-6))
+  assert.ok(p.maxX <= E.x - 0.05 && p.maxZ <= E.z - 0.05, `plinth outer edge ${p.maxX},${p.maxZ} past canopy edge`)
+  assert.ok(near(p.minX, C.x - 0.83, 0.01) && near(p.minZ, C.z - 0.87, 0.01), 'plinth arms hug both 2F faces')
+  const boardBottom = hero.backboard.centerY - hero.backboard.radiusM
+  assert.ok(boardBottom < p.maxY && boardBottom > p.maxY - 0.06, `backboard bottom ${boardBottom} vs plinth top ${p.maxY}`)
+  assert.ok(hero.head.minY < p.maxY && hero.head.minY > p.maxY - 0.05, `scarf base ${hero.head.minY} vs plinth top ${p.maxY}`)
+
+  // 零穿模 2F：所有顶点不得进入楼体象限 x < C.x 且 z < C.z
+  const quadrant = { minX: -100, maxX: C.x, minY: -100, maxY: 100, minZ: -100, maxZ: C.z }
+  assert.equal(countVerticesInside(heroGroup, quadrant), 0, 'hero sign intrudes the 2F corner')
+  // 零缝：托架底板 / 角台内沿紧贴北、西立柱面（5mm 防闪烁）
+  let westTouch = 0
+  let northTouch = 0
+  const v = new THREE.Vector3()
+  heroGroup.traverse(o => {
+    if (!o.isMesh) return
+    const pos = o.geometry.getAttribute('position')
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i)
+      if (v.y > hero.hostCanopyTopY + 0.5 && Math.abs(v.x - C.x) <= 0.006 && v.z < C.z - 0.2) westTouch++
+      if (v.y > hero.hostCanopyTopY + 0.5 && Math.abs(v.z - C.z) <= 0.006 && v.x < C.x - 0.2) northTouch++
+    }
+  })
+  assert.ok(westTouch > 0 && northTouch > 0, `brackets must sit flush on both 2F faces (${westTouch}/${northTouch})`)
+
+  // 独立材质三档、≤4 次绘制、零灯光
+  const pack = built.materials
+  const heroMats = new Set([pack.heroHeadMat, pack.heroBackboardMat, pack.heroRingMat])
+  let heroMeshes = 0
+  heroGroup.traverse(o => {
+    assert.equal(Boolean(o.isLight), false)
+    if (!o.isMesh) return
+    heroMeshes++
+    assert.ok(heroMats.has(o.material), `unexpected hero material ${o.material.name}`)
+  })
+  assert.ok(heroMeshes >= 3 && heroMeshes <= 4, `hero draw calls ${heroMeshes}`)
+  assert.ok(pack.emissiveTiers.heroHead.includes(pack.heroHeadMat))
+  assert.ok(pack.emissiveTiers.heroBackboard.includes(pack.heroBackboardMat))
+  assert.ok(pack.emissiveTiers.heroRing.includes(pack.heroRingMat))
+  built.dispose()
+
+  // 构建期可直接传入宿主雨棚顶面
+  const custom = buildDrinksShopMesh({ candidate: 'wangcheng_mall', hostCanopyTopY: 4.206 })
+  assert.ok(near(custom.facadeSpec.heroMascotSign.bottomY, 4.126, 1e-9))
+  custom.dispose()
 })
 
 test('二轮 QA P1：浅银背板 / 檐底凸面筒灯平视可见 / 西南端红柱露出 + 海报呼吸缝', () => {
@@ -477,6 +568,10 @@ test('日 / 夜三级 emissiveIntensity 显著提升：一级白字 > 二级暖�
   assert.ok(T.tier3.night > T.tier3.day && T.tier3.night <= 0.8, 'tier3 deep red must stay subdued')
   assert.ok(T.tier1.night > T.tier2.night && T.tier2.night > T.tier3.night && T.tier3.night > T.ambient.night)
   assert.ok(T.tier1.day >= 0.6, 'daytime north fascia must stay vivid, not grey')
+  // 转角大头招牌：暖柔白头部（夜间明显提亮但 ≤1，不过曝；日间非零不发黑）/ 沉稳红背板 / 暖白内灯环
+  assert.ok(T.heroHead.day > 0 && T.heroHead.night >= T.heroHead.day * 4 && T.heroHead.night <= 1, 'hero head soft warm glow')
+  assert.ok(T.heroBackboard.night > T.heroBackboard.day && T.heroBackboard.night <= 0.8, 'hero backboard red stays subdued')
+  assert.ok(T.heroRing.night > T.heroHead.night && T.heroRing.night < T.lamp.night, 'hero ring warm white, below lamp beads')
 
   const built = buildDrinksShopMesh({ candidate: 'wangcheng_mall' })
   const m = built.materials
@@ -486,6 +581,9 @@ test('日 / 夜三级 emissiveIntensity 显著提升：一级白字 > 二级暖�
     tier2: m.warmGlowMat.emissiveIntensity,
     tier3: m.fasciaBackMat.emissiveIntensity,
     ambient: m.solidMat.emissiveIntensity,
+    heroHead: m.heroHeadMat.emissiveIntensity,
+    heroBackboard: m.heroBackboardMat.emissiveIntensity,
+    heroRing: m.heroRingMat.emissiveIntensity,
   })
   built.setNight(0)
   const day = read()
@@ -498,6 +596,15 @@ test('日 / 夜三级 emissiveIntensity 显著提升：一级白字 > 二级暖�
   assert.ok(night.tier3 > day.tier3 && night.tier3 <= 0.8, 'tier3 deep red subdued')
   assert.ok(night.tier1 > night.tier2 && night.tier2 > night.tier3 && night.tier3 > night.ambient)
   assert.ok(dusk.tier1 > day.tier1 && dusk.tier1 < night.tier1, 'setNight must interpolate')
+  for (const key of ['heroHead', 'heroBackboard', 'heroRing']) {
+    assert.ok(near(day[key], T[key].day, 1e-9) && near(night[key], T[key].night, 1e-9), `${key} tier endpoints`)
+    assert.ok(dusk[key] > day[key] && dusk[key] < night[key], `${key} must interpolate`)
+  }
+  // 头部五官经调色板自发光遮罩保留色相（蓝瞳 / 橙鼻非纯白），夜间仍可读
+  const sw = m.swatches
+  assert.notEqual(sw.mascotIris.hex.toLowerCase(), sw.mascotBody.hex.toLowerCase())
+  assert.ok(sw.mascotPupil.glow < sw.mascotBody.glow && sw.mascotEyeOutline.glow < sw.mascotBody.glow, 'dark features stay dark at night')
+  assert.equal(sw.mascotBlush.hex, DRINKS_SHOP_BRAND.mascot.colors.blush)
   assert.equal(m.getNight(), 0.5)
   built.setNight(Number.NaN)
   assert.equal(m.getNight(), 0)
@@ -561,6 +668,9 @@ test('dispose() 完整释放全部几何 / 材质 / 纹理且幂等（零泄漏�
       pack.menuScreenMat,
       pack.decalMat,
       pack.warmGlowMat,
+      pack.heroHeadMat,
+      pack.heroBackboardMat,
+      pack.heroRingMat,
     ]) {
       materials.add(mat)
     }
