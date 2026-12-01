@@ -40,6 +40,7 @@ export function emoteWheel(
     button.setAttribute('aria-label', entry.label)
     button.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + icons[i] + '"/></svg>'
     button.onclick = () => choose(i)
+    button.onfocus = () => select(i)
     disc.append(button)
     return button
   })
@@ -69,11 +70,12 @@ export function emoteWheel(
     }
     close()
   }
-  function open() {
+  function open(focus = false) {
     if (!allowed() || !emotesEnabled()) return
     overlay.hidden = false
     dx = dy = 0
     select(-1)
+    if (focus) slots.find((slot) => !slot.disabled)?.focus()
   }
   function angle(x: number, y: number) {
     const n = slots.length
@@ -102,12 +104,12 @@ export function emoteWheel(
     pointer(event)
     choose(selected)
   }
-  toggle.onclick = open
+  toggle.onclick = () => open()
   window.addEventListener('keydown', (event) => {
     if (!allowed() || !emotesEnabled() || isGlobalHotkeyBlocked(event.target) || !hits(event.code, 'emote'))
       return
     event.preventDefault()
-    if (!timer && !event.repeat) timer = window.setTimeout(open, 200)
+    if (!timer && !event.repeat) timer = window.setTimeout(() => open(), 200)
   })
   window.addEventListener('keyup', (event) => {
     if (!hits(event.code, 'emote') || !timer) return
@@ -121,7 +123,14 @@ export function emoteWheel(
   })
   window.addEventListener('blur', close)
   return {
+    open,
     close,
+    get shown() {
+      return !overlay.hidden
+    },
+    get ready() {
+      return allowed() && emotesEnabled()
+    },
     sync() {
       const visible = allowed() && emotesEnabled()
       if (toggle.hidden === visible) toggle.hidden = !visible

@@ -13,6 +13,8 @@ export interface Walker {
   probe?():{surfaceY?:number; foot?:number; renderY?:number}
   /** Raise/relax the right arm while a camera is equipped (IDOK-188). */
   setCameraHold?(on:boolean,pose?:{aim?:{forward?:number;up?:number;side?:number}}):void
+  /** The walk-mode emote wheel, reused by the photo mode 「动作」 key (IDOK-226). */
+  emotes?:{open(focus?:boolean):void; close():void; readonly shown:boolean; readonly ready:boolean}
   /** Solid world at a point (drone avoidance + crash detection, IDOK-529). */
   blockedAt?(x:number,y:number,z:number):boolean
   /** Water surface height at x/z, or null on dry land (IDOK-529). */

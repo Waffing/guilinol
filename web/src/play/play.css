@@ -75,7 +75,9 @@ body[data-mifen-indoor="1"] .dock .btn-mode{display:none!important}
   /* 景册条已有计数签（margin-left:auto 顶到右边），键帽紧跟在签后 */
   .dock-buttons>.dock-book[aria-keyshortcuts]::after{margin-left:0}
 }
-body[data-photo=on] :is(output,.hint,footer,.sky-ui,.walk-ui,.dock,.toast,.spot-card,.book,.summit-pill,.minimap,.road-name,.hud-me,.emote-toggle,.emote-overlay){display:none!important}
+body[data-photo=on] :is(output,.hint,footer,.sky-ui,.walk-ui,.dock,.toast,.spot-card,.book,.summit-pill,.minimap,.road-name,.hud-me,.emote-toggle){display:none!important}
+/* IDOK-226：拍照里「动作」键借用表情轮盘；快门/录像期间收起。 */
+body[data-photo-busy] .emote-overlay{display:none!important}
 
 /* Minimap: a paper disc with a thin rim; north tick on top. */
 .minimap{position:relative;width:132px;height:132px;padding:0;border-radius:50%;overflow:hidden;cursor:pointer;background:var(--ui-paper-3);
@@ -266,7 +268,7 @@ body:not([data-hud=street]) .road-name{font:var(--ui-fs-xs)/1 var(--ui-serif);le
 .chips{display:flex;gap:2px;padding:2px;border-radius:var(--ui-r-xs);background:var(--ui-fill);box-shadow:inset 0 0 0 1px var(--ui-line)}
 .chips button{position:relative;display:inline-flex;align-items:center;gap:4px;font:13px var(--ui-serif);letter-spacing:.06em;color:var(--ui-text-2);background:none;border:0;border-radius:var(--ui-r-xs);
   padding:4px 9px;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background var(--ui-fast),color var(--ui-fast),transform var(--ui-fast)}
-.chips button:hover{color:var(--ui-text);background:var(--ui-wash-hover)}
+.chips button:hover{color:var(--ui-text);background:var(--ui-wash-hover)}.chips button:disabled{opacity:.3;cursor:default}
 .chips button:active{color:var(--ui-paper);background:var(--ui-wash-press);transform:scale(var(--ui-press));transition-duration:var(--ui-press-t);transition-timing-function:var(--ui-ease-press)}
 .chips button.on{color:var(--ui-ink);background:var(--ui-paper)}.chips button.on:hover{background:var(--ui-paper-hi)}
 .chips button:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:-1px}

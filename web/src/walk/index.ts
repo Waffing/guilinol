@@ -4558,6 +4558,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       mash:()=>knockdown.recordRecoverMash(),
       forceRise:(instant?:boolean)=>knockdown.forceRise(instant),
     },
+    // IDOK-226：拍照模式的「动作」键借用同一只表情轮盘。
+    emotes:wheel,
     triggerBikeSlipKnockdown:triggerBikeSlipKnockdownAction,
     get yaw(){return yaw},get pitch(){return pitch},
     /** Continue walking from an exact pose (seamless scene swap): no spawn search, no stream wait, no camera snap-back. */
