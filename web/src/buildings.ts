@@ -3,6 +3,7 @@ import type {Wall} from './wall-occlusion'
 import {buildingColor} from './look/buildings'
 import {getBuildingOverride, type BuildingOverride} from './city-upgrade/state'
 import {floorLine,levelFloor,NO_SHOP,storefrontBand} from './city-upgrade/storefront'
+import {legacyHiddenParts} from './legacy-hidden'
 
 type Pair=[number,number]
 type Vertex=[number,number,number]
@@ -73,8 +74,11 @@ export function buildingGeometry(
   const trim:number[] = [], occlusion:number[] = []
   const occluders:Wall[]=[]
   let cursor=0
+  // Packed vertex, generated vertex and occluder offsets at each part start, so hidden parts can be cut out.
+  const hidden=legacyHiddenParts(tileX,tileZ,index=>parts[index]?.[5]),marks:[number,number,number][]=[]
   for(let partIdx=0;partIdx<parts.length;partIdx++){
     const part=parts[partIdx]
+    marks.push([cursor,xyz.length/3,occluders.length])
     const [base,origTop,loops,origKind,origFloors,seed,anchor,rectangle,complex,raised,walkPlane]=part
     const startVertex=cursor
     if(isLegacyKuiguangSliver(tileX,tileZ,part)){
@@ -287,6 +291,19 @@ export function buildingGeometry(
     const a=pt(-halfLength,level,-halfWidth),b=pt(halfLength,level,-halfWidth),c=pt(halfLength,level,halfWidth),d=pt(-halfLength,level,halfWidth)
     const start=pt(-ridge,height,0),end=pt(ridge,height,0)
     face([a,b,end,start]);face([d,start,end,c]);face([a,start,d]);face([b,c,end])
+  }
+  if(hidden.size){
+    marks.push([cursor,xyz.length/3,occluders.length])
+    const drop=new Uint8Array(xyz.length/3)
+    for(const index of [...hidden].sort((a,b)=>b-a)){
+      const [packed,generated,occluder]=marks[index],[packedEnd,generatedEnd,occluderEnd]=marks[index+1]
+      drop.fill(1,packed,packedEnd);drop.fill(1,generated,generatedEnd);occluders.splice(occluder,occluderEnd-occluder)
+    }
+    for(const list of [faces,trim]){
+      let kept=0
+      for(let i=0;i<list.length;i+=3)if(!drop[list[i]]&&!drop[list[i+1]]&&!drop[list[i+2]]){list[kept++]=list[i];list[kept++]=list[i+1];list[kept++]=list[i+2]}
+      list.length=kept
+    }
   }
   const geom=new THREE.BufferGeometry(),colors:number[]=new Array(kinds.length*3)
   const tmpColor=new THREE.Color()

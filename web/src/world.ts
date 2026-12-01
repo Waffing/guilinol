@@ -4,6 +4,7 @@ import {allocateWithDowngrade} from './lib/memory-alloc'
 import {fetchValidatedAsset,setAssetFailureReporter} from './lib/rapier-wasm'
 import * as THREE from 'three'
 import {buildingGeometry,hangingFoundations,isLegacyKuiguangSliver,type Building} from './buildings'
+import {legacyHiddenParts} from './legacy-hidden'
 import {ensureShardForTile,hasShardForTile} from './city-upgrade/state'
 import {loadStreetGeometry} from './street-loader'
 import type {StationPavingStyle,Streets} from './street-worker'
@@ -39,7 +40,9 @@ export function physicalBuildingRings(tile:Tile, rendered:Building[]):Building[]
     physical[2]=loops
     return physical
   })
-  return tile.x===-1536 && tile.z===-256 ? rings.filter(part=>!isLegacyKuiguangSliver(tile.x,tile.z,part)) : rings
+  const hidden=legacyHiddenParts(tile.x,tile.z,index=>rendered[index]?.[5])
+  return tile.x===-1536 && tile.z===-256 || hidden.size
+    ? rings.filter((part,index)=>!hidden.has(index) && !isLegacyKuiguangSliver(tile.x,tile.z,part)) : rings
 }
 export interface Manifest {
   airportProps?:Asset
