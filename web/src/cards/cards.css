@@ -109,25 +109,29 @@
 .cd-t-doudizhu { --felt: #132c3f; }
 .cd-felt { position: relative; flex: 1; min-height: 0; overflow: hidden; color: #f7f0df; background: radial-gradient(circle at 50% 40%, rgba(255, 240, 210, .16), transparent 70%); }
 .cd-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.cd-notes { position: absolute; left: 12px; top: 10px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 34%; font-size: 12px; }
-.cd-notes > span { padding: 3px 10px; border-radius: 12px; background: rgba(0, 0, 0, .42); }
-.cd-seat { position: absolute; display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 8px; row-gap: 2px; min-width: 112px; padding: 7px 12px; border-radius: 12px; background: rgba(18, 14, 10, .68); box-shadow: inset 0 0 0 1px rgba(255, 240, 210, .18); font-size: 13px; transition: box-shadow .2s; }
-.cd-seat.turn { box-shadow: inset 0 0 0 2px #ffc24a, 0 0 18px rgba(255, 194, 74, .5); }
-.cd-seat.turn::after { content: ''; position: absolute; inset: 0; border-radius: 12px; box-shadow: 0 0 0 2px #ffc24a; animation: cd-turn 1.4s ease-out infinite; pointer-events: none; }
-@keyframes cd-turn { from { opacity: .8; transform: scale(1); } to { opacity: 0; transform: scale(1.14); } }
-.cd-at-top { top: 10px; left: 66%; }
-.cd-at-left { left: 10px; top: 42%; }
-.cd-at-right { right: 10px; top: 42%; }
-.cd-at-bottom { left: 12px; bottom: 10px; }
-.cd-seat-tag { grid-row: 1 / 3; min-width: 30px; height: 30px; padding: 0 5px; display: grid; place-items: center; border-radius: 8px; background: #a8372b; color: #fff6e4; font-size: 13px; font-weight: 700; }
+/* 局况挂在顶栏，桌面只留牌和人。 */
+.cd-meta { display: none; }
+.cards-root.playing .cd-meta { display: flex; flex: 1; min-width: 0; flex-wrap: wrap; align-items: center; gap: 6px; color: #5a442a; font-size: 13px; }
+.cd-meta > span { padding: 3px 10px; border-radius: 4px; background: rgba(255, 252, 240, .6); box-shadow: inset 0 0 0 1px rgba(124, 96, 56, .3); white-space: nowrap; }
+.cd-meta > .cd-net-tag { background: #a8372b; color: #fff6e4; box-shadow: none; }
+/* 座牌：漆木小匾，左边一方朱印写方位或身份；对手的座牌贴着 3D 桌边（--at-* 由 table3d 每帧写入）。 */
+.cd-felt { --seat-w: 150px; }
+.cd-seat { position: absolute; box-sizing: border-box; width: var(--seat-w); display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 9px; row-gap: 2px; padding: 7px 12px 7px 8px; border-radius: 6px; background: linear-gradient(160deg, rgba(58, 24, 14, .9), rgba(24, 12, 8, .9)); box-shadow: inset 0 0 0 1px rgba(217, 165, 78, .5), inset 0 0 0 4px rgba(24, 12, 8, .9), inset 0 0 0 5px rgba(217, 165, 78, .22), 0 8px 18px rgba(0, 0, 0, .4); font-size: 13px; transition: box-shadow .2s, left .25s ease-out, top .25s ease-out; }
+.cd-seat.turn { box-shadow: inset 0 0 0 2px #ffc24a, inset 0 0 0 4px rgba(24, 12, 8, .9), 0 0 22px rgba(255, 194, 74, .55); }
+.cd-seat.turn::after { content: ''; position: absolute; inset: 0; border-radius: 6px; box-shadow: 0 0 0 2px #ffc24a; animation: cd-turn 1.4s ease-out infinite; pointer-events: none; }
+@keyframes cd-turn { from { opacity: .8; transform: scale(1); } to { opacity: 0; transform: scale(1.12); } }
+.cd-at-top { left: clamp(8px, calc(var(--at-top-x, 50%) - var(--seat-w) / 2), calc(100% - var(--seat-w) - 8px)); top: clamp(6px, calc(var(--at-top-y, 64px) - 66px), 40%); }
+.cd-at-left { left: clamp(8px, calc(var(--at-left-x, 170px) - var(--seat-w) - 14px), calc(100% - var(--seat-w) - 8px)); top: clamp(6px, calc(var(--at-left-y, 45%) - 28px), calc(100% - 70px)); }
+.cd-at-right { left: clamp(8px, calc(var(--at-right-x, 100% - 170px) + 14px), calc(100% - var(--seat-w) - 8px)); top: clamp(6px, calc(var(--at-right-y, 45%) - 28px), calc(100% - 70px)); }
+.cd-seat-tag { grid-row: 1 / 3; min-width: 32px; height: 32px; padding: 0 4px; box-sizing: border-box; display: grid; place-items: center; border-radius: 3px; background: #a8372b; color: #fff6e4; font-family: var(--ui-serif, serif); font-size: 15px; font-weight: 700; box-shadow: inset 0 0 0 2px #a8372b, inset 0 0 0 3px rgba(255, 240, 210, .55); }
 .cd-seat-tag:empty { display: none; }
-.cd-seat-name { white-space: nowrap; }
+.cd-seat-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff1d6; }
 .cd-seat-name em { margin-left: 5px; padding: 0 4px; border-radius: 4px; background: #d9a441; color: #3a2508; font-style: normal; font-size: 11px; }
 .cd-seat-hand { color: #cfc4ae; font-size: 12px; }
 .cd-seat-hand b { display: inline-block; color: #fff6e4; }
 .cd-seat-hand.low, .cd-seat-hand.low b { color: #ff9d8a; font-weight: 700; }
 .cd-say { position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(-50%); padding: 3px 12px; border-radius: 12px; background: #fff6e4; color: #4a3518; font-size: 13px; font-weight: 700; white-space: nowrap; z-index: 2; }
-.cd-at-bottom .cd-say { top: auto; bottom: calc(100% + 6px); }
+.cd-me .cd-say { top: auto; bottom: calc(100% + 6px); }
 .cd-learn { margin-top: 16px; padding: 11px 20px; border: 0; border-radius: 10px; background: #2f6b5d; color: #fff; font: inherit; font-size: 15px; cursor: pointer; box-shadow: 0 4px 0 #1a4439; }
 .cd-learn.fresh { background: #a8372b; box-shadow: 0 4px 0 #7b281f; }
 /* 字牌教学 */
@@ -151,18 +155,28 @@
 .cd-tut p.cd-tut-note { color: #a8372b; }
 .cd-tut p.cd-tut-note.ok { color: #2f6b5d; }
 .cd-tut-nav { margin-top: auto; padding: 8px 0 6px; }
-.cd-seat-score { position: absolute; right: 12px; bottom: 7px; color: #ffd782; font-size: 12px; }
-.cd-seat-melds { grid-column: 1 / -1; display: flex; gap: 4px; }
+.cd-seat-score { position: absolute; right: 12px; bottom: 7px; color: #ffd782; font-size: 12px; font-variant-numeric: tabular-nums; }
+.cd-seat-melds { grid-column: 1 / -1; display: flex; gap: 4px; padding-right: 44px; }
 .cd-seat-melds:empty { display: none; }
-.cd-seat-melds em { padding: 0 5px; border-radius: 4px; background: rgba(255, 240, 210, .18); font-style: normal; font-size: 11px; }
+.cd-seat-melds em { padding: 0 5px; border-radius: 4px; background: rgba(255, 240, 210, .18); color: #f7ead0; font-style: normal; font-size: 11px; }
+.cd-seat-melds em i { margin-left: 1px; font-style: normal; font-size: 10px; color: #ffd782; }
 .cd-discard { position: absolute; inset: 20% 18%; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 8px 5px; }
 .cd-resync { position: absolute; right: 12px; bottom: 10px; min-width: var(--ui-hit, 42px); min-height: var(--ui-hit, 42px); display: inline-flex; align-items: center; justify-content: center; padding: 8px 14px; border: 1px solid rgba(247, 240, 223, .5); border-radius: 6px; background: rgba(0, 0, 0, .35); color: #f7f0df; font: inherit; font-size: 12px; cursor: pointer; }
 
 /* 自己的手牌 */
-.cd-dock { position: relative; container-type: inline-size; padding: 8px 14px 24px; background: linear-gradient(#5d3b22, #3f2716); box-shadow: 0 -3px 0 rgba(255, 220, 170, .18), 0 -12px 24px rgba(0, 0, 0, .35); z-index: 5; }
-.cd-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; margin-bottom: 10px; }
+/* 手牌坞＝桌沿下方的大漆托盘：描金口沿、内唇压暗、灯笼余光落在盘心，细木纹只隐约可见。 */
+.cd-dock { position: relative; container-type: inline-size; padding: 8px 14px 20px; background: radial-gradient(70% 120% at 50% -20%, rgba(255, 168, 92, .16), transparent 60%), repeating-linear-gradient(178deg, rgba(255, 214, 170, .022) 0 1px, transparent 1px 6px), linear-gradient(#512817, #2e150b); box-shadow: inset 0 1px 0 rgba(236, 190, 120, .62), inset 0 3px 0 rgba(70, 26, 10, .7), inset 0 12px 20px rgba(0, 0, 0, .32), 0 -12px 24px rgba(0, 0, 0, .35); z-index: 5; }
+/* 决策托盘：提示语紧挨着按钮，整组居中压在手牌正上方，视线不用横跨整屏。 */
+.cd-bar { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px 18px; min-height: 46px; margin-bottom: 6px; }
+/* 结算浮层的按钮会落到托盘上，提示字别从按钮缝里露出来；结果由结算浮层播报，DOM 留着给校验。 */
+.cd-table:has(.cd-result) .cd-bar { visibility: hidden; }
 .cd-prompt { display: flex; align-items: center; gap: 10px; margin: 0; color: #ffe9c4; font-size: 15px; }
-.cd-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.cd-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.cd-actions:empty { display: none; }
+/* 自己的座牌靠手牌坞左缘，手牌仍在整屏正中。 */
+.cd-me { --seat-w: 136px; left: 14px; bottom: 20px; }
+.cd-me .cd-seat-score { position: static; grid-column: 2; }
+.cd-me .cd-seat-melds { padding-right: 0; }
 .cd-act { --edge: #b99f6b; flex: none; min-width: var(--ui-hit, 42px); min-height: 44px; white-space: nowrap; padding: 10px 22px; border: 0; background: #f4e6c8; color: #4a3518; font-size: 16px; box-shadow: 0 4px 0 var(--edge); }
 .cd-act:not(:disabled):hover { transform: translateY(-1px); }
 .cd-act.cd-tone-primary { --edge: #1a5644; background: #2f8b6f; color: #fff; }
@@ -172,10 +186,33 @@
 .cd-act.cd-tip { --edge: #8a6420; background: #d9a441; color: #3a2508; }
 .cd-act:not(:disabled):active { transform: translateY(3px); box-shadow: 0 1px 0 var(--edge); }
 .cd-act:disabled { opacity: .45; cursor: default; transform: none; }
+/* 决策托盘的键：主动作盖残边朱印，胡/自摸/叫地主是加金框的大印，过/不要/吃是金线漆匾，提示是一张宣纸签。 */
+.cd-bar .cd-act { min-height: 46px; padding: 0 26px; border-radius: 2px; font: 700 17px/1 var(--ui-serif, serif); letter-spacing: .1em; box-shadow: none; transition: transform .12s, background .15s, color .15s; }
+.cd-bar .cd-act:not(:disabled):hover { transform: translateY(-1px); }
+.cd-bar .cd-act:not(:disabled):active { transform: scale(.96); box-shadow: none; }
+.cd-bar .cd-act:focus-visible { outline: 1.5px solid #fff6e4; outline-offset: -6px; }
+.cd-bar .cd-act.cd-tone-primary, .cd-bar .cd-act.cd-tone-seal { color: #fff6e4; text-shadow: 0 1px 0 rgba(70, 8, 0, .45); -webkit-mask: var(--ui-mask-bar) center / 100% 100% no-repeat; mask: var(--ui-mask-bar) center / 100% 100% no-repeat; }
+.cd-bar .cd-act.cd-tone-primary { background: linear-gradient(#c94a30, #a5321f); box-shadow: inset 0 0 0 4px #b33b25, inset 0 0 0 5px rgba(255, 236, 205, .5); }
+.cd-bar .cd-act.cd-tone-primary:not(:disabled):hover { background: linear-gradient(#d65a3d, #b23a26); }
+/* 置灰：朱漆没上的素木匾，框线还在、字退成墨痕，看得出是「打出」但点不了。 */
+.cd-bar .cd-act.cd-tone-primary:disabled { opacity: 1; cursor: default; background: linear-gradient(#4a2416, #391a0f); color: rgba(240, 205, 175, .46); text-shadow: none; box-shadow: inset 0 0 0 4px #3f1e12, inset 0 0 0 5px rgba(201, 74, 48, .42); }
+.cd-bar .cd-act.cd-tone-seal { min-height: 54px; padding: 0 30px; font-size: 20px; background: radial-gradient(120% 140% at 30% 20%, #e2623f, #9c2616 72%); box-shadow: inset 0 0 0 4px #a72c19, inset 0 0 0 5px #f2c66e, inset 0 0 0 7px #a72c19, inset 0 0 0 8px rgba(242, 198, 110, .55); }
+.cd-bar .cd-act.cd-tone-seal:not(:disabled):hover { background: radial-gradient(120% 140% at 30% 20%, #ee7350, #ab301d 72%); }
+.cd-bar .cd-act.cd-tone-ghost { border: 0; background: #2a140b; color: #f4e6c8; box-shadow: inset 0 0 0 1px rgba(217, 165, 78, .6), inset 0 0 0 4px #2a140b, inset 0 0 0 5px rgba(217, 165, 78, .28); }
+.cd-bar .cd-act.cd-tone-ghost:not(:disabled):hover { color: #fff6e4; background: #3a1d10; box-shadow: inset 0 0 0 1px rgba(242, 198, 110, .8), inset 0 0 0 4px #3a1d10, inset 0 0 0 5px rgba(242, 198, 110, .4); }
+.cd-bar .cd-act.cd-tip { display: inline-flex; align-items: center; gap: 7px; padding: 0 18px 0 14px; font-size: 15px; letter-spacing: .06em; background: linear-gradient(#f6ecd4, #e8d9b6); color: #4a3518; box-shadow: inset 3px 0 0 #a8372b, 0 2px 0 rgba(0, 0, 0, .28); }
+.cd-bar .cd-act.cd-tip::before { content: ''; width: 18px; height: 18px; background: currentColor; -webkit-mask: url("../ui/ico-book.svg") center / contain no-repeat; mask: url("../ui/ico-book.svg") center / contain no-repeat; }
+.cd-bar .cd-act.cd-tip:not(:disabled):hover { background: linear-gradient(#fbf3df, #efe2c2); }
 .cd-hand { display: flex; justify-content: center; align-items: flex-end; min-height: 70px; padding-top: 16px; }
-.cd-hand .cd-face { cursor: pointer; transition: transform .12s; }
-@media (hover: hover) { .cd-hand .cd-face:hover { transform: translateY(-5px); } }
-.cd-hand .cd-face.on { transform: translateY(-16px); }
+/* 手牌是实体卡：--lift 管抬起，--rx/--ry 跟鼠标倾斜（anim.ts bindTilt），::after 是随指针走的高光。 */
+.cd-hand .cd-face { --lift: 0px; --rx: 0deg; --ry: 0deg; position: relative; cursor: pointer; transform: translateY(var(--lift)) perspective(520px) rotateX(var(--rx)) rotateY(var(--ry)); transition: transform .26s cubic-bezier(.3, 1.45, .5, 1), box-shadow .2s; }
+.cd-hand .cd-face.tilt { transition: transform .09s linear, box-shadow .2s; }
+.cd-hand .cd-face::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .2s; background: radial-gradient(circle at var(--mx, 50%) var(--my, 24%), rgba(255, 252, 238, .5), rgba(255, 236, 190, .12) 34%, transparent 62%), linear-gradient(118deg, transparent 38%, rgba(255, 214, 140, .16) 50%, transparent 62%); }
+.cd-hand .cd-face.tilt::after, .cd-hand .cd-face.on::after { opacity: 1; }
+@media (hover: hover) { .cd-hand .cd-face:hover { --lift: -7px; box-shadow: 0 12px 16px rgba(0, 0, 0, .3); } }
+.cd-hand .cd-face.on { --lift: -16px; box-shadow: 0 14px 18px rgba(0, 0, 0, .38), 0 0 0 2px rgba(255, 194, 74, .85); }
+.cd-glint { position: absolute; inset: 0 auto 0 0; width: 45%; pointer-events: none; border-radius: inherit; background: linear-gradient(90deg, transparent, rgba(255, 246, 214, .85), transparent); }
+.cd-face:has(.cd-glint) { overflow: hidden; }
 .cd-hand .cd-face:focus-visible { outline: 3px solid #ffc24a; outline-offset: 2px; }
 .cd-h-mahjong { gap: 3px; }
 .cd-h-mahjong .cd-face { --w: min(62px, (100cqw - 80px) / (var(--n) + .5)); }
@@ -189,13 +226,19 @@
 .cd-waits span { display: inline-flex; flex-direction: column; align-items: center; gap: 9px; }
 .cd-waits i { font-style: normal; font-size: 11px; color: #cfc4ae; }
 
-.cd-result { position: absolute; inset: 0; z-index: 10; overflow: hidden; display: grid; place-content: center; justify-items: center; gap: 8px; padding: 12px; background: rgba(24, 16, 10, .55); text-align: center; }
+.cd-result { position: absolute; inset: 0; z-index: 10; overflow: hidden; display: grid; place-content: center; justify-items: center; gap: 8px; padding: 12px; background: radial-gradient(ellipse 46% 52% at 50% 50%, rgba(14, 9, 6, .84), rgba(14, 9, 6, .62) 62%, rgba(24, 16, 10, .42)); text-align: center; }
+/* 结算压在牌桌上时，上一声「碰」「杠」不再浮在战绩中间。 */
+.cards-panel:has(.cd-result) .cd-shout:not(.cd-shout-hu) { display: none; }
 .cd-result h3 { margin: 0; font-size: 44px; letter-spacing: 8px; color: #fff6e4; text-shadow: 0 3px 0 rgba(0, 0, 0, .4); }
 .cd-result p { margin: 0; color: #f0e2c6; font-size: 15px; }
 .cd-result strong { font-size: 34px; }
 .cd-result strong.win { color: #ffd782; }
 .cd-result strong.lose { color: #d9b7a9; }
 .cd-result div { display: flex; gap: 12px; margin-top: 10px; }
+.cd-result .cd-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 10px; max-width: min(560px, 92vw); }
+.cd-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 12px; border: 1.5px solid rgba(230, 190, 120, .5); border-radius: 5px 7px 5px 8px; background: rgba(46, 24, 12, .78); color: #f4e6c8; font: 600 15px/1.25 var(--ui-serif); }
+.cd-chip i { font-style: normal; font-size: 12px; color: #ffcf7a; }
+.cd-chip.total { border-color: rgba(255, 226, 180, .7); background: radial-gradient(circle at 34% 28%, #c8493a, #a8372b 60%, #86261c); color: #fff3dc; font-size: 17px; font-weight: 800; box-shadow: inset 0 0 0 2px rgba(255, 236, 200, .28), 0 4px 12px rgba(0, 0, 0, .35); }
 .cd-bill { list-style: none; margin: 4px 0 0; padding: 8px 18px; border-radius: 10px; background: rgba(0, 0, 0, .4); color: #f0e2c6; font-size: 14px; }
 .cd-bill li { display: flex; justify-content: space-between; gap: 40px; line-height: 1.8; }
 
@@ -222,7 +265,24 @@
 .cd-board-note { margin: 14px 0 0; text-align: center; color: #7c6242; font-size: 12px; line-height: 1.6; }
 
 .cd-fly { position: relative; z-index: 6; will-change: transform; }
-.cd-shout { position: absolute; z-index: 8; left: 50%; top: 45%; pointer-events: none; padding: 4px 22px; border-radius: 10px; background: #a8372b; color: #fff6e4; font-size: 40px; letter-spacing: 8px; text-indent: 8px; white-space: nowrap; box-shadow: 0 8px 26px rgba(20, 14, 8, .45), inset 0 0 0 2px rgba(255, 240, 210, .45); }
+/* 喊牌墨印：容器是牌桌中心的一个点，子元素用 translate 属性居中，好让 WAAPI 的 transform 叠在上面。 */
+.cd-shout { position: absolute; z-index: 11; left: 50%; top: 45%; width: 0; height: 0; pointer-events: none; }
+.cd-shout > * { position: absolute; left: 0; top: 0; translate: -50% -50%; }
+.cd-shout b { display: grid; place-items: center; box-sizing: border-box; min-width: 116px; height: 116px; padding: 0 18px; border-radius: 16px 22px 14px 24px / 22px 14px 24px 16px; background: radial-gradient(circle at 34% 28%, #cc4c3c, #a8372b 55%, #82241a); color: #fff3dc; font: 900 70px/1 var(--ui-serif); white-space: nowrap; text-shadow: 0 3px 0 rgba(70, 12, 6, .45); box-shadow: 0 14px 34px rgba(20, 8, 4, .55), inset 0 0 0 4px #a8372b, inset 0 0 0 6px rgba(255, 232, 196, .55); }
+.cd-shout b.wide { font-size: 56px; letter-spacing: 4px; }
+.cd-shout-hu b, .cd-shout-gang b, .cd-shout-boom b { min-width: 136px; height: 136px; font-size: 84px; }
+.cd-shout-hu b { box-shadow: 0 0 46px rgba(255, 196, 96, .55), 0 14px 34px rgba(20, 8, 4, .55), inset 0 0 0 4px #a8372b, inset 0 0 0 7px #f2c66d; }
+.cd-shout-ring { width: 130px; height: 130px; border: 3px solid rgba(255, 222, 160, .9); border-radius: 50%; box-shadow: 0 0 18px rgba(255, 200, 110, .55), inset 0 0 12px rgba(255, 200, 110, .4); }
+.cd-shout-rays { width: 380px; height: 380px; border-radius: 50%; background: repeating-conic-gradient(rgba(255, 212, 120, .5) 0 5deg, transparent 5deg 15deg); -webkit-mask: radial-gradient(circle, #000 16%, transparent 68%); mask: radial-gradient(circle, #000 16%, transparent 68%); }
+.cd-shout-boom .cd-shout-rays { background: repeating-conic-gradient(rgba(255, 128, 64, .55) 0 6deg, transparent 6deg 16deg); }
+.cd-splat { width: var(--s, 8px); height: var(--s, 8px); border-radius: 50% 44% 56% 48%; background: #8f2219; }
+.cd-splat.gold { background: #ffcd70; box-shadow: 0 0 8px rgba(255, 190, 90, .8); }
+/* 胡牌鞭炮红纸屑：桌顶炸开、翻着面飘落 */
+.cd-confetti { position: absolute; inset: 0; z-index: 12; overflow: hidden; pointer-events: none; perspective: 700px; }
+.cd-confetti i { position: absolute; left: 50%; top: 30%; width: var(--w, 7px); height: calc(var(--w, 7px) * 1.55); border-radius: 1px; background: linear-gradient(160deg, #e0412f, #a91f17 70%); box-shadow: 0 1px 2px rgba(60, 8, 4, .35); backface-visibility: visible; }
+.cd-confetti i:nth-child(3n) { background: linear-gradient(160deg, #f05a3c, #c22b1d); }
+.cd-confetti i.gold { background: linear-gradient(150deg, #fff0b8, #f2bd52 45%, #b77d22); box-shadow: 0 0 6px rgba(255, 200, 100, .7); }
+.cd-burst { position: absolute; inset: 0; z-index: 7; pointer-events: none; opacity: 0; background: radial-gradient(circle at 50% 45%, rgba(255, 216, 140, .5), rgba(255, 176, 84, .16) 38%, transparent 64%); }
 .cd-coin { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; pointer-events: none; border-radius: 50%; background: #d9a441; box-shadow: inset 0 0 0 2px #9c6b18; }
 .cd-coin::after { content: ''; position: absolute; inset: 7px; background: #6b4a14; }
 
@@ -230,13 +290,14 @@
   .cards-root.playing .cards-panel { width: 100vw; height: 100dvh; border: 0; }
   .cd-hall { grid-template-columns: 1fr; height: auto; }
   .cd-door { min-height: 190px; padding: 14px; }
-  .cd-seat { min-width: 0; padding: 5px 8px; font-size: 12px; }
+  .cd-shout { scale: .72; }
+  .cd-felt { --seat-w: 112px; }
+  .cd-seat { padding: 5px 8px 5px 6px; column-gap: 6px; font-size: 12px; }
   .cd-seat-score { position: static; grid-column: 2; }
-  .cd-seat-tag { min-width: 24px; height: 24px; font-size: 12px; }
-  .cd-at-left { left: 6px; top: 12%; }
-  .cd-at-right { right: 6px; top: 12%; }
-  .cd-notes { top: auto; bottom: 8px; left: auto; right: 8px; justify-content: flex-end; max-width: 60%; }
-  .cd-at-bottom { left: 6px; bottom: 8px; }
+  .cd-seat-tag { min-width: 26px; height: 26px; font-size: 13px; }
+  .cd-me { --seat-w: 112px; }
+  .cards-root.playing .cd-meta { font-size: 12px; gap: 4px; }
+  .cd-meta > span { padding: 2px 7px; }
   .cd-dock { padding: 6px 8px 18px; }
   .cd-act { padding: 9px 16px; font-size: 15px; }
   .cd-tut .cd-face { --w: 30px; }
@@ -251,7 +312,6 @@
   .cd-brand p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cd-brand > div { min-width: 0; }
   .cd-brand h2 { font-size: 19px; letter-spacing: 1px; white-space: nowrap; }
-  .cd-at-top { left: 50%; transform: translateX(-50%); }
   .cd-seat-melds { display: none; }
   .cd-lobby { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; }
   .cd-board-tabs { gap: 4px; }
@@ -262,11 +322,15 @@
 @media (prefers-reduced-motion: reduce) {
   .cards-root *, .cards-root *::before { transition: none !important; }
 }
+/* 手牌坞放不下座牌和整排手牌时，座牌浮到桌面左下角。 */
+@container (max-width: 1100px) {
+  .cd-me { left: 8px; bottom: calc(100% + 8px); }
+}
 @container (max-width: 620px) {
-  .cd-bar { flex-direction: column; align-items: center; gap: 8px; min-height: 92px; }
-  .cd-actions { justify-content: center; gap: 8px; }
+  .cd-bar { gap: 8px; }
+  .cd-actions { gap: 8px; }
   .cd-hand { flex-wrap: wrap; row-gap: 14px; }
-  .cd-hand .cd-face.on { transform: translateY(-9px); box-shadow: 0 0 0 3px #ffc24a, 0 6px 10px rgba(0, 0, 0, .4); }
+  .cd-hand .cd-face.on { --lift: -9px; box-shadow: 0 0 0 3px #ffc24a, 0 6px 10px rgba(0, 0, 0, .4); }
   .cd-h-mahjong { gap: 14px 4px; }
   .cd-h-mahjong .cd-face { --w: calc((100cqw - 44px) / 7.2); max-width: 48px; }
   .cd-h-mahjong .drawn { margin-left: 6px; }
@@ -278,7 +342,7 @@
   .cards-root.playing .cd-head { padding: 2px 10px; }
   .cards-root.playing .cd-brand .cd-seal { display: none; }
   .cd-dock { padding: 3px 10px 12px; }
-  .cd-bar { position: absolute; right: 10px; left: 130px; bottom: 100%; min-height: 0; margin: 0 0 4px; pointer-events: none; }
+  .cd-bar { position: absolute; right: 10px; left: 10px; bottom: 100%; min-height: 0; margin: 0 0 4px; pointer-events: none; }
   .cd-act { min-width: var(--ui-hit, 42px); min-height: var(--ui-hit, 42px); }
   .cd-waits { bottom: calc(100% + 54px); }
   .cd-bar .cd-act { pointer-events: auto; padding: 7px 14px; }
@@ -288,9 +352,7 @@
   .cd-h-zipai .cd-face { --w: min(32px, (100cqw - 40px) / var(--n)); }
   .cd-h-doudizhu .cd-face { --w: 50px; margin-left: calc(-1 * max(18px, 50px - (100cqw - 90px) / var(--n))); }
   .cd-hall { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .cd-notes { top: 6px; bottom: auto; left: 110px; right: auto; max-width: 36%; justify-content: flex-start; }
-  .cd-at-top { left: 70%; transform: none; }
-  .cd-at-left, .cd-at-right { top: 30%; }
+  .cd-me { bottom: calc(100% + 56px); }
   .cd-result h3 { font-size: 26px; }
   .cd-result strong { font-size: 22px; }
   .cd-bill { display: none; }
@@ -304,3 +366,20 @@ body[data-cards-open="1"] .ach-toast-seal { width: 28px; height: 28px; font-size
 body[data-cards-open="1"] .ach-toast b { font-size: 12.5px; line-height: 1.3; }
 body[data-cards-open="1"] .ach-toast span:not(.ach-toast-seal) { font-size: 11px; line-height: 1.35; }
 body[data-cards-open="1"] .ach-toasts > .ach-toast:not(.ach-toast-more) ~ .ach-toast:not(.ach-toast-more) { display: none; }
+
+/* ── 动效：只动 transform / opacity，低端机也跑得动；系统「减少动态效果」时全停 ── */
+/* 主按钮新出现时扫过一道金光，形状跟着匾的遮罩走。 */
+.cd-bar .cd-act.cd-sheen { position: relative; }
+.cd-bar .cd-act.cd-sheen::after { content: ''; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, rgba(255, 236, 196, .55) 50%, transparent 65%); transform: translateX(-120%); animation: cd-sheen 1s .32s cubic-bezier(.4, 0, .2, 1) both; pointer-events: none; }
+@keyframes cd-sheen { to { transform: translateX(120%); } }
+/* 轮到自己：托盘口沿走一道光。 */
+.cd-sweep { position: absolute; left: 0; top: 0; width: 45%; height: 2px; background: linear-gradient(90deg, transparent, rgba(255, 214, 140, .95), transparent); pointer-events: none; }
+/* 要不起自动过：读秒细线，从满到空。 */
+.cd-countdown { display: block; height: 2px; margin-top: 6px; background: linear-gradient(90deg, rgba(255, 194, 74, .2), #ffc24a); transform-origin: left; animation: cd-count var(--left, 1.3s) linear forwards; }
+@keyframes cd-count { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .cd-bar .cd-act.cd-sheen::after, .cd-seat.turn::after { animation: none; opacity: 0; }
+  .cd-countdown { animation: none; }
+  .cd-hand .cd-face { transition: none; }
+}
+.cd-prompt span:has(.cd-countdown) { display: inline-block; }
