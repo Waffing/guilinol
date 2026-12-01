@@ -4,7 +4,8 @@ const expectedAborts = new WeakSet<object>()
 const guardedTargets = new WeakSet<object>()
 
 export const EXPECTED_ABORT_MESSAGE_RE = /^(?:AbortError:\s*)?Aborted:\s+/i
-export const THIRD_PARTY_WEBVIEW_ERROR_RE = /window\.android\.unLoad is not a function|\bandroid\.unLoad\b/i
+// 国产安卓壳浏览器注入的 SDK：UC 的 UCShellJava、部分 ROM 的 LIDNotifyId（IDOK-715 13/16）
+export const THIRD_PARTY_WEBVIEW_ERROR_RE = /window\.android\.unLoad is not a function|\bandroid\.unLoad\b|UCShellJava\.\w+ is not a function|\bLIDNotifyId is not defined\b/i
 
 export function isThirdPartyWebViewError(reason: unknown, message = ''): boolean {
   if (message && THIRD_PARTY_WEBVIEW_ERROR_RE.test(message)) return true
@@ -193,4 +194,19 @@ export function isFramelessSyntaxError(event: SentryEventLike): boolean {
     const file = frame.filename ?? ''
     return !!file && !/^<.*>$/.test(file) && file !== 'native'
   })
+}
+
+/** Sentry 把未捕获拒绝归一成 UnhandledRejection 事件后，外部注入脚本的对象只剩「keys: code, message」。 */
+export function isInjectedRejectionEvent(event: SentryEventLike): boolean {
+  const value = (event.exception?.values ?? []).find((item) => item.type === 'UnhandledRejection')
+  if (!value) return false
+  return /keys: code, message$/i.test(value.value ?? '')
+}
+
+/** 纯传输失败的 TypeError（Safari「Load failed」/ Chrome「Failed to fetch」/ Firefox「NetworkError」）。 */
+const TRANSPORT_MESSAGE_RE = /load failed|failed to fetch|networkerror when attempting|network request failed|the network connection was lost/i
+export function isTransportTypeError(event: SentryEventLike): boolean {
+  const values = event.exception?.values ?? []
+  const hit = values.find((value) => value.type === 'TypeError')
+  return !!hit && TRANSPORT_MESSAGE_RE.test(`${hit.value ?? ''} ${event.message ?? ''}`)
 }
