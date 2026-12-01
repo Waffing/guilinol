@@ -26,6 +26,8 @@ const el = (tag: string, cls = '', text = ''): HTMLElement => {
 }
 
 export function setBoard(id: BoardId): void { active = id }
+/** 正在看哪张榜：空榜「去赢第一局」直接进这款牌的准备台。 */
+export function boardGame(): BoardId { return active }
 
 /** 打完一局后下次打开重新取榜。 */
 export function resetBoard(): void { loadedAt = 0 }
@@ -39,6 +41,20 @@ function rowNode(row: Row, extra = ''): HTMLElement {
     el('small', '', `${row.plays} 局 · 胜率 ${Math.round(row.wins / row.plays * 100)}%`),
   )
   return li
+}
+
+/** 空榜 / 取榜失败：一张插画 + 一句话 + 一个能接着做的按钮，不留半屏空白。 */
+function blank(art: 'podium' | 'kite', title: string, sub: string, tone: string, act: string, label: string): HTMLElement {
+  const box = el('div', 'cd-board-blank')
+  box.setAttribute('role', 'status')
+  const pic = el('div', `cd-board-art cd-art-${art}`)
+  pic.setAttribute('aria-hidden', 'true')
+  if (art === 'podium') for (const n of ['亚', '冠', '季']) pic.append(el('i', '', n))
+  const btn = el('button', tone, label) as HTMLButtonElement
+  btn.type = 'button'
+  btn.dataset.act = act
+  box.append(pic, el('b', '', title), el('span', '', sub), btn)
+  return box
 }
 
 const isBoardId = (id: string | undefined): id is BoardId => BOARDS.some(b => b.id === id)
@@ -55,6 +71,7 @@ function paint(host: HTMLElement): void {
     tabs.append(tab)
   }
   wrap.append(tabs)
+  wrap.dataset.state = data ? data.boards[active].top.length ? 'list' : 'empty' : failed ? 'failed' : 'loading'
   if (data) {
     const {top, me} = data.boards[active]
     if (top.length) {
@@ -62,17 +79,24 @@ function paint(host: HTMLElement): void {
       for (const row of top) list.append(rowNode(row))
       wrap.append(list)
       if (me && me.rank > top.length) wrap.append(rowNode(me, ' mine'))
-    } else wrap.append(el('p', 'cd-board-tip', '还没有人上榜，赢一局就是第一名。'))
-    if (!data.signedIn) wrap.append(el('p', 'cd-board-tip', '登录后打牌，战绩才会上榜。'))
-    else if (!me) wrap.append(el('p', 'cd-board-tip', '你还没上这个榜，赢一局就有名次。'))
+    } else wrap.append(blank('podium', '还没有人上榜', '赢一局就是第一名', 'cd-start', 'board-play', '去赢第一局'))
+    if (!data.signedIn) wrap.append(el('p', 'cd-board-tip', '登录后打牌，战绩才会上榜'))
+    else if (top.length && !me) wrap.append(el('p', 'cd-board-tip', '你还没上这张榜，赢一局就有名次'))
   } else if (failed) {
-    wrap.append(el('p', 'cd-board-tip', '排行榜加载失败。'))
-    const retry = el('button', 'cd-net-btn', '重试') as HTMLButtonElement
-    retry.type = 'button'
-    retry.dataset.act = 'board-retry'
-    wrap.append(retry)
-  } else wrap.append(el('p', 'cd-board-tip', '正在取榜…'))
-  wrap.append(el('p', 'cd-board-note', '按胜场排名，胜场相同局数少的在前。单机和联机都算，战绩随云存档同步，榜单约一分钟更新一次。'))
+    wrap.append(blank('kite', '榜单没取到', '网络不稳，过一会儿再取', 'cd-open', 'board-retry', '再取一次'))
+  } else {
+    // 取榜时先摆出空行占位，到了直接替换，不跳版。
+    const list = el('ol', 'cd-rank-list cd-rank-wait')
+    list.setAttribute('aria-busy', 'true')
+    list.setAttribute('aria-label', '正在取榜')
+    for (let i = 0; i < 6; i++) {
+      const li = el('li', 'cd-rank-row cd-rank-ghost')
+      li.append(el('i'), el('b'), el('span'), el('small'))
+      list.append(li)
+    }
+    wrap.append(list)
+  }
+  wrap.append(el('p', 'cd-board-note', '按胜场排名，同胜场局少者在前 · 单机联机都算 · 约一分钟更新'))
   wrap.addEventListener('click', event => {
     const btn = (event.target as Element | null)?.closest<HTMLElement>('[data-act]')
     if (!btn) return
@@ -87,14 +111,19 @@ function paint(host: HTMLElement): void {
       renderBoard(host)
     }
   })
+  // 整块替换会把焦点丢回 body、跳出面板：重试后落回同名按钮，否则落回当前榜签。
+  const was = document.activeElement instanceof HTMLElement && host.contains(document.activeElement) ? document.activeElement : null
   host.replaceChildren(wrap)
+  if (was) (wrap.querySelector<HTMLElement>(`[data-act="${was.dataset.act}"]:not([data-act="board-tab"])`) ?? wrap.querySelector<HTMLElement>(`[data-board="${active}"]`))?.focus({preventScroll: true})
 }
 
 export function renderBoard(host: HTMLElement): void {
+  const fetchNow = !loading && !(data && Date.now() - loadedAt < 60_000)
+  // 上次没取到、这次重开又在取：先摆占位，别一打开就是失败页。
+  if (fetchNow) { loading = true; failed = false }
   paint(host)
   enterRows(host)
-  if (loading || (data && Date.now() - loadedAt < 60_000)) return
-  loading = true
+  if (!fetchNow) return
   const empty = !data
   void fetch('/api/cards/boards', {credentials: 'same-origin'})
     .then(async res => {
