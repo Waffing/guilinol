@@ -623,10 +623,47 @@ function buildStudioScene(): {
   }
 }
 
-async function createOffscreenStudioRenderer(): Promise<{
+type StudioRenderer = {
   render(scene: THREE.Scene, camera: THREE.Camera, rimDirX: number): string
   dispose(): void
-} | null> {
+}
+
+// IDOK-747: 进入联机时交警剧情会生成头像。以前每张头像都 new 一个 1024×1152、MSAA、
+// high-performance 的 WebGL 上下文再 forceContextLoss，和主画面抢 GPU（双显卡笔记本会触发
+// 切卡），整段同步渲染 + PNG 编码一次占住主线程几十秒，表现为「点联机整个浏览器卡死」。
+// 现在：全模块共用一个离屏上下文（不要求独显、不开 MSAA——已经 2× 超采样），空闲 15 秒后释放；
+// 每张头像之间让出主线程。
+const STUDIO_IDLE_RELEASE_MS = 15_000
+let sharedStudio: StudioRenderer | null = null
+let sharedStudioUsers = 0
+let sharedStudioTimer: ReturnType<typeof setTimeout> | null = null
+
+async function acquireStudioRenderer(): Promise<StudioRenderer | null> {
+  if (sharedStudioTimer) { clearTimeout(sharedStudioTimer); sharedStudioTimer = null }
+  if (!sharedStudio) sharedStudio = await createOffscreenStudioRenderer()
+  if (sharedStudio) sharedStudioUsers++
+  return sharedStudio
+}
+
+function releaseStudioRenderer(): void {
+  sharedStudioUsers = Math.max(0, sharedStudioUsers - 1)
+  if (sharedStudioUsers > 0 || !sharedStudio) return
+  if (sharedStudioTimer) clearTimeout(sharedStudioTimer)
+  sharedStudioTimer = setTimeout(() => {
+    sharedStudioTimer = null
+    if (sharedStudioUsers > 0) return
+    sharedStudio?.dispose()
+    sharedStudio = null
+  }, STUDIO_IDLE_RELEASE_MS)
+}
+
+/** 让出主线程一帧，避免多张头像连成一个长任务。 */
+const yieldToMain = () => new Promise<void>(resolve => {
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(resolve, 0))
+  else setTimeout(resolve, 0)
+})
+
+async function createOffscreenStudioRenderer(): Promise<StudioRenderer | null> {
   if (typeof document === 'undefined') return null
   const glW = PORTRAIT_W * PORTRAIT_SSAA
   const glH = PORTRAIT_H * PORTRAIT_SSAA
@@ -647,13 +684,14 @@ async function createOffscreenStudioRenderer(): Promise<{
     renderer = new THREE.WebGLRenderer({
       canvas: glCanvas,
       alpha: true,
-      antialias: true,
+      antialias: false,
       preserveDrawingBuffer: true,
-      powerPreference: 'high-performance',
     })
   } catch {
     return null
   }
+  // 头像只用固定的几种材质，出错也只影响头像；关掉同步的着色器报错检查，避免每个程序都强制阻塞编译
+  renderer.debug.checkShaderErrors = false
   renderer.setClearColor(0x000000, 0)
   renderer.setPixelRatio(1)
   renderer.setSize(glW, glH, false)
@@ -680,7 +718,7 @@ async function createOffscreenStudioRenderer(): Promise<{
 }
 
 async function renderOfficerPortraitsWebgl(): Promise<Record<OfficerPortraitExpression, string>> {
-  const gl = await createOffscreenStudioRenderer()
+  const gl = await acquireStudioRenderer()
   if (!gl) throw new Error('Offscreen WebGL portrait renderer unavailable')
   const studio = buildStudioScene()
   const model = await buildOfficerPortraitModel()
@@ -693,6 +731,7 @@ async function renderOfficerPortraitsWebgl(): Promise<Record<OfficerPortraitExpr
     const result = {} as Record<OfficerPortraitExpression, string>
     const headPos = new THREE.Vector3()
     for (const expr of OFFICER_PORTRAIT_EXPRESSIONS) {
+      await yieldToMain()
       model.setExpression(expr)
       // Sync player-pipeline creator-face geometry (brow/eye/mouth) for the r10 unified officer model
       setCreatorExpression(model.group, expr)
@@ -718,7 +757,7 @@ async function renderOfficerPortraitsWebgl(): Promise<Record<OfficerPortraitExpr
     revertShading?.()
     model.dispose()
     studio.dispose()
-    gl.dispose()
+    releaseStudioRenderer()
   }
 }
 
@@ -727,7 +766,7 @@ async function renderPlayerPortraitWebgl(
   avatar: Avatar,
   equipped: EquippedOutfit,
 ): Promise<string> {
-  const gl = await createOffscreenStudioRenderer()
+  const gl = await acquireStudioRenderer()
   if (!gl) throw new Error('Offscreen WebGL player portrait renderer unavailable')
   const studio = buildStudioScene()
   const loaded = await characterModel(avatar)
@@ -765,13 +804,14 @@ async function renderPlayerPortraitWebgl(
     studio.camera.position.set(pose.position[0], pose.position[1], pose.position[2])
     studio.camera.lookAt(pose.lookAt[0], pose.lookAt[1], pose.lookAt[2])
     studio.camera.updateProjectionMatrix()
+    await yieldToMain()
     return gl.render(studio.scene, studio.camera, -1)
   } finally {
     revertShading?.()
     fig.removeFromParent()
     disposeCharacterParts(fig)
     studio.dispose()
-    gl.dispose()
+    releaseStudioRenderer()
   }
 }
 
