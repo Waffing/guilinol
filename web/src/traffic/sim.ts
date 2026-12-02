@@ -1,6 +1,6 @@
 import {SignalPlan,type SignalState} from './signals.ts'
 import {axleHeight,contactPose} from './lane-surface.ts'
-import {getActiveBusSolids,nearStatic,resolveContact,staticSolids,pickups,type Solid} from './contact.ts'
+import {busPathIntrusion,getActiveBusSolids,nearStatic,resolveContact,staticSolids,pickups,type Solid} from './contact.ts'
 import {CAR_SCALE} from '../drive/scale.ts'
 import {NOTICE,SIDE_ROOM,STANDING_FOR,STANDING_SPEED,WAIT_GAP,spanOf,wayFree,waysPast,type Blocker,type Frame,type Overtake,type Span} from './overtake.ts'
 import {stepKnock,type Knock,type Pose} from './knock.ts'
@@ -340,6 +340,8 @@ export type Actor = {
   unstickPriorityUntil?:number,
   unstickBackUntil?:number,
   onCrosswalk?:boolean,
+  /** IDOK-753: a bus held up by this vehicle asks it to clear the bus path (set by bus/collision.ts, renewed each bus frame). */
+  yieldBus?:Solid,yieldBusTtl?:number,yieldBusSince?:number,yieldBest?:number,yieldBestAt?:number,yieldLastAt?:number,yieldAnchorX?:number,yieldAnchorZ?:number,
 }
 export type Position = {x:number,z:number,y:number}
 export const MAX_ACTORS=100
@@ -384,6 +386,12 @@ export const POST_TICKET_SLOW_DURATION_S=3.0
 export const POST_TICKET_SLOW_MAX_SPEED_MS=2.2
 /** How far the vehicle in front must pull ahead of the stop gap before one standing behind it moves up (m). */
 const QUEUE_RESTART_GAP=.35
+/** IDOK-753: moves tried by a vehicle clearing a bus path, as (along, aside) unit pairs; aside first, then back, then on. */
+const YIELD_MOVES=[0,1,0,-1,-1,1,-1,-1,-1,0,1,0] as const
+/** Seconds a vehicle keeps trying to clear a bus path before it fades out instead. */
+const YIELD_GIVE_UP_S=7
+/** A yielding vehicle that has not got this much (m) further out of the bus path within YIELD_STALL_S is boxed in. */
+const YIELD_PROGRESS_M=.15,YIELD_STALL_S=3.5
 const MAX_PLAYER_HIT_SPEED_MS=24.5/3.6
 const HORN_WARN_DIST_M=26
 const BRAKE_START_DIST_M=20
@@ -4876,6 +4884,57 @@ export class Traffic {
                   }
                 }
               }
+            }
+          }
+        }
+      }
+
+      // IDOK-753: a bus that cannot steer is standing behind this vehicle while this vehicle waits for the bus. Make room:
+      // the smallest collision-free move (aside, back, or on) that takes it further out of the lane the bus will sweep.
+      if(!person&&actor.yieldBus){
+        actor.yieldBusTtl=(actor.yieldBusTtl??0)-dt
+        if(actor.yieldBusTtl<=0)actor.yieldBus=undefined
+        else if(!actor.leaving&&!actor.knock&&!actor.haltedByDuty){
+          const bus=actor.yieldBus
+          // The request may lapse for a frame or two (the bus probe sees someone else first); only a real break restarts the clock.
+          if(actor.yieldLastAt===undefined||this.time-actor.yieldLastAt>2){actor.yieldBusSince=this.time;actor.yieldBest=undefined}
+          actor.yieldLastAt=this.time
+          const hw=actor.halfWidth,hl=actor.halfLength
+          const now=busPathIntrusion(bus,actor.x,actor.z,actor.yaw,hw,hl)
+          // Progress = getting further out of the bus path, or at least really moving (driving out across it counts).
+          if(actor.yieldBest===undefined||now<actor.yieldBest-YIELD_PROGRESS_M||(actor.x-(actor.yieldAnchorX??actor.x))**2+(actor.z-(actor.yieldAnchorZ??actor.z))**2>1){
+            actor.yieldBest=Math.min(now,actor.yieldBest??now);actor.yieldBestAt=this.time;actor.yieldAnchorX=actor.x;actor.yieldAnchorZ=actor.z
+          }
+          if(now>0){
+            const scooter=actor.kind==='scooter'
+            const lat=(scooter?1.6:1.1)*dt,lon=(scooter?1.4:1.0)*dt,maxDodge=2.6
+            const pullingOver=actor.dutyState==='pulled_over'
+            const encroachLat=pullingOver?0:(actor.encroachOffset??0)
+            const perpX=-track.dz,perpZ=track.dx
+            let best=now-1e-3,bestAdv=0,bestSw=0,found=false
+            for(let c=0;c<YIELD_MOVES.length;c+=2){
+              const adv=YIELD_MOVES[c]*lon,sw=YIELD_MOVES[c+1]*lat
+              if(sw!==0&&Math.abs(actor.dodge+sw)>maxDodge)continue
+              if(adv<0&&!reverse&&actor.dist+adv<0)continue
+              const cx=actor.x+dirX*adv+perpX*sw,cz=actor.z+dirZ*adv+perpZ*sw
+              const score=busPathIntrusion(bus,cx,cz,actor.yaw,hw,hl)
+              if(score>=best)continue
+              if(sw!==0){
+                const side=sw>0?1:-1,ex=perpX*side*(hw+.1),ez=perpZ*side*(hw+.1)
+                if(!this.openRoad(track,cx+ex+dirX*hl,cz+ez+dirZ*hl)||!this.openRoad(track,cx+ex-dirX*hl,cz+ez-dirZ*hl))continue
+              }
+              if(this.stepPoseBlocked(actor,track,dirX,dirZ,reverse,encroachLat,0,adv,sw,0.03))continue
+              best=score;bestAdv=adv;bestSw=sw;found=true
+            }
+            if(found){
+              advance=bestAdv
+              if(bestSw!==0){actor.dodge+=bestSw;sideways+=bestSw}
+              actor.waitingFor=undefined
+              actor.waitingSince=undefined
+            }
+            // Boxed in (no real progress for a while, or too long overall): fade out rather than hold the bus for ever.
+            if(!this.dutyConfig.hiddenLifecycle&&(this.time-(actor.yieldBestAt??this.time)>=YIELD_STALL_S||this.time-(actor.yieldBusSince??this.time)>=YIELD_GIVE_UP_S)){
+              actor.leaving=true
             }
           }
         }

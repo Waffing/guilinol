@@ -66,6 +66,8 @@ export interface BusAgentState {
   latenessSec: number
   /** Signal node ID the bus has already committed to cross (past stop line or yellow dilemma zone), or -1. */
   committedSignalNode: number
+  /** IDOK-753: seconds this bus has stood still in `traffic_wait` (0 while moving or waiting for anything else). */
+  trafficStuckSec?: number
   /** Latest sampled pose along the polyline (reused every frame, zero GC). */
   readonly pose: PolylineSample
 }
@@ -462,6 +464,9 @@ export function stepRouteFleet(
     bus.motion = nextMotion
     bus.turnSignal = turnSig
     const moved = polyline.forwardDist(prevS, bus.s)
+    // Held up by street traffic: braking for it, or wanting to move while the step guard keeps the body off it.
+    const heldByTraffic = nextMotion === 'traffic_wait' || (targetSpeed > 0.3 && stepDist < 0.005)
+    bus.trafficStuckSec = heldByTraffic && moved < 0.02 ? (bus.trafficStuckSec ?? 0) + clampedDt : 0
     // Wheel radius ~0.48m
     bus.wheelSpin = (bus.wheelSpin + moved / 0.48) % (Math.PI * 2)
 

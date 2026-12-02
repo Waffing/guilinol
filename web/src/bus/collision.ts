@@ -119,6 +119,42 @@ let _curPoseUx = 0
 let _curPoseUz = 1
 let _curBusSpeed = 6.0
 let _curMinGap = Infinity
+/** IDOK-753: the standing street vehicle that set `_curMinGap` from inside the bus corridor, if any. */
+let _curBlocker: Solid | null = null
+/** Seconds a bus must have stood in `traffic_wait` behind the same street vehicle before asking it to clear the way. */
+export const BUS_YIELD_REQUEST_AFTER_S = 1.0
+const _isStreetVehicle = (solid: Solid): boolean =>
+  !solid.isBus && (solid.kind === 'car' || solid.kind === 'scooter') && 'track' in solid
+const _yieldSample = createPolylineSample()
+/** Bus body poses (m ahead of its centre) a yielding vehicle must stay clear of. */
+const _sweepDists = [0.5, 1.5, 3, 5, 8]
+
+/**
+ * IDOK-753: a bus only brakes and cannot steer round anything, while the street vehicle in front may in turn be
+ * waiting for the bus (each sees the other ahead). Once the bus has stood still behind it for a moment, ask that
+ * vehicle to clear the lane the bus is about to sweep; traffic/sim.ts moves it aside, back or on (`yieldBus`).
+ */
+function requestBusYield(bus: BusAgentState, solid: Solid): void {
+  if ((bus.trafficStuckSec ?? 0) < BUS_YIELD_REQUEST_AFTER_S || !_isStreetVehicle(solid) || (solid.speed ?? 0) > 0.6) return
+  const own = busEntries.get(bus.id)?.solid
+  if (!own) return
+  const path = own.path ?? (own.path = new Float64Array(10))
+  const front = bus.polyline.wrap(bus.s + BUS_HALF_LENGTH_M)
+  for (let k = 0; k < 5; k++) {
+    bus.polyline.sample(bus.polyline.wrap(front + _probeDists[k]), _yieldSample)
+    path[k * 2] = _yieldSample.x
+    path[k * 2 + 1] = _yieldSample.z
+  }
+  const sweep = own.sweep ?? (own.sweep = new Float64Array(_sweepDists.length * 3))
+  for (let k = 0; k < _sweepDists.length; k++) {
+    bus.polyline.sample(bus.polyline.wrap(bus.s + _sweepDists[k]), _yieldSample)
+    sweep[k * 3] = _yieldSample.x
+    sweep[k * 3 + 1] = _yieldSample.z
+    sweep[k * 3 + 2] = _yieldSample.yaw
+  }
+  solid.yieldBus = own
+  solid.yieldBusTtl = 0.75
+}
 
 const _markCandidateNear = (): void => {
   _hasCandidateNear = true
@@ -182,7 +218,10 @@ const _inspectVehicleOrBus = (solid: Solid): void => {
   if (bestAbsLat <= corridorHalf) {
     if (bestAlong < -0.15 && dot < 0.1) return
     const gap = Math.max(0, bestAlong - projHalfAlong)
-    if (gap < _curMinGap) _curMinGap = gap
+    if (gap < _curMinGap) {
+      _curMinGap = gap
+      _curBlocker = sSpeed < 0.6 && _isStreetVehicle(solid) ? solid : null
+    }
     return
   }
 
@@ -199,7 +238,10 @@ const _inspectVehicleOrBus = (solid: Solid): void => {
         const busReach = Math.max(4.0, _curBusSpeed * (tEnter + 1.4))
         if (conflictAlong > -0.4 && conflictAlong <= busReach + projHalfAlong + 2.5) {
           const gap = Math.max(0, conflictAlong - projHalfAlong - 0.8)
-          if (gap < _curMinGap) _curMinGap = gap
+          if (gap < _curMinGap) {
+            _curMinGap = gap
+            _curBlocker = null
+          }
         }
       }
     }
@@ -231,7 +273,10 @@ const _inspectPedestrian = (ped: Solid): void => {
     if (absLat <= pedCorridor) {
       const totalAlong = _probeDists[k] + Math.max(0, along) - 0.6
       const gap = Math.max(0, totalAlong)
-      if (gap < _curMinGap) _curMinGap = gap
+      if (gap < _curMinGap) {
+        _curMinGap = gap
+        _curBlocker = null
+      }
       break
     }
   }
@@ -271,6 +316,7 @@ export function probeAheadTrafficDistance(
   _curPoseUz = pose.uz
   _curBusSpeed = bus?.speed ?? 6.0
   _curMinGap = Infinity
+  _curBlocker = null
 
   for (let k = 0; k < 5; k++) {
     const d = _probeDists[k]
@@ -304,6 +350,10 @@ export function probeAheadTrafficDistance(
     if (s.busId === busId) continue
     _inspectVehicleOrBus(s)
   }
+
+  // (TS narrows the module-level `let` to null here; the probe callbacks above assign it.)
+  const blocker = _curBlocker as Solid | null
+  if (blocker && bus && _curMinGap < 8) requestBusYield(bus, blocker)
 
   return _curMinGap
 }
@@ -425,6 +475,7 @@ let _guardNextY = 0
 let _guardNextZ = 0
 let _guardNextYaw = 0
 let _guardBlocked = false
+let _guardHit: Solid | null = null
 
 const _checkBusStepSolid = (solid: Solid): void => {
   if (_guardBlocked || solid.busId === _guardBusId || solid.knock) return
@@ -434,7 +485,10 @@ const _checkBusStepSolid = (solid: Solid): void => {
   const nextD = _busObbDepth(_guardNextX, _guardNextZ, _guardNextYaw, solid.x, solid.z, solid.yaw, shw, shl)
   if (nextD > 0.02) {
     const curD = _busObbDepth(_guardCurX, _guardCurZ, _guardCurYaw, solid.x, solid.z, solid.yaw, shw, shl)
-    if (nextD > curD + 1e-4) _guardBlocked = true
+    if (nextD > curD + 1e-4) {
+      _guardBlocked = true
+      _guardHit = solid
+    }
   }
 }
 
@@ -449,6 +503,7 @@ function _evalBusStepBlocked(bus: BusAgentState, polyline: BusRoutePolyline, d: 
   _guardNextZ = _guardSample.z
   _guardNextYaw = _guardSample.yaw
   _guardBlocked = false
+  _guardHit = null
   visitTrafficSolids(_guardNextX, _guardNextZ, _checkBusStepSolid)
   if (!_guardBlocked) {
     visitTrafficSolids(
@@ -490,7 +545,12 @@ export function clampBusStepAgainstTraffic(
   const active = getActiveBusSolids()
   if (!_hasCandidateNear && active.length <= 1) return stepDist
   if (!_evalBusStepBlocked(bus, polyline, stepDist, active)) return stepDist
-  if (stepDist <= 0.02 || _evalBusStepBlocked(bus, polyline, 0.005, active)) return 0
+  if (stepDist <= 0.02 || _evalBusStepBlocked(bus, polyline, 0.005, active)) {
+    // The probe ahead can miss a vehicle the bus body would swing into on a bend; ask that one to make room too.
+    const hit = _guardHit as Solid | null
+    if (hit) requestBusYield(bus, hit)
+    return 0
+  }
   let lo = 0.005
   let hi = stepDist
   for (let it = 0; it < 3; it++) {

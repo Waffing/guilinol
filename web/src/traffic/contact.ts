@@ -5,6 +5,12 @@ export type Solid={
   speed?:number,ux?:number,uz?:number,
   isBus?:boolean,isDwelling?:boolean,busId?:string,
   kind?:string,waitingForSignal?:boolean,onCrosswalk?:boolean,
+  /** IDOK-753: on a bus, the path its front will sweep next ([x0,z0,x1,z1,…]); set while it asks a vehicle to yield. */
+  path?:Float64Array,
+  /** IDOK-753: on a bus, where its body will stand over the next few metres ([x,z,yaw,…]), for vehicles beside a bend. */
+  sweep?:Float64Array,
+  /** IDOK-753: on a street vehicle, the bus that has been held up by it and asks it to clear the bus path; renewed every bus frame. */
+  yieldBus?:Solid,yieldBusTtl?:number,
 }
 type Point={x:number,y:number,z:number}
 export const cellKey=(col:number,row:number)=>col*65536+row
@@ -46,6 +52,50 @@ export function clearRegisteredBusSolids():void{
 }
 export function getActiveBusSolids():readonly Solid[]{
   return activeBusList
+}
+/**
+ * IDOK-753: how far (m) a vehicle at x,z with this pose reaches into the lane a bus is about to sweep.
+ * Mirrors the corridor of `probeAheadTrafficDistance` (bus/collision.ts) plus `margin`, so that a vehicle which
+ * brings this to 0 is no longer seen as blocking by the bus. 0 when the bus has published no path.
+ */
+export function busPathIntrusion(bus:Solid,x:number,z:number,yaw:number,halfWidth:number,halfLength:number,margin=.25):number{
+  let worst=0
+  const sweep=bus.sweep
+  if(sweep)for(let i=0;i+2<sweep.length;i+=3){
+    const depth=boxOverlap(x,z,yaw,halfWidth+margin,halfLength+margin,sweep[i],sweep[i+1],sweep[i+2],bus.halfWidth,bus.halfLength)
+    if(depth>worst)worst=depth
+  }
+  const path=bus.path
+  if(!path||path.length<4)return worst
+  const ux0=Math.sin(yaw),uz0=Math.cos(yaw)
+  let best=Infinity,corridor=0
+  for(let i=0;i+3<path.length;i+=2){
+    const ax=path[i],az=path[i+1],sx=path[i+2]-ax,sz=path[i+3]-az,sl=Math.hypot(sx,sz)||1
+    const ux=sx/sl,uz=sz/sl
+    const raw=((x-ax)*ux+(z-az)*uz)/sl
+    if(i===0&&raw<-.15/sl)continue
+    const t=Math.max(0,Math.min(1,raw))
+    const d=Math.hypot(x-(ax+sx*t),z-(az+sz*t))
+    if(d<best){
+      best=d
+      const dot=ux0*ux+uz0*uz,absC=Math.abs(dot),absS=Math.sqrt(Math.max(0,1-absC*absC))
+      corridor=bus.halfWidth+halfWidth*absC+halfLength*absS+(dot<-.5?.03:.10)+margin
+    }
+  }
+  return best===Infinity?worst:Math.max(worst,corridor-best)
+}
+/** Penetration depth (m) of two yawed boxes, 0 when apart (separating-axis test). */
+function boxOverlap(ax:number,az:number,ayaw:number,ahw:number,ahl:number,bx:number,bz:number,byaw:number,bhw:number,bhl:number){
+  const ca=Math.cos(ayaw),sa=Math.sin(ayaw),cb=Math.cos(byaw),sb=Math.sin(byaw)
+  const dx=ax-bx,dz=az-bz
+  let min=Infinity
+  for(let k=0;k<4;k++){
+    const px=k===0?ca:k===1?sa:k===2?cb:sb,pz=k===0?-sa:k===1?ca:k===2?-sb:cb
+    const depth=ahw*Math.abs(ca*px-sa*pz)+ahl*Math.abs(sa*px+ca*pz)+bhw*Math.abs(cb*px-sb*pz)+bhl*Math.abs(sb*px+cb*pz)-Math.abs(dx*px+dz*pz)
+    if(depth<=0)return 0
+    if(depth<min)min=depth
+  }
+  return min
 }
 export const contactSamples:number[]=[]
 let sampling=false,sampleIndex=0
