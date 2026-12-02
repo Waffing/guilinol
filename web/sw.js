@@ -117,7 +117,20 @@ const lookup = (cache, key) => cache ? cache.match(key).catch(() => undefined) :
 const store = (cache, key, response) => cache ? cache.put(key, response).catch(() => {}) : Promise.resolve()
 
 /** 从任意已有缓存复用同一 URL，避免每次发版重下没变的文件 */
-const reuse = (url) => caches.match(url, { ignoreSearch: false })
+const reuse = (url) => caches.match(url, { ignoreSearch: false }).catch(() => undefined)
+
+async function fetchShell(request, load = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  if (!/\/assets\/.*\.(?:m?js|css)$/.test(new URL(request.url).pathname)) return load(request)
+  try {
+    const first = await load(request)
+    if (first.status < 500 && first.status !== 408 && first.status !== 429) return first
+    discardBody(first)
+  } catch (error) {
+    if (request.signal.aborted) throw error
+  }
+  await wait(250)
+  return load(request, {cache: 'reload'})
+}
 
 async function pool(items, limit, worker) {
   let index = 0
@@ -465,17 +478,17 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     abortWarmWorld()
     event.respondWith((async () => {
-      const cache = await caches.open(VERSION)
+      const cache = await caches.open(VERSION).catch(() => null)
       // 缓存键用 origin+pathname：分享链接的 ?code= 之类不会每条都占一个缓存条目
       const key = url.origin + url.pathname
       const network = fetch(request).then((response) => {
         // 按路径存：/backpack.html 的响应不能覆盖 /index.html
-        if (response.ok) cache.put(key, response.clone()).catch(() => {})
+        if (response.ok && cache) cache.put(key, response.clone()).catch(() => {})
         return response
       })
       const cached = async () => {
         for (const candidate of fallbackCandidates(url)) {
-          const hit = await cache.match(candidate, { ignoreSearch: true })
+          const hit = await cache?.match(candidate, { ignoreSearch: true }).catch(() => undefined)
           if (hit) return hit
         }
         return null
@@ -509,11 +522,11 @@ self.addEventListener('fetch', (event) => {
 
   if (isCacheFirst(url.pathname)) {
     event.respondWith((async () => {
-      const cache = await caches.open(VERSION)
-      const hit = await cache.match(request)
+      const cache = await caches.open(VERSION).catch(() => null)
+      const hit = await lookup(cache, request)
       if (hit) return hit
-      const response = await fetch(request)
-      if (response.ok) cache.put(request, response.clone()).catch(() => {})
+      const response = await fetchShell(request)
+      if (response.ok && cache) cache.put(request, response.clone()).catch(() => {})
       return response
     })())
   }

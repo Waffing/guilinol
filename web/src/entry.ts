@@ -18,7 +18,7 @@ import {pullSpots} from './spot-sync'
 import {polyfillRoundRect} from './lib/compat'
 polyfillRoundRect()
 import {dismissBoot,fullLoader,veil,inlineBusy,type FullLoader,type Veil} from './ui/loading'
-import {assertModuleExports,isChunkLoadError} from './lib/chunk-recovery'
+import {assertModuleExports,isChunkLoadError,loadPageChunk} from './lib/chunk-recovery'
 import {mountMpGate} from './ui/mp-gate'
 import {ENGINE_SHARE,LOAD_PHASES,onPhaseProgress,onPhaseStep,phaseProgress} from './loading-phase'
 import {recoverFromChunkError,watchForUpdates} from './ui/update-check'
@@ -37,7 +37,7 @@ const harness = deepLink && ['127.0.0.1', 'localhost'].includes(location.hostnam
 
 let engine: Promise<typeof import('./main')> | undefined
 const loadEngine = () =>
-  (engine ??= import('./main')
+  (engine ??= loadPageChunk(() => import('./main'))
     .then(mod => assertModuleExports<typeof import('./main')>(mod, './main', ['boot', 'setPaused', 'setTitleTransition', 'waitForMode', 'leaveLocation', 'enterLocation']))
     .catch(error => {
       engine = undefined

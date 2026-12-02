@@ -47,7 +47,7 @@ import {skyClock} from './ui/sky'
 import {installWorldClock, worldNow, clockSource, clockFailures, worldSnapshot, calibrateWorldClock} from './global-time'
 import type {Host} from './play/host'
 import {streamIndicator,veil,type FullLoader,type Veil} from './ui/loading'
-import {assertModuleExports,isChunkLoadError} from './lib/chunk-recovery'
+import {assertModuleExports,isChunkLoadError,loadPageChunk} from './lib/chunk-recovery'
 import {ENGINE_SHARE,OPENING_SHARE,phaseProgress,phaseStep,stepReported} from './loading-phase'
 import {isWeakNetwork} from './lib/network'
 import {warmWorldPrecache} from './precache'
@@ -349,7 +349,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let cinema=false
   let walkModPromise:Promise<typeof import('./walk')>|undefined
   const prefetchWalk = ()=>{
-    walkModPromise ??= import('./walk')
+    walkModPromise ??= loadPageChunk(() => import('./walk'))
       .then(mod=>{
         const checked=assertModuleExports<typeof import('./walk')>(mod,'./walk',['preloadWalk','walk'])
         void checked.preloadWalk()
@@ -616,7 +616,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let landmarksPromise:Promise<void>|undefined
   function ensureLandmarks(){
     if(!manifest.landmarks?.length) return Promise.resolve()
-    landmarksPromise ??= import('./landmarks').then(module=>{
+    landmarksPromise ??= loadPageChunk(() => import('./landmarks')).then(module=>{
       const checked=assertModuleExports<typeof import('./landmarks')>(module,'./landmarks',['landmarkCulling','landmarkStream'])
       cullLandmarks=checked.landmarkCulling(stream)
       stream.updateLandmarks=checked.landmarkStream(scene,renderer,manifest.landmarks!,stream.landmarks,{

@@ -57,6 +57,15 @@ export interface StorageLike {
   setItem(key: string, value: string): void
 }
 
+export async function loadPageChunk<T>(load: () => Promise<T>, workerControlled = !!globalThis.navigator?.serviceWorker?.controller,
+  wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))): Promise<T> {
+  try { return await load() } catch (error) {
+    if (workerControlled || !isChunkLoadError(error)) throw error
+    await wait(250)
+    return load()
+  }
+}
+
 /**
  * Allows at most one automatic reload per build SHA inside `cooldownMs` so a broken CDN/offline
  * network never loops indefinitely.
