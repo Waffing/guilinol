@@ -1,4 +1,18 @@
+import type { Solid } from '../traffic/contact.ts'
 import type { BakedBusRoute, BakedBusStop } from './types.ts'
+
+/** IDOK-780: a sideways swerve off the route line (m, positive = right); see detour.ts. */
+export interface BusDetour {
+  /** Arc length where the swerve starts; before it the offset is `from`. */
+  s0: number
+  ramp: number
+  hold: number
+  out: number
+  from: number
+  shift: number
+  /** Standing vehicles the whole path was checked against; the braking probe ignores them, the step guard does not. */
+  cleared: readonly Solid[]
+}
 
 export interface PolylineSample {
   x: number
@@ -21,6 +35,16 @@ export function createPolylineSample(): PolylineSample {
 function smoothstep01(t: number): number {
   const c = t <= 0 ? 0 : t >= 1 ? 1 : t
   return c * c * (3 - 2 * c)
+}
+
+/** Sideways offset of `detour` at arc length `s`; 0 without one. */
+export function detourOffsetAt(polyline: BusRoutePolyline, detour: BusDetour | undefined, s: number): number {
+  if (!detour) return 0
+  const rel = polyline.signedDist(detour.s0, s)
+  if (rel <= 0) return detour.from
+  if (rel < detour.ramp) return detour.from + (detour.shift - detour.from) * smoothstep01(rel / detour.ramp)
+  const back = rel - detour.ramp - detour.hold
+  return back <= 0 ? detour.shift : detour.shift * (1 - smoothstep01(back / detour.out))
 }
 
 /**
@@ -149,12 +173,28 @@ export class BusRoutePolyline {
   private readonly _mid = { x: 0, y: 0, z: 0 }
   private readonly _ahead = { x: 0, y: 0, z: 0 }
 
+  private readonly _before = { x: 0, y: 0, z: 0 }
+  private readonly _after = { x: 0, y: 0, z: 0 }
+
+  /** Moves `pos` (the raw point at `s`) aside by the detour; the direction is averaged over 12 m so a kink in the line is no jump. */
+  private swerve(s: number, detour: BusDetour, pos: { x: number; z: number }): void {
+    const offset = detourOffsetAt(this, detour, s)
+    if (offset === 0) return
+    this.sampleRaw(this.wrap(s - 6), this._before)
+    this.sampleRaw(this.wrap(s + 6), this._after)
+    const dx = this._after.x - this._before.x
+    const dz = this._after.z - this._before.z
+    const d = Math.hypot(dx, dz) || 1
+    pos.x -= (dz / d) * offset
+    pos.z += (dx / d) * offset
+  }
+
   /**
    * Sample bus chassis pose at arc length `s` (zero allocations).
    * Uses an axle-span chord (halfWheelbase = 2.8m) so the 10.5m body tracks curves naturally
    * like real front+rear axles instead of snapping instantaneously at polyline vertices.
    */
-  sample(s: number, out: PolylineSample): PolylineSample {
+  sample(s: number, out: PolylineSample, detour?: BusDetour): PolylineSample {
     const sw = this.wrap(s)
     const halfBase = 2.8
 
@@ -166,6 +206,13 @@ export class BusRoutePolyline {
     const rearIdx = this.sampleRaw(rearS, this._rear)
     const frontIdx = this.sampleRaw(frontS, this._front)
     this.sampleRaw(aheadS, this._ahead)
+
+    if (detour) {
+      this.swerve(sw, detour, this._mid)
+      this.swerve(rearS, detour, this._rear)
+      this.swerve(frontS, detour, this._front)
+      this.swerve(aheadS, detour, this._ahead)
+    }
 
     // Apply bay offset to both rear and front axle samples so bus stays parallel to kerb at stop!
     const bayMid = this.bayOffsetAt(sw)

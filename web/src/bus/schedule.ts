@@ -1,6 +1,8 @@
 import type { SignalColor } from '../traffic/signals.ts'
-import { clampBusStepAgainstTraffic } from './collision.ts'
-import { BusRoutePolyline, createPolylineSample, type PolylineSample } from './polyline.ts'
+import type { Solid } from '../traffic/contact.ts'
+import { busObbDepth, canBusReverse, clampBusStepAgainstTraffic } from './collision.ts'
+import { planBusDetour, type BusGroundAt, type BusSurfaceAt } from './detour.ts'
+import { BusRoutePolyline, createPolylineSample, type BusDetour, type PolylineSample } from './polyline.ts'
 import { BUS_HALF_LENGTH_M, type BakedBusStop, type BusDoorPhase, type BusMotionState, type BusRouteId } from './types.ts'
 
 export interface TrafficProbePoint {
@@ -12,6 +14,9 @@ export interface TrafficProbePoint {
 }
 
 export interface BusScheduleEnv {
+  /** Drawn street surface, so that a detour keeps to the carriageway. */
+  surfaceAt?: BusSurfaceAt
+  groundAt?: BusGroundAt
   /** Query traffic light color at `(node, laneId)`. Returns null in tour mode or when unsignaled. */
   signalColor?(node: number, laneId: number): SignalColor | null
   /**
@@ -68,6 +73,12 @@ export interface BusAgentState {
   committedSignalNode: number
   /** IDOK-753: seconds this bus has stood still in `traffic_wait` (0 while moving or waiting for anything else). */
   trafficStuckSec?: number
+  /** IDOK-780: the vehicle without a driver the probe ahead found in the lane, the way round it, and the replan timer. */
+  unattended?: Solid
+  detour?: BusDetour
+  detourRetrySec?: number
+  /** Metres currently rolled back behind the furthest point reached. */
+  reversedM?: number
   /** Latest sampled pose along the polyline (reused every frame, zero GC). */
   readonly pose: PolylineSample
 }
@@ -86,6 +97,13 @@ export const BUS_DOOR_CYCLE_SEC = 1.25
 export const BUS_MIN_HEADWAY_GAP_M = 34.0
 export const BUS_FOLLOW_SAFE_GAP_M = 11.0
 export const BUS_FOLLOW_STOP_GAP_M = 3.2
+/** IDOK-780: distance kept to a vehicle without a driver: room for the 10.5 m body to swing out past it. */
+export const BUS_UNATTENDED_GAP_M = 9
+export const BUS_DETOUR_SPEED_MS = 4.2
+/** Below the 8 m of backward travel the multiplayer server lets a rider make. */
+export const BUS_REVERSE_MAX_M = 6
+const BUS_REVERSE_SPEED_MS = 1
+const BUS_REVERSE_AFTER_SEC = 2
 
 /** Compute nominal loop duration (seconds) matching `busCount * headwaySec`. */
 export function nominalLoopDurationSec(route: { headwaySec: number; busCount: number }): number {
@@ -244,7 +262,7 @@ export function stepRouteFleet(
         bus.doorPhase = 'opening'
       }
 
-      polyline.sample(bus.s, bus.pose)
+      polyline.sample(bus.s, bus.pose, bus.detour)
       bus.steer = 0
       continue
     }
@@ -318,7 +336,7 @@ export function stepRouteFleet(
         bus.motion = 'dwelling'
         bus.brakeLight = true
         bus.turnSignal = 1
-        polyline.sample(bus.s, bus.pose)
+        polyline.sample(bus.s, bus.pose, bus.detour)
         continue
       }
       const stopBrakeSpeed = Math.sqrt(Math.max(0, 2 * BUS_DECEL_COMFORT_MS2 * Math.max(0, distToStop - 0.20)))
@@ -404,6 +422,18 @@ export function stepRouteFleet(
       }
     }
 
+    if (bus.detour) {
+      const { s0, ramp, hold, out } = bus.detour
+      if (polyline.signedDist(s0, bus.s) > ramp + hold + out + 3) bus.detour = undefined
+      else {
+        if (targetSpeed > BUS_DETOUR_SPEED_MS) targetSpeed = BUS_DETOUR_SPEED_MS
+        const rel = polyline.signedDist(s0, bus.s)
+        const side = bus.detour.shift < bus.detour.from ? -1 : 1
+        if (rel < ramp) turnSig = side
+        else if (rel > ramp + hold - 4) turnSig = bus.detour.shift < 0 ? 1 : -1
+      }
+    }
+
     // 5. General street traffic & crosswalk pedestrians ahead (OBB + TTC probe).
     if (env.aheadObstacleDistance) {
       _probePoint.x = bus.pose.x
@@ -411,9 +441,38 @@ export function stepRouteFleet(
       _probePoint.z = bus.pose.z
       _probePoint.ux = bus.pose.ux
       _probePoint.uz = bus.pose.uz
-      const obsDist = env.aheadObstacleDistance(bus.id, _probePoint, bus)
+      let obsDist = env.aheadObstacleDistance(bus.id, _probePoint, bus)
+      bus.detourRetrySec = Math.max(0, (bus.detourRetrySec ?? 0) - clampedDt)
+      if (bus.unattended && bus.detourRetrySec <= 0) {
+        bus.detourRetrySec = 0.4
+        const detour = planBusDetour(bus, bus.unattended, busObbDepth, env.surfaceAt, env.groundAt)
+        if (detour) {
+          bus.detour = detour
+          obsDist = env.aheadObstacleDistance(bus.id, _probePoint, bus)
+        }
+      }
+      const beforeStop = isFreshStop && distToStop < obsDist
+      const stopGap = bus.unattended && !beforeStop ? BUS_UNATTENDED_GAP_M : BUS_FOLLOW_STOP_GAP_M
+      // Too close to swing out: roll back a little, like a driver would.
+      if (
+        bus.unattended && !beforeStop && bus.speed < 0.05 && obsDist < BUS_UNATTENDED_GAP_M &&
+        (bus.trafficStuckSec ?? 0) > BUS_REVERSE_AFTER_SEC && (bus.reversedM ?? 0) < BUS_REVERSE_MAX_M
+      ) {
+        const back = BUS_REVERSE_SPEED_MS * clampedDt
+        if (canBusReverse(bus, back)) {
+          bus.s = polyline.wrap(bus.s - back)
+          bus.reversedM = (bus.reversedM ?? 0) + back
+          bus.trafficStuckSec = (bus.trafficStuckSec ?? 0) + clampedDt
+          bus.speed = 0
+          bus.motion = 'traffic_wait'
+          bus.brakeLight = false
+          bus.wheelSpin = (bus.wheelSpin - back / 0.48) % (Math.PI * 2)
+          polyline.sample(bus.s, bus.pose, bus.detour)
+          continue
+        }
+      }
       if (obsDist < BUS_FOLLOW_SAFE_GAP_M + 18) {
-        const net = obsDist - BUS_FOLLOW_STOP_GAP_M
+        const net = obsDist - stopGap
         const trafficCap = net <= 0.05 ? 0 : Math.sqrt(2 * 2.2 * net)
         if (trafficCap < targetSpeed) {
           targetSpeed = trafficCap
@@ -451,7 +510,7 @@ export function stepRouteFleet(
         bus.motion = 'dwelling'
         bus.brakeLight = true
         bus.turnSignal = 1
-        polyline.sample(bus.s, bus.pose)
+        polyline.sample(bus.s, bus.pose, bus.detour)
         continue
       }
       // Decelerate smoothly right up to the stop marker without overshooting or slamming speed in 1 tick
@@ -467,10 +526,11 @@ export function stepRouteFleet(
     // Held up by street traffic: braking for it, or wanting to move while the step guard keeps the body off it.
     const heldByTraffic = nextMotion === 'traffic_wait' || (targetSpeed > 0.3 && stepDist < 0.005)
     bus.trafficStuckSec = heldByTraffic && moved < 0.02 ? (bus.trafficStuckSec ?? 0) + clampedDt : 0
+    if (bus.reversedM) bus.reversedM = Math.max(0, bus.reversedM - moved)
     // Wheel radius ~0.48m
     bus.wheelSpin = (bus.wheelSpin + moved / 0.48) % (Math.PI * 2)
 
-    polyline.sample(bus.s, bus.pose)
+    polyline.sample(bus.s, bus.pose, bus.detour)
     const rawSteer = Math.max(-0.42, Math.min(0.42, -bus.pose.curvature * 5.8))
     bus.steer += (rawSteer - bus.steer) * Math.min(1, clampedDt * 8)
 

@@ -73,6 +73,7 @@ export interface CityBusOptions {
   camera: THREE.PerspectiveCamera
   walker: () => Walker | undefined
   sampleGround?: BusGroundSampler
+  surfaceAt?: BusScheduleEnv['surfaceAt']
   walkTo?: (
     x: number,
     z: number,
@@ -117,7 +118,7 @@ function seatById(id: BusSeatId): BusSeatSpec {
 }
 
 export function createCityBusSystem(options: CityBusOptions) {
-  const { scene, camera, walker, sampleGround, walkTo, verify = false } = options
+  const { scene, camera, walker, sampleGround, surfaceAt, walkTo, verify = false } = options
   const busGroup = new THREE.Group()
   busGroup.name = 'guilin-city-buses'
   scene.add(busGroup)
@@ -564,6 +565,8 @@ export function createCityBusSystem(options: CityBusOptions) {
   window.addEventListener('keydown', onKeyDown, true)
 
   const scheduleEnv: BusScheduleEnv = {
+    surfaceAt,
+    groundAt: sampleGround && ((x, z, hintY) => sampleGround(x, z, hintY ?? 153)),
     signalColor(node, laneId) {
       if (getPlayMode() === 'tour') return null
       return citySignalColor(node, laneId)
@@ -1095,6 +1098,7 @@ export function createCityBusSystem(options: CityBusOptions) {
           bus.rearDoorOpen = 0
           bus.motion = 'approaching'
         }
+        bus.detour = undefined
         bus.polyline.sample(bus.s, bus.pose)
         return { busId: bus.id, stop: stop.name, x: bus.pose.x, z: bus.pose.z }
       },
@@ -1137,6 +1141,7 @@ export function createCityBusSystem(options: CityBusOptions) {
           bus.rearDoorOpen = 0
           bus.motion = 'cruising'
         }
+        bus.detour = undefined
         bus.polyline.sample(bus.s, bus.pose)
         if (rideLastNextStop === stopIndex && leadM > 60) rideLastNextStop = -1
         if (rideLastArriveStop === stopIndex && leadM > 60) rideLastArriveStop = -1

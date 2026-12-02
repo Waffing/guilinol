@@ -608,6 +608,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const cityBus=createCityBusSystem({
     scene,camera,walker:()=>walker,
     sampleGround:(x,z,hintY)=>walker?.carSupportAt(x,z,hintY)?.y??walker?.supportAt(x,z,hintY)?.y??stream.groundAt(x,z),
+    surfaceAt:(x,z)=>stream.surfaceAt(x,z),
     walkTo:(x,z,yaw,reason,name)=>walkTo(x,z,yaw,reason,name),
     verify:params.has('verify'),
   })
