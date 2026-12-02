@@ -1,0 +1,56 @@
+{
+  "samples": [
+    {
+      "kind": "road",
+      "fix": false,
+      "faces": 46180,
+      "before": 1245184,
+      "after": 7667712,
+      "heapGrowthBytesPerFace": 139.07596362061497
+    },
+    {
+      "kind": "road",
+      "fix": true,
+      "faces": 46180,
+      "before": 1245184,
+      "after": 10092544,
+      "heapGrowthBytesPerFace": 191.58423559982677
+    },
+    {
+      "kind": "sidewalk",
+      "fix": false,
+      "faces": 29208,
+      "before": 1245184,
+      "after": 5505024,
+      "heapGrowthBytesPerFace": 145.84497397973158
+    },
+    {
+      "kind": "sidewalk",
+      "fix": true,
+      "faces": 29208,
+      "before": 1245184,
+      "after": 7274496,
+      "heapGrowthBytesPerFace": 206.42673240208163
+    }
+  ],
+  "spawnWalk": {
+    "probes": 351,
+    "maxBytes": 11796480,
+    "colliders": 217,
+    "collidersByKind": {
+      "overview": 2,
+      "ground": 3,
+      "rail": 205,
+      "building": 2,
+      "sidewalk": 2,
+      "road": 3
+    },
+    "totalTriangles": 64440,
+    "collisionArch": "wow64",
+    "compactCollisions": true,
+    "trimeshTrapCount": 0,
+    "wasmBytes": 11796480,
+    "deviceMemory": 32,
+    "sessionDurationSec": 0
+  }
+}

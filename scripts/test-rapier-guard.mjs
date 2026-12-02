@@ -4,6 +4,17 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import R from '@dimforge/rapier3d-compat'
+import {collisionProfile,readCollisionProfile,updateCollisionBudget} from '../web/src/walk/collision-memory.ts'
+
+test('face budget restores below 70%, and does not cap normal x64',()=>{
+  const {faceBudget}=collisionProfile('WOW64')
+  let tight=false
+  for(const [faces,expected] of [[89999,false],[90000,true],[63000,true],[62999,false],[89999,false]]){
+    tight=updateCollisionBudget(tight,faces,faceBudget)
+    assert.equal(tight,expected)
+  }
+  assert.equal(updateCollisionBudget(false,333677,collisionProfile('Win64').faceBudget),false)
+})
 import {
   createOomBurstTracker,
   createRapierReportBudget,
@@ -19,6 +30,21 @@ import {
   sanitizeTrimesh,
   tryRapierLockAutoReload,
 } from '../web/src/walk/rapier-guard.ts'
+
+test('compact memory policy uses runtime architecture and embedded browser signals',async()=>{
+  assert.equal(collisionProfile('WOW64').arch,'wow64')
+  assert.equal(collisionProfile('',{architecture:'arm',bitness:'32'}).arch,'arm32')
+  assert.equal(collisionProfile('Win64').compact,false)
+  for(const ua of ['MicroMessenger','MQQBrowser','QQ/8'])assert.equal(collisionProfile(ua).compact,true)
+  assert.equal((await readCollisionProfile({userAgent:'WOW64',userAgentData:{async getHighEntropyValues(){throw Error('denied')}}})).compact,true)
+})
+
+test('stopOnTrap reports once without retrying the allocation',()=>{
+  let calls=0,failures=0
+  const world={createCollider(){calls++;throw new WebAssembly.RuntimeError('unreachable')}}
+  assert.equal(createSafeTrimeshCollider(world,{ColliderDesc:{trimesh(){return {}}},TriMeshFlags:{FIX_INTERNAL_EDGES:1}},new Float32Array([0,0,0,1,0,0,0,0,1]),[0,1,2],{label:'fixture',flags:1,stopOnTrap:true,onFailure(){failures++}}),null)
+  assert.deepEqual([calls,failures],[1,1])
+})
 
 test('sanitizeTrimesh filters NaN/Inf, out-of-bounds, and degenerate triangles and scrubs vertices', () => {
   const verts = new Float32Array([
@@ -42,6 +68,18 @@ test('sanitizeTrimesh filters NaN/Inf, out-of-bounds, and degenerate triangles a
   assert.equal(Number.isFinite(clean.vertices[9]), true)
 
   assert.equal(sanitizeTrimesh(new Float32Array([0, 0, 0, 1, 0, 0]), [0, 1, 0]), null)
+})
+
+test('area preflight drops collinear and sub-micron faces but retains a vertical face', () => {
+  const vertices = new Float32Array([0,0,0, 0,1,0, 0,2,0, 0,0,1, 0,0,1e-13])
+  const clean = sanitizeTrimesh(vertices, [0,1,2, 0,1,4, 0,1,3])
+  assert.equal(clean.droppedTris, 2)
+  assert.deepEqual([...clean.indices], [0,1,3])
+  const reports = []
+  assert.equal(createSafeTrimeshCollider({}, {}, vertices, [0,1,2], {
+    label: 'empty', onFiltered: (...counts) => reports.push(counts),
+  }), null)
+  assert.deepEqual(reports, [[1,0]])
 })
 
 test('createSafeTrimeshCollider builds valid Rapier trimesh and falls back without FIX_INTERNAL_EDGES on OOM', async () => {

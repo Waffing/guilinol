@@ -1,0 +1,48 @@
+{
+  "rapierVersion": "0.21.0",
+  "rapier": {
+    "road/plain": "300 colliders built",
+    "road/FIX_INTERNAL_EDGES": "300 colliders built",
+    "slab/plain": "300 colliders built",
+    "slab/FIX_INTERNAL_EDGES": "300 colliders built"
+  },
+  "road:102_38.glc": {
+    "vertices": 7136,
+    "triangles": 11545,
+    "min": [
+      0,
+      151.7823944091797,
+      0
+    ],
+    "max": [
+      256,
+      158.28533935546875,
+      254.55369567871094
+    ],
+    "minEdge": 0.0011341910360197834,
+    "minArea": 0.00030691556941226213,
+    "collinear": 0,
+    "duplicates": 0,
+    "dropped": 0
+  },
+  "mesh9Parent": "collision_surface",
+  "nikoniko/collision_surface/slab/mesh_9": {
+    "vertices": 671,
+    "triangles": 1116,
+    "min": [
+      -1032.404541015625,
+      151.31797790527344,
+      -169.1367950439453
+    ],
+    "max": [
+      -918.9805297851562,
+      151.718505859375,
+      -67.76555633544922
+    ],
+    "minEdge": 0.0052642822265625,
+    "minArea": 0.000046133995056152344,
+    "collinear": 0,
+    "duplicates": 0,
+    "dropped": 0
+  }
+}

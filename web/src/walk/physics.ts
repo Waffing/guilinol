@@ -1,3 +1,5 @@
+import {weldedIndexed,weldedSurface,filterBridgeOverRoad,roadSettings,landmarkFaces} from './collider-geometry'
+import {readCollisionProfile,updateCollisionBudget} from './collision-memory'
 import {inRegion} from '../../../lib/play-region'
 import {isUnsafeStairwellSpot} from '../safe-spot'
 import neHall from '../../../pipeline/landmarks/central_square_ne_hall.json'
@@ -105,162 +107,6 @@ function fineField(data:Awaited<ReturnType<typeof import('../world').detail>>){
     return Math.max(visible,(data.water[at]===-32768?data.terrain[at]:data.water[at])/10)
   })
 }
-function vertexWeldKey(x:number,y:number,z:number):number|string{
-  const ix=Math.round(x*100), iy=Math.round(y*100), iz=Math.round(z*100)
-  // Fast safe-integer 52-bit key for tile-local / near-origin coordinates (17 + 18 + 17 bits), zero string GC.
-  if(ix>=-65536&&ix<65536&&iy>=-65536&&iy<196608&&iz>=-65536&&iz<65536){
-    return ((ix+65536)*34359738368)+((iy+65536)*131072)+(iz+65536)
-  }
-  return `${ix},${iy},${iz}`
-}
-function weldedIndexed(vertices:Float32Array, rawIndices:number[]):TrimeshData|null{
-  const verts:number[]=[],idxList:number[]=[],seen=new Map<number|string,number>()
-  const vertexCount=Math.floor(vertices.length/3)
-  const addVertex=(corner:number)=>{
-    if(!Number.isInteger(corner)||corner<0||corner>=vertexCount)return -1
-    const i=3*corner
-    const x=vertices[i],y=vertices[i+1],z=vertices[i+2]
-    if(!isFiniteVec3(x,y,z))return -1
-    const key=vertexWeldKey(x,y,z)
-    let idx=seen.get(key)
-    if(idx===undefined){idx=verts.length/3;seen.set(key,idx);verts.push(x,y,z)}
-    return idx
-  }
-  for(let t=0;t+2<rawIndices.length;t+=3){
-    const a=addVertex(rawIndices[t]),b=addVertex(rawIndices[t+1]),c=addVertex(rawIndices[t+2])
-    if(a>=0&&b>=0&&c>=0&&a!==b&&b!==c&&c!==a)idxList.push(a,b,c)
-  }
-  return idxList.length?{vertices:Float32Array.from(verts),indices:Uint32Array.from(idxList),flags:R.TriMeshFlags.FIX_INTERNAL_EDGES}:null
-}
-function filterBridgeOverRoad(road: Float32Array, deck: Float32Array) {
-  if (!road.length || !deck.length) return road
-  const pad = cfg.radius + .06, cell = 8, dim = 32
-  const buckets = new Map<number, number[]>()
-  const dBounds: number[] = []
-  for (let i = 0, tri = 0; i + 8 < deck.length; i += 9, tri++) {
-    const minX = Math.min(deck[i], deck[i + 3], deck[i + 6]) - pad
-    const maxX = Math.max(deck[i], deck[i + 3], deck[i + 6]) + pad
-    const minZ = Math.min(deck[i + 2], deck[i + 5], deck[i + 8]) - pad
-    const maxZ = Math.max(deck[i + 2], deck[i + 5], deck[i + 8]) + pad
-    const minY = Math.min(deck[i + 1], deck[i + 4], deck[i + 7])
-    const maxY = Math.max(deck[i + 1], deck[i + 4], deck[i + 7])
-    dBounds.push(minX, maxX, minZ, maxZ, minY, maxY)
-    const cx0 = Math.max(0, Math.min(dim - 1, Math.floor(minX / cell)))
-    const cx1 = Math.max(0, Math.min(dim - 1, Math.floor(maxX / cell)))
-    const cz0 = Math.max(0, Math.min(dim - 1, Math.floor(minZ / cell)))
-    const cz1 = Math.max(0, Math.min(dim - 1, Math.floor(maxZ / cell)))
-    for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) {
-      const k = cz * dim + cx
-      let arr = buckets.get(k)
-      if (!arr) { arr = []; buckets.set(k, arr) }
-      arr.push(tri)
-    }
-  }
-  const kept: number[] = []
-  for (let i = 0; i + 8 < road.length; i += 9) {
-    const minX = Math.min(road[i], road[i + 3], road[i + 6])
-    const maxX = Math.max(road[i], road[i + 3], road[i + 6])
-    const minZ = Math.min(road[i + 2], road[i + 5], road[i + 8])
-    const maxZ = Math.max(road[i + 2], road[i + 5], road[i + 8])
-    const minY = Math.min(road[i + 1], road[i + 4], road[i + 7])
-    const midY = (road[i + 1] + road[i + 4] + road[i + 7]) / 3
-    const cx0 = Math.max(0, Math.min(dim - 1, Math.floor(minX / cell)))
-    const cx1 = Math.max(0, Math.min(dim - 1, Math.floor(maxX / cell)))
-    const cz0 = Math.max(0, Math.min(dim - 1, Math.floor(minZ / cell)))
-    const cz1 = Math.max(0, Math.min(dim - 1, Math.floor(maxZ / cell)))
-    let blockedByBridge = false
-    outer: for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) {
-      const list = buckets.get(cz * dim + cx)
-      if (!list) continue
-      for (const tri of list) {
-        const b = tri * 6
-        if (maxX >= dBounds[b] && minX <= dBounds[b + 1] && maxZ >= dBounds[b + 2] && minZ <= dBounds[b + 3]
-          && midY > dBounds[b + 5] + .08 && minY < dBounds[b + 4] + 2.5) {
-          blockedByBridge = true
-          break outer
-        }
-      }
-    }
-    if (!blockedByBridge) {
-      for (let j = 0; j < 9; j++) kept.push(road[i + j])
-    }
-  }
-  return kept.length === road.length ? road : Float32Array.from(kept)
-}
-
-function* weldedSurface(raw:Float32Array, corners:number[]|null, data:Detail, maxGap:number, minRun:number, maxRun:number, runScale:number){
-  const verts:number[]=[],idxList:number[]=[],seen=new Map<number|string,number>()
-  const addVertex=(corner:number)=>{
-    const i=3*corner
-    const key=vertexWeldKey(raw[i],raw[i+1],raw[i+2])
-    let idx=seen.get(key)
-    if(idx===undefined){idx=verts.length/3;seen.set(key,idx);verts.push(raw[i],raw[i+1],raw[i+2])}
-    return idx
-  }
-  if(corners){
-    for(let t=0;t+2<corners.length;t+=3){
-      if(t&&t%1536===0)yield false
-      const a=addVertex(corners[t]),b=addVertex(corners[t+1]),c=addVertex(corners[t+2])
-      if(a!==b&&b!==c&&c!==a)idxList.push(a,b,c)
-    }
-  }else{
-    for(let t=0;t+2<raw.length/3;t+=3){
-      if(t&&t%1536===0)yield false
-      const a=addVertex(t),b=addVertex(t+1),c=addVertex(t+2)
-      if(a!==b&&b!==c&&c!==a)idxList.push(a,b,c)
-    }
-  }
-  if(!idxList.length)return null
-  // Smooth low dry abutment/road-shoulder edges onto terrain so pedestrians and vehicles glide up without snagging.
-  const vertexCount=verts.length/3
-  const boundary=new Map<number,[number,number,number]|null>()
-  const addEdge=(u:number,v:number,w:number)=>{
-    const key=Math.min(u,v)*vertexCount+Math.max(u,v)
-    boundary.set(key,boundary.has(key)?null:[u,v,w])
-  }
-  for(let t=0;t<idxList.length;t+=3){
-    if(t&&t%1536===0)yield false
-    const a=idxList[t],b=idxList[t+1],c=idxList[t+2]
-    addEdge(a,b,c);addEdge(b,c,a);addEdge(c,a,b)
-  }
-  const pos=data.groundMesh.geometry.getAttribute('position')
-  const stride=data.groundMesh.geometry.parameters.widthSegments+1, step=256/(stride-1)
-  const groundAt=(lx:number,lz:number)=>{
-    const c=Math.min(stride-2,Math.max(0,Math.floor(lx/step))), r=Math.min(stride-2,Math.max(0,Math.floor(lz/step)))
-    const u=lx/step-c, v=lz/step-r, at=r*stride+c
-    const a=pos.getY(at), b=pos.getY(at+1), cc=pos.getY(at+stride), d=pos.getY(at+stride+1)
-    const vis=u+v<=1?a+(b-a)*u+(cc-a)*v:d+(cc-d)*(1-u)+(b-d)*(1-v)
-    const gi=Math.min(64,Math.max(0,Math.round(lz/4)))*65+Math.min(64,Math.max(0,Math.round(lx/4)))
-    return Math.max(vis,(data.water[gi]===-32768?data.terrain[gi]:data.water[gi])/10)
-  }
-  const dryAt=(lx:number,lz:number)=>data.water[Math.min(64,Math.max(0,Math.round(lz/4)))*65+Math.min(64,Math.max(0,Math.round(lx/4)))]===-32768
-  let visited=0
-  for(const edge of boundary.values()){
-    if(++visited%512===0)yield false
-    if(!edge)continue
-    const [u,v,w]=edge
-    const ax=verts[u*3],ay=verts[u*3+1],az=verts[u*3+2]
-    const bx=verts[v*3],by=verts[v*3+1],bz=verts[v*3+2]
-    if((ax<.15&&bx<.15)||(ax>255.85&&bx>255.85)||(az<.15&&bz<.15)||(az>255.85&&bz>255.85))continue
-    const ex=bx-ax, ez=bz-az, elen=Math.hypot(ex,ez); if(elen<.2)continue
-    const mx=(ax+bx)*.5, mz=(az+bz)*.5
-    let nx=-ez/elen, nz=ex/elen
-    if((verts[w*3]-mx)*nx+(verts[w*3+2]-mz)*nz>0){nx=-nx;nz=-nz}
-    const gA=groundAt(ax,az), gB=groundAt(bx,bz), gap=Math.max(ay-gA,by-gB)
-    if(gap<=.04||gap>maxGap)continue
-    const run=Math.min(maxRun,Math.max(minRun,gap*runScale))
-    const a2x=ax+nx*run, a2z=az+nz*run, b2x=bx+nx*run, b2z=bz+nz*run
-    if(a2x<.1||a2x>255.9||b2x<.1||b2x>255.9||a2z<.1||a2z>255.9||b2z<.1||b2z>255.9)continue
-    if(!dryAt(ax,az)||!dryAt(bx,bz)||!dryAt(mx,mz)||!dryAt(a2x,a2z)||!dryAt(b2x,b2z)||!dryAt(mx+nx*run,mz+nz*run))continue
-    const gA2=groundAt(a2x,a2z), gB2=groundAt(b2x,b2z)
-    if(Math.max(ay-gA2,by-gB2)>maxGap)continue
-    const u2=verts.length/3; verts.push(a2x,Math.min(ay-.02,gA2-.04),a2z)
-    const v2=verts.length/3; verts.push(b2x,Math.min(by-.02,gB2-.04),b2z)
-    if((bz-az)*(a2x-ax)-(bx-ax)*(a2z-az)>=0)idxList.push(u,v,v2,u,v2,u2)
-    else idxList.push(u,v2,v,u,u2,v2)
-  }
-  return idxList.length?{vertices:Float32Array.from(verts),indices:Uint32Array.from(idxList),flags:R.TriMeshFlags.FIX_INTERNAL_EDGES}:null
-}
 function houses(rings:Outline[]):TrimeshData|null{
   const verts:number[]=[], indices:number[]=[]
   for(const ring of rings){
@@ -279,7 +125,7 @@ function houses(rings:Outline[]):TrimeshData|null{
 }
 
 export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksGroup,rapierInit?:Promise<void>){
-  const [,buffer]=await Promise.all([rapierInit??initRapierWithMemoryProbe(()=>R.init()),fetchAsset(manifest.overview.heights.file)])
+  const [,buffer,profile]=await Promise.all([rapierInit??initRapierWithMemoryProbe(()=>R.init()),fetchAsset(manifest.overview.heights.file),readCollisionProfile(globalThis.navigator)])
   const sessionStartedAt=performance.now()
   const overview=new Int16Array(buffer), [left,top,width]=manifest.extent
   const world=new R.World({x:0,y:cfg.gravity,z:0}), controller=world.createCharacterController(cfg.skin)
@@ -291,6 +137,8 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   const regions=new Map<Tile,Region>(), mountains=new Map<PeakColliderData,R.Collider>(), failedPeaks=new Set<PeakColliderData>(), modelMountains=new Map<THREE.Object3D,R.Collider[]>(), kinds=new Map<number,Kind>()
   const colliderTris=new Map<number,number>()
   let totalTriangles=0
+  let tightBudget=false
+  const radiusLimit=()=>trimeshDegraded||tightBudget?48:profile.compact?96:cfg.collisionRadius
   const lastValidBodyPose={x:0,y:-500,z:0}
 
   // Scope-bound failed label suppression: once a label fails, skip retries until its owning
@@ -328,6 +176,10 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       colliders:kinds.size,
       collidersByKind,
       totalTriangles,
+      collisionRadiusLimit:radiusLimit(),
+      collisionArch:profile.arch,
+      compactCollisions:profile.compact,
+      trimeshTrapCount,
       wasmBytes:getRapierWasmBytes(),
       deviceMemory:typeof nav?.deviceMemory==='number'?nav.deviceMemory:null,
       sessionDurationSec:Math.max(0,Math.round((performance.now()-sessionStartedAt)/1000)),
@@ -338,7 +190,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     if(!reportBudget.take())return
     // tags 里放 label/tris：拿不到堆栈时也能按碰撞体聚合（IDOK-715 F-5）
     const rawLabel=String(extra.label??extra.context??'')
-    const tags:Record<string,string>={subsystem:String(extra.subsystem??'rapier')}
+    const tags:Record<string,string>={subsystem:String(extra.subsystem??'rapier'),arch:profile.arch}
     if(rawLabel)tags.label=rawLabel.slice(0,180)
     if(extra.tris!==undefined)tags.tris=String(extra.tris)
     if(extra.verts!==undefined)tags.verts=String(extra.verts)
@@ -382,8 +234,10 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   function noteColliderFailure(subsystem:string,diag:Record<string,unknown>,error:unknown,label:string,scope?:FailureScope){
     markLabelFailed(label,scope)
     console.warn(`[physics] ${subsystem} collider skipped`,{...diag,...collectDiagStats()},error)
-    fault('error','physics.ts',subsystem==='rapier-trimesh'?245:262,error)
-    reportRapierError(error,{subsystem,...diag})
+    if(!(trimeshDegraded&&subsystem==='rapier-trimesh'&&isRapierOomError(error))){
+      fault('error','physics.ts',subsystem==='rapier-trimesh'?245:262,error)
+      reportRapierError(error,{subsystem,...diag})
+    }
     if(isRapierWorldLockedError(error)){
       markWorldLocked(label,error)
       return
@@ -409,7 +263,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   }
 
   function add(desc:R.ColliderDesc,kind:Kind){const coll=world.createCollider(desc);kinds.set(coll.handle,kind);return coll}
-  const DEGRADED_MAX_TRIS=12000
+  const DEGRADED_MAX_TRIS=1024
   // Parry 为每个 trimesh 建 BVH，单块过大在 wasm 里分配失败会直接 trap（IDOK-715 F-5）
   const MAX_TRIS_PER_COLLIDER=250000
   const oversizedReported=new Set<string>()
@@ -425,21 +279,29 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       return null
     }
     if(trimeshDegraded&&builtTris>DEGRADED_MAX_TRIS){breadcrumb('trimeshSkippedDegraded',{label,tris:builtTris});return null}
+    const plainStreet=(trimeshDegraded||profile.compact)&&(kind==='road'||kind==='sidewalk')
+    const wasmBytesBefore=getRapierWasmBytes()
     const coll=createSafeTrimeshCollider(world,R,data.vertices,data.indices,{
-      flags:data.flags,
+      flags:plainStreet?(data.flags??0)&~R.TriMeshFlags.FIX_INTERNAL_EDGES:data.flags,
+      stopOnTrap:true,
       translate,
       label,
+      onFiltered:(droppedTris,keptTris)=>{
+        builtTris=keptTris
+        breadcrumb('trimeshFiltered',{label,droppedTris,keptTris})
+      },
       onFallback:(diag,error)=>console.warn('[physics] trimesh FIX_INTERNAL_EDGES fallback',{...diag,colliders:kinds.size},error),
       onFallbackSuccess:(diag)=>{
         builtTris=diag.tris
         reportFallbackNoFix('rapier-trimesh',kind,{label:diag.label,verts:diag.verts,tris:diag.tris,droppedTris:diag.droppedTris})
       },
-      onFailure:(diag,error)=>noteColliderFailure('rapier-trimesh',diag,error,label,scope),
+      onFailure:(diag,error)=>noteColliderFailure('rapier-trimesh',{...diag,wasmBytesBefore,wasmGrowthRequestedBytes:null,inputBytes:data.vertices.byteLength+data.indices.byteLength},error,label,scope),
     })
     if(coll){
       kinds.set(coll.handle,kind)
       colliderTris.set(coll.handle,builtTris)
       totalTriangles+=builtTris
+      tightBudget=updateCollisionBudget(tightBudget,totalTriangles,profile.faceBudget)
     }
     return coll
   }
@@ -477,7 +339,10 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   function remove(coll:R.Collider){
     if(!kinds.has(coll.handle))return
     const tris=colliderTris.get(coll.handle)
-    if(tris!==undefined){totalTriangles=Math.max(0,totalTriangles-tris);colliderTris.delete(coll.handle)}
+    if(tris!==undefined){
+      totalTriangles=Math.max(0,totalTriangles-tris);colliderTris.delete(coll.handle)
+      tightBudget=updateCollisionBudget(tightBudget,totalTriangles,profile.faceBudget)
+    }
     bridgeSurfaces.delete(coll.handle);sources.delete(coll.handle);thinDecks.delete(coll.handle);kinds.delete(coll.handle)
     try{world.removeCollider(coll,false)}catch(error){console.warn('[physics] removeCollider failed',coll.handle,error)}
   }
@@ -597,7 +462,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       yield true
     }
     if(sidewalk.length)yield* install(sidewalk,null,'sidewalk',[.65,.38,1.4,2.4])
-    if(road.length)yield* install(filterBridgeOverRoad(road,data.deck),null,'road',[.65,.8,1.8,4])
+    if(road.length)yield* install(filterBridgeOverRoad(road,data.deck),null,'road',roadSettings)
     if(data.deck.length){
       const indices:[number[],number[]]=[[],[]]
       for(let face=0;face<data.deck.length/9;face++)indices[data.thin.has(face)?1:0].push(face*3,face*3+1,face*3+2)
@@ -616,7 +481,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       obstacleColliders.size===obstacleVolumeSpecs.size &&
       lastSyncTileRev===stream.tileRevision &&
       lastSyncLmCount===stream.collisionLandmarks.size &&
-      lastSyncRadius===stream.radius &&
+      lastSyncRadius===Math.min(radiusLimit(),Math.max(256,stream.radius)) &&
       lastSyncPeaks===peaks.colliders.length &&
       lastSyncModels===peaks.modelPeaks.length &&
       lastForestLoaded===stream.forest.loaded.size &&
@@ -628,7 +493,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     for(const [id,spec] of obstacleVolumeSpecs){
       if(!obstacleColliders.has(id)){materializeObstacleVolume(spec);changed=true}
     }
-    const collisionRadius=Math.min(cfg.collisionRadius,Math.max(256,stream.radius))
+    const collisionRadius=Math.min(radiusLimit(),Math.max(256,stream.radius))
     const nearLandmarks=new Set<THREE.Group>()
     for(const [entry,root] of stream.collisionLandmarks){
       if(entry.collision==='none'||Math.hypot(east-root.position.x,south-root.position.z)>collisionRadius+entry.sphere[3])continue
@@ -666,36 +531,10 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
           return
         }
         if(parent.userData.skipCollision)return
-        const pos=node.geometry.getAttribute('position'),rawIdx=node.geometry.index?node.geometry.index.array:null
-        const vertices=new Float32Array(pos.count*3),point=new THREE.Vector3()
-        for(let index=0;index<pos.count;index++)point.fromBufferAttribute(pos,index).applyMatrix4(node.matrixWorld).toArray(vertices,3*index)
-        const triCount=rawIdx?rawIdx.length/3:pos.count/3,filtered:number[]=[],lowSlabs:number[]=[],slabCap=root.position.y+.22
-        const keepLowSlab=parent.name==='collision_stairs'||/bridge|huaqiao|ronghu|mulong/.test(entry.id)
-        for(let t=0;t<triCount;t++){
-          const i0=rawIdx?rawIdx[t*3]:t*3,i1=rawIdx?rawIdx[t*3+1]:t*3+1,i2=rawIdx?rawIdx[t*3+2]:t*3+2
-          const x0=vertices[i0*3],y0=vertices[i0*3+1],z0=vertices[i0*3+2]
-          const x1=vertices[i1*3],y1=vertices[i1*3+1],z1=vertices[i1*3+2]
-          const x2=vertices[i2*3],y2=vertices[i2*3+1],z2=vertices[i2*3+2]
-          const hi=Math.max(y0,y1,y2),lo=Math.min(y0,y1,y2)
-          if(!keepLowSlab&&hi<=slabCap){
-            const e1x=x1-x0,e1y=y1-y0,e1z=z1-z0,e2x=x2-x0,e2y=y2-y0,e2z=z2-z0
-            const nx=e1y*e2z-e1z*e2y,ny=e1z*e2x-e1x*e2z,nz=e1x*e2y-e1y*e2x,len=Math.hypot(nx,ny,nz)
-            if(len>1e-6&&ny/len>=.7){lowSlabs.push(i0,i1,i2);continue}
-            // IDOK-634: 仅在 central_square 地下楼梯井范围内保留严格位于地下的非水平面（B1 门垛/门框），
-            // 严禁纳入地面路缘裙边与朝下底面，确保全城其余地标零回归。
-            const keepSubgradeWellWall=
-              entry.id==='central_square'
-              && len>1e-6
-              && Math.abs(ny)/len<.7
-              && hi<root.position.y-.5
-              && lo<root.position.y-.6
-              && isUnsafeStairwellSpot((x0+x1+x2)/3,(z0+z1+z2)/3,.6)
-            if(!keepSubgradeWellWall)continue
-          }
-          if(x0<minX)minX=x0;if(x0>maxX)maxX=x0;if(z0<minZ)minZ=z0;if(z0>maxZ)maxZ=z0
-          if(x1<minX)minX=x1;if(x1>maxX)maxX=x1;if(z1<minZ)minZ=z1;if(z1>maxZ)maxZ=z1
-          if(x2<minX)minX=x2;if(x2>maxX)maxX=x2;if(z2<minZ)minZ=z2;if(z2>maxZ)maxZ=z2
-          filtered.push(i0,i1,i2)
+        const {vertices,filtered,lowSlabs}=landmarkFaces(node,entry.id,parent.name,root.position.y)
+        for(const corner of filtered){
+          const east=vertices[corner*3],south=vertices[corner*3+2]
+          if(east<minX)minX=east;if(east>maxX)maxX=east;if(south<minZ)minZ=south;if(south>maxZ)maxZ=south
         }
         const solidData=filtered.length?weldedIndexed(vertices,filtered):null
         const solidColl=addTrimesh(solidData,'landmark',`${entry.id}/${parent.name}/${node.name}`,undefined,root)
@@ -743,7 +582,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       region.colliders.forEach(remove);region.barrierColliders.forEach(remove);regions.delete(tile);clearScopedFailures(tile);changed=true
     }
     for(const tile of stream.grid.near(east,south,collisionRadius+128)){
-      const range=distance(tile),near=range<=collisionRadius,urgent=range<=(frame?12:cfg.search)
+      const range=distance(tile),near=range<=Math.min(collisionRadius,radiusLimit()),urgent=range<=(frame?12:cfg.search)
       let data=stream.loaded.get(tile)
       const region=regions.get(tile)
       if(rescanTrees){
@@ -773,6 +612,10 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
           const meshData=weldedIndexed(Float32Array.from(positions.array),indices)
           const coll=addTrimesh(meshData,kind,`tunnel:${kind}:${tile.file}`,[tile.x,0,tile.z],tile)
           if(coll)colliders.push(coll)
+          else if(mesh===data.groundMesh&&trimeshDegraded){
+            const fallback=addHeightfield(fineField(data),'ground',`fallback-ground:${tile.file}`,[tile.x+128,0,tile.z+128],tile)
+            if(fallback)colliders.push(fallback)
+          }
         }
       }else{
         const ground=data?fineField(data):field(256/spacing,(col,row)=>overview[start+row*stride+col]/10)
@@ -873,7 +716,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     lastSyncX=east;lastSyncZ=south
     lastSyncTileRev=stream.tileRevision
     lastSyncLmCount=stream.collisionLandmarks.size
-    lastSyncRadius=stream.radius
+    lastSyncRadius=collisionRadius
     lastSyncPeaks=peaks.colliders.length
     lastSyncModels=peaks.modelPeaks.length
   }

@@ -22,6 +22,15 @@ export function isFiniteVec3(x: number, y: number, z: number): boolean {
   return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)
 }
 
+const MIN_DOUBLE_AREA_M2 = 1e-12
+
+function hasUsableArea(ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number): boolean {
+  const abx = bx - ax, aby = by - ay, abz = bz - az
+  const acx = cx - ax, acy = cy - ay, acz = cz - az
+  const nx = aby * acz - abz * acy, ny = abz * acx - abx * acz, nz = abx * acy - aby * acx
+  return nx * nx + ny * ny + nz * nz > MIN_DOUBLE_AREA_M2 * MIN_DOUBLE_AREA_M2
+}
+
 export function sanitizeTrimesh(
   vertices: Float32Array,
   rawIndices: Uint32Array | readonly number[],
@@ -58,11 +67,7 @@ export function sanitizeTrimesh(
       const ax = vertices[a * 3], ay = vertices[a * 3 + 1], az = vertices[a * 3 + 2]
       const bx = vertices[b * 3], by = vertices[b * 3 + 1], bz = vertices[b * 3 + 2]
       const cx = vertices[c * 3], cy = vertices[c * 3 + 1], cz = vertices[c * 3 + 2]
-      if (
-        (ax === bx && ay === by && az === bz) ||
-        (bx === cx && by === cy && bz === cz) ||
-        (cx === ax && cy === ay && cz === az)
-      ) {
+      if (!hasUsableArea(ax, ay, az, bx, by, bz, cx, cy, cz)) {
         needsFilter = true
         break
       }
@@ -99,9 +104,7 @@ export function sanitizeTrimesh(
       !isFiniteVec3(ax, ay, az) ||
       !isFiniteVec3(bx, by, bz) ||
       !isFiniteVec3(cx, cy, cz) ||
-      (ax === bx && ay === by && az === bz) ||
-      (bx === cx && by === cy && bz === cz) ||
-      (cx === ax && cy === ay && cz === az)
+      !hasUsableArea(ax, ay, az, bx, by, bz, cx, cy, cz)
     ) {
       droppedTris++
       continue
@@ -381,6 +384,8 @@ export function createSafeTrimeshCollider(
     translate?: readonly [number, number, number]
     label: string
     onFallback?: (diag: TrimeshDiag, error: unknown) => void
+    onFiltered?: (droppedTris: number, keptTris: number) => void
+    stopOnTrap?: boolean
     onFallbackSuccess?: (diag: TrimeshDiag, firstError: unknown) => void
     onFailure?: (diag: TrimeshDiag, error: unknown) => void
   },
@@ -389,6 +394,8 @@ export function createSafeTrimeshCollider(
     return null
   }
   const clean = sanitizeTrimesh(vertices, rawIndices)
+  const dropped = clean?.droppedTris ?? Math.floor(rawIndices.length / 3)
+  if (dropped) options.onFiltered?.(dropped, clean ? clean.indices.length / 3 : 0)
   if (!clean) return null
 
   const build = (flags: number | undefined) => {
@@ -412,6 +419,10 @@ export function createSafeTrimeshCollider(
   try {
     return build(options.flags)
   } catch (firstError) {
+    if(options.stopOnTrap && isRapierOomError(firstError)){
+      options.onFailure?.(baseDiag,firstError)
+      return null
+    }
     const fixBit = rapier.TriMeshFlags.FIX_INTERNAL_EDGES
     const hadFix = options.flags !== undefined && (options.flags & fixBit) !== 0
     if (hadFix) {
