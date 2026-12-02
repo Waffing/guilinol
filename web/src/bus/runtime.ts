@@ -298,8 +298,11 @@ export function createCityBusSystem(options: CityBusOptions) {
     rideClock = 0
     if (next === 'idle') {
       delete document.body.dataset.bus
+      delete document.body.dataset.busRoute
     } else {
       document.body.dataset.bus = next
+      // IDOK-771：联机位置包带上线路号，服务端按这条线路核实乘车位移（不再被当成无票直升机乘客拉回上车点）
+      if (activeUnit) document.body.dataset.busRoute = activeUnit.route.id
     }
   }
 
@@ -1014,6 +1017,7 @@ export function createCityBusSystem(options: CityBusOptions) {
     }
     busGroup.removeFromParent()
     delete document.body.dataset.bus
+    delete document.body.dataset.busRoute
   }
 
   // --- Verification & debug probe (verify / DEV only) ---
