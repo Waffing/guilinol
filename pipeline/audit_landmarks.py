@@ -294,6 +294,12 @@ def main():
                 components.append(component_result(name,source,shape,reference))
             row.update(components=components,status='pass' if all(item['status']=='pass' for item in components) else 'fail')
             continue
+        if 'auditWithin' in spec:
+            # No usable building outline: hold the model inside its OSM land-use ring, as for school grounds.
+            shape=footprint(ROOT/'public'/spec['model'],entry);ring=area(osm[spec['auditWithin']])
+            inside=shape.intersection(ring).area/shape.area if shape.area else 0
+            row.update(reference=spec['auditWithin'],measurement='land-use containment',contained=round(inside,3),
+                       status='pass' if inside>=.98 else 'fail');continue
         if 'auditBuildings' in spec:
             model=ROOT/'public'/spec['model'];components=[]
             for source,roof in spec['auditBuildings'].items():

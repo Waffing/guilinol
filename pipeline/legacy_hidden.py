@@ -6,7 +6,8 @@ walls then share planes with the model and z-fight (IDOK-727: People's Hospital 
 flickered at night). The client hides the listed parts while the world manifest carries
 the landmark; see web/src/legacy-hidden.ts.
 
-Rule as in features.buildings(): a part more than 40 % inside the model footprint goes.
+Rule as in features.buildings(): a part more than 40 % inside the model footprint
+(or a lot listed in `replacePolygons`) goes.
 
     GLTFPACK=... uv run --locked python pipeline/legacy_hidden.py
 """
@@ -17,6 +18,7 @@ import tarfile
 from pathlib import Path
 
 from shapely.geometry import Polygon
+from shapely.ops import unary_union
 from shapely.validation import make_valid
 
 from common import CHUNK, ll2xz
@@ -54,6 +56,8 @@ def main():
         model = ROOT / 'public' / entry['model']
         if tile in inner and model.exists():
             footprints[entry['id']] = _model_structure_footprint(model, x, z, entry.get('rotation', 0)).buffer(.10)
+            lots = [Polygon([ll2xz(lat, lon) for lon, lat in ring]) for ring in entry.get('replacePolygons', [])]
+            footprints[entry['id']] = unary_union([footprints[entry['id']], *lots])
     wanted = {}
     for landmark, foot in footprints.items():
         x0, z0, x1, z1 = foot.bounds

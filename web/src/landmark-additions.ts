@@ -6,6 +6,8 @@ const ADDED:Landmark[]=[
     collision:'mesh',lods:['lod0','lod1'],sphere:[1.282,7.053,0,27.312],bytes:39908},
   {id:'ximen_bridge',name:'西门桥',file:'landmarks/ximen_bridge.glb',position:[-1938.583,146.1,694.996],rotation:21.93,
     collision:'mesh',lods:['lod0','lod1'],sphere:[-.75,6.156,0,48.265],bytes:62224},
+  {id:'keshijie',name:'客世界',file:'landmarks/keshijie.glb',position:[704.613,154,2034.562],rotation:0,
+    collision:'mesh',lods:['lod0','lod1'],sphere:[2,15.435,6.95,130.438],bytes:74960},
 ]
 
 export function addLandmarks(manifest:{landmarks?:Landmark[]}){
