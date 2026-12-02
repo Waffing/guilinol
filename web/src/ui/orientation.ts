@@ -263,3 +263,68 @@ export function mountFullscreenEntry(bar:HTMLElement,env:FsEnv=browserFsEnv()):H
   bar.insertBefore(entry,bar.querySelector(':scope>.dock-more'))
   return entry
 }
+
+// --- IDOK-748：全屏时屏蔽浏览器自带的边缘滑动手势 ---------------------------------------------------------------------
+// Several Android browsers (vendor / UC / X5 kernels) treat a fullscreen page like a fullscreen video: a vertical swipe
+// on the left half changes volume or brightness, on the right half the other one. That fires right under the joystick.
+// The game only listens to pointer events, and cancelling a pointerdown does not cancel the underlying touch stream,
+// so the browser still sees an "unused" swipe. While fullscreen we cancel touchmove ourselves — except where the
+// touch began on something that needs native movement (scrollable panels, sliders, text fields), so lists still scroll.
+// Pointer events are dispatched before touch events and are not affected, so joystick / look-drag / pinch keep working.
+
+const NATIVE_MOVE='input,textarea,select,[contenteditable]:not([contenteditable=false])'
+const SCROLLS=/^(auto|scroll|overlay)$/
+
+interface GuardEl{
+  parentElement:GuardEl|null
+  closest?:(selector:string)=>unknown
+  scrollHeight:number
+  clientHeight:number
+  scrollWidth:number
+  clientWidth:number
+}
+type GuardStyle=(el:GuardEl)=>{overflowX:string,overflowY:string}
+
+/** True when a touch starting on `target` should keep its native move (scroll a panel, drag a slider, select text). */
+export function touchNeedsNativeMove(target:unknown,style:GuardStyle):boolean{
+  let el=(target&&typeof (target as GuardEl).scrollHeight==='number'?target:null) as GuardEl|null
+  if(!el)return false
+  if(typeof el.closest==='function'&&el.closest(NATIVE_MOVE))return true
+  for(;el;el=el.parentElement){
+    const s=style(el)
+    if(SCROLLS.test(s.overflowY)&&el.scrollHeight>el.clientHeight+1)return true
+    if(SCROLLS.test(s.overflowX)&&el.scrollWidth>el.clientWidth+1)return true
+  }
+  return false
+}
+
+interface GuardTouch{identifier:number,target:unknown}
+interface GuardTouchEvent{changedTouches:ArrayLike<GuardTouch>,touches:ArrayLike<GuardTouch>,cancelable:boolean,preventDefault():void}
+export interface GuardDoc{
+  addEventListener(type:string,listener:(event:GuardTouchEvent)=>void,options?:AddEventListenerOptions):void
+}
+
+/** Wire the guard onto `doc`. `active` decides when it applies (fullscreen by default). Idempotent per document. */
+export function installFsGestureGuard(doc:GuardDoc,active:()=>boolean,style:GuardStyle){
+  const marked=doc as GuardDoc&{__glolFsGuard?:true}
+  if(marked.__glolFsGuard)return
+  marked.__glolFsGuard=true
+  const native=new Map<number,boolean>()
+  doc.addEventListener('touchstart',event=>{
+    for(const t of Array.from(event.changedTouches))native.set(t.identifier,touchNeedsNativeMove(t.target,style))
+  },{passive:true,capture:true})
+  doc.addEventListener('touchmove',event=>{
+    if(!event.cancelable||!active())return
+    for(const t of Array.from(event.touches))if(native.get(t.identifier))return
+    event.preventDefault()
+  },{passive:false,capture:true})
+  const forget=(event:GuardTouchEvent)=>{for(const t of Array.from(event.changedTouches))native.delete(t.identifier)}
+  doc.addEventListener('touchend',forget,{passive:true,capture:true})
+  doc.addEventListener('touchcancel',forget,{passive:true,capture:true})
+}
+
+export function guardFullscreenGestures(){
+  if(typeof document==='undefined')return
+  installFsGestureGuard(document as unknown as GuardDoc,()=>fsActive(document as unknown as FsDoc),
+    el=>getComputedStyle(el as unknown as Element))
+}

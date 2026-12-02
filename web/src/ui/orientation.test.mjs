@@ -210,3 +210,50 @@ test('IDOK-635: color-scheme opt-out and SVG mask hygiene invariants', () => {
     assert.match(svg, /viewBox="0 0 24 24"/)
   }
 })
+
+// IDOK-748: while fullscreen, swipes that would otherwise reach the browser's volume/brightness gesture are cancelled.
+function guardHarness() {
+  const listeners = new Map()
+  const doc = {addEventListener: (type, fn, opts) => listeners.set(type, {fn, opts})}
+  let fs = true
+  const style = el => el.style ?? {overflowX: 'visible', overflowY: 'visible'}
+  mod.installFsGestureGuard(doc, () => fs, style)
+  const fire = (type, touches, changed = touches) => {
+    let prevented = false
+    listeners.get(type).fn({touches, changedTouches: changed, cancelable: true, preventDefault: () => { prevented = true }})
+    return prevented
+  }
+  return {listeners, fire, setFs: v => { fs = v }}
+}
+const box = (extra = {}) => ({parentElement: null, scrollHeight: 100, clientHeight: 100, scrollWidth: 100, clientWidth: 100, closest: () => null, ...extra})
+
+test('fs gesture guard: cancels joystick / canvas swipes in fullscreen, non-passive', () => {
+  const h = guardHarness()
+  assert.equal(h.listeners.get('touchmove').opts.passive, false)
+  assert.equal(h.listeners.get('touchstart').opts.passive, true)
+  const canvas = box()
+  const t = {identifier: 1, target: canvas}
+  h.fire('touchstart', [t])
+  assert.equal(h.fire('touchmove', [t]), true)
+  h.setFs(false)
+  assert.equal(h.fire('touchmove', [t]), false)
+})
+
+test('fs gesture guard: scrollable panels, sliders and text fields keep native movement', () => {
+  const h = guardHarness()
+  const list = box({scrollHeight: 400, style: {overflowX: 'hidden', overflowY: 'auto'}})
+  const row = box({parentElement: list})
+  const a = {identifier: 2, target: row}
+  h.fire('touchstart', [a])
+  assert.equal(h.fire('touchmove', [a]), false)
+  const slider = box({closest: sel => (sel.includes('input') ? {} : null)})
+  const b = {identifier: 3, target: slider}
+  h.fire('touchstart', [b])
+  assert.equal(h.fire('touchmove', [b]), false)
+  // A non-overflowing auto container does not count as scrollable.
+  const short = box({style: {overflowX: 'auto', overflowY: 'auto'}})
+  const c = {identifier: 4, target: short}
+  h.fire('touchstart', [c])
+  assert.equal(h.fire('touchmove', [c]), true)
+  h.fire('touchend', [], [a, b, c])
+})
