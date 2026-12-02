@@ -1998,7 +1998,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const boatBoardFrom=new THREE.Vector3(), boatLandFrom=new THREE.Vector3()
   let boatBoardElapsed=BOAT_BOARD_DUR, boatBoardYaw=0, boatLandElapsed=BOAT_LAND_DUR, boatLandYaw=0
   let wasBoat=false,wasBike=false,wasCar=false,bikeObstacle=''
-  function place(x:number,z:number,reason:string,override=false,prefound?:ReturnType<typeof sim.findWalkableSpawn>,reject?:Parameters<typeof sim.findWalkableSpawn>[5]){const found=prefound??sim.findWalkableSpawn(x,z,override,false,undefined,reject)
+  function place(x:number,z:number,reason:string,override=false,prefound?:ReturnType<typeof sim.findWalkableSpawn>,reject?:Parameters<typeof sim.findWalkableSpawn>[5]){
+    let candidateCount=0
+    const normal=prefound??sim.findWalkableSpawn(x,z,override,false,undefined,(...args)=>{candidateCount++;reject?.(...args)})
+    if(!normal && reason.startsWith('solo'))breadcrumb('soloSpawnSearchFailed',{x,z,grid:2,radius:cfg.search,candidateCount,reason})
+    const found=normal??(reason==='solo-safe'?sim.findFlatGround(x,z):null)
     if(verify)spawns.push({reason,from:[x,z],to:found?[found.x,found.z]:null,distance:found?Math.hypot(found.x-x,found.z-z):null,rule:found?.rule??'none'})
     if(!found)return false
     sim.body.setTranslation(found,true);sim.body.setNextKinematicTranslation(found);sim.safeStep('place');safe.set(found.x,found.y,found.z);resetMotion();return true}

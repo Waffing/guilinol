@@ -25,6 +25,7 @@ import {startPeaks} from './peaks'
 import {presets,setPreset,pickSpawn,spawnPool} from './presets'
 import {enterLanding} from './mp-travel'
 import {plazaSpawn} from './helicopter/site'
+import {trySoloLandings} from './lib/solo-landing'
 import {helicopter} from './helicopter/runtime'
 import {createCityBusSystem} from './bus'
 import {isDeepLink} from './deeplink'
@@ -884,24 +885,14 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
     titleTransition?.signal.throwIfAborted()
     const primary = !initial||fresh||mpEnabled() ? plazaSpawn : gate
-    const rawCandidates: Array<{x:number; z:number; yaw:number; reason:string}> = [
-      {...primary, reason:'solo'},
-      {...gate, reason:'solo-fallback'},
-      ...(presets.zhengyang?.walk ? [{...presets.zhengyang.walk, reason:'solo-fallback-2'}] : []),
-    ]
-    const candidates: typeof rawCandidates = []
-    for(const cand of rawCandidates){
-      if(candidates.length>=3)break
-      if(!candidates.some(c=>Math.hypot(c.x-cand.x,c.z-cand.z)<1))candidates.push(cand)
-    }
-    for(const cand of candidates){
+    if(await trySoloLandings(primary,plazaSpawn,gate,async (cand,reason)=>{
       titleTransition?.signal.throwIfAborted()
-      if(await walkTo(cand.x,cand.z,cand.yaw,cand.reason))return
-    }
+      return walkTo(cand.x,cand.z,cand.yaw,reason)
+    }))return
     titleTransition?.signal.throwIfAborted()
     const cause=walker?.lastEnterFailure?.()
     if(cause==='collision-load-timeout')throw Error('附近街区或建筑加载超时，请检查网络后重试')
-    throw Error('单人模式未找到可落脚的位置')
+    throw Error('安全落点的街区不可用，请刷新重试')
   }
   function takeFlight() {
     if(getPlayMode()==='solo'||heli.active||cityBus.active)return {ok:false,code:'FLIGHT_DISABLED_IN_SOLO'} as const
