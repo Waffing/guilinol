@@ -76,6 +76,7 @@ import {createRiderPose,notifyDismountBlocked,type TwoWheelCrashCause} from './r
 import {isSharedHeadlightSwitchLocked,SHARED_EBIKE_COMPENSATION_YUAN} from './shared-ebike-logic'
 import {createDamagedBikeSignSprite,hideCompensationBanner,showCompensationBanner} from '../ui/compensation-banner'
 import {createEbikeAudioEngine} from './ebike-audio'
+import {createCarAudioEngine} from './car-audio'
 import {RIDE_SOUND_EVENT} from './ride-sound-pref'
 import {clearAvatarPose, ensureAvatarRig, getAvatarJoint, getAvatarJoints} from './avatar-rig'
 import {createLocomotionAnimator} from './locomotion-anim'
@@ -659,6 +660,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const ebikeFx=createEbikeFxController()
   const ebikeAudio=createEbikeAudioEngine()
   void ebikeAudio.prepare()
+  const carAudio=createCarAudioEngine()
   window.addEventListener(RIDE_SOUND_EVENT,event=>ebikeAudio.setMuted((event as CustomEvent<boolean>).detail))
   const ZERO_RIDE_INPUT:VehicleRideControlInput={gearDelta:0,gearSelect:null,wheelie:false,tuck:false,recover:false,cycleMod:false,parkToggle:false,kickstandToggle:false,headlightCycle:false,turnLeftToggle:false,turnRightToggle:false,hazardToggle:false,horn:false,hornPulse:false,cruiseToggle:false,carHorn:false,carHornPulse:false,ignitionToggle:false,carGearSelect:null,boatLightToggle:false}
   const ebikeMountStartPos=new THREE.Vector3(), ebikeMountStartRot=new Map<RiderJointName,[number,number,number]>()
@@ -1553,6 +1555,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(mountedStaticCar){mountedStaticCar.visible=true;mountedStaticCar=null}
     carRig.root.visible=false
     carRig.clearEffects()
+    carAudio.stop()
     prevCarSpeed=0;prevCarObstacle='';lastCarBraking=false;carShake=0;carSpeedArm=0
   }
   function releaseDynamicBike(){
@@ -3006,6 +3009,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       figPitch:figure.rotation.x,figRoll:figure.rotation.z,
       ebike:ebikeState,
       ebikeAudio:ebikeAudio.probe(),
+      carAudio:carAudio.probe(),
       ebikeRig:ebikeRig.root.visible?{
         wheelie:ebikeRig.wheeliePivot.rotation.x,
         longPitch:ebikeState?.longPitch??0,
@@ -3189,7 +3193,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     let bikeSpeed=(rides?.car||rides?.bike)?rides.speed:0
     if((wasCar&&!rides?.car)||(wasBike&&!rides?.bike)){
       applyFootController()
-      if(wasCar&&!rides?.car){if(!carRollaway)releaseDynamicCar();syncCarDomDataset();figure.visible=active}
+      if(wasCar&&!rides?.car){carAudio.stop();if(!carRollaway)releaseDynamicCar();syncCarDomDataset();figure.visible=active}
       if(wasBike&&!rides?.bike){releaseDynamicBike();input.syncRideHud(null,rides?.car?'car':null)}
     }
     if(rides?.car&&!wasCar){
@@ -3998,6 +4002,15 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
       prevCarSpeed=curSpd
       prevCarObstacle=bikeObstacle
+      carAudio.update({
+        engineOn:carGearbox.engineRunning,
+        selector:carGearbox.strict?carGearbox.selector:(curSpd<-.05?'R':Math.abs(curSpd)<.2&&keys.forward<=.05?'N':'D'),
+        rpm:rides.carTelemetry?.rpm??800,
+        speedMs:curSpd,
+        throttle:keys.forward,
+        braking:lastCarBraking,
+        dt:clampedFrameDt,
+      })
     }
     if(wasBike&&rides?.bike){
       const p=sim.body.translation()
