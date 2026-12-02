@@ -3,7 +3,7 @@
 // 每组是一张卡（刻线小像 + 标题），开关是 44×24 的方拨钮，滑条走过的一段用青线填上（--range-p），
 // 分段是墨槽里的宣纸签；键位是分组的软键帽，自改青框、等按键朱砂、同场景撞键赭黄提示。
 import './settings.css'
-import {DEFAULT_PREFS, onPrefs, prefs, setPrefs, THUMB_SCALE_MAX, THUMB_SCALE_MIN, type StatsPrefs, type ThumbLayout} from './prefs'
+import {DEFAULT_PREFS, onPrefs, prefs, setPrefs, THUMB_SCALE_MAX, THUMB_SCALE_MIN, WATERMARK_COLORS, type StatsPrefs, type ThumbLayout, type WatermarkAlign, type WatermarkInfo, type WatermarkOverPlace, type WatermarkStyle} from './prefs'
 import {ACTIONS, binding, bindingLabel, findScopeKeyConflicts, isCustom, keyLabel, reservedFor, resetBindings, setBinding, type Action} from '../input/keymap'
 import {effectiveViewMode, isFirstPerson, onViewMode, setViewMode, viewModeLabel} from '../walk/view-mode'
 import {masterVolume,setMasterVolume,rideSoundMuted,setRideSoundMuted,RIDE_SOUND_EVENT} from '../walk/ride-sound-pref'
@@ -102,6 +102,28 @@ function build() {
         </div>
         <p class="set-note">只在步行时生效</p>
       </section>
+      <section class="set-block set-block--watermark">${head('seal', '拍照水印', `<button type="button" class="set-redo" data-watermark-reset>${ico('reset')}<span>恢复默认</span></button>`)}
+        <label class="set-row">${what('给照片加水印', '按下快门时写入成片')}${toggle('data-watermark-on')}</label>
+        <div class="set-row"><span class="set-what"><b>样式</b><small>底图横条 / 直接叠加在照片上</small></span>
+          <div class="set-seg set-seg--wm" role="group" aria-label="水印样式">
+            <button type="button" data-wm-style="bar">底图横条</button><button type="button" data-wm-style="over">叠加照片</button>
+          </div></div>
+        <div class="set-row wm-bar-only"><span class="set-what"><b>底图颜色</b><small>纯色横条</small></span>
+          <div class="set-wm-colors" role="group" aria-label="底图颜色">${WATERMARK_COLORS.map(([color, name]) => `<button type="button" data-wm-color="${color}" title="${name}" aria-label="${name}" style="--wm-color:${color}"></button>`).join('')}</div></div>
+        <div class="set-row"><span class="set-what"><b>位置</b><small>底图里 logo 的对齐</small></span>
+          <div class="set-seg set-seg--wm" role="group" aria-label="水印位置">
+            <button type="button" data-wm-align="center">居中</button><button type="button" data-wm-align="left">居左</button>
+          </div></div>
+        <div class="set-row wm-bar-only wm-info-row"><span class="set-what"><b>右侧信息</b><small>居左时显示在右边</small></span>
+          <div class="set-seg set-seg--wm" role="group" aria-label="右侧信息">
+            ${([['none', '无'], ['ground', '当前地面'], ['date', '今天日期'], ['hour', '拍摄时段'], ['filter', '拍摄滤镜']] as [WatermarkInfo, string][]).map(([value, name]) => `<button type="button" data-wm-info="${value}">${name}</button>`).join('')}
+          </div></div>
+        <div class="set-row wm-over-only"><span class="set-what"><b>叠加位置</b><small>无底图时 logo 落点</small></span>
+          <div class="set-seg set-seg--wm" role="group" aria-label="叠加位置">
+            <button type="button" data-wm-over="bottom">中下</button><button type="button" data-wm-over="left">左侧</button>
+          </div></div>
+        <label class="set-row">${what('显示 logo 与项目名', '关掉则只留底图/信息')}${toggle('data-wm-brand')}</label>
+      </section>
       <section class="set-block set-block--thumb">${head('pad', '手机按键', `<span class="set-tag" data-touch-tag hidden>仅触屏</span><button type="button" class="set-redo" data-thumb-reset>${ico('reset')}<span>恢复默认</span></button>`)}
         <div class="set-seg set-seg--thumb" role="group" aria-label="按键布局">${THUMB_PRESETS.map(([id, label, dots]) => `<button type="button" data-thumb="${id}">${thumbSvg(dots)}<span>${label}</span></button>`).join('')}</div>
         <label class="set-row set-row--range">${what('按钮大小', '窄屏自动收小')}<output class="set-val" data-thumb-scale-out></output><input class="set-range" type="range" data-thumb-scale min="${THUMB_SCALE_MIN}" max="${THUMB_SCALE_MAX}" step="0.05"></label>
@@ -176,6 +198,30 @@ function build() {
   const mirror = mask.querySelector<HTMLInputElement>('[data-thumb-mirror]')!
   mirror.addEventListener('change', () => setThumb({mirror: mirror.checked}))
   mask.querySelector('[data-thumb-reset]')!.addEventListener('click', () => setThumb({...DEFAULT_PREFS.thumb}))
+
+  // IDOK-水印：配置按走势分派，重绘统一在 paintWatermark() 里。
+  const setWatermark = (patch: Partial<ReturnType<typeof prefs>['watermark']>) =>
+    setPrefs(value => ({...value, watermark: {...value.watermark, ...patch}}))
+  mask.querySelector<HTMLInputElement>('[data-watermark-on]')!.addEventListener('change', event => setWatermark({enabled: (event.target as HTMLInputElement).checked}))
+  mask.querySelector<HTMLInputElement>('[data-wm-brand]')!.addEventListener('change', event => setWatermark({showBrand: (event.target as HTMLInputElement).checked}))
+  for (const button of Array.from(mask.querySelectorAll<HTMLButtonElement>('[data-wm-style]'))) {
+    button.addEventListener('click', () => setWatermark({style: button.dataset.wmStyle as WatermarkStyle}))
+  }
+  for (const button of Array.from(mask.querySelectorAll<HTMLButtonElement>('[data-wm-color]'))) {
+    button.addEventListener('click', () => setWatermark({color: button.dataset.wmColor!}))
+  }
+  for (const button of Array.from(mask.querySelectorAll<HTMLButtonElement>('[data-wm-align]'))) {
+    button.addEventListener('click', () => setWatermark({align: button.dataset.wmAlign as WatermarkAlign}))
+  }
+  for (const button of Array.from(mask.querySelectorAll<HTMLButtonElement>('[data-wm-info]'))) {
+    button.addEventListener('click', () => setWatermark({info: button.dataset.wmInfo as WatermarkInfo}))
+  }
+  for (const button of Array.from(mask.querySelectorAll<HTMLButtonElement>('[data-wm-over]'))) {
+    button.addEventListener('click', () => setWatermark({overPlace: button.dataset.wmOver as WatermarkOverPlace}))
+  }
+  mask.querySelector('[data-watermark-reset]')!.addEventListener('click', () => setWatermark({...DEFAULT_PREFS.watermark}))
+  onPrefs(() => paintWatermark())
+
   onPrefs(() => paintThumb())
   onViewMode(() => paint())
   mask.querySelector('.set-block--keys .set-reset')!.addEventListener('click', () => {
@@ -243,7 +289,43 @@ function paint() {
     button.setAttribute('aria-pressed', String(on))
   }
   paintThumb()
+  paintWatermark()
   paintKeys()
+}
+
+function paintWatermark() {
+  if (!mask) return
+  const wm = prefs().watermark
+  mask.querySelector<HTMLInputElement>('[data-watermark-on]')!.checked = wm.enabled
+  mask.querySelector<HTMLInputElement>('[data-wm-brand]')!.checked = wm.showBrand
+  const block = mask.querySelector<HTMLElement>('.set-block--watermark')!
+  block.dataset.style = wm.style
+  block.dataset.align = wm.align
+  for (const button of Array.from(block.querySelectorAll<HTMLButtonElement>('[data-wm-style]'))) {
+    const on = button.dataset.wmStyle === wm.style
+    button.classList.toggle('on', on)
+    button.setAttribute('aria-pressed', String(on))
+  }
+  for (const button of Array.from(block.querySelectorAll<HTMLButtonElement>('[data-wm-color]'))) {
+    const on = button.dataset.wmColor === wm.color
+    button.classList.toggle('on', on)
+    button.setAttribute('aria-pressed', String(on))
+  }
+  for (const button of Array.from(block.querySelectorAll<HTMLButtonElement>('[data-wm-align]'))) {
+    const on = button.dataset.wmAlign === wm.align
+    button.classList.toggle('on', on)
+    button.setAttribute('aria-pressed', String(on))
+  }
+  for (const button of Array.from(block.querySelectorAll<HTMLButtonElement>('[data-wm-info]'))) {
+    const on = button.dataset.wmInfo === wm.info
+    button.classList.toggle('on', on)
+    button.setAttribute('aria-pressed', String(on))
+  }
+  for (const button of Array.from(block.querySelectorAll<HTMLButtonElement>('[data-wm-over]'))) {
+    const on = button.dataset.wmOver === wm.overPlace
+    button.classList.toggle('on', on)
+    button.setAttribute('aria-pressed', String(on))
+  }
 }
 
 function paintThumb() {

@@ -15,6 +15,7 @@
 .set-ico[data-ico="first"]{--ico:url("./ico-view-first.svg")}
 .set-ico[data-ico="pad"]{--ico:url("./ico-pad.svg")}
 .set-ico[data-ico="keys"]{--ico:url("./ico-keys.svg")}
+.set-ico[data-ico="seal"]{--ico:url("./ico-seal.svg")}
 .set-ico[data-ico="reset"]{--ico:url("./ico-reset.svg")}
 .set-ico{width:var(--ui-ico-sm);height:var(--ui-ico-sm)}
 
@@ -108,6 +109,19 @@ div.set-row{cursor:default}
 .set-seg--thumb svg .b2{fill:currentColor;fill-opacity:.45}
 .set-seg--thumb button.on svg .scr{fill-opacity:.1}
 .set-seg--thumb button.on svg .b2{fill-opacity:.6}
+
+/* 拍照水印（IDOK-水印）：分段 2~5 格自适应，色板是一排纯色圆片。 */
+.set-seg--wm{grid-template-columns:repeat(auto-fit,minmax(72px,1fr))}
+.set-wm-colors{display:flex;flex-wrap:wrap;gap:8px}
+.set-wm-colors button{position:relative;width:34px;height:34px;padding:0;box-sizing:border-box;cursor:pointer;
+  background:var(--wm-color);border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-xs);
+  box-shadow:inset 0 0 0 1px rgb(0 0 0 / 10%);-webkit-tap-highlight-color:transparent;
+  transition:transform var(--ui-press-t) var(--ui-ease-press)}
+.set-wm-colors button:active{transform:scale(var(--ui-press))}
+.set-wm-colors button.on{border-color:var(--ui-jade-300);box-shadow:0 0 0 2px var(--ui-ink-950),0 0 0 4px var(--ui-jade-300)}
+.set-block--watermark[data-style="bar"] .wm-over-only,
+.set-block--watermark[data-style="over"] .wm-bar-only,
+.set-block--watermark[data-align="center"] .wm-info-row{display:none}
 
 /* —— 次要按钮：「调整」与卡头的「恢复默认」 —— */
 .set-open{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:0 14px;box-sizing:border-box;cursor:pointer;

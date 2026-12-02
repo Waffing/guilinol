@@ -278,6 +278,11 @@ body:not([data-hud=street]) .road-name{font:var(--ui-fs-xs)/1 var(--ui-serif);le
 .chips [data-v=clear]{--ico:url("../ui/ico-sky-clear.svg")}.chips [data-v=mist]{--ico:url("../ui/ico-sky-mist.svg")}.chips [data-v=rain]{--ico:url("../ui/ico-sky-rain.svg")}
 .chips [data-v=figure]{--ico:url("../ui/hud-guest.svg")}.chips [data-v=rack]{--ico:url("../ui/ico-camera.svg")}
 .chips [data-v=sign]::before{content:"";flex:none;box-sizing:border-box;width:11px;height:11px;margin:0 1px 0 -1px;border:1.5px solid currentColor;border-radius:1px;transform:rotate(-4deg)}
+/* IDOK-水印：水印键 + 设置入口；设置跳到设置面板的水印卡。 */
+.photo-wm-row{justify-content:flex-start}
+.photo-wm-row [data-v=watermark]::before{content:"";flex:none;box-sizing:border-box;width:11px;height:11px;margin:0 1px 0 -1px;border:1.5px solid currentColor;border-radius:1px;transform:rotate(-4deg)}
+.photo-wm-set{font:13px var(--ui-serif);letter-spacing:.06em;color:var(--ui-text-3);background:none;border:0;padding:4px 9px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.photo-wm-set:hover{color:var(--ui-text)}
 .photo-shutter{position:absolute;right:14px;top:50%;transform:translateY(-50%);width:64px;height:64px;border:0;border-radius:0;background:var(--ui-seal);padding:0;cursor:pointer;display:grid;place-items:center;
   -webkit-mask:var(--ui-mask-round) center/100% 100% no-repeat;mask:var(--ui-mask-round) center/100% 100% no-repeat;-webkit-tap-highlight-color:transparent;
   transition:background var(--ui-fast),transform var(--ui-fast)}
@@ -310,6 +315,8 @@ body>.photo-exit:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);o
 .photo-shot a:active{background:var(--ui-seal);transform:scale(var(--ui-press-seal));transition-duration:var(--ui-press-t);transition-timing-function:var(--ui-ease-press)}
 .photo-shot a:focus-visible{outline:1.5px solid var(--ui-paper);outline-offset:-5px}
 .photo-shot button:not(.shot-close){font-weight:500;color:var(--ui-ink);background:none;border-radius:var(--ui-r-sm);box-shadow:inset 0 0 0 1px var(--ui-paper-line-strong)}
+.photo-shot .shot-params{flex:0 1 auto;color:var(--ui-ink);background:var(--ui-paper-fill);box-shadow:inset 0 0 0 1px var(--ui-paper-line-strong);-webkit-mask:none;mask:none;font-weight:500}
+.photo-shot .shot-params:hover{background:var(--ui-paper-line)}
 .photo-shot button:not(.shot-close):hover{background:var(--ui-paper-fill);box-shadow:inset 0 0 0 1px var(--ui-ink-soft)}
 .photo-shot button:not(.shot-close):active{transform:scale(var(--ui-press));transition-duration:var(--ui-press-t);transition-timing-function:var(--ui-ease-press)}
 .photo-shot button:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:1px}

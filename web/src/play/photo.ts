@@ -2,10 +2,13 @@ import * as THREE from 'three'
 import type {Host} from './host'
 import {label, type Weather} from '../look/time'
 import {camera, focalLabel, focalToFov, isoLabel, sensorArea, shutterLabel, videoPreset, type BodyId, type CameraBody} from '../gear/cameras'
-import {encode, extensionFor, grade, stamp, type ShotSettings} from '../gear/capture'
+import {download, encode, extensionFor, grade, stamp, type ShotSettings} from '../gear/capture'
 import {canRecord, recordingProblem, saveRecording, startRecording, type Recording} from '../gear/video'
-import {prefs} from '../ui/prefs'
+import {drawWatermark, type WatermarkContext} from '../gear/watermark'
+import {mediaSidecar, photoCameraParams, writeJpegExif} from '../gear/exif'
+import {onPrefs, prefs, setPrefs} from '../ui/prefs'
 import {openRack} from '../ui/gear-rack'
+import {openSettings} from '../ui/settings'
 import {refreshCamera, setCameraShown} from '../gear/hand'
 import {touchUi} from '../ui/input-mode'
 import {poseView} from './photo-pose'
@@ -44,6 +47,7 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
       <span class="chips" data-group="sky">${skies.map(([t, v]) => `<button data-v="${v}">${t}</button>`).join('')}</span></div>
     <div class="photo-row"><span class="chips" data-group="filter">${filters.map(([t], i) => `<button data-v="${i}">${t}</button>`).join('')}</span>
       <span class="chips" data-group="opts"><button data-v="figure">人物</button><button data-v="pose">动作</button><button data-v="sign">落款</button><button data-v="rack">换机</button></span></div>
+    <div class="photo-row photo-wm-row"><span class="chips" data-group="mark"><button data-v="watermark">水印</button></span><button type="button" class="photo-wm-set" aria-label="水印设置">设置</button></div>
     <div class="photo-actions"><button class="photo-rec" aria-label="录像"><i></i></button><button class="photo-shutter" aria-label="按快门"><i></i></button></div>`
 
   const flash = document.createElement('div')
@@ -75,6 +79,17 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
   let shots = 0
   let poseFocus = false
   let shotUrl = ''
+  let sidecarUrl = ''
+
+  // IDOK-水印：logo 预加载（同源 public 资源，不会污染 canvas）；地面信息从行走探针取。
+  const wmLogo = new Image()
+  wmLogo.src = '/brand/emblem-clear.webp'
+  const groundNow = (): string | null => {
+    const probe = host.walker()?.probe?.()
+    if (!probe) return null
+    const y = probe.surfaceY ?? probe.renderY ?? probe.foot
+    return typeof y === 'number' && Number.isFinite(y) ? `${y.toFixed(1)}m` : null
+  }
 
   const body = (): CameraBody => camera(state.body)
   const focalValue = () => body().focal.min
@@ -224,24 +239,50 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
     const picture = grade(raw, settingsNow, filters[state.filter][1] === 'none' ? '' : filters[state.filter][1])
     const context = picture.getContext('2d')!
     if (state.toggle.sign) signature(context, picture.width, picture.height)
+    // IDOK-239：常驻小水印始终画（与「落款」开关无关）；IDOK-水印：新样式水印可关。
     watermark(context, picture.width, picture.height)
-    const blob = await encode(picture, settingsNow.format)
+    const wmPrefs = prefs().watermark
+    const wmCtx: WatermarkContext = {
+      place: place(),
+      hour: host.clock.hour,
+      ground: groundNow(),
+      filterName: filters[state.filter][0],
+      body: body(),
+      settings: settingsNow,
+      logo: wmLogo,
+    }
+    drawWatermark(context, picture.width, picture.height, wmPrefs, wmCtx)
+
+    let blob = await encode(picture, settingsNow.format)
+    // IDOK-水印：所有媒体文件携带相机参数——JPEG 内嵌 EXIF，PNG/WebP 出 JSON 旁车。
+    const params = photoCameraParams(body(), settingsNow, {width: picture.width, height: picture.height}, {
+      place: place(),
+      hour: host.clock.hour,
+      weather: host.clock.weather,
+      when: new Date().toISOString(),
+    })
+    if (settingsNow.format === 'jpeg') blob = await writeJpegExif(blob, params)
+    const sidecar = mediaSidecar(params, {watermark: wmPrefs.enabled ? {style: wmPrefs.style, align: wmPrefs.align, info: wmPrefs.info} : null})
     flash.classList.remove('go')
     void flash.offsetWidth
     flash.classList.add('go')
     onCapture?.()
 
     const name = `${fileTitle()}.${extensionFor(settingsNow.format)}`
+    const sidecarName = `${fileTitle()}.camera.json`
     const file = new File([blob], name, {type: blob.type})
 
     if (shotUrl) URL.revokeObjectURL(shotUrl)
     shotUrl = URL.createObjectURL(blob)
     const share = navigator.canShare?.({files: [file]}) && touchUi()
+    if (sidecarUrl) URL.revokeObjectURL(sidecarUrl)
+    sidecarUrl = URL.createObjectURL(sidecar)
     shot.innerHTML = `<img alt="刚拍的照片"><figcaption>
       <span class="shot-meta">${body().short} · ${focalLabel(focalValue())} · ${shutterLabel(settingsNow.shutter)} · ISO ${settingsNow.iso}</span>
-      <a class="shot-save" download="${name}">保存</a>${share ? '<button type="button" class="shot-share">分享</button>' : ''}<button type="button" class="shot-close" aria-label="收起">×</button></figcaption>`
+      <a class="shot-save" download="${name}">保存</a><a class="shot-params" download="${sidecarName}" title="下载相机参数 JSON">参数</a>${share ? '<button type="button" class="shot-share">分享</button>' : ''}<button type="button" class="shot-close" aria-label="收起">×</button></figcaption>`
     shot.querySelector('img')!.src = shotUrl
-    shot.querySelector<HTMLAnchorElement>('a')!.href = shotUrl
+    shot.querySelector<HTMLAnchorElement>('.shot-save')!.href = shotUrl
+    shot.querySelector<HTMLAnchorElement>('.shot-params')!.href = sidecarUrl
     shot.querySelector<HTMLButtonElement>('figcaption button:not(.shot-close)')?.addEventListener('click', () => void navigator.share({files: [file], title: '网上桂林'}).catch(() => {}))
     shot.querySelector<HTMLButtonElement>('.shot-close')!.onclick = () => {
       shot.hidden = true
@@ -259,6 +300,9 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
         body: body().id,
         raw: false,
         settings: settingsNow,
+        camera: params,
+        watermark: wmPrefs.enabled ? {style: wmPrefs.style, align: wmPrefs.align, info: wmPrefs.info, color: wmPrefs.color} : null,
+        sidecar: sidecarName,
       },
     })
   }
@@ -280,6 +324,13 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
         }))
         return
       }
+      // IDOK-水印：录像同样带相机参数（旁车 JSON，浏览器无法往 MP4/WebM 写 EXIF）。
+      const clipParams = photoCameraParams(body(), settings(), {width: result.width, height: result.height}, {
+        place: place(), hour: host.clock.hour, weather: host.clock.weather, when: new Date().toISOString(),
+      })
+      const clipSidecar = mediaSidecar(clipParams, {clip: {container: result.container, fps: result.fps, seconds: result.seconds, preset: result.preset}})
+      const sidecarName = name.replace(/\.[^.]+$/, '') + '.camera.json'
+      download(clipSidecar, sidecarName)
       const fellBack = result.container === 'webm'
       window.dispatchEvent(new CustomEvent('walk:toast', {
         detail: {text: fellBack ? `已保存 ${name}（这台机器编不出 MP4，存成 WebM）` : `已保存录像 ${name}`, ms: fellBack ? 5200 : 3600},
@@ -295,6 +346,8 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
           fps: result.fps,
           seconds: result.seconds,
           bytes: result.blob.size,
+          camera: clipParams,
+          sidecar: sidecarName,
         },
       })
       return
@@ -341,6 +394,7 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
     chips('sky', v => host.clock.weather === v)
     chips('filter', v => +v === state.filter)
     chips('opts', v => (v === 'figure' || v === 'sign') && state.toggle[v])
+    chips('mark', () => prefs().watermark.enabled)
     syncPose()
     applyView()
   }
@@ -352,6 +406,7 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
     const value = button.dataset.v!
     if (group === 'sky') host.clock.weather = value as Weather
     if (group === 'filter') state.filter = +value
+    if (group === 'mark' && value === 'watermark') setPrefs(current => ({...current, watermark: {...current.watermark, enabled: !current.watermark.enabled}}))
     if (group === 'opts') {
       if (value === 'rack') {
         openRack(id => {
@@ -379,6 +434,9 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
   exit.onclick = close
   bar.querySelector<HTMLButtonElement>('.photo-shutter')!.onclick = () => void capture()
   bar.querySelector<HTMLButtonElement>('.photo-rec')!.onclick = () => void toggleRecording()
+  bar.querySelector<HTMLButtonElement>('.photo-wm-set')!.onclick = () => openSettings()
+  // 设置面板改了水印偏好后，同步拍照条上的水印键状态。
+  const unsubscribeWm = onPrefs(() => chips('mark', () => prefs().watermark.enabled))
 
   function open() {
     if (active) return
@@ -427,6 +485,10 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
     if (shotUrl) {
       URL.revokeObjectURL(shotUrl)
       shotUrl = ''
+    }
+    if (sidecarUrl) {
+      URL.revokeObjectURL(sidecarUrl)
+      sidecarUrl = ''
     }
   }
 
