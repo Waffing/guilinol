@@ -1,0 +1,207 @@
+{
+  "station_id": "guilin-north-station",
+  "station_osm": "node/2509040864",
+  "buildings": [
+    {
+      "source": "osm:relation/6792962",
+      "name": "站房与入口",
+      "confidence": "photo",
+      "photos": [
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/3/33/Guilin_North_Railway_Station.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+          "page": "https://commons.wikimedia.org/wiki/File:Guilin_North_Railway_Station.jpg",
+          "author": "Eric Huang 04",
+          "license": "CC BY-SA 4.0",
+          "date": "14 October 2019",
+          "file": "01.jpg",
+          "view": "从站前广场朝站房；对照主立面全宽与站名位置。"
+        },
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/6/66/Guilin_Bei_Railway_Station_2015.3.14.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+          "page": "https://commons.wikimedia.org/wiki/File:Guilin_Bei_Railway_Station_2015.3.14.jpg",
+          "author": "Gmbsfd",
+          "license": "CC BY-SA 3.0",
+          "date": "14 March 2015",
+          "file": "02.jpg",
+          "view": "3 站台沿股道看站场（2015 年）；实为站台照，不是站房外观，只作站台雨棚与站名牌对照。"
+        },
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/a/a4/Guilinbei_Railway_Station_20220121_03.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+          "page": "https://commons.wikimedia.org/wiki/File:Guilinbei_Railway_Station_20220121_03.jpg",
+          "author": "沈澄心",
+          "license": "CC0",
+          "date": "21 January 2022, 19:00:39",
+          "file": "03.jpg",
+          "view": "夜间朝站名字牌，比较亮字与门区的上下位置，不由曝光值推断灯光强度。"
+        },
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/2/26/Guilinbei_Railway_Station_05.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+          "page": "https://commons.wikimedia.org/wiki/File:Guilinbei_Railway_Station_05.jpg",
+          "author": "神樂坂秀吉",
+          "license": "CC0",
+          "date": "7 August 2019, 08:38:38",
+          "file": "04.jpg",
+          "view": "从门前朝进站口，确定旅客入口而非出站口。"
+        },
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/d/d9/Guilinbei_Railway_Station_20240805_10.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+          "page": "https://commons.wikimedia.org/wiki/File:Guilinbei_Railway_Station_20240805_10.jpg",
+          "author": "沈澄心",
+          "license": "CC0",
+          "date": "5 August 2024, 10:08:56",
+          "file": "05.jpg",
+          "view": "候车区面向 3 检票口；辨识检票开口和通行方向。"
+        },
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/a/a5/Guilinbei_Railway_Station_20240805_15.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+          "page": "https://commons.wikimedia.org/wiki/File:Guilinbei_Railway_Station_20240805_15.jpg",
+          "author": "沈澄心",
+          "license": "CC0",
+          "date": "5 August 2024, 10:12:13",
+          "file": "06.jpg",
+          "view": "3 候车室朝 5 检票口，作室内入口尺度对照。"
+        },
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/1/1d/%E6%A1%82%E6%9E%97%E5%8C%97%E7%AB%99_4_%E5%8F%B7%E5%80%99%E8%BD%A6%E5%AE%A4.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+          "page": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%8C%97%E7%AB%99_4_%E5%8F%B7%E5%80%99%E8%BD%A6%E5%AE%A4.jpg",
+          "author": "Emporiossss",
+          "license": "CC BY-SA 4.0",
+          "date": "4 February 2017, 13:19:46",
+          "file": "07.jpg",
+          "view": "4 号候车室内，区分室内候车空间与室外门廊。"
+        }
+      ]
+    },
+    {
+      "source": "osm:way/692420989",
+      "name": "广场与交通",
+      "confidence": "photo",
+      "photos": [
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/5/5a/Aerial_View%2C_Guilinbei_Railway_Station_20241201-A.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+          "page": "https://commons.wikimedia.org/wiki/File:Aerial_View,_Guilinbei_Railway_Station_20241201-A.jpg",
+          "author": "Tim Wu",
+          "license": "CC BY-SA 4.0",
+          "date": "1 December 2024, 14:57:10",
+          "file": "08.jpg",
+          "view": "空中俯看站区；用于对位站房、站场与广场，不用斜投影量宽。"
+        },
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/3/38/Aerial_View%2C_Guilinbei_Railway_Station_20241201-B.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+          "page": "https://commons.wikimedia.org/wiki/File:Aerial_View,_Guilinbei_Railway_Station_20241201-B.jpg",
+          "author": "Tim Wu",
+          "license": "CC BY-SA 4.0",
+          "date": "1 December 2024, 14:58:50",
+          "file": "09.jpg",
+          "view": "另一航拍帧，核对站房侧翼、背面与站台棚列的平面关系。"
+        },
+        {
+          "url": "https://www.chinaairlinetravel.com/railway-station/images/guilin-north/taxi.jpg",
+          "page": "https://www.chinaairlinetravel.com/railway-station/guilin-north/",
+          "author": "China Airline Travel（来源页）",
+          "license": "未标开放许可；仅作出处索引",
+          "date": "未注明",
+          "file": "10.jpg",
+          "view": "路侧看出租车候客环境；只确认服务类型，不能确定坡向或标高。"
+        },
+        {
+          "url": "https://www.chinaairlinetravel.com/railway-station/images/guilin-north/bus.jpg",
+          "page": "https://www.chinaairlinetravel.com/railway-station/guilin-north/",
+          "author": "China Airline Travel（来源页）",
+          "license": "未标开放许可；仅作出处索引",
+          "date": "未注明",
+          "file": "11.jpg",
+          "view": "公交场内看车辆停靠区；与 OSM 公交站范围对读，不从车辆位置反推泊位。"
+        },
+        {
+          "url": "https://www.chinaairlinetravel.com/railway-station/images/guilin-north/guilin-north.jpg",
+          "page": "https://www.chinaairlinetravel.com/railway-station/guilin-north/",
+          "author": "China Airline Travel（来源页）",
+          "license": "未标开放许可；仅作出处索引",
+          "date": "未注明",
+          "file": "12.jpg",
+          "view": "广场一侧朝站房；与白天正面照对照站前开敞空间。"
+        },
+        {
+          "url": "https://www.chinaairlinetravel.com/railway-station/images/guilin-north/departures.jpg",
+          "page": "https://www.chinaairlinetravel.com/railway-station/guilin-north/",
+          "author": "China Airline Travel（来源页）",
+          "license": "未标开放许可；仅作出处索引",
+          "date": "未注明",
+          "file": "13.jpg",
+          "view": "站台旁动车组与远山；只作站场环境对照，不是入口动线证据。"
+        },
+        {
+          "url": "https://www.chinaairlinetravel.com/railway-station/images/guilin-north/arrivals1.jpg",
+          "page": "https://www.chinaairlinetravel.com/railway-station/guilin-north/",
+          "author": "China Airline Travel（来源页）",
+          "license": "未标开放许可；仅作出处索引",
+          "date": "未注明",
+          "file": "14.jpg",
+          "view": "到达旅客视角，识别出站环节，不作为落客层证据。"
+        }
+      ]
+    },
+    {
+      "source": "osm:node/2509040864",
+      "name": "廊桥与站台",
+      "confidence": "photo",
+      "photos": [
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/7/7d/%E6%A1%82%E6%9E%97%E5%8C%97%E7%AB%99%E5%BB%8A%E6%A1%A5.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+          "page": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%8C%97%E7%AB%99%E5%BB%8A%E6%A1%A5.jpg",
+          "author": "Emporiossss",
+          "license": "CC BY-SA 4.0",
+          "date": "4 February 2017, 13:22:11",
+          "file": "15.jpg",
+          "view": "沿进站廊桥看通行空间；旅客天桥不是车行高架。"
+        },
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/9/92/Platform_14%2C_Guilinbei_Railway_Station_20241201.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+          "page": "https://commons.wikimedia.org/wiki/File:Platform_14,_Guilinbei_Railway_Station_20241201.jpg",
+          "author": "Tim Wu",
+          "license": "CC BY-SA 4.0",
+          "date": "1 December 2024, 15:21:55",
+          "file": "16.jpg",
+          "view": "从 14 站台看站台区；作为站场外侧棚体对照。"
+        },
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/9/9d/Platform_8%2C_Guilinbei_Railway_Station_20241130.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+          "page": "https://commons.wikimedia.org/wiki/File:Platform_8,_Guilinbei_Railway_Station_20241130.jpg",
+          "author": "Tim Wu",
+          "license": "CC BY-SA 4.0",
+          "date": "30 November 2024, 11:09:58",
+          "file": "17.jpg",
+          "view": "8 站台旅客视角；核对中部站台棚下空间。"
+        },
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/4/4b/Platform_9%2C_Guilinbei_Railway_Station_20241130.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+          "page": "https://commons.wikimedia.org/wiki/File:Platform_9,_Guilinbei_Railway_Station_20241130.jpg",
+          "author": "Tim Wu",
+          "license": "CC BY-SA 4.0",
+          "date": "30 November 2024, 11:10:29",
+          "file": "18.jpg",
+          "view": "9 站台看临靠列车；作者注明局部沉降，不把照片当作标准轨面。"
+        },
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/2/26/%E6%A1%82%E6%9E%97%E5%8C%97%E7%AB%99_12_%E7%AB%99%E5%8F%B0.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+          "page": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%8C%97%E7%AB%99_12_%E7%AB%99%E5%8F%B0.jpg",
+          "author": "Emporiossss",
+          "license": "CC BY-SA 4.0",
+          "date": "17 December 2016, 18:48:13",
+          "file": "19.jpg",
+          "view": "12 站台视角；傍晚棚下亮暗和站台边缘作参考。"
+        },
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/0/02/%E6%A1%82%E6%9E%97%E5%8C%97%E7%AB%99%E7%AB%99%E5%8F%B0.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+          "page": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%8C%97%E7%AB%99%E7%AB%99%E5%8F%B0.jpg",
+          "author": "Emporiossss",
+          "license": "CC BY-SA 4.0",
+          "date": "4 February 2017, 13:26:36",
+          "file": "20.jpg",
+          "view": "站台层向站场看；作为较早年代站台与雨棚对照。"
+        }
+      ]
+    }
+  ]
+}
