@@ -1818,6 +1818,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   if(smokeEnabled())document.querySelector('.walk-ui')!.append(smokeHint)
   const safe=new THREE.Vector3(),posOut=new THREE.Vector3(),footOut=new THREE.Vector3(),wish=new THREE.Vector2();const spawns:object[]=[]
   let external:{x:number,z:number,run:boolean}|null=null,blockedWater=false,held=false
+  // IDOK-778: pushing for BANK_STUCK_SEC at the foot of a steep bank without getting anywhere.
+  const BANK_STUCK_SEC=1.5, bankAnchor={x:0,z:0};let bankStuck=0
   const still={right:0,forward:0,run:false,crouch:false,jump:false}
   sim.onWorldLocked(()=>{
     vx=vz=velocity=accumulator=0
@@ -3882,6 +3884,17 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
       const stepMoveDist=Math.hypot(next.x-pos.x,next.y-pos.y,next.z-pos.z)
       traveled+=Math.hypot(next.x-pos.x,next.z-pos.z);sim.body.setNextKinematicTranslation(next);sim.safeStep('walk:tick');if(grounded&&!blockedWater&&!isUnsafeStairwellSpot(next.x,next.z,.25))safe.set(next.x,next.y,next.z)
+      if(aboardGround||launch||busyFootAnim||combat.f.down||knockdown.isDown||Math.hypot(next.x-bankAnchor.x,next.z-bankAnchor.z)>.8){
+        bankAnchor.x=next.x;bankAnchor.z=next.z;bankStuck=0
+      }else if(inputMag>.1&&(bankStuck+=step)>=BANK_STUCK_SEC){
+        bankStuck=0
+        const shore=sim.onBankFoot(next.x,next.z,next.y-cfg.height/2)?sim.findFlatGround(next.x,next.z):null
+        if(shore&&place(shore.x,shore.z,'shore-rescue',true,shore)){
+          resets++;poseInterp.snap(shore.x,shore.y,shore.z)
+          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'岸太陡爬不上去，已把你送回岸上',ms:2400}}))
+          break
+        }
+      }
       poseInterp.endSubstep(next.x,next.y,next.z,aboardGround?rides?.heading:undefined)
       // IDOK-672: if substep 1 on foot ended completely motionless on ground with zero input/velocity, coalesce remaining idle substeps.
       if(simSteps===1&&!aboardGround&&!rides?.boat&&grounded&&!busyFootAnim&&!kdSnap.isDown&&!combat.f.down&&inputMag<=1e-3&&jumpTimer<=0&&Math.abs(vx)<1e-4&&Math.abs(vz)<1e-4&&Math.abs(velocity)<=.1&&stepMoveDist<1e-5){

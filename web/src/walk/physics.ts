@@ -976,6 +976,19 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   // 不要原地（≥2 m，否则卡在死角里按了也没反应）；铺装路面 / 人行道 / 桥面优先（开阔、连通），
   // 草地、土坡只在近得多时才选（加 PAVED_BONUS 米的距离惩罚）；坡度 ≤ FLAT，找不到再放宽到能站的坡度。
   const FLAT=12*Math.PI/180, PAVED_BONUS=10
+  // 离水 SHORE 米内的落点加罚分：堤沿一步就会滑回水边，复位等于没用（IDOK-778）。
+  const SHORE=5, SHORE_PENALTY=12
+  function nearWater(x:number,z:number,radius=SHORE){
+    for(let i=0;i<8;i++){const a=i*Math.PI/4;if(wet(x+Math.cos(a)*radius,z+Math.sin(a)*radius))return true}
+    return wet(x,z)
+  }
+  // 站在陡岸脚下或水面上：一边是水，一边是爬不上去的坡，走不出来。码头、桥面、台阶等有铺装的不算。
+  function onBankFoot(x:number,z:number,footY:number){
+    if(worldLocked||!nearWater(x,z))return false
+    for(const kind of ['landmark','deck','sidewalk','road'] as const)if(surface(x,z,kind,footY+.3,.8))return false
+    const ground=surface(x,z,'ground')
+    return !!ground&&Math.abs(ground.y-footY)<1.2&&(wet(x,z)||ground.slope>Math.PI/4)
+  }
   function findFlatGround(east:number,south:number){
     if(worldLocked)return null
     type Spot={x:number,y:number,z:number,rule:string,score:number}
@@ -991,7 +1004,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       const floor=tread&&tread.slope<=cfg.slope?Math.max(tread.y,support.y):support.y
       const y=floor+cfg.height/2+.055
       if(world.intersectionWithShape({x,y,z},identity,shape,undefined,undefined,capsule))continue
-      const spot={x,y,z,rule:'unstuck-'+(deck?'bridge':walk?'sidewalk':paved?'road':'ground'),score:d+(paved?0:PAVED_BONUS)}
+      const spot={x,y,z,rule:'unstuck-'+(deck?'bridge':walk?'sidewalk':paved?'road':'ground'),score:d+(paved?0:PAVED_BONUS)+(!deck&&nearWater(x,z)?SHORE_PENALTY:0)}
       // 复位不落在楼里（IDOK-623）；只有 200 m 内全是室内才退回。
       if((!best||spot.score<best.score)&&insideLandmarkShell(x,floor,z)){if(!enclosed||spot.score<enclosed.score)enclosed=spot;continue}
       if(support.slope>FLAT){if(!steep||spot.score<steep.score)steep=spot;continue}
@@ -1223,7 +1236,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     return {blocked:true,reason,normalX:bestNx,normalZ:bestNz,wasOverlapping}
   }
   return {
-    world,body,capsule,controller,kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
+    world,body,capsule,controller,kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
     get locked(){return worldLocked},
     getCachedBodyPose(){return {x:lastValidBodyPose.x,y:lastValidBodyPose.y,z:lastValidBodyPose.z}},
     syncCachedBodyPose(pos:{x:number;y:number;z:number}){
