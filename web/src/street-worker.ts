@@ -12,6 +12,7 @@ import {railwayGeometry,type RailSection,type RailFace,type CrossingSign} from '
 import {buildRoadBarriers} from './road-barriers'
 import {emitMinzuUnderpass,isMinzuUnderpassTile,retainEmbankment} from './minzu-underpass'
 import {openDividersAtCrossings} from './crossing-openings.ts'
+import {inAnyMouth,openMouthDecor,openSideRoadMouths,tileMouths} from './side-road-mouths.ts'
 import {dividerBaseLevel,type DeckLine} from './lize-median.ts'
 import {emitRoadDividers,jiefangBridgeheadBaseLevel} from './road-divider-profiles'
 import {isShizijieCrosswalkRing,isShizijieDecorSuppressed,isShizijieSignalSuppressed,touchesShizijieTile} from './shizijie-zone.ts'
@@ -252,7 +253,16 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   const checkShizijie=origin?touchesShizijieTile(origin[0],origin[1]):false
   const repaired=repairStreetPaths(paths,origin)
   const cornerPits=findCornerPits(repaired.paths,lower?.[0])
-  const activePaths=cornerPits.length?[...repaired.paths,...cornerPits.flatMap(pit=>[pit.asphalt,pit.sidewalk])]:repaired.paths
+  // IDOK-772: side roads that stop at the main road's roadside strips get their mouth opened and paved.
+  const mouths=tileMouths(origin)
+  const opened=mouths.length?openSideRoadMouths(repaired.paths,mouths,Math.min(lower?.[0]??paths.length,platform?.[0]??paths.length,paths.length)):undefined
+  const openedPaths=opened?[...opened.paths,...opened.added]:repaired.paths
+  const activePaths=cornerPits.length?[...openedPaths,...cornerPits.flatMap(pit=>[pit.asphalt,pit.sidewalk])]:openedPaths
+  if(mouths.length){
+    decor=openMouthDecor(decor,mouths) as typeof decor
+    beds=beds.filter(([east,south])=>!inAnyMouth(mouths,east/10,south/10,.5))
+    lamps=lamps.filter(([east,south])=>!inAnyMouth(mouths,east/10,south/10,.3))
+  }
   const skipCurbEdges=repaired.skipCurbEdges
   for(const pit of cornerPits)for(const [a,b] of pit.seams)skipCurbEdges.add(curbEdgeKeyCm(a[0],a[1],b[0],b[1]))
   const legacyKind2=activePaths.filter(([k])=>k===2)

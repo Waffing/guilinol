@@ -32,6 +32,7 @@
     "audit:storefronts": "node --import tsx scripts/city-upgrade/ground-storefronts.ts --check",
     "test:underpass": "node --import tsx --test scripts/test-minzu-underpass.mjs",
     "test:merge-gap": "node --import tsx --test scripts/test-merge-gap.mjs",
+    "test:side-road-mouths": "node --import tsx --test scripts/test-side-road-mouths.mjs",
     "test:storefronts": "node --import tsx --test scripts/test-storefront-ground.mjs",
     "audit:landmarks": "uv run --locked python pipeline/audit_landmarks.py",
     "audit:grounding:market": "uv run --locked python scripts/dongxi/grounding.py",
