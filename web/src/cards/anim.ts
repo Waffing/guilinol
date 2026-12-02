@@ -357,6 +357,8 @@ export function afterRender(host: HTMLElement, s: GameState): void {
   if (!felt) return
   const hand = all(host, '.cd-hand [data-cid]')
   const seats = seatNodes(host)
+  // 3D 牌桌在时，吃碰杠胡、炸弹由桌上的漫画爆字（table3d → comic）负责；这里的朱砂印只给平面兜底桌。
+  const comic = !!host.querySelector('.cd-table:not(.flat)')
   measured = new Map()
   measure([...hand, ...all(host, '.cd-discard [data-cid]')])
   const feltRect = felt.getBoundingClientRect()
@@ -412,8 +414,8 @@ export function afterRender(host: HTMLElement, s: GameState): void {
       const label = (seat.melds.find((m, k) => m.label !== before[k]) ?? seat.melds.at(-1))?.label ?? ''
       const word = [...'杠碰吃'].find(ch => label.includes(ch))
       pop(node.querySelector(`.cd-seat-melds em[data-kind$="${word ?? ''}"]`) ?? node.querySelector('.cd-seat-melds em:last-of-type'), 1.4)
-      if (word) shout(host, word, word === '杠' ? 'gang' : 'meld')
-      if (word === '杠') burst(host, .55)
+      if (word && !comic) shout(host, word, word === '杠' ? 'gang' : 'meld')
+      if (word === '杠' && !comic) burst(host, .55)
     }
   })
   if (last.acting !== prev.acting && last.acting >= 0) {
@@ -425,7 +427,7 @@ export function afterRender(host: HTMLElement, s: GameState): void {
   if (prompt && last.prompt !== prev.prompt) prompt.animate([{transform: 'translateY(6px)', opacity: 0}, {transform: 'none', opacity: 1}], {duration: 240, easing: OUT})
 
   const play = (s.data as {lastPlay?: {combo?: {type?: string; cards: {id: string}[]}} | null}).lastPlay?.combo
-  if (play && play.cards[0]?.id !== prev.play && (play.type === 'bomb' || play.type === 'rocket')) {
+  if (play && play.cards[0]?.id !== prev.play && (play.type === 'bomb' || play.type === 'rocket') && !comic) {
     shout(host, play.type === 'rocket' ? '王炸' : '炸弹', 'boom')
     burst(host, .8)
     felt.animate([0, -7, 6, -5, 4, -2, 0].map(x => ({transform: `translateX(${x}px)`})), {duration: 420, delay: 180})
@@ -436,10 +438,9 @@ export function afterRender(host: HTMLElement, s: GameState): void {
     const me = Number(host.querySelector<HTMLElement>('.cd-table')?.dataset.mySeat ?? 0)
     const won = (s.result.deltas?.[me] ?? s.result.delta) > 0
     // 斗地主没有「胡」：赢了直接放鞭再亮结算。
-    if (!word) { if (won) confetti(host, true); result(host); return }
+    if (!word) { if (won) confetti(host, true); result(host, comic ? 1100 : 0); return }
     // 先砸「胡」，桌上翻牌、金光冲起，再亮结算。
-    shout(host, word, 'hu')
-    burst(host, 1)
+    if (!comic) { shout(host, word, 'hu'); burst(host, 1) }
     const round = s.roundId
     clearTimeout(confettiTimer)
     confettiTimer = window.setTimeout(() => { if (last?.roundId === round && host.querySelector('.cd-result')) confetti(host, won) }, 260)

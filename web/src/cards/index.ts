@@ -5,10 +5,11 @@ import {getActiveSaveSnapshot} from '../game/save'
 import {makeRng} from './deck'
 import {beijingDay, CARD_GAME_IDS, DAILY_WIN_BONUS, recordRound, type CardGameId} from './save-block'
 import {boardGame, renderBoard, resetBoard, setBoard} from './board'
-import {createTable3D, type Table3D} from './table3d'
+import {createTable3D, readView, type Table3D, type ViewMode} from './table3d'
 import {faceHtml, fontsReady} from './faces'
 import {inviteText} from './chat-invite'
 import {chatStore} from '../chat-store'
+import {isTextInputTarget} from '../walk/input-guard'
 import {hasTutorial, mountTutorial, tutorialDone} from './tutorial'
 import {afterRender, beforeRender, DEAL_SECONDS, enterView, forgetTable} from './anim'
 import type {CardGame, CardView, GameState} from './types'
@@ -154,6 +155,14 @@ function ensureRoot(): void {
     if (event.defaultPrevented || event.isComposing) return
     const open = !!root && !root.hidden
     if (event.key === 'Tab' && open) { trapFocus(event); return }
+    // V：第一视角 / 俯视来回切（打字、按住连发或叠着其他弹窗时不抢）。
+    const typing = isTextInputTarget(event.target) || isTextInputTarget(document.activeElement)
+    if (open && table3d && root?.querySelector('.cd-table:not(.flat) .cd-views') && !typing && !event.repeat && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && !document.querySelector('dialog[open]') && event.code === 'KeyV') {
+      event.preventDefault()
+      event.stopPropagation()
+      switchView(table3d.view() === 'seat' ? 'top' : 'seat')
+      return
+    }
     if (event.code !== 'Escape') return
     // 面板收着时，邀请卡只在自己有焦点时接 Escape，不抢走路界面和聊天框的 Escape。
     const invite = !!inviteBox && !inviteBox.hidden && (open || inviteBox.contains(document.activeElement))
@@ -284,6 +293,7 @@ function onClick(event: Event): void {
   }
   if (act === 'invite-yes' || act === 'invite-no') { respondInvite(act === 'invite-yes'); return }
   if (act === 'resync') { resyncRoom(); return }
+  if (act === 'view') { switchView(el.dataset.view === 'top' ? 'top' : 'seat'); return }
   if (act === 'select') {
     const index = Number(el.dataset.index)
     if (!state || Number.isNaN(index)) return
@@ -699,6 +709,7 @@ function renderTable(): string {
       <div class="cd-felt">
         ${flat}
         ${seatHtml}
+        ${table3dFailed ? '' : viewsHtml()}
         ${isRoomActive() && !isRoomHost() ? '<button class="cd-resync" data-act="resync">重新同步牌面</button>' : ''}
       </div>
       <div class="cd-dock">
@@ -711,6 +722,21 @@ function renderTable(): string {
       </div>
       ${result}
     </div>`
+}
+
+const VIEWS: [ViewMode, string][] = [['seat', '第一视角'], ['top', '俯视']]
+/** 视角签筒：两支签，当前视角那支抽高。V 键在两档间切换。 */
+function viewsHtml(): string {
+  const now = table3d?.view() ?? readView()
+  return `<div class="cd-views" role="group" aria-label="视角" aria-keyshortcuts="V">${VIEWS.map(([id, name]) =>
+    `<button type="button" class="cd-view-stick" aria-pressed="${id === now}" data-act="view" data-id="${id}" data-view="${id}" title="${name}（V 切换）"><span>${name}</span></button>`).join('')}</div>`
+}
+
+/** 切视角只动画布和两支签，不重绘牌桌。 */
+function switchView(next: ViewMode): void {
+  if (!table3d) return
+  table3d.setView(next)
+  root?.querySelectorAll<HTMLElement>('.cd-view-stick').forEach(stick => stick.setAttribute('aria-pressed', String(stick.dataset.view === next)))
 }
 
 /** 把 3D 画布挂回重绘后的牌桌；画布本身一直复用。 */

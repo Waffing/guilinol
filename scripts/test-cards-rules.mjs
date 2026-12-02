@@ -5,6 +5,9 @@ import {bestOil, zipai, zipaiAdvice, zipaiIsGroup, zipaiOil, zipaiWaits} from '.
 import {MJ_CAP, mahjong, mahjongAdvice, mahjongFans, mahjongShape, mahjongTimes, mahjongWaits} from '../web/src/cards/rules/mahjong.ts'
 import {emptyCards, mergeCards, readCards, recordRound} from '../web/src/cards/save-block.ts'
 import {beats, doudizhu, doudizhuOptions, doudizhuSuggest, identify} from '../web/src/cards/rules/doudizhu.ts'
+import {createComic} from '../web/src/cards/comic.ts'
+import {readView} from '../web/src/cards/table3d.ts'
+import * as THREE from 'three'
 
 const mk = (id, label, rank, suit, color = 'black') => ({id, label, rank, suit, color})
 const repeated = (make, times) => Array.from({length: times}, (_, i) => make(i))
@@ -343,4 +346,131 @@ test('桂林字牌：能吃中间的牌、多种吃法、牌摸完就荒庄', ()
 test('桂柳麻将：建议先打最少的一门', () => {
   const hand = [...row('m', 1, 2, 3, 4, 5, 6), ...row('p', 1, 2, 3, 4, 5, 6), ...row('s', 9), ...row('z', 1)]
   assert.equal(hand[mahjongAdvice(hand, [])].suit, 's')
+})
+
+test('牌桌视角读取：无痕模式 localStorage 异常时安全回退第一视角', () => {
+  const prev = globalThis.localStorage
+  try {
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() { throw new Error('SecurityError') },
+    })
+    assert.equal(readView(), 'seat')
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {getItem: k => k === 'glol.cards.view' ? 'top' : null},
+    })
+    assert.equal(readView(), 'top')
+  } finally {
+    if (prev === undefined) delete globalThis.localStorage
+    else Object.defineProperty(globalThis, 'localStorage', {configurable: true, value: prev})
+  }
+})
+
+test('漫画层：动态减少动态效果取消冲击滤镜、右下签筒避让与 dispose 彻底清理', () => {
+  const prevDoc = globalThis.document
+  const prevWin = globalThis.window
+  const prevMM = globalThis.matchMedia
+  const makeEl = tag => {
+    const classes = new Set()
+    const el = {
+      tag,
+      children: [],
+      parentElement: null,
+      dataset: {},
+      style: {cssText: '', filter: '', animationDelay: ''},
+      textContent: '',
+      attributes: {},
+      get className() { return [...classes].join(' ') },
+      set className(v) { classes.clear(); for (const c of String(v).split(/\s+/).filter(Boolean)) classes.add(c) },
+      classList: {
+        add: (...xs) => xs.forEach(x => classes.add(x)),
+        remove: (...xs) => xs.forEach(x => classes.delete(x)),
+        toggle: (x, on) => { const next = on ?? !classes.has(x); next ? classes.add(x) : classes.delete(x); return next },
+        contains: x => classes.has(x),
+      },
+      setAttribute(k, v) { this.attributes[k] = v },
+      append(...nodes) { for (const n of nodes) this.appendChild(n) },
+      appendChild(n) { n.parentElement = this; this.children.push(n); return n },
+      replaceChildren() { for (const c of this.children) c.parentElement = null; this.children = [] },
+      remove() {
+        if (!this.parentElement) return
+        this.parentElement.children = this.parentElement.children.filter(c => c !== this)
+        this.parentElement = null
+      },
+      querySelectorAll(sel) {
+        if (sel === '.cd-call') return this.children.filter(c => c.classList.contains('cd-call'))
+        if (sel === '.cd-pow') return this.children.filter(c => c.classList.contains('cd-pow'))
+        return this.children.filter(c => c.dataset.born)
+      },
+      get offsetWidth() { return 1 },
+    }
+    return el
+  }
+  const activeTimers = new Set()
+  let nextTid = 1
+  const listeners = new Set()
+  const mq = {
+    matches: false,
+    addEventListener(type, fn) { if (type === 'change') listeners.add(fn) },
+    removeEventListener(type, fn) { if (type === 'change') listeners.delete(fn) },
+  }
+  const prevClearTimeout = globalThis.clearTimeout
+  try {
+    globalThis.document = {createElement: makeEl}
+    globalThis.window = {
+      setTimeout(fn) { const id = nextTid++; activeTimers.add(id); return id },
+    }
+    globalThis.clearTimeout = id => { activeTimers.delete(id) }
+    globalThis.matchMedia = () => mq
+
+    const canvas = makeEl('canvas')
+    const host = makeEl('div')
+    const camera = new THREE.PerspectiveCamera(45, 1280 / 720, 0.1, 100)
+    camera.position.set(0, 10, 10)
+    camera.lookAt(0, 0, 0)
+    camera.updateMatrixWorld()
+    const comic = createComic({canvas, camera, calm: false})
+    comic.mount(host, 1280, 720)
+
+    // 1. 杠触发冲击帧滤镜和震屏，随后动态开启 prefers-reduced-motion 应立刻清除滤镜并切为 calm
+    comic.pop('kong', '杠!!', new THREE.Vector3(0, 0, 0))
+    assert.ok(canvas.style.filter.includes('invert(1)'))
+    assert.equal(host.classList.contains('cd-quake'), true)
+    mq.matches = true
+    for (const fn of [...listeners]) fn()
+    assert.equal(canvas.style.filter, '')
+    assert.equal(host.classList.contains('cd-quake'), false)
+    assert.equal(host.children[0].classList.contains('calm'), true)
+
+    // 2. 右下角签筒区域的气泡应被推离签筒区，且同屏并发受限（爆字 <= 1、喊牌 <= 2）
+    mq.matches = false
+    for (const fn of [...listeners]) fn()
+    comic.clear()
+    comic.pop('pon', '碰!', new THREE.Vector3(0, 0, 0))
+    comic.pop('kong', '杠!!', new THREE.Vector3(0, 0, 0))
+    assert.equal(host.children[0].children.filter(c => c.classList.contains('cd-pow')).length, 1)
+    // 直接给一个投影到右下角的点（x > 0, y < 0）
+    const br = new THREE.Vector3(0.95, -0.9, 0).unproject(camera)
+    comic.pop('call', '1万！', br)
+    comic.pop('call', '2万！', br)
+    comic.pop('call', '5筒！', br)
+    const calls = host.children[0].children.filter(c => c.classList.contains('cd-call'))
+    assert.equal(calls.length, 2)
+    const bubble = calls.at(-1)
+    const topMatch = /top:([\d.]+)px/.exec(bubble.style.cssText)
+    assert.ok(topMatch && Number(topMatch[1]) <= 720 - 168, `bubble should stay clear of view sticks, got ${bubble.style.cssText}`)
+
+    // 3. dispose 应清光定时器、事件监听、滤镜与 DOM 层
+    comic.dispose()
+    assert.equal(activeTimers.size, 0)
+    assert.equal(listeners.size, 0)
+    assert.equal(host.children.length, 0)
+    assert.equal(canvas.style.filter, '')
+  } finally {
+    globalThis.document = prevDoc
+    globalThis.window = prevWin
+    globalThis.matchMedia = prevMM
+    globalThis.clearTimeout = prevClearTimeout
+  }
 })

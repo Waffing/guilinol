@@ -12,6 +12,8 @@ import {OutputPass} from 'three/examples/jsm/postprocessing/OutputPass.js'
 import {RenderPass} from 'three/examples/jsm/postprocessing/RenderPass.js'
 import {UnrealBloomPass} from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import {backCanvas, faceCanvas} from './faces'
+import {createComic, type Pow} from './comic'
+import {FLOOR_Y, HEAD_TOP_M, PER_M, SEAT_R, createPeople} from './people'
 import type {CardGameId} from './save-block'
 import type {CardView, GameState} from './types'
 
@@ -20,7 +22,8 @@ type Pose = {pos: THREE.Vector3; quat: THREE.Quaternion; scale: number}
 /** 落桌特效：别人出牌 land、自己出牌 slam（拖尾、冲击、轻震）、吃碰杠 meld、胡牌摊牌 win。 */
 type Fx = 'land' | 'slam' | 'meld' | 'win'
 interface Piece {mesh: THREE.Group; face: string; up: boolean; from: Pose; to: Pose; start: number; ms: number; lift: number; fx?: Fx; landed: boolean; hover: number; punch: number}
-interface Want {id: string; card: CardView | null; pose: Pose; birth?: Pose; delay?: number; fx?: Fx}
+/** by：谁打出的这张（牌河、字牌、斗地主出牌），人物据此做出牌动作、喊牌。 */
+interface Want {id: string; card: CardView | null; pose: Pose; birth?: Pose; delay?: number; fx?: Fx; by?: number}
 interface Tier {ratio: number; bloom: boolean; shadow: number; fx: boolean; fps: number}
 interface Emit {at: THREE.Vector3; n: number; speed: [number, number]; el: [number, number]; color: [number, number, number]; life: [number, number]; size: [number, number]; gravity?: number; drag?: number; jitter?: number}
 
@@ -32,9 +35,10 @@ const HALF = 11.2
 const RIM = 1.5
 const RIM_TOP = .36
 const CORNER = HALF + RIM / 2
-const FLOOR = -7.6
+/** 地面按真人比例：桌高 0.75 米，1 米 = PER_M 个单位。 */
+const FLOOR = FLOOR_Y
 const WALL_Z = -30
-const GATE_Y = FLOOR + 14
+const GATE_Y = 6.4
 const GATE_R = 10
 /** 侧墙：离中线的距离、墙中线 z、墙长；方窗中心 z 和半边长；小灯笼 z。 */
 const SIDE_X = 46
@@ -51,23 +55,37 @@ const SEATS: Record<number, {angles: number[]; places: string[]}> = {
   3: {angles: [0, Math.PI / 2, -Math.PI / 2], places: ['bottom', 'right', 'left']},
   4: {angles: [0, Math.PI / 2, Math.PI, -Math.PI / 2], places: ['bottom', 'right', 'top', 'left']},
 }
+/**
+ * 画质档只砍特效（辉光、阴影、粒子、帧率），不砍分辨率：牌面字和桌面纹理糊了比少一圈光晕难受得多。
+ * 主场景加载时常因掉帧把画质存成 low，牌桌跟着落到第 3 档——以前那一档像素比只有 1，Retina 上整桌半分辨率。
+ * 只有最后一档、实在带不动时才把像素比让到 1.5。
+ */
 const TIERS: Tier[] = [
   {ratio: 2, bloom: true, shadow: 2048, fx: true, fps: 60},
-  {ratio: 1.5, bloom: true, shadow: 1024, fx: true, fps: 60},
-  {ratio: 1.25, bloom: false, shadow: 1024, fx: true, fps: 60},
-  {ratio: 1, bloom: false, shadow: 1024, fx: false, fps: 30},
-  {ratio: .75, bloom: false, shadow: 0, fx: false, fps: 24},
+  {ratio: 2, bloom: true, shadow: 1024, fx: true, fps: 60},
+  {ratio: 2, bloom: false, shadow: 1024, fx: true, fps: 60},
+  {ratio: 2, bloom: false, shadow: 1024, fx: false, fps: 30},
+  {ratio: 1.5, bloom: false, shadow: 0, fx: false, fps: 24},
 ]
 const SERIF = '"Noto Serif SC", "Songti SC", "STSong", "SimSun", serif'
 const SPARKS = 720
 /** 第一次打开牌局放完整开场运镜，之后只轻轻落位。 */
 let introShown = false
+/** 两个机位：seat 坐在自己位子上的第一视角，top 俯身拉近看牌河。选择记在本机。 */
+export type ViewMode = 'seat' | 'top'
+const VIEW_KEY = 'glol.cards.view'
+export function readView(): ViewMode {
+  try { return localStorage.getItem(VIEW_KEY) === 'top' ? 'top' : 'seat' } catch { return 'seat' }
+}
 
 export interface Table3D {
   canvas: HTMLCanvasElement
   update(s: GameState, me: number, hideBottom: boolean): void
   resize(w: number, h: number): void
   redrawFaces(): void
+  /** 切机位：第一视角 / 俯视 */
+  setView(mode: ViewMode): void
+  view(): ViewMode
   /** 还在动的牌数，测试用 */
   busy(): number
   finish(): void
@@ -357,9 +375,9 @@ function paintGlow(g: CanvasRenderingContext2D, S: number): void {
   g.fillRect(0, 0, S, S)
 }
 
-/** 后墙世界坐标：x -95…95，y FLOOR…FLOOR+52。墙贴图按这个范围铺。 */
+/** 后墙世界坐标：x -95…95，y FLOOR…FLOOR+WALL_H。墙贴图按这个范围铺。 */
 const WALL_W = 190
-const WALL_H = 52
+const WALL_H = 64
 
 /** 后墙底色：旧灰泥、水渍、下部木护墙板和腰线。 */
 function paintWall(g: CanvasRenderingContext2D, W: number, H: number): void {
@@ -718,7 +736,7 @@ export function createTable3D(): Table3D | null {
   let tierAt = locked ? Number(query) : navigator.webdriver ? 3 : main === 'low' ? 3 : main === 'mid' ? Math.max(1, auto) : auto
   let tier = TIERS[tierAt]
 
-  renderer.setPixelRatio(Math.min(devicePixelRatio, tier.ratio))
+  renderer.setPixelRatio(Math.min(Math.max(1, devicePixelRatio || 1), tier.ratio))
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1
@@ -789,7 +807,7 @@ export function createTable3D(): Table3D | null {
   spot.shadow.bias = -.0003
   spot.shadow.normalBias = .03
   spot.shadow.camera.near = 4
-  spot.shadow.camera.far = 46
+  spot.shadow.camera.far = 64
   spot.target.position.set(0, 0, .6)
   scene.add(spot, spot.target)
   const moon = new THREE.DirectionalLight(0x93aeff, .6)
@@ -806,6 +824,10 @@ export function createTable3D(): Table3D | null {
   const lacquer = own(new THREE.MeshPhysicalMaterial({map: woodTex, roughness: .32, clearcoat: 1, clearcoatRoughness: .07}))
   const lacquerPlain = own(new THREE.MeshPhysicalMaterial({color: 0x3a110a, roughness: .38, clearcoat: .8, clearcoatRoughness: .12}))
   const gold = own(new THREE.MeshStandardMaterial({color: 0xd9a54e, metalness: 1, roughness: .28}))
+  // 四家人物（主城同款角色）坐鼓凳；模型异步到位后补一帧。
+  const people = createPeople({own, lacquer: lacquerPlain, brass: gold, kick: () => kick()})
+  scene.add(people.group)
+  const comic = createComic({canvas, camera, calm})
   const glowTex = painted(128, 128, (g, w) => paintGlow(g, w))
 
   // ── 桌子 ──
@@ -835,7 +857,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   apron.castShadow = true
   scene.add(apron)
   const legTop = apron.position.y - .8
-  const legGeo = own(new THREE.CylinderGeometry(.62, .44, legTop - FLOOR, 4, 1).rotateY(Math.PI / 4))
+  const legGeo = own(new THREE.CylinderGeometry(.95, .62, legTop - FLOOR, 4, 1).rotateY(Math.PI / 4))
   for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
     const leg = new THREE.Mesh(legGeo, lacquerPlain)
     leg.position.set(sx * (outer - 1.1), (legTop + FLOOR) / 2, sz * (outer - 1.1))
@@ -849,14 +871,14 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   floor.position.y = FLOOR
   floor.receiveShadow = true
   scene.add(floor)
-  const rug = new THREE.Mesh(own(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2)),
+  const rug = new THREE.Mesh(own(new THREE.PlaneGeometry(58, 58).rotateX(-Math.PI / 2)),
     own(new THREE.MeshStandardMaterial({map: painted(1024, 1024, (g, w) => paintRug(g, w)), roughness: 1})))
   rug.position.y = FLOOR + .03
   rug.receiveShadow = true
   scene.add(rug)
 
   const wallShape = new THREE.Shape()
-  wallShape.moveTo(-95, FLOOR); wallShape.lineTo(95, FLOOR); wallShape.lineTo(95, FLOOR + 52); wallShape.lineTo(-95, FLOOR + 52); wallShape.closePath()
+  wallShape.moveTo(-95, FLOOR); wallShape.lineTo(95, FLOOR); wallShape.lineTo(95, FLOOR + WALL_H); wallShape.lineTo(-95, FLOOR + WALL_H); wallShape.closePath()
   wallShape.holes.push(new THREE.Path().absarc(0, GATE_Y, GATE_R, 0, TAU, true))
   // ShapeGeometry 的 uv 就是世界 xy，用 repeat/offset 把整面墙对到一张贴图上。
   const [wallCanvas, wallG] = paper(2048, 560)
@@ -928,10 +950,10 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   vista.renderOrder = -1
   scene.add(vista)
 
-  const pillarGeo = own(new THREE.BoxGeometry(1.9, 52, 1.9))
+  const pillarGeo = own(new THREE.BoxGeometry(1.9, WALL_H, 1.9))
   for (const sx of [-1, 1]) {
     const pillar = new THREE.Mesh(pillarGeo, lacquerPlain)
-    pillar.position.set(sx * 20, FLOOR + 26, WALL_Z + 1)
+    pillar.position.set(sx * 20, FLOOR + WALL_H / 2, WALL_Z + 1)
     scene.add(pillar)
   }
   const beam = new THREE.Mesh(own(new THREE.BoxGeometry(44, 1.7, 1.9)), lacquerPlain)
@@ -1020,22 +1042,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   patch.rotation.y = Math.atan2(-shaftDir.x, -shaftDir.z)
   scene.add(shaft, patch)
 
-  // ── 鼓凳、盖碗、香炉 ──
-  const stoolGeo = own(lathe([[0, 0], [1.05, 0], [1.16, .15], [1.36, .9], [1.43, 1.6], [1.36, 2.3], [1.16, 3.05], [1.05, 3.2], [0, 3.2]], 28))
-  const nailGeo = own(new THREE.TorusGeometry(1.25, .05, 6, 40).rotateX(Math.PI / 2))
-  const stools = Array.from({length: 4}, () => {
-    const stool = new THREE.Group()
-    const drum = new THREE.Mesh(stoolGeo, lacquerPlain)
-    drum.castShadow = drum.receiveShadow = true
-    const nailsA = new THREE.Mesh(nailGeo, gold)
-    nailsA.position.y = .42
-    const nailsB = new THREE.Mesh(nailGeo, gold)
-    nailsB.position.y = 2.78
-    stool.add(drum, nailsA, nailsB)
-    scene.add(stool)
-    return stool
-  })
-
+  // ── 盖碗、香炉（鼓凳跟人物一起在 people.ts）──
   const celadon = own(new THREE.MeshPhysicalMaterial({color: 0x8fbfa6, roughness: .12, clearcoat: 1, clearcoatRoughness: .05, side: THREE.DoubleSide}))
   const tea = new THREE.Group()
   tea.add(new THREE.Mesh(own(lathe([[0, 0], [.55, 0], [.66, .05], [.7, .1], [.6, .08], [0, .08]])), celadon))
@@ -1318,7 +1325,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     if (rivers) {
       rivers.forEach((river, i) => river.forEach((card, k) => {
         const row = Math.floor(k / 6)
-        out.push({id: card.id, card, pose: at(angleOf(i), (k % 6 - 2.5) * 1.04, flat, 3.84 + row * 1.4, 'flat'), birth: seatHome(i), fx: rel(i) === 0 ? 'slam' : 'land'})
+        out.push({id: card.id, card, pose: at(angleOf(i), (k % 6 - 2.5) * 1.04, flat, 3.84 + row * 1.4, 'flat'), birth: seatHome(i), fx: rel(i) === 0 ? 'slam' : 'land', by: i})
       }))
     } else if (s.game === 'doudizhu') {
       const last = lastPlayOf(s)
@@ -1328,7 +1335,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
         // 牌始终正对自己，只把位置挪到出牌人那一侧。
         const home = new THREE.Vector3(0, 0, 3.2).applyAxisAngle(Y, angleOf(last.seat))
         cards.forEach((card, k) => out.push({
-          id: card.id, card, delay: k * 22, birth: seatHome(last.seat), fx: 'land',
+          id: card.id, card, delay: k * 22, birth: seatHome(last.seat), fx: 'land', by: last.seat,
           pose: at(0, home.x * 1.35 + (k - (cards.length - 1) / 2) * gap, flat + k * .03, home.z + 1, 'flat', 0, 2),
         }))
       }
@@ -1345,7 +1352,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
         // 没人要的牌已离开 pending、轮次也交给了下家，出牌的是上一家。
         const from = pend?.card.id === card.id ? pend.at : (s.turn - 1 + count) % count
         // 字牌是纸牌：打出去时在空中转半圈再拍到桌上。
-        out.push({id: card.id, card, pose: at(0, (k % 9 - 4) * 1.15, flat, -4 + row * 2.75, 'flat', 0, 1.08), birth: at(angleOf(from), 0, h / 2 + .6, HALF - 2, 'stand', Math.PI), fx: rel(from) === 0 ? 'slam' : 'land'})
+        out.push({id: card.id, card, pose: at(0, (k % 9 - 4) * 1.15, flat, -4 + row * 2.75, 'flat', 0, 1.08), birth: at(angleOf(from), 0, h / 2 + .6, HALF - 2, 'stand', Math.PI), fx: rel(from) === 0 ? 'slam' : 'land', by: from})
       })
     }
     return out
@@ -1410,11 +1417,6 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       feltMat.emissiveIntensity = glow
     }
     seatCount = count
-    const angles = seatsOf(count).angles
-    stools.forEach((stool, i) => {
-      stool.visible = i < angles.length
-      if (stool.visible) stool.position.set(Math.sin(angles[i]) * (outer + 2.5), FLOOR, Math.cos(angles[i]) * (outer + 2.5))
-    })
   }
 
   // ── 粒子与特效 ──
@@ -1498,6 +1500,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     fxLight.intensity = Math.max(fxLight.intensity, power)
   }
 
+  let lastSlap = 0
   function land(piece: Piece): void {
     const p = piece.mesh.position
     if (piece.fx !== 'land' && !calm) piece.punch = 1
@@ -1517,6 +1520,9 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       flash(p, 16, 0xffd8a0)
       shake = Math.max(shake, .07)
       punch = Math.max(punch, .5)
+      // 揭牌、快进时一口气落好几张，只喊一声。
+      const t = performance.now()
+      if (t - lastSlap > 600) { lastSlap = t; comic.pop('slap', Math.random() < .5 ? '啪!' : '啪!!', p.clone()) }
     } else {
       emit({at: p, n: 10, speed: [.6, 1.8], el: [.05, .5], color: [.9, .8, .65], life: [.35, .7], size: [.1, .18], gravity: 2, drag: 3.5, jitter: .5})
       ring(p, 1.6, 420, 0xfff0d0, .32)
@@ -1564,62 +1570,131 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   }
 
   // ── 镜头 ──
-  const view = {az: 0, el: 1.02, zoom: 1}
-  const aim = {az: 0, el: 1.02, zoom: 1}
+  /**
+   * 两个机位：
+   * - seat 第一视角：眼睛在自己座位上（坐高略抬，像探身看桌），能看清手边、牌河和对面三家；拖动只能小幅转头、低抬头，滚轮/双指微调视野。
+   * - top 俯视：从自己这侧高处往下压，拉近看牌河；能小幅绕桌转和推拉。
+   * view/aim 存的是相对当前机位基准的偏移，切机位时偏移归零，blend 在两个机位之间平滑飞过去。
+   */
+  const view = {az: 0, el: 0, zoom: 1}
+  const aim = {az: 0, el: 0, zoom: 1}
   const par = {x: 0, y: 0, tx: 0, ty: 0}
-  let baseEl = 1.02, fitDist = 36, lanternLift = 0
-  let intro: {start: number; ms: number; from: {az: number; el: number; zoom: number}} | null = null
+  let mode: ViewMode = readView()
+  let blend = mode === 'top' ? 1 : 0, blendAim = blend
+  let rebuilding = false
+  people.hideSelf(true)
+  let seatFov = 56, seatPitch = -.45, topDist = 34, lanternLift = 0
+  const SEAT_EYE = new THREE.Vector3(0, 16.5, 25.5)
+  const TOP_EL = 1.3
+  const TOP_FOV = 34
+  const LIMIT = {
+    seat: {az: .36, elLo: -.14, elHi: .2, zoomLo: .82, zoomHi: 1.12},
+    top: {az: .6, elLo: -.32, elHi: .24, zoomLo: .62, zoomHi: 1.3},
+  }
+  let intro: {start: number; ms: number} | null = null
   let touched = 0, activeAt = 0
   const lookAt = new THREE.Vector3()
+  const eyeA = new THREE.Vector3(), lookA = new THREE.Vector3(), eyeB = new THREE.Vector3(), lookB = new THREE.Vector3()
+  const dirA = new THREE.Vector3()
 
-  function placeCamera(az: number, el: number, dist: number): void {
-    // 视角压低时看点抬高往里收，月洞窗和灯笼进画。
-    const low = 1 - THREE.MathUtils.smoothstep(el, .3, baseEl)
-    lookAt.set(0, low * 3.4, -low * 2.4)
-    camera.position.set(Math.sin(az) * Math.cos(el) * dist, Math.sin(el) * dist, Math.cos(az) * Math.cos(el) * dist).add(lookAt)
-    if (shake) camera.position.add(shakeBy.set(Math.random() - .5, Math.random() - .5, Math.random() - .5).multiplyScalar(shake))
+  /** 第一视角机位：yaw 正值往左转头，pitch 负值低头。 */
+  function seatRig(az: number, el: number): void {
+    const yaw = -az, pitch = seatPitch - el
+    dirA.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch))
+    eyeA.copy(SEAT_EYE)
+    lookA.copy(eyeA).addScaledVector(dirA, 30)
+  }
+  /** 俯视机位：绕牌河中心的轨道。 */
+  function topRig(az: number, el: number, zoom: number): void {
+    const e = TOP_EL + el, dist = topDist * zoom
+    lookB.set(0, 0, .35)
+    eyeB.set(Math.sin(az) * Math.cos(e) * dist, Math.sin(e) * dist, Math.cos(az) * Math.cos(e) * dist).add(lookB)
+  }
+
+  function placeCamera(az: number, el: number, zoom: number, kick = 0): void {
+    const b = blend * blend * (3 - 2 * blend)
+    seatRig(b < 1 ? az : 0, b < 1 ? el : 0)
+    topRig(b > 0 ? az : 0, b > 0 ? el : 0, b > 0 ? zoom : 1)
+    camera.position.lerpVectors(eyeA, eyeB, b)
+    // 换机位时往上划一道弧，像起身探头。
+    camera.position.y += Math.sin(Math.PI * b) * 5
+    lookAt.lerpVectors(lookA, lookB, b)
+    const fov = (seatFov * (b < 1 ? zoom : 1)) * (1 - b) + TOP_FOV * b
+    if (Math.abs(camera.fov - fov * (1 - kick)) > 1e-3) { camera.fov = fov * (1 - kick); camera.updateProjectionMatrix() }
+    if (shake) camera.position.add(shakeBy.set(Math.random() - .5, Math.random() - .5, Math.random() - .5).multiplyScalar(shake * 1.6))
     camera.lookAt(lookAt)
     camera.updateMatrixWorld()
     vista.position.copy(camera.position)
   }
 
-  /** 找到默认视角下整张桌子刚好装满画面的距离。 */
+  /** 俯视取景装到多远：斗地主远端还摆着三张底牌，麻将四家立牌与吃碰杠在 HALF - 1.3 外沿。 */
+  let topFar = HALF - .4
+  function syncLantern(): number {
+    const lift = lanternLift + blend * 16
+    pivot.position.y = LANTERN.y + 6 + lift
+    cone.scale.y = (coneH + lift) / coneH
+    cone.position.y = -6 - (coneH + lift) / 2
+    return lift
+  }
+
+  /** 按画面比例算两个机位：第一视角横向要装下左右两家，竖着要从对家头顶装到自己手边的碰杠；俯视装满牌河与四家明牌。 */
   function fit(): void {
     camera.aspect = width / height
-    const before = baseEl
-    baseEl = camera.aspect < .9 ? 1.2 : .86
-    // 竖屏镜头高、俯得陡，主灯笼会正好挡在对家和斗地主底牌上：吊高出画，光柱拉长接回桌面，光源留在原高度。
+    camera.clearViewOffset()
+    // 竖屏镜头里主灯笼会挡对家：吊高出画，光柱拉长接回桌面，光源留在原高度。
     lanternLift = camera.aspect < .9 ? 8 : 0
-    pivot.position.y = LANTERN.y + 6 + lanternLift
-    cone.scale.y = (coneH + lanternLift) / coneH
-    cone.position.y = -6 - (coneH + lanternLift) / 2
-    const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
-    // 远边上方留出对家座牌的高度，顺带把月洞窗和灯笼留进画面。
-    const room = Math.min(.36, 200 / Math.max(1, height))
-    const corner = new THREE.Vector3()
+    syncLantern()
+    const deg = THREE.MathUtils.degToRad
+    seatFov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(deg(43)) / camera.aspect)), 50, 76)
+    const half = deg(seatFov) / 2
+    const head = Math.atan2(FLOOR + HEAD_TOP_M * PER_M + .8 - SEAT_EYE.y, SEAT_EYE.z + SEAT_R)
+    const near = Math.atan2(-SEAT_EYE.y, SEAT_EYE.z - (HALF - 2.2))
+    // 先保对家头顶留在画里，装不下时宁可切头也要看见自己手边。
+    seatPitch = Math.min(head + deg(2.5) - half, near - deg(1.5) + half)
     const keep = shake
     shake = 0
-    for (let dist = 14; dist < 95; dist += .5) {
-      // 看台面中心偏下一点，让近处和远处两条边上下都贴满。
-      camera.setViewOffset(width, height, 0, (HALF * .3 / dist) / half * height * .12, width, height)
-      camera.updateProjectionMatrix()
-      placeCamera(0, baseEl, dist)
-      const fits = [[-1, -1, 1.2], [1, -1, 1.2], [-1, 1, 0], [1, 1, 0]].every(([x, z, y]) => {
-        corner.set(x * (HALF + RIM * .75), y, z * (HALF + RIM * .55)).project(camera)
-        return Math.abs(corner.x) <= .99 && corner.y >= -1 && corner.y <= (z < 0 ? 1 - room : 1)
+    const corner = new THREE.Vector3()
+    const tan = Math.tan(deg(TOP_FOV) / 2)
+    camera.fov = TOP_FOV
+    camera.updateProjectionMatrix()
+    const side = HALF - .5
+    const nearZ = HALF - .4
+    const farZ = Math.max(topFar, HALF - .4)
+    // 顶部留出对家座牌高度，防止俯视时对家座牌压住对家立牌。
+    const topRoom = Math.min(.36, 156 / Math.max(1, height))
+    const sideLim = camera.aspect < 1 ? .94 : .96
+    for (let dist = 12; dist < 90; dist += .5) {
+      topDist = dist
+      topRig(0, 0, 1)
+      camera.position.copy(eyeB)
+      camera.lookAt(lookB)
+      camera.updateMatrixWorld()
+      const fits = [
+        [-side, 1.4, -farZ], [side, 1.4, -farZ],
+        [-side, 0, nearZ], [side, 0, nearZ],
+      ].every(([x, y, z]) => {
+        // 俯视装下四家牌河、立牌和吃碰杠明牌，顶部留出对家座牌空间。
+        corner.set(x, y, z).project(camera)
+        return Math.abs(corner.x) <= sideLim && corner.y >= -.95 && corner.y <= 1 - topRoom
       })
-      fitDist = dist
-      if (fits) break
+      if (fits || tan <= 0) break
     }
     shake = keep
-    const moved = baseEl - before
-    const keepIn = (el: number): number => THREE.MathUtils.clamp(el, .14, 1.38)
-    view.el = keepIn(view.el + moved); aim.el = keepIn(aim.el + moved)
-    if (intro) intro.from.el = keepIn(intro.from.el + moved)
   }
 
   function resetView(): void {
-    aim.az = 0; aim.el = baseEl; aim.zoom = 1
+    aim.az = 0; aim.el = 0; aim.zoom = 1
+  }
+
+  function setView(next: ViewMode): void {
+    if (next === mode) return
+    mode = next
+    blendAim = next === 'top' ? 1 : 0
+    resetView()
+    try { localStorage.setItem(VIEW_KEY, next) } catch { /* 隐私模式 */ }
+    if (calm || lazy) { blend = blendAim; view.az = view.el = 0; view.zoom = 1 }
+    syncLantern()
+    touch()
   }
 
   const clamp = THREE.MathUtils.clamp
@@ -1652,6 +1727,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     if (!p) {
       if (e.pointerType !== 'mouse' || !width) return
       const box = canvas.getBoundingClientRect()
+      if (!box.width || !box.height) return
       const x = (e.clientX - box.left) / box.width, y = (e.clientY - box.top) / box.height
       if (!lazy) { par.tx = (x - .5) * 2; par.ty = (y - .5) * 2 }
       ndc.set(x * 2 - 1, 1 - y * 2)
@@ -1661,12 +1737,15 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     }
     const dx = e.clientX - p.x, dy = e.clientY - p.y
     p.x = e.clientX; p.y = e.clientY
+    const lim = LIMIT[mode]
     if (pointers.size === 1) {
-      aim.az = clamp(aim.az - dx * .0055, -.8, .8)
-      aim.el = clamp(aim.el + dy * .0045, .14, 1.38)
+      // 第一视角只是坐着转头：拖得再猛也只转一小角。
+      const gain = mode === 'seat' ? .6 : 1
+      aim.az = clamp(aim.az - dx * .0055 * gain, -lim.az, lim.az)
+      aim.el = clamp(aim.el + dy * .0045 * gain, lim.elLo, lim.elHi)
     } else if (pointers.size === 2) {
       const d = spread()
-      if (pinch && d) aim.zoom = clamp(aim.zoom * pinch / d, .62, 1.4)
+      if (pinch && d) aim.zoom = clamp(aim.zoom * pinch / d, lim.zoomLo, lim.zoomHi)
       pinch = d
     }
     touch()
@@ -1679,7 +1758,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   const onLeave = (): void => { par.tx = par.ty = 0; ndc.set(9, 9); hoverDirty = true; kick() }
   const onWheel = (e: WheelEvent): void => {
     e.preventDefault()
-    aim.zoom = clamp(aim.zoom * Math.exp(e.deltaY * .0011), .62, 1.4)
+    aim.zoom = clamp(aim.zoom * Math.exp(e.deltaY * .0011), LIMIT[mode].zoomLo, LIMIT[mode].zoomHi)
     touch()
   }
   const onDouble = (): void => { resetView(); touch() }
@@ -1698,10 +1777,19 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   function anchors(): void {
     const host = canvas.parentElement
     if (!host || !width || !lastState) return
+    comic.mount(host, width, height)
+    // 第一视角座牌挂在人物头顶；俯视贴桌边。CSS 按 data-view 换摆法。
+    const seated = blend < .5
+    const shown = seated ? 'seat' : 'top'
+    if (host.dataset.view !== shown) host.dataset.view = shown
     const {angles, places} = seatsOf(lastState.s.seats.length)
+    const n = lastState.s.seats.length
     const vars: [string, string][] = []
     places.forEach((place, r) => {
-      anchorPt.set(0, .6, HALF + RIM * .5).applyAxisAngle(Y, angles[r]).project(camera)
+      if (seated && r) people.anchorOf((lastState!.me + r) % n, anchorPt, .3)
+      // 俯视时左右两家的座牌沿桌沿外侧靠中段停靠，避开牌河和顶部对家。
+      else anchorPt.set(place === 'left' || place === 'right' ? Math.sign(Math.sin(angles[r])) * HALF * .22 : 0, .6, HALF + RIM * .85).applyAxisAngle(Y, angles[r])
+      anchorPt.project(camera)
       vars.push([`--at-${place}-x`, `${Math.round((anchorPt.x + 1) / 2 * width)}px`], [`--at-${place}-y`, `${Math.round((1 - anchorPt.y) / 2 * height)}px`])
     })
     const key = vars.map(v => v[1]).join()
@@ -1737,7 +1825,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   function setTier(next: number): void {
     tierAt = next
     tier = TIERS[next]
-    const ratio = Math.min(devicePixelRatio, tier.ratio)
+    const ratio = Math.min(Math.max(1, devicePixelRatio || 1), tier.ratio)
     renderer.setPixelRatio(ratio)
     if (width) {
       renderer.setSize(width, height, false)
@@ -1813,23 +1901,22 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       }
     }
 
-    // 镜头
+    // 镜头：开局从俯视飞落到座位上（入座）；平时偏移和机位都缓动追目标。
     if (intro) {
       if (!intro.start) intro.start = now
       const k = Math.min(1, (now - intro.start) / intro.ms)
-      const e = k < .5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2
-      view.az = intro.from.az + (aim.az - intro.from.az) * e
-      view.el = intro.from.el + (aim.el - intro.from.el) * e
-      view.zoom = intro.from.zoom + (aim.zoom - intro.from.zoom) * e
-      if (k >= 1) intro = null
+      blend = 1 - (k < .5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2) * (1 - blendAim)
+      if (k >= 1) { intro = null; blend = blendAim }
       moving = true
     } else {
-      if (!pointers.size && now - touched > 15000 && (aim.az || aim.el !== baseEl || aim.zoom !== 1)) resetView()
-      const k = 1 - Math.exp(-dt * 7)
-      for (const key of ['az', 'el', 'zoom'] as const) {
-        const d = aim[key] - view[key]
-        if (Math.abs(d) > 1e-4) { view[key] += d * k; moving = true } else view[key] = aim[key]
-      }
+      if (!pointers.size && now - touched > 15000 && (aim.az || aim.el || aim.zoom !== 1)) resetView()
+      const dB = blendAim - blend
+      if (Math.abs(dB) > 1e-3) { blend += dB * (1 - Math.exp(-dt * 4.2)); moving = true } else blend = blendAim
+    }
+    const ck = 1 - Math.exp(-dt * 7)
+    for (const key of ['az', 'el', 'zoom'] as const) {
+      const d = aim[key] - view[key]
+      if (Math.abs(d) > 1e-4) { view[key] += d * ck; moving = true } else view[key] = aim[key]
     }
     const pk = 1 - Math.exp(-dt * 3.5)
     par.x += (par.tx - par.x) * pk
@@ -1839,7 +1926,10 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     if (calm) shake = punch = 0
     if (shake) { shake *= Math.exp(-dt * 6); if (shake < .004) shake = 0; else moving = true }
     if (punch) { punch *= Math.exp(-dt * 5); if (punch < .004) punch = 0; else moving = true }
-    placeCamera(view.az - par.x * .045, view.el + par.y * .028, fitDist * view.zoom * (1 - punch * .045))
+    people.hideSelf(true)
+    const lift = syncLantern()
+    if (people.step(now, dt, calm || lazy)) moving = true
+    placeCamera(view.az - par.x * .03, view.el + par.y * .02, view.zoom, punch * .06)
 
     // 光与氛围
     if (!lazy) {
@@ -1849,7 +1939,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       spot.intensity = SPOT * flicker
       lanternMat.emissiveIntensity = 1.5 * flicker
       lantern.getWorldPosition(spot.position)
-      spot.position.y -= 1.4 + lanternLift
+      spot.position.y -= 1.4 + lift
       vistaUniforms.uTime.value = beamUniforms.uTime.value = moonUniforms.uTime.value = ambientUniforms.uTime.value = turnUniforms.uTime.value = t
       gem.rotation.y = t * 1.6
     }
@@ -1930,12 +2020,20 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       hadResult = false
       game = s.game
       if (primed) resetView()
+      people.reset()
+      comic.clear()
     }
+    const angles = seatsOf(s.seats.length).angles
+    const far = s.game === 'doudizhu' ? HALF - .2 : HALF - .4
+    if (far !== topFar) { topFar = far; if (width && height) fit() }
+    people.setSeats(s.seats.map((seat, i) => ({name: seat.name.replace('（庄）', ''), angle: angles[(i - me + s.seats.length) % s.seats.length], self: i === me})))
     const wants = new Map<string, Want>()
     // 同一张牌只摆一次，吃碰杠优先于牌河。
     for (const want of layout(s, me, hideBottom)) if (!wants.has(want.id)) wants.set(want.id, want)
     roundId = s.roundId
     const live = primed && !fresh
+    /** 这一轮谁打出了新牌（每人只算第一张，斗地主一手多张算一次）。 */
+    const threw = new Map<number, Want>()
     const gone = [...pieces.keys()].filter(id => !wants.has(id))
     for (const want of wants.values()) {
       const faceId = want.card ? `${want.card.suit}:${want.card.rank}:${want.card.label}` : ''
@@ -1947,6 +2045,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
         const from = want.birth ?? want.pose
         piece = {mesh, face: faceId, up: !!want.card, from, to: want.pose, start: now + (want.delay ?? 0), ms: 420, lift: 1.6, fx: live ? want.fx : undefined, landed: false, hover: 0, punch: 0}
         pieces.set(want.id, piece)
+        if (live && want.by !== undefined && !threw.has(want.by)) threw.set(want.by, want)
         blocksDirty = true
         apply(piece, now)
       } else if (piece.to.pos.distanceToSquared(want.pose.pos) > 1e-4 || Math.abs(piece.to.quat.dot(want.pose.quat)) < .9999) {
@@ -1957,6 +2056,18 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       if (calm) piece.ms = 0
     }
     for (const id of gone) drop(id)
+    for (const [by, want] of threw) {
+      people.act(by, 'discard')
+      // 别人打牌像真人一样喊出牌名；自己的那张落桌时拍出「啪！」。
+      if (by !== me && want.card && s.game !== 'doudizhu') {
+        const card = want.card
+        // 泡泡浮在出牌人胸前、桌沿上方，不压头顶的座牌。
+        const angle = angles[(by - me + s.seats.length) % s.seats.length]
+        // 气泡挂在出牌人脸的右侧（从自己看过去），不挡对家的脸。
+        const mouth = new THREE.Vector3(Math.sin(angle) * (HALF + 2.5) - Math.cos(angle) * 5.5, 9.5, Math.cos(angle) * (HALF + 2.5) + Math.sin(angle) * 5.5)
+        later.push({at: now + 180, run: () => comic.pop('call', `${card.label}！`, mouth)})
+      }
+    }
 
     // 最近一手：桌面金光 + 悬浮宝石
     const [w, h] = DIM[s.game]
@@ -1993,6 +2104,10 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       if (!primed) turnAngle = turnAim
       if (live && acting === me && lastActing !== me) turnFlash = 1
     }
+    // 轮到谁谁伸手摸牌；大家都看着他，结算时看赢家。
+    if (live && acting >= 0 && acting !== lastActing && s.phase !== 'claim' && s.game !== 'doudizhu') people.act(acting, 'draw')
+    const winnerSeat = s.result ? (s.data as {winner?: number}).winner ?? -1 : -1
+    people.focus(acting, acting >= 0 ? acting : winnerSeat)
     lastActing = acting
 
     // 大场面：炸弹、王炸、胡牌
@@ -2000,7 +2115,8 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     if (live && playKey && playKey !== lastPlayKey && /bomb|rocket/.test(last?.combo.type ?? '')) {
       const where = focusAt.clone().setY(.6)
       const rocket = last?.combo.type === 'rocket'
-      later.push({at: now + 400, run: () => boom(where, rocket)})
+      // 最后一手炸完直接结算：只放炸的特效，爆字让给终局的「赢!!/输了…」。
+      later.push({at: now + 400, run: () => { boom(where, rocket); if (!s.result) comic.pop(rocket ? 'rocket' : 'bomb', rocket ? '王炸!!!' : '炸!!', where) }})
     }
     lastPlayKey = playKey
     s.seats.forEach((seat, i) => {
@@ -2010,7 +2126,12 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       const spots = m.cards.flatMap(c => wants.get(c.id)?.pose.pos ?? [])
       if (!spots.length) return
       const where = spots.reduce((a, b) => a.add(b), new THREE.Vector3()).divideScalar(spots.length).setY(.5)
-      later.push({at: now + 440, run: () => meldBurst(where, m.cards.length >= 4, i === me)})
+      const gang = m.cards.length >= 4
+      people.act(i, gang ? 'gang' : 'meld')
+      // 麻将写「碰 …」「暗杠 …」，字牌写「… （碰）」。
+      const kind = /（(.+?)）/.exec(m.label)?.[1] ?? m.label.trim().split(/\s/)[0]
+      const pow: [Pow, string] = gang || kind.includes('杠') ? ['kong', '杠!!'] : kind === '吃' ? ['chi', '吃!'] : ['pon', `${kind || '碰'}!`]
+      later.push({at: now + 440, run: () => { meldBurst(where, gang, i === me); comic.pop(pow[0], pow[1], where) }})
     })
     lastMelds = s.seats.map(seat => seat.melds.map(g => g.cards.length))
     if (live && s.result && !hadResult) {
@@ -2022,12 +2143,24 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
         later.push({at: now + 120, run: () => crown(where)})
       }
       later.push({at: now + 260, run: () => { if (mine > 0) celebrate(); else if (mine < 0) sigh() }})
+      // 赢家蹦起来振臂，输钱的拍脑门趴桌。
+      s.seats.forEach((_, i) => {
+        const d = s.result!.deltas?.[i] ?? (i === me ? mine : 0)
+        if (i === winner || (winner < 0 && d > 0)) people.act(i, 'win')
+        else if (d < 0) people.act(i, 'lose')
+      })
+      const title = s.result.title
+      const pow: [Pow, string] | null = /自摸/.test(title) ? ['win', '自摸!!'] : /胡/.test(title) ? ['win', '胡!!']
+        : mine > 0 ? ['win', '赢!!'] : mine < 0 ? ['lose', '输了…'] : /荒庄/.test(title) ? ['lose', '荒庄…'] : null
+      // 先爆字，结算面板 1.1s 后才亮（anim.result），两者交叉淡出淡入。
+      if (pow) later.push({at: now + 140, run: () => comic.pop(pow[0], pow[1], null)})
     }
     hadResult = !!s.result
 
     paintHub(s, me, acting)
-    if (!primed && !lazy) {
-      intro = {start: 0, ms: introShown ? 1400 : 3600, from: introShown ? {az: -.14, el: aim.el - .2, zoom: 1.08} : {az: -.62, el: .15, zoom: 1.18}}
+    if (!primed && !rebuilding && !lazy && !calm && mode === 'seat') {
+      intro = {start: 0, ms: introShown ? 1300 : 2600}
+      blend = 1
       introShown = true
     }
     primed = true
@@ -2037,7 +2170,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   }
 
   function resize(w: number, h: number): void {
-    if (!w || !h) return
+    if (!(w > 0 && h > 0)) return
     if (w !== width || h !== height) {
       width = w; height = h
       renderer.setSize(w, h, false)
@@ -2062,18 +2195,27 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       faceMats.clear()
       for (const id of [...pieces.keys()]) drop(id)
       if (lastState) {
-        // 重画牌面不算新出牌，不放特效。
+        // 重画牌面不算新出牌，不放特效，也不重置镜头过渡。
         primed = false
+        rebuilding = true
         const keep = intro
-        update(lastState.s, lastState.me, lastState.hideBottom)
-        intro = keep
-        finish()
-        intro = keep
+        try {
+          update(lastState.s, lastState.me, lastState.hideBottom)
+          finish()
+        } finally {
+          rebuilding = false
+          intro = keep
+        }
       }
     },
+    setView,
+    view: () => mode,
     busy: () => [...pieces.values()].filter(p => performance.now() < p.start + p.ms).length,
     dispose() {
       disposed = true
+      later.length = streams.length = 0
+      people.dispose()
+      comic.dispose()
       cancelAnimationFrame(raf)
       seen.disconnect()
       document.removeEventListener('visibilitychange', onVisible)

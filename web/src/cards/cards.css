@@ -558,3 +558,77 @@ body[data-cards-open="1"] .ach-toasts > .ach-toast:not(.ach-toast-more) ~ .ach-t
   .cd-start, .cd-open { min-height: 44px; font-size: 16px; }
   .cd-bonus { margin: 0; font-size: 12px; }
 }
+
+/* ── 第一视角：座牌挂在人物头顶（--at-* 换成头顶坐标，data-view 由 table3d 写）── */
+.cd-felt > .cd-seat { z-index: 4; }
+.cd-felt[data-view="seat"] .cd-at-left { left: clamp(8px, calc(var(--at-left-x, 170px) - var(--seat-w) / 2), calc(100% - var(--seat-w) - 8px)); top: clamp(6px, calc(var(--at-left-y, 30%) - 64px), 50%); }
+.cd-felt[data-view="seat"] .cd-at-right { left: clamp(8px, calc(var(--at-right-x, 100% - 170px) - var(--seat-w) / 2), calc(100% - var(--seat-w) - 8px)); top: clamp(6px, calc(var(--at-right-y, 30%) - 64px), 50%); }
+
+/* ── 视角签筒：两支竹签插在朱漆签筒里，当前视角那支抽高、点朱头；V 键切换 ── */
+.cd-views { position: absolute; right: 16px; bottom: 16px; z-index: 4; display: flex; gap: 5px; padding: 0 9px; pointer-events: auto; }
+.cd-views::after { content: ''; position: absolute; z-index: 1; left: 0; right: 0; bottom: -6px; height: 50px; border-radius: 5px 5px 12px 12px; pointer-events: none;
+  background: linear-gradient(90deg, #4c140c, #a8301d 38%, #c4462a 52%, #6a1a10);
+  box-shadow: 0 0 0 2.5px #140806, 4px 5px 0 #140806, inset 0 5px 0 rgba(255, 214, 150, .28), inset 0 -4px 0 #d9a54e, inset 0 -7px 0 #140806; }
+.cd-view-stick { position: relative; z-index: 0; width: 40px; height: 132px; padding: 0; border: 0; border-radius: 7px 7px 2px 2px; cursor: pointer; translate: 0 7px;
+  background: linear-gradient(90deg, #cfae6c, #f3dfb2 42%, #e6c98e 70%, #b88f4c); color: #4a2a12; box-shadow: 0 0 0 2.5px #140806;
+  transition: translate .26s cubic-bezier(.3, 1.7, .5, 1), background .2s, color .2s; }
+.cd-view-stick span { position: absolute; left: 50%; top: 9px; translate: -50% 0; writing-mode: vertical-rl; font: 900 15px/1 var(--ui-serif, serif); letter-spacing: .14em; white-space: nowrap; }
+.cd-view-stick[aria-pressed="true"] { translate: 0 -2px; color: #fff4dc; background: linear-gradient(90deg, #8e1f12, #d4432a 42%, #e45c38 64%, #9b2414); box-shadow: 0 0 0 2.5px #140806, 0 0 18px rgba(255, 120, 60, .55); }
+.cd-view-stick[aria-pressed="true"] span { text-shadow: 1.5px 1.5px 0 #140806; }
+.cd-view-stick[aria-pressed="true"]::before { content: ''; position: absolute; left: 50%; top: -9px; translate: -50% 0; width: 14px; height: 14px; rotate: 45deg; background: #ffd25a; box-shadow: 0 0 0 2.5px #140806; }
+.cd-view-stick[aria-pressed="false"]:hover { translate: 0 2px; }
+.cd-view-stick:focus-visible { outline: 3px solid #ffd25a; outline-offset: 3px; }
+.cd-table.flat .cd-views { display: none; }
+@media (max-width: 720px), (max-height: 480px) {
+  .cd-views { right: 8px; bottom: 10px; scale: .74; transform-origin: bottom right; }
+}
+
+/* ── 漫画层：爆字、喊牌气泡、集中线、震屏 ── */
+.cd-comic { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
+.cd-pow { position: absolute; width: var(--s); height: var(--s); translate: -50% -50%; rotate: var(--tilt); display: grid; place-items: center; animation: cd-pow var(--ms) both; }
+.cd-pow i, .cd-pow i::before { position: absolute; inset: 0; }
+.cd-pow i { background: #140806; clip-path: polygon(50.0% 1.7%, 56.9% 19.9%, 71.9% 4.5%, 69.0% 26.2%, 88.9% 19.0%, 79.0% 36.0%, 95.2% 39.7%, 83.0% 50.0%, 95.1% 60.3%, 79.4% 64.1%, 86.3% 79.0%, 69.0% 73.9%, 71.2% 94.1%, 57.8% 84.1%, 50.0% 96.9%, 43.0% 80.6%, 28.1% 95.4%, 27.7% 77.9%, 10.9% 81.2%, 20.8% 64.0%, -1.5% 61.8%, 19.7% 50.0%, -0.7% 38.4%, 21.4% 36.2%, 13.2% 20.7%, 30.9% 26.0%, 29.1% 6.6%, 42.2% 16.0%); }
+.cd-pow i::before { content: ''; inset: 4%; clip-path: inherit; --tone: #ffd23a; --edge: #ff8a1e; --dot: rgba(255, 110, 20, .5);
+  background: radial-gradient(var(--dot) 28%, transparent 31%) 0 0 / 8px 8px, radial-gradient(circle at 50% 46%, #fffbe0 0 16%, var(--tone) 44%, var(--edge) 100%); }
+.cd-pow b { position: relative; font: 900 calc(var(--s) * .4 / max(1, var(--len) * .42))/1 var(--ui-serif, serif); color: #e0261a; letter-spacing: -.04em; white-space: nowrap;
+  -webkit-text-stroke: calc(var(--s) * .028) #140806; paint-order: stroke fill; text-shadow: calc(var(--s) * .028) calc(var(--s) * .036) 0 #140806; }
+.cd-pow-chi i::before { --tone: #c9f06a; --edge: #3fae4a; --dot: rgba(30, 120, 40, .45); }
+.cd-pow-chi b { color: #fff8e0; }
+.cd-pow-kong i { clip-path: polygon(50.0% 4.1%, 58.7% 20.4%, 75.4% 10.5%, 73.6% 29.6%, 94.6% 29.6%, 77.2% 46.1%, 93.7% 56.3%, 79.9% 63.7%, 84.8% 80.2%, 65.5% 74.1%, 64.6% 99.9%, 50.0% 80.3%, 35.7% 98.6%, 33.6% 75.5%, 12.9% 82.2%, 24.5% 61.7%, 1.4% 57.0%, 17.3% 45.3%, 6.2% 30.0%, 25.7% 28.9%, 23.3% 8.5%, 42.3% 23.7%); }
+.cd-pow-kong i::before, .cd-pow-bomb i::before { --tone: #ff5a2a; --edge: #b0120a; --dot: rgba(90, 0, 0, .45); }
+.cd-pow-kong b, .cd-pow-bomb b { color: #fff3c4; }
+.cd-pow-rocket i::before { --tone: #ff63c8; --edge: #6a1bd0; --dot: rgba(40, 0, 90, .45); }
+.cd-pow-rocket b { color: #fff3c4; }
+.cd-pow-win i::before { --tone: #ffe066; --edge: #ff7a1a; --dot: rgba(220, 60, 0, .45); }
+.cd-pow-win b { color: #e0261a; }
+.cd-pow-lose i::before { --tone: #b9c6e4; --edge: #4b5a86; --dot: rgba(20, 30, 70, .4); }
+.cd-pow-lose b { color: #f2f5ff; }
+.cd-pow-lose { animation-name: cd-pow-lose; }
+.cd-pow-slap i::before { --tone: #ffffff; --edge: #ffe2b0; --dot: rgba(200, 120, 40, .35); }
+.cd-pow-slap b { color: #140806; -webkit-text-stroke: 0; text-shadow: none; }
+@keyframes cd-pow { 0% { scale: .15; opacity: 0; } 12% { scale: 1.2; opacity: 1; } 22% { scale: .92; } 32% { scale: 1.04; } 50% { scale: 1; } 82% { scale: 1; opacity: 1; } 100% { scale: 1.16; opacity: 0; } }
+@keyframes cd-pow-lose { 0% { scale: .6; opacity: 0; translate: -50% -80%; } 18% { scale: 1; opacity: 1; translate: -50% -50%; } 80% { opacity: 1; translate: -50% -42%; rotate: calc(var(--tilt) + 6deg); } 100% { opacity: 0; translate: -50% -30%; rotate: calc(var(--tilt) + 10deg); } }
+/* 喊牌：白底黑边的对白泡泡，尾巴指向喊的人。 */
+.cd-call { position: absolute; translate: -50% -100%; padding: 6px 12px 7px; border-radius: 16px; background: #fffdf4; color: #140806; font: 900 17px/1 var(--ui-serif, serif); white-space: nowrap; letter-spacing: .04em;
+  box-shadow: 0 0 0 2.5px #140806, 3px 4px 0 #140806; animation: cd-call var(--ms) both; }
+.cd-call::after { content: ''; position: absolute; left: 50%; bottom: -11px; width: 14px; height: 13px; translate: -30% 0; background: #fffdf4; clip-path: polygon(0 0, 100% 0, 20% 100%); filter: drop-shadow(0 2.5px 0 #140806); }
+@keyframes cd-call { 0% { scale: .3; opacity: 0; } 14% { scale: 1.12; opacity: 1; } 26% { scale: 1; } 82% { opacity: 1; translate: -50% -100%; } 100% { opacity: 0; translate: -50% -130%; } }
+/* 集中线：以爆字为心，外圈浓、里圈空。 */
+.cd-speed { position: absolute; inset: 0; opacity: 0; animation: cd-speed 800ms ease-out both;
+  background: repeating-conic-gradient(from var(--rot) at var(--x) var(--y), transparent 0deg 2.1deg, rgba(255, 246, 222, .82) 2.1deg 2.6deg, transparent 2.6deg 4.9deg, rgba(255, 246, 222, .5) 4.9deg 5.2deg, transparent 5.2deg 7.3deg);
+  mask: radial-gradient(circle at var(--x) var(--y), transparent 0 calc(16% + 8% * var(--power)), #000 calc(46% + 10% * var(--power)));
+  -webkit-mask: radial-gradient(circle at var(--x) var(--y), transparent 0 calc(16% + 8% * var(--power)), #000 calc(46% + 10% * var(--power))); }
+@keyframes cd-speed { 0% { opacity: 0; scale: 1.15; } 10% { opacity: 1; } 55% { opacity: .85; } 100% { opacity: 0; scale: 1; } }
+.cd-quake { animation: cd-quake 420ms linear; }
+.cd-quake-big { animation: cd-quake-big 620ms linear; }
+@keyframes cd-quake { 0%, 100% { translate: 0 0; } 15% { translate: -6px 4px; } 30% { translate: 5px -5px; } 45% { translate: -4px -2px; } 60% { translate: 3px 3px; } 80% { translate: -1px 1px; } }
+@keyframes cd-quake-big { 0%, 100% { translate: 0 0; } 10% { translate: -11px 7px; } 22% { translate: 10px -9px; } 34% { translate: -8px -5px; } 48% { translate: 7px 6px; } 62% { translate: -4px 3px; } 80% { translate: 2px -2px; } }
+.cd-comic.calm .cd-pow, .cd-comic.calm .cd-call { animation-name: cd-fade; }
+@keyframes cd-fade { 0% { opacity: 0; } 10%, 85% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .cd-pow, .cd-call { animation-name: cd-fade; }
+  .cd-speed { display: none; }
+  .cd-quake, .cd-quake-big { animation: none; }
+  .cd-view-stick { transition: none; }
+}
+.cd-table:not(.flat) .cd-views + .cd-resync { right: 136px; }
