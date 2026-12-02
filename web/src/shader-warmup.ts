@@ -11,7 +11,10 @@ export function isRendererContextLost(renderer:WebGLRenderer|null|undefined):boo
   if(!renderer||typeof renderer.getContext!=='function')return false
   try{
     const gl=renderer.getContext()
-    return Boolean(gl&&typeof gl.isContextLost==='function'&&gl.isContextLost())
+    if(!gl)return true
+    if(typeof gl.isContextLost==='function'&&gl.isContextLost())return true
+    if(typeof gl.getContextAttributes==='function'&&gl.getContextAttributes()===null)return true
+    return false
   }catch{
     return true
   }

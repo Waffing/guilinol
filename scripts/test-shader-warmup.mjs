@@ -165,3 +165,12 @@ test('water.renderMirror skips safely on lost WebGL context and resetWaterMirror
   assert.equal(waterMaterial.uniforms.tMirror.value, prevTex)
   assert.equal(waterMaterial.uniforms.uMirrorReady.value, 0)
 })
+
+test('IDOK-784: isRendererContextLost treats null getContext() and null getContextAttributes() as lost', () => {
+  assert.equal(isRendererContextLost(null), false)
+  assert.equal(isRendererContextLost({ getContext: () => null }), true)
+  assert.equal(isRendererContextLost({ getContext: () => ({ isContextLost: () => true, getContextAttributes: () => ({ alpha: true }) }) }), true)
+  assert.equal(isRendererContextLost({ getContext: () => ({ isContextLost: () => false, getContextAttributes: () => null }) }), true)
+  assert.equal(isRendererContextLost({ getContext: () => ({ isContextLost: () => false, getContextAttributes: () => ({ alpha: true }) }) }), false)
+  assert.equal(isRendererContextLost({ getContext: () => { throw new Error('gone') } }), true)
+})

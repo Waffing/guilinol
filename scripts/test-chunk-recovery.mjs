@@ -228,3 +228,202 @@ test('FRONTEND-3 root cause: update-check.ts must NOT preventDefault() on vite:p
   const block = src.slice(idx, idx + 320)
   assert.equal(/\bevent\.preventDefault\s*\(/.test(block), false, 'vite:preloadError listener must not call event.preventDefault()')
 })
+
+test('IDOK-784: createGuardedChunkLoader catches throwing onLoaded and supports generation-safe reset()', async () => {
+  const errors = []
+  const boom = new TypeError("null is not an object (evaluating 'a.getContext().getContextAttributes().alpha')")
+  const loader = createGuardedChunkLoader({
+    async load() { return 1 },
+    onLoaded() { throw boom },
+    onError(err) { errors.push(err) },
+  })
+  assert.equal(loader.maybeLoad(), true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(loader.state, 'failed')
+  assert.deepEqual(errors, [boom])
+
+  // reset() drops a stale in-flight load() and permits a fresh attempt.
+  const resolvers = []
+  const delivered = []
+  const resettable = createGuardedChunkLoader({
+    load() { return new Promise(resolve => resolvers.push(resolve)) },
+    onLoaded(val) { delivered.push(val) },
+  })
+  assert.equal(resettable.maybeLoad(), true)
+  assert.equal(resettable.state, 'loading')
+  resettable.reset()
+  assert.equal(resettable.state, 'idle')
+  assert.equal(resettable.maybeLoad(), true)
+  resolvers[0]('stale')
+  resolvers[1]('fresh')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.deepEqual(delivered, ['fresh'])
+  assert.equal(resettable.state, 'loaded')
+})
+
+test('IDOK-784: high effects are discarded on context loss and reloaded via maybeLoad() on webglcontextrestored', async () => {
+  const { createHighEffectsGuard } = await import('../web/src/look/high-effects-guard.ts')
+  let lost = true
+  let quality = 'high'
+  let loadCount = 0
+  const passes = ['scene', 'glow', 'aa']
+  const events = []
+  const composer = {
+    addPass(pass, index) {
+      if (lost) throw new TypeError("null is not an object (evaluating 'a.getContext().getContextAttributes().alpha')")
+      passes.splice(index, 0, pass)
+    },
+    removePass(pass) {
+      const idx = passes.indexOf(pass)
+      if (idx >= 0) passes.splice(idx, 1)
+    },
+  }
+  const guard = createHighEffectsGuard({
+    composer,
+    contextLost: () => lost,
+    passes: loaded => [[loaded.rays, () => passes.indexOf('glow')], [loaded.focus, () => passes.indexOf('aa')]],
+    resetLoader: () => loader.reset(),
+    reloadHigh: () => { loader.maybeLoad() },
+    isHighRequested: () => quality === 'high',
+    onDiscarded: stage => events.push(`discarded:${stage}`),
+    onAttached: () => events.push('attached'),
+    onFallbackLow: () => { quality = 'low'; events.push('fallback') },
+  })
+  const loader = createGuardedChunkLoader({
+    async load() {
+      loadCount++
+      return { rays: `rays-${loadCount}`, focus: `focus-${loadCount}` }
+    },
+    onLoaded(loaded) { guard.onLoaded(loaded) },
+    onError(err) { guard.onLoadError(err, false) },
+  })
+
+  // 1) Load resolves while WebGL context is lost -> result discarded, no TypeError, no addPass.
+  assert.equal(loader.maybeLoad(), true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(loadCount, 1)
+  assert.equal(guard.high, undefined)
+  assert.equal(guard.awaitingRestore, true)
+  assert.deepEqual(passes, ['scene', 'glow', 'aa'])
+  assert.deepEqual(events, ['discarded:entry'])
+
+  // 2) Calling onContextRestored while still lost is a no-op.
+  assert.equal(guard.onContextRestored(), false)
+  assert.equal(loadCount, 1)
+
+  // 3) Context restores -> resets loader and re-invokes maybeLoad() -> fresh passes attach cleanly.
+  lost = false
+  assert.equal(guard.onContextRestored(), true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(loadCount, 2)
+  assert.deepEqual(guard.high, { rays: 'rays-2', focus: 'focus-2' })
+  assert.equal(guard.awaitingRestore, false)
+  assert.deepEqual(passes, ['scene', 'rays-2', 'glow', 'focus-2', 'aa'])
+  assert.deepEqual(events, ['discarded:entry', 'attached'])
+
+  // 4) Subsequent restore does not duplicate passes.
+  assert.equal(guard.onContextRestored(), false)
+  assert.equal(loadCount, 2)
+  assert.deepEqual(passes, ['scene', 'rays-2', 'glow', 'focus-2', 'aa'])
+})
+
+test('IDOK-784: mid-addPass context loss rolls back partial pass and retries cleanly after restore', async () => {
+  const { createHighEffectsGuard } = await import('../web/src/look/high-effects-guard.ts')
+  let lost = false
+  let loadCount = 0
+  const passes = ['glow', 'aa']
+  const events = []
+  const composer = {
+    addPass(pass, index) {
+      if (pass === 'focus-1') {
+        lost = true
+        throw new TypeError("null is not an object (evaluating 'a.getContext().getContextAttributes().alpha')")
+      }
+      passes.splice(index, 0, pass)
+    },
+    removePass(pass) {
+      const idx = passes.indexOf(pass)
+      if (idx >= 0) passes.splice(idx, 1)
+    },
+  }
+  const guard = createHighEffectsGuard({
+    composer,
+    contextLost: () => lost,
+    passes: loaded => [[loaded.rays, () => passes.indexOf('glow')], [loaded.focus, () => passes.indexOf('aa')]],
+    resetLoader: () => loader.reset(),
+    reloadHigh: () => { loader.maybeLoad() },
+    isHighRequested: () => true,
+    onDiscarded: stage => events.push(`discarded:${stage}`),
+    onAttached: () => events.push('attached'),
+    onFallbackLow: () => events.push('fallback'),
+  })
+  const loader = createGuardedChunkLoader({
+    async load() {
+      loadCount++
+      return { rays: `rays-${loadCount}`, focus: `focus-${loadCount}` }
+    },
+    onLoaded(loaded) { guard.onLoaded(loaded) },
+  })
+
+  loader.maybeLoad()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(guard.high, undefined)
+  assert.equal(guard.failed, false)
+  assert.equal(guard.awaitingRestore, true)
+  assert.deepEqual(passes, ['glow', 'aa'])
+  assert.deepEqual(events, ['discarded:add_pass'])
+
+  lost = false
+  assert.equal(guard.onContextRestored(), true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.deepEqual(guard.high, { rays: 'rays-2', focus: 'focus-2' })
+  assert.deepEqual(passes, ['rays-2', 'glow', 'focus-2', 'aa'])
+  assert.deepEqual(events, ['discarded:add_pass', 'attached'])
+})
+
+test('IDOK-784: live-context attach failure rolls back partial passes and explicitly degrades to low quality', async () => {
+  const { createHighEffectsGuard } = await import('../web/src/look/high-effects-guard.ts')
+  let quality = 'high'
+  const passes = ['glow', 'aa']
+  const failures = []
+  const composer = {
+    addPass(pass, index) {
+      if (pass === 'focus') throw new Error('WebGL RT allocation failed')
+      passes.splice(index, 0, pass)
+    },
+    removePass(pass) {
+      const idx = passes.indexOf(pass)
+      if (idx >= 0) passes.splice(idx, 1)
+    },
+  }
+  const guard = createHighEffectsGuard({
+    composer,
+    contextLost: () => false,
+    passes: loaded => [[loaded.rays, () => passes.indexOf('glow')], [loaded.focus, () => passes.indexOf('aa')]],
+    resetLoader: () => assert.fail('must not reset after permanent failure'),
+    reloadHigh: () => assert.fail('must not reload after permanent failure'),
+    isHighRequested: () => quality === 'high',
+    onFallbackLow: err => {
+      quality = 'low'
+      failures.push(err.message)
+    },
+  })
+
+  assert.equal(guard.onLoaded({ rays: 'rays', focus: 'focus' }), false)
+  assert.equal(guard.high, undefined)
+  assert.equal(guard.failed, true)
+  assert.equal(quality, 'low')
+  assert.deepEqual(passes, ['glow', 'aa'])
+  assert.deepEqual(failures, ['WebGL RT allocation failed'])
+  assert.equal(guard.onContextRestored(), false)
+})
+
+test('IDOK-784: post.ts guards gfx-high attach on context loss, reloads on webglcontextrestored, and falls back to low', () => {
+  const src = readFileSync(new URL('../web/src/look/post.ts', import.meta.url), 'utf8')
+  assert.ok(src.includes('createHighEffectsGuard<'))
+  assert.ok(src.includes('contextLost:()=>isRendererContextLost(renderer)'))
+  assert.ok(src.includes("addEventListener?.('webglcontextrestored'"))
+  assert.ok(src.includes('highLoader.reset()'))
+  assert.ok(src.includes("state.select('low')"))
+  assert.equal(/onLoaded\([^)]*\)\{[^}]*composer\.addPass/.test(src), false)
+})
