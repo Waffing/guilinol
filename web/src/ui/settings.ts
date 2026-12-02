@@ -110,7 +110,7 @@ function build() {
           </div></div>
         <div class="set-row wm-bar-only"><span class="set-what"><b>底图颜色</b><small>纯色横条</small></span>
           <div class="set-wm-colors" role="group" aria-label="底图颜色">${WATERMARK_COLORS.map(([color, name]) => `<button type="button" data-wm-color="${color}" title="${name}" aria-label="${name}" style="--wm-color:${color}"></button>`).join('')}</div></div>
-        <div class="set-row"><span class="set-what"><b>位置</b><small>底图里 logo 的对齐</small></span>
+        <div class="set-row wm-bar-only"><span class="set-what"><b>位置</b><small>底图里 logo 的对齐</small></span>
           <div class="set-seg set-seg--wm" role="group" aria-label="水印位置">
             <button type="button" data-wm-align="center">居中</button><button type="button" data-wm-align="left">居左</button>
           </div></div>

@@ -12,6 +12,8 @@ import type {ShotSettings} from './capture'
 export interface CameraParams {
   make: string
   model: string
+  /** 机身 id（ASCII），EXIF 里中文机身名放不下时用它。 */
+  modelId?: string
   lens: string
   iso: number
   /** 曝光时间，秒。 */
@@ -73,6 +75,21 @@ const TYPE_ASCII = 2
 const TYPE_SHORT = 3
 const TYPE_LONG = 4
 const TYPE_RATIONAL = 5
+const TYPE_UNDEFINED = 7
+
+/** EXIF 日期必须是 "YYYY:MM:DD HH:MM:SS"（本地时间，19 字符），ISO 8601 读图软件不认。 */
+export function exifDate(when: string): string | null {
+  if (/^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}$/.test(when)) return when
+  const d = new Date(when)
+  if (!Number.isFinite(d.getTime())) return null
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}:${pad(d.getMonth() + 1)}:${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+/** EXIF ASCII 字段只能放 7-bit 字符；中文机身名等放不进时用兜底值（中文参数仍在 JSON 旁车里）。 */
+function asciiOr(value: string, fallback: string): string {
+  return /^[\x20-\x7e]*$/.test(value) && value ? value : fallback
+}
 
 function concat(parts: Uint8Array[]): Uint8Array {
   const total = parts.reduce((sum, part) => sum + part.length, 0)
@@ -108,20 +125,25 @@ function buildIfd(entries: Entry[], heap: Uint8Array[], heapStart: number): Uint
 
 /** 生成 TIFF（II 小端）+ Exif SubIFD，返回 Exif\0\0 + TIFF 的 APP1 负载。 */
 function exifPayload(params: CameraParams): Uint8Array {
+  const when = exifDate(params.when)
+  const date = when ? ascii(when) : null
+  // 条目按 tag 升序（TIFF 规范要求）。
   const exif: Entry[] = [
     {tag: 0x829a, type: TYPE_RATIONAL, count: 1, data: exposureRational(params.shutter)}, // ExposureTime
-    {tag: 0x829d, type: TYPE_RATIONAL, count: 1, data: rational(params.aperture ?? 0, 1)}, // FNumber
+    ...(params.aperture ? [{tag: 0x829d, type: TYPE_RATIONAL, count: 1, data: rational(params.aperture * 10, 10)}] : []), // FNumber（f/2.8 不能取整成 3）
     {tag: 0x8827, type: TYPE_SHORT, count: 1, data: short(params.iso)}, // ISOSpeedRatings
-    {tag: 0x9003, type: TYPE_ASCII, count: ascii(params.when).length, data: ascii(params.when)}, // DateTimeOriginal
+    {tag: 0x9000, type: TYPE_UNDEFINED, count: 4, data: enc().encode('0232')}, // ExifVersion（必填）
+    ...(date ? [{tag: 0x9003, type: TYPE_ASCII, count: date.length, data: date}] : []), // DateTimeOriginal
     {tag: 0x9209, type: TYPE_SHORT, count: 1, data: short(0)}, // Flash: 未闪
-    {tag: 0x920a, type: TYPE_RATIONAL, count: 1, data: rational(params.focal, 1)}, // FocalLength
+    {tag: 0x920a, type: TYPE_RATIONAL, count: 1, data: rational(params.focal * 10, 10)}, // FocalLength
     {tag: 0xa002, type: TYPE_LONG, count: 1, data: long(params.width)}, // PixelXDimension
     {tag: 0xa003, type: TYPE_LONG, count: 1, data: long(params.height)}, // PixelYDimension
     {tag: 0xa405, type: TYPE_SHORT, count: 1, data: short(params.focal35)}, // FocalLengthIn35mmFilm
   ]
   // IFD0 里放机身信息与指向 Exif SubIFD 的指针（指针值依赖条目数，先算好）。
-  const make = ascii(params.make), model = ascii(params.model), date = ascii(params.when)
-  const ifd0Count = 5
+  const make = ascii(asciiOr(params.make, 'Guilin Online'))
+  const model = ascii(asciiOr(params.model, `GLOL ${params.modelId ?? 'camera'}`))
+  const ifd0Count = date ? 5 : 4
   const ifd0Size = 2 + ifd0Count * 12 + 4
   const exifOffset = 8 + ifd0Size
   const heapStart = exifOffset + 2 + exif.length * 12 + 4
@@ -129,7 +151,7 @@ function exifPayload(params: CameraParams): Uint8Array {
     {tag: 0x010f, type: TYPE_ASCII, count: make.length, data: make}, // Make
     {tag: 0x0110, type: TYPE_ASCII, count: model.length, data: model}, // Model
     {tag: 0x0112, type: TYPE_SHORT, count: 1, data: short(1)}, // Orientation: 正向
-    {tag: 0x0132, type: TYPE_ASCII, count: date.length, data: date}, // DateTime
+    ...(date ? [{tag: 0x0132, type: TYPE_ASCII, count: date.length, data: date}] : []), // DateTime
     {tag: 0x8769, type: TYPE_LONG, count: 1, data: long(exifOffset)}, // ExifIFD 指针
   ]
 
@@ -205,6 +227,7 @@ export function photoCameraParams(body: CameraBody, settings: ShotSettings, size
   return {
     make: '网上桂林',
     model: body.name,
+    modelId: body.id,
     lens: `${focalLabel(focal)} 等效 ${focal35}mm`,
     iso: settings.iso,
     shutter: settings.shutter,

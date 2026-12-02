@@ -52,7 +52,7 @@ export const DEFAULT_PREFS: Prefs = {
   keys: {},
   gear: {equipped: 'mirrorless', owned: ['mirrorless', 'pocket']},
   thumb: {layout: 'arc', scale: 1, mirror: false},
-  watermark: {enabled: true, style: 'bar', color: '#1b2a33', align: 'center', info: 'date', overPlace: 'bottom', showBrand: true},
+  watermark: {enabled: false, style: 'bar', color: '#1b2a33', align: 'center', info: 'date', overPlace: 'bottom', showBrand: true},
 }
 
 let current: Prefs = load()
@@ -111,7 +111,7 @@ export function loadWatermark(raw: unknown): WatermarkPrefs {
   const overPlace: WatermarkOverPlace = value.overPlace === 'left' ? 'left' : fallback.overPlace
   const color = typeof value.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(value.color) ? value.color : fallback.color
   return {
-    enabled: value.enabled !== false,
+    enabled: value.enabled === true,
     style,
     color,
     align,

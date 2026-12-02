@@ -1,7 +1,7 @@
 // 拍照水印绘制模块（IDOK-水印）。
 //
 // 两种样式：
-//   bar  —— 底部一条纯色底图，logo + 项目名居中，或 logo 居左、右侧带一项补充信息
+//   bar  —— 照片下方另接一条纯色底图（不盖住画面和 IDOK-239 常驻水印），logo + 项目名居中，或 logo 居左、右侧带一项补充信息
 //           （当前地面 / 今天日期 / 拍摄时段 / 拍摄滤镜）。
 //   over —— 无底图，logo + 项目名直接叠加在照片上（中下或左侧）。
 //
@@ -75,20 +75,44 @@ export function shotSummary(ctx: WatermarkContext): string {
   return `${body.short} · ${shutterLabel(settings.shutter)} · ISO ${settings.iso} · ${focalLabel(body.focal.min)}`
 }
 
-/** 在 canvas 上绘制水印；只在 prefs.enabled 时真正落笔，返回是否绘制。 */
-export function drawWatermark(g: CanvasRenderingContext2D, width: number, height: number, prefs: WatermarkPrefs, ctx: WatermarkContext): boolean {
-  if (!prefs.enabled) return false
-  if (prefs.style === 'over') drawOver(g, width, height, prefs, ctx)
-  else drawBar(g, width, height, prefs, ctx)
-  return true
+const PROJECT_NAME = '网上桂林'
+const FONT = '"Noto Serif SC","Source Han Serif SC","Songti SC",serif'
+
+/** 底图横条高度（按照片高度算）。横条接在照片下方，成片总高 = 照片高 + 横条高。 */
+export function barHeight(photoHeight: number): number {
+  return Math.max(28, Math.round(photoHeight * BAR_HEIGHT_RATIO))
 }
 
 /**
- * 底图横条模式。返回横条矩形，便于调用方把原图内容限制在其上方（如需）。
+ * 在 canvas 上绘制水印；只在 prefs.enabled 时真正落笔，返回是否绘制。
+ * bar 样式画在 [photoHeight, photoHeight + barHeight) 这条预留区里，画布须已加高；
+ * 浏览器里直接用 watermarkCanvas()。
  */
-export function drawBar(g: CanvasRenderingContext2D, width: number, height: number, prefs: WatermarkPrefs, ctx: WatermarkContext): {x: number; y: number; w: number; h: number} {
-  const h = Math.max(28, Math.round(height * BAR_HEIGHT_RATIO))
-  const y = height - h
+export function drawWatermark(g: CanvasRenderingContext2D, width: number, photoHeight: number, prefs: WatermarkPrefs, ctx: WatermarkContext): boolean {
+  if (!prefs.enabled) return false
+  if (prefs.style === 'over') drawOver(g, width, photoHeight, prefs, ctx)
+  else drawBar(g, width, photoHeight, barHeight(photoHeight), prefs, ctx)
+  return true
+}
+
+/** 给成片加水印：bar 返回一张加高的新画布（照片在上、横条在下），over 直接画在原图上。 */
+export function watermarkCanvas(photo: HTMLCanvasElement, prefs: WatermarkPrefs, ctx: WatermarkContext): HTMLCanvasElement {
+  if (!prefs.enabled) return photo
+  if (prefs.style === 'over') {
+    drawWatermark(photo.getContext('2d')!, photo.width, photo.height, prefs, ctx)
+    return photo
+  }
+  const out = document.createElement('canvas')
+  out.width = photo.width
+  out.height = photo.height + barHeight(photo.height)
+  const g = out.getContext('2d')!
+  g.drawImage(photo, 0, 0)
+  drawWatermark(g, photo.width, photo.height, prefs, ctx)
+  return out
+}
+
+/** 底图横条模式：在 y 处画一条高 h 的纯色横条。 */
+export function drawBar(g: CanvasRenderingContext2D, width: number, y: number, h: number, prefs: WatermarkPrefs, ctx: WatermarkContext): {x: number; y: number; w: number; h: number} {
   const pad = Math.max(10, Math.round(h * BAR_PADDING_RATIO))
   g.save()
   g.fillStyle = prefs.color
@@ -100,22 +124,22 @@ export function drawBar(g: CanvasRenderingContext2D, width: number, height: numb
   g.textBaseline = 'middle'
 
   const info = prefs.align === 'left' ? infoText(prefs.info, ctx) : ''
-  const brandWidth = Math.round(h * 0.95)
   const nameFont = Math.max(11, Math.round(h * NAME_FONT_RATIO))
-  const name = prefs.showBrand ? ctx.place || '网上桂林' : ''
+  const name = prefs.showBrand ? PROJECT_NAME : ''
 
-  const drawBrand = (cx: number, anchor: CanvasTextAlign) => {
+  const drawBrand = (cx: number, anchor: 'center' | 'left') => {
     if (!prefs.showBrand) return
-    g.font = `600 ${nameFont}px "PingFang SC","Microsoft YaHei",sans-serif`
+    g.font = `600 ${nameFont}px ${FONT}`
     const tw = g.measureText(name).width
     const gap = Math.max(6, Math.round(h * 0.18))
     const logo = ctx.logo
-    const total = (logo && logo.complete && logo.naturalWidth > 0 ? brandWidth : 0) + (tw > 0 ? gap + tw : 0)
+    const hasLogo = !!(logo && logo.complete && logo.naturalWidth > 0)
+    const lh = Math.round(h * 0.62)
+    const lw = hasLogo ? Math.round(lh * logo!.naturalWidth / logo!.naturalHeight) : 0
+    const total = lw + (tw > 0 ? (hasLogo ? gap : 0) + tw : 0)
     let x = anchor === 'center' ? cx - total / 2 : cx
-    if (logo && logo.complete && logo.naturalWidth > 0) {
-      const lh = Math.round(h * 0.62)
-      const lw = Math.round(lh * logo.naturalWidth / logo.naturalHeight)
-      g.drawImage(logo, x, y + (h - lh) / 2, lw, lh)
+    if (hasLogo) {
+      g.drawImage(logo!, x, y + (h - lh) / 2, lw, lh)
       x += lw + gap
     }
     if (tw > 0) {
@@ -132,7 +156,7 @@ export function drawBar(g: CanvasRenderingContext2D, width: number, height: numb
     g.textAlign = 'left'
     drawBrand(pad, 'left')
     if (info) {
-      g.font = `500 ${Math.max(10, Math.round(h * INFO_FONT_RATIO))}px "PingFang SC","Microsoft YaHei",sans-serif`
+      g.font = `500 ${Math.max(10, Math.round(h * INFO_FONT_RATIO))}px ${FONT}`
       g.fillStyle = secondary
       g.textAlign = 'right'
       g.fillText(info, width - pad, y + h / 2)
@@ -164,15 +188,17 @@ export function drawOver(g: CanvasRenderingContext2D, width: number, height: num
   g.shadowColor = 'rgba(0,0,0,0.55)'
   g.shadowBlur = Math.round(unit * 10)
   const logo = ctx.logo
-  const name = prefs.showBrand ? ctx.place || '网上桂林' : ''
-  g.font = `600 ${nameFont}px "PingFang SC","Microsoft YaHei",sans-serif`
+  const name = prefs.showBrand ? PROJECT_NAME : ''
+  g.font = `600 ${nameFont}px ${FONT}`
   const tw = g.measureText(name).width
   const hasLogo = !!(logo && logo.complete && logo.naturalWidth > 0)
-  const total = (hasLogo ? logoSize : 0) + (tw > 0 ? gap + tw : 0)
+  // logo 按原始宽高比缩放（高 = logoSize），不能拉成正方形。
+  const logoW = hasLogo ? Math.round(logoSize * logo!.naturalWidth / logo!.naturalHeight) : 0
+  const total = logoW + (tw > 0 ? (hasLogo ? gap : 0) + tw : 0)
   let left = place === 'left' ? x : x - total / 2
   if (hasLogo) {
-    g.drawImage(logo!, left, y, logoSize, logoSize)
-    left += logoSize + gap
+    g.drawImage(logo!, left, y, logoW, logoSize)
+    left += logoW + gap
   }
   if (tw > 0) {
     g.fillStyle = '#ffffff'

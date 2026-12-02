@@ -2,8 +2,8 @@
 // 运行：node --import tsx --test scripts/test-watermark.mjs
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {isLightColor, infoText, shotSummary, drawWatermark} from '../web/src/gear/watermark.ts'
-import {exifApp1, injectExif, mediaSidecar, photoCameraParams} from '../web/src/gear/exif.ts'
+import {isLightColor, infoText, shotSummary, drawWatermark, barHeight} from '../web/src/gear/watermark.ts'
+import {exifApp1, exifDate, injectExif, mediaSidecar, photoCameraParams} from '../web/src/gear/exif.ts'
 import {loadWatermark} from '../web/src/ui/prefs.ts'
 import {camera} from '../web/src/gear/cameras.ts'
 
@@ -70,7 +70,8 @@ test('drawWatermark 关闭时不绘制、开启时按样式绘制', () => {
 
 test('loadWatermark 容错：缺失字段回退默认、非法值纠正', () => {
   const d = loadWatermark(undefined)
-  assert.deepEqual(d, {enabled: true, style: 'bar', color: '#1b2a33', align: 'center', info: 'date', overPlace: 'bottom', showBrand: true})
+  assert.deepEqual(d, {enabled: false, style: 'bar', color: '#1b2a33', align: 'center', info: 'date', overPlace: 'bottom', showBrand: true})
+  assert.equal(loadWatermark({enabled: true}).enabled, true)
   const p = loadWatermark({enabled: false, style: 'over', color: 'red', align: 'right', info: 'bogus', overPlace: 'top', showBrand: false})
   assert.equal(p.enabled, false)
   assert.equal(p.style, 'over')
@@ -129,4 +130,53 @@ test('mediaSidecar 输出完整相机参数 JSON', async () => {
   assert.equal(data.frame.width, 1920)
   assert.equal(data.scene.place, '两江四湖')
   assert.deepEqual(data.watermark, {style: 'bar'})
+})
+
+test('bar 横条接在照片下方，不覆盖照片区域', () => {
+  const rects = []
+  const g = new Proxy({}, {
+    get(_t, key) {
+      if (key === 'measureText') return () => ({width: 80})
+      if (key === 'fillRect') return (...args) => rects.push(args)
+      if (typeof key === 'string' && ['save', 'restore', 'fillText', 'drawImage'].includes(key)) return () => {}
+      return undefined
+    },
+    set: () => true,
+  })
+  const prefs = {enabled: true, style: 'bar', color: '#1b2a33', align: 'center', info: 'date', overPlace: 'bottom', showBrand: true}
+  drawWatermark(g, 1200, 800, prefs, baseCtx)
+  assert.equal(rects.length, 1)
+  const [, y, , h] = rects[0]
+  assert.equal(y, 800)
+  assert.equal(h, barHeight(800))
+})
+
+test('EXIF 日期格式、光圈小数、ExifVersion', () => {
+  assert.equal(exifDate('2026:12:02 16:30:00'), '2026:12:02 16:30:00')
+  assert.match(exifDate(new Date(2026, 11, 2, 9, 5, 7).toISOString()), /^2026:12:02 09:05:07$/)
+  assert.equal(exifDate('bogus'), null)
+  const params = {...photoCameraParams(camera('mirrorless'), {...baseCtx.settings, aperture: 2.8}, {width: 10, height: 10}, {place: '', hour: 0, weather: 'clear', when: '2026-12-02T08:00:00Z'})}
+  const app1 = exifApp1(params)
+  const tiff = app1.subarray(10)
+  const view = new DataView(tiff.buffer, tiff.byteOffset, tiff.byteLength)
+  const read = off => {
+    const out = new Map()
+    const n = view.getUint16(off, true)
+    for (let i = 0; i < n; i++) {
+      const at = off + 2 + i * 12
+      out.set(view.getUint16(at, true), {type: view.getUint16(at + 2, true), count: view.getUint32(at + 4, true), value: view.getUint32(at + 8, true), at})
+    }
+    return out
+  }
+  const ifd0 = read(8)
+  const make = ifd0.get(0x010f)
+  assert.ok(Array.from(tiff.subarray(make.value, make.value + make.count - 1)).every(b => b >= 0x20 && b < 0x7f), 'Make 必须是 ASCII')
+  const exif = read(ifd0.get(0x8769).value)
+  const tags = [...exif.keys()]
+  assert.deepEqual(tags, [...tags].sort((a, b) => a - b))
+  assert.ok(exif.has(0x9000))
+  const f = exif.get(0x829d).value
+  assert.equal(view.getUint32(f, true) / view.getUint32(f + 4, true), 2.8)
+  const dto = exif.get(0x9003)
+  assert.equal(dto.count, 20)
 })

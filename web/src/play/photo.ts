@@ -4,7 +4,7 @@ import {label, type Weather} from '../look/time'
 import {camera, focalLabel, focalToFov, isoLabel, sensorArea, shutterLabel, videoPreset, type BodyId, type CameraBody} from '../gear/cameras'
 import {download, encode, extensionFor, grade, stamp, type ShotSettings} from '../gear/capture'
 import {canRecord, recordingProblem, saveRecording, startRecording, type Recording} from '../gear/video'
-import {drawWatermark, type WatermarkContext} from '../gear/watermark'
+import {watermarkCanvas, type WatermarkContext} from '../gear/watermark'
 import {mediaSidecar, photoCameraParams, writeJpegExif} from '../gear/exif'
 import {onPrefs, prefs, setPrefs} from '../ui/prefs'
 import {openRack} from '../ui/gear-rack'
@@ -251,11 +251,12 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
       settings: settingsNow,
       logo: wmLogo,
     }
-    drawWatermark(context, picture.width, picture.height, wmPrefs, wmCtx)
+    // 横条接在照片下方（新画布），不盖住画面、落款和 IDOK-239 常驻水印。
+    const finalPicture = watermarkCanvas(picture, wmPrefs, wmCtx)
 
-    let blob = await encode(picture, settingsNow.format)
+    let blob = await encode(finalPicture, settingsNow.format)
     // IDOK-水印：所有媒体文件携带相机参数——JPEG 内嵌 EXIF，PNG/WebP 出 JSON 旁车。
-    const params = photoCameraParams(body(), settingsNow, {width: picture.width, height: picture.height}, {
+    const params = photoCameraParams(body(), settingsNow, {width: finalPicture.width, height: finalPicture.height}, {
       place: place(),
       hour: host.clock.hour,
       weather: host.clock.weather,
@@ -330,7 +331,8 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
       })
       const clipSidecar = mediaSidecar(clipParams, {clip: {container: result.container, fps: result.fps, seconds: result.seconds, preset: result.preset}})
       const sidecarName = name.replace(/\.[^.]+$/, '') + '.camera.json'
-      download(clipSidecar, sidecarName)
+      // 触屏上自动下载第二个文件会把人带离游戏（iOS 直接打开 JSON），只在桌面端连带下载。
+      if (!touchUi()) download(clipSidecar, sidecarName)
       const fellBack = result.container === 'webm'
       window.dispatchEvent(new CustomEvent('walk:toast', {
         detail: {text: fellBack ? `已保存 ${name}（这台机器编不出 MP4，存成 WebM）` : `已保存录像 ${name}`, ms: fellBack ? 5200 : 3600},
