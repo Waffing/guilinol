@@ -1,6 +1,7 @@
 // Sentry 前端错误上报。DSN 由构建期注入（VITE_SENTRY_DSN），公开仓库里不存任何 key。
 // 只在有 DSN 时初始化：本地开发或没配 DSN 的构建保持原来的行为，不额外加载 SDK。
 import * as Sentry from '@sentry/browser'
+import {isUserScriptThrow} from './lib/error-normalize'
 import type {SeverityLevel} from '@sentry/browser'
 import {EXPECTED_ABORT_MESSAGE_RE, INJECTED_JSBRIDGE_RE, THIRD_PARTY_WEBVIEW_ERROR_RE, hasOwnOriginFrame, isExpectedAbort, isFramelessSyntaxError, isInjectedRejectionEvent, isInjectedRejectionObject, isThirdPartyWebViewError, isTransportTypeError} from './lib/error-normalize'
 
@@ -77,6 +78,7 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
     ],
     beforeSend(event, hint) {
       if (!isProductionBrowser()) return null
+      if (isUserScriptThrow(hint?.originalException, event)) return null
       if (isExpectedAbort(hint?.originalException)) return null
       if (isThirdPartyWebViewError(hint?.originalException, event.message)) return null
       // 宿主/壳浏览器注入脚本的噪音：每条都要求「没有任何本站 origin 的栈帧」，

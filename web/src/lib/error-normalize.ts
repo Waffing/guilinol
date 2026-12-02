@@ -8,6 +8,13 @@ export const EXPECTED_ABORT_MESSAGE_RE = /^(?:AbortError:\s*)?Aborted:\s+/i
 export const THIRD_PARTY_WEBVIEW_ERROR_RE = /window\.android\.unLoad is not a function|\bandroid\.unLoad\b|UCShellJava\.\w+ is not a function|\bLIDNotifyId is not defined\b/i
 
 export function isThirdPartyWebViewError(reason: unknown, message = ''): boolean {
+  if (reason && typeof reason === 'object' && 'stack' in reason && typeof reason.stack === 'string') {
+    const detail = 'message' in reason ? String(reason.message) : message
+    const frames = reason.stack.split('\n').filter(line => !/^\s*(?:Type)?Error:/.test(line))
+    if (/undefined is not an object \(evaluating ['"]a\.tagName\.match['"]\)/.test(detail) &&
+        frames.some(line => /\bucbrowser_script\.js\b/.test(line)) &&
+        !frames.some(line => (typeof location !== 'undefined' && line.includes(location.origin + '/')) || /(?:^|[\s(@])\/?assets\//.test(line))) return true
+  }
   if (message && THIRD_PARTY_WEBVIEW_ERROR_RE.test(message)) return true
   if (typeof reason === 'string') return THIRD_PARTY_WEBVIEW_ERROR_RE.test(reason)
   if (reason instanceof Error) return THIRD_PARTY_WEBVIEW_ERROR_RE.test(reason.message)
@@ -160,6 +167,21 @@ export const INJECTED_JSBRIDGE_RE = /^jsBridge is not defined$/i
 type SentryEventLike = {
   message?: string
   exception?: {values?: {type?: string; value?: string; stacktrace?: {frames?: {filename?: string; abs_path?: string; in_app?: boolean}[]}}[]}
+}
+
+export function isUserScriptThrow(reason: unknown, event?: SentryEventLike): boolean {
+  if (reason && typeof reason === 'object' && 'stack' in reason && typeof reason.stack === 'string') {
+    const first = reason.stack.trim().split(/\r?\n/).find(line => line.trim() && !/^\s*(?:\w*Error|DOMException)(?:\s*:|$)/.test(line))
+    if (first) return /^(?:\s*at\s+(?:[^()]*\s+\()?|[^@]*@)?user-script:[\w.-]+:\d+:\d+\)?\s*$/.test(first.trim())
+  }
+  const frames = event?.exception?.values?.[0]?.stacktrace?.frames
+  const top = frames?.[frames.length - 1]
+  return /^user-script:[\w.-]+$/.test(top?.abs_path || top?.filename || '')
+}
+
+export function compactFaultFrames(stack: string): string[] {
+  return Array.from(stack.matchAll(/((?:user-script:)?[\w.-]{1,60}):(\d{1,7}):(\d{1,7})\)?$/gm),
+    ([,file,line,column]) => `${file}:${line}:${column}`).slice(0,5)
 }
 
 /** 事件里是否存在本站 origin 的栈帧（有就说明可能是我们的代码，不能按注入噪音过滤）。 */
