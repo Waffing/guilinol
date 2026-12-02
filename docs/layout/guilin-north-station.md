@@ -11,6 +11,8 @@
 
 ## 复核附件底图
 
+复查 11 月 OSM 快照，广场东侧有公交场 `way/692420989`、停车场 `way/692420969` 和候车设施 `relation/14244998`。没有与步行广场、出租车港湾对应的 `highway=pedestrian` 面、`amenity=taxi` 或 `area:highway` 面。公交场直接使用 OSM 面；`north_station_paving.py` 的步行广场和临时落客港湾使用下述 Esri 影像概化，范围分别为世界坐标 x −239 至 −148、z −5766 至 −5687 及 x −144 至 −138、z −5750 至 −5722。港湾不是测绘车位；铺装写进 GL04 原生批次，再扣除下穿洞口。
+
 IDOK-665 附件 `north-layout.jpg` 北向上。底层为 [Esri World Imagery 同范围导出](https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?bbox=110.294,25.328,110.302,25.335&bboxSR=4326&imageSR=4326&size=960,840&format=jpg&f=image)，上层为 [OSM 同范围节点、道路和建筑](https://api.openstreetmap.org/api/0.6/map?bbox=110.294,25.328,110.302,25.335)。两层同用 WGS84；未使用百度或高德坐标。像素映射为 `u=(lon−110.294)×120000`、`v=(25.335−lat)×120000`，勿直接以像素比量取米数。影像采集年月未确认，不用于判断工程是否已建成。
 
 与[照片目录](../refs/guilin-north-station/README.md)对读：01–04 核对正面、夜景站名与入口；08–09 核对侧翼、背面轮廓及周边路网，不能替代背面近照。尚缺可定位的高架匝道侧视、上下口和落客层相接的连续证据。建模前请确认是复原实拍现状，还是另有指定建设方案；在此之前不要凭任务名称新增高架，也不要将下穿道路抬到地面。

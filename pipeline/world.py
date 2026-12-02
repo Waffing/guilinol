@@ -627,6 +627,8 @@ def build(bbox, output, palette, workers=4):
     bake_service_streets(output, manifest, palette)
     if play_region:
         from road_tunnels import clear_approach_paving
+        from north_station_paving import bake as bake_north_square
+        bake_north_square(output, manifest, palette)
         clear_approach_paving(output, chunks, underpasses)
         clear_carriageway_trees(output,chunks)
         restore_protected_tiles(output,chunks,landmarks)

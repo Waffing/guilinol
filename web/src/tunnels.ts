@@ -500,9 +500,12 @@ export function tunnelGeometry(
   }
   const quad=(points:Point[],part:keyof typeof parts)=>fan(limits.reduce((poly,plane)=>clip(poly,plane),points),parts[part])
 
+  let northSquare=false
   for(const tunnel of tunnels){
     const [start,end]=tunnel.portals,pad=tunnel.halfWidth+1
     if(Math.max(start[0],end[0])+pad<tile.x||Math.min(start[0],end[0])-pad>tile.x+256||Math.max(start[2],end[2])+pad<tile.z||Math.min(start[2],end[2])-pad>tile.z+256)continue
+    const northBore=tunnel.way===1013517918||tunnel.way===1013517919
+    northSquare ||= northBore
     const axes=frame(tunnel),width=tunnel.halfWidth,head=tunnel.clearance
     function local(s:number,d:number,y:number){const p=axes.point(s,d,y);p[0]-=tile.x;p[2]-=tile.z;return p}
     const station=(p:Point)=>axes.station(p[0]+tile.x,p[2]+tile.z),side=(p:Point)=>axes.lateral(p[0]+tile.x,p[2]+tile.z)
@@ -514,6 +517,16 @@ export function tunnelGeometry(
       quad([al,ar,br,bl],'floor')
       const top=(p:Point):Point=>[p[0],open?Math.max(p[1],groundY(p)):p[1]+head,p[2]]
       quad([al,bl,top(bl),top(al)],open?'portal':'interior');quad([br,ar,top(ar),top(br)],open?'portal':'interior')
+      if(open&&northBore){
+        for(const side of [-1,1]){
+          const lips=[a,b].map(s=>local(s,side*width,0)).map(p=>[p[0],groundY(p),p[2]] as Point)
+          const outside=[a,b].map((s,i)=>local(s,side*(width+.22),lips[i][1]))
+          const raise=(p:Point):Point=>[p[0],p[1]+.85,p[2]]
+          quad([lips[0],lips[1],raise(lips[1]),raise(lips[0])],'portal')
+          quad([outside[1],outside[0],raise(outside[0]),raise(outside[1])],'portal')
+          quad([raise(lips[0]),raise(lips[1]),raise(outside[1]),raise(outside[0])],'portal')
+        }
+      }
       if(!open)quad([top(al),top(bl),top(br),top(ar)],'ceiling')
       if(!open){
         // 青绿 glazed-tile dado, warm lamp strips and a dashed centre line (IDOK-165 visual pass)
@@ -763,6 +776,22 @@ export function tunnelGeometry(
     const item=new THREE.Mesh(geometry,looks[kind]);item.name=`tunnel_${kind}`;item.userData.kind=kind;return item
   }
   const fringe=mesh(vertices,'terrain');fringe.geometry.setAttribute('uv',new THREE.Float32BufferAttribute(vertices.flatMap((v,i)=>i%3===0?[v/256,1-vertices[i+2]/256]:[]),2))
+  if(northSquare){
+    const positions:number[]=[],colors:number[]=[]
+    for(const [kind,values] of Object.entries(parts)){
+      if(kind==='ghost')continue
+      const material=looks[kind==='floor'?'road':kind] as THREE.MeshStandardMaterial
+      for(let offset=0;offset<values.length;offset+=3){
+        positions.push(values[offset],values[offset+1],values[offset+2]);colors.push(material.color.r,material.color.g,material.color.b)
+      }
+    }
+    const band=mesh(positions,'band');band.geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3))
+    const material=band.material as THREE.MeshStandardMaterial;material.color.set(0xffffff);material.vertexColors=true
+    band.name='north_station_tunnel_batch'
+    const hidden=(values:number[],kind:string)=>{const item=mesh(values,kind);item.visible=false;return item}
+    return {fringe,band,floor:hidden(parts.floor,'road'),interior:hidden(parts.interior,'interior'),portal:hidden(parts.portal,'portal'),
+      ceiling:hidden([],'ceiling'),lamp:hidden([],'lamp'),lane:hidden([],'lane'),ghost:undefined}
+  }
   const lampMesh=mesh(parts.lamp,'lamp')
   if(shopPos.length&&ug){
     const shopGeo=new THREE.BufferGeometry()

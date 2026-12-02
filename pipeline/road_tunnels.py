@@ -48,10 +48,10 @@ def bake(bounds, fields, left, top, grid):
 
 
 def corridor_underpasses(bounds, height):
-    """Two straight OSM layer -1 underpasses on the approved T2 driving route."""
+    """Straight OSM motor underpasses with estimated approach profiles."""
     from shapely.geometry import LineString
 
-    widths = {690911289: 4.5, 1494511149: 4.0}
+    widths = {690911289: 4.5, 1494511149: 4.0, 1013517918: 3.0, 1013517919: 3.0}
     result = []
     for way in load_osm():
         if way['type']!='way' or way['id'] not in widths:
@@ -60,22 +60,32 @@ def corridor_underpasses(bounds, height):
         if not bounds.covers(LineString(points)):
             continue
         if len(points)!=2 or way.get('tags',{}).get('tunnel')!='yes':
-            raise ValueError(f"Recheck airport corridor underpass {way['id']}")
+            raise ValueError(f"Recheck corridor underpass {way['id']}")
         start,end = np.asarray(points)
         length = float(np.linalg.norm(end-start))
         approach = length*.35
         direction = (end-start)/length
         lateral = np.array([-direction[1],direction[0]])
         first,last = height(*start),height(*end)
+        samples = sorted({0.,length,approach,length-approach,*np.arange(4.,length,4.)})
+        north_station = way['id'] in (1013517918, 1013517919)
+        depth = 5.3
+        if north_station:
+            for at in samples:
+                if approach <= at <= length-approach:
+                    center = start + direction*at
+                    cover = min(height(*(center+d*lateral)) for d in (-widths[way['id']],0,widths[way['id']]))
+                    depth = max(depth, first+(last-first)*at/length-cover+5.3)
         stations = []
-        for at in sorted({0.,length,approach,length-approach,*np.arange(4.,length,4.)}):
+        for at in samples:
             fraction = at/length
             # Estimated invert. Meet the surveyed approach ground at each end.
             point = start+(end-start)*fraction
             grade = first+(last-first)*fraction
             ground = min(height(*(point+d*lateral)) for d in (-widths[way['id']],0,widths[way['id']]))
             cut = min(1.,at/approach,(length-at)/approach)
-            stations.append([float(at),round(float(grade+cut*(min(ground,grade)-grade-5.3)),4)])
+            floor = grade-cut*depth if north_station else grade+cut*(min(ground,grade)-grade-5.3)
+            stations.append([float(at),round(float(floor),4)])
         result.append(dict(way=way['id'],profile_source='estimated',length=length,
                            portals=[[start[0],first,start[1]],[end[0],last,end[1]]],
                            halfWidth=widths[way['id']],clearance=4.5,approach=approach,stations=stations))
