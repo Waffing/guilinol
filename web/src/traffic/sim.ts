@@ -1,5 +1,6 @@
 import {SignalPlan,type SignalState} from './signals.ts'
 import {axleHeight,contactPose} from './lane-surface.ts'
+import {approachSpeed,cornerLean,cornerLeg,cornerPose,cornerSpeed,type CornerPose} from './corner-path.ts'
 import {busPathIntrusion,getActiveBusSolids,nearStatic,resolveContact,staticSolids,pickups,type Solid} from './contact.ts'
 import {CAR_SCALE} from '../drive/scale.ts'
 import {NOTICE,SIDE_ROOM,STANDING_FOR,STANDING_SPEED,WAIT_GAP,spanOf,wayFree,waysPast,type Blocker,type Frame,type Overtake,type Span} from './overtake.ts'
@@ -38,6 +39,21 @@ type MotorSeg = {id:number,cls?:string,street?:string,ax:number,az:number,bx:num
 const MOTOR_CLEARANCE=.45
 const MEDIAN_HALF_SPAN=10
 const WALK_MIN_LEN=2
+// IDOK-731: rounded corners. Radius aimed for, longest leg either side of the node, sideways acceleration
+// allowed through the turn, braking towards it, and the slowest a turn ever asks for.
+const CORNER_RADIUS={car:7,scooter:4}
+const CORNER_MAX_LEG={car:9,scooter:5}
+const CORNER_LATERAL={car:2.2,scooter:1.8}
+const CORNER_BRAKE=2
+const CORNER_MIN_SPEED=2.5
+const CORNER_LEAN_RATE=5
+/** Leg shares tried while the rounded corner would leave the drawn road or touch a quiet zone. */
+const CORNER_SHRINK=[1,.6,.35]
+const CORNER_RECHECK_S=5
+type CornerLegs={legA:number,legB:number,radius:number,checkAt:number}
+const turnBy=(from:number,to:number)=>Math.atan2(Math.sin(to-from),Math.cos(to-from))
+/** A surface vehicles must not be drawn on: pavement, verge or plaza without carriageway or cycle track. */
+const offRoad=(kinds:readonly number[]|undefined)=>!!kinds&&kinds.length>0&&(kinds.includes(1)||kinds.includes(4)||kinds.includes(6))&&!kinds.includes(0)&&!kinds.includes(5)
 // IDOK-654: a street's whole quota of walkers used to land on the one 2 m scrap of pavement left of it.
 const WALK_MIN_ROAM=8
 const ROAM_RETRY_S=4
@@ -341,6 +357,8 @@ export type Actor = {
   unstickBackUntil?:number,
   onCrosswalk?:boolean,
   /** IDOK-753: a bus held up by this vehicle asks it to clear the bus path (set by bus/collision.ts, renewed each bus frame). */
+  /** IDOK-731: the lane this vehicle turned in from (`cornerFrom`) onto `cornerInto`; curvature of the rounded corner it is on, if any; drawn body roll. */
+  cornerFrom?:Track,cornerInto?:Track,cornerKappa?:number,lean?:number,
   yieldBus?:Solid,yieldBusTtl?:number,yieldBusSince?:number,yieldBest?:number,yieldBestAt?:number,yieldLastAt?:number,yieldAnchorX?:number,yieldAnchorZ?:number,
 }
 export type Position = {x:number,z:number,y:number}
@@ -1275,6 +1293,83 @@ export class Traffic {
   private cachedTargetByKey=new Map<string,number>()
   private guardBlocker:Actor|undefined
   private poseScratch={y:0,pitch:0,roll:0}
+  private cornerScratch:CornerPose={x:0,z:0,yaw:0,kappa:0}
+  private cornerProbe:CornerPose={x:0,z:0,yaw:0,kappa:0}
+  /** IDOK-731: legs of each rounded corner, per lane pair and vehicle class, once checked against the drawn road. */
+  private cornerLegs=new WeakMap<Track,Map<Track,{car?:CornerLegs,scooter?:CornerLegs}>>()
+  private cornerLegsFor(a:Track,b:Track,kind:'car'|'scooter'):CornerLegs{
+    let byNext=this.cornerLegs.get(a)
+    if(!byNext){byNext=new Map();this.cornerLegs.set(a,byNext)}
+    const both=byNext.get(b)
+    const known=both?.[kind]
+    if(known&&this.time<known.checkAt)return known
+    const leg=cornerLeg(a,b,CORNER_RADIUS[kind],CORNER_MAX_LEG[kind])
+    let legA=0,legB=0,unknown=false
+    // A rounded corner cuts inside the old one: keep it only where it stays on road the lanes already use.
+    const probe=this.cornerProbe
+    const nearQuiet=Boolean(a.nearQuietZone||b.nearQuietZone)
+    shrink:for(const share of CORNER_SHRINK){
+      if(leg*share<.4)break
+      const la=leg*share,lb=leg*share
+      for(let i=1;i<=5;i++){
+        const along=-la+(la+lb)*i/6
+        if(!cornerPose(a,a.offset,la,b,b.offset,lb,along,probe))continue
+        if(nearQuiet&&this.isPointQuiet(probe.x,probe.z))continue shrink
+        if(!this.surfaceAt)continue
+        const kinds=this.surfaceAt(probe.x,probe.z)
+        if(!kinds){unknown=true;continue}
+        if(!offRoad(kinds))continue
+        const lane=along<0?a:b,d=along<0?a.length+along:along
+        const before=this.surfaceAt(lane.start.x+lane.dx*d-lane.dz*lane.offset,lane.start.z+lane.dz*d+lane.dx*lane.offset)
+        if(!offRoad(before))continue shrink
+      }
+      legA=la;legB=lb;break
+    }
+    // Where the first lane ends at a stop line the curve starts at the line, so nobody waits half turned.
+    if(legA>0&&(a.signalControlled||(!a.isJunctionInternal&&b.isJunctionInternal)))legA=Math.min(legA,1.2)
+    // Tightest bend of the curve as drawn: the speed through it is set by this, not by the nominal radius.
+    let bend=0
+    if(legA>0)for(let i=0;i<=8;i++)if(cornerPose(a,a.offset,legA,b,b.offset,legB,-legA+(legA+legB)*i/8,probe))bend=Math.max(bend,Math.abs(probe.kappa))
+    const out={legA,legB,radius:bend>1e-6?1/bend:Infinity,checkAt:unknown||!this.surfaceAt?this.time+CORNER_RECHECK_S:Infinity}
+    if(both)both[kind]=out
+    else byNext.set(b,kind==='car'?{car:out}:{scooter:out})
+    return out
+  }
+  /** IDOK-731: pose on the rounded corner around `dist` on `track` from `prev` or into `next`; false on the straight. */
+  private cornerPoseFor(kind:Actor['kind'],track:Track,dist:number,extra:number,prev:Track|undefined,next:Track|undefined,out:CornerPose){
+    if(kind==='person'||track.walk)return false
+    if(next&&next!==track&&!next.walk&&next.from===track.to&&dist>track.length-CORNER_MAX_LEG[kind]){
+      const legs=this.cornerLegsFor(track,next,kind)
+      if(cornerPose(track,track.offset+extra,legs.legA,next,next.offset+extra,legs.legB,dist-track.length,out))return true
+    }
+    if(prev&&prev!==track&&!prev.walk&&prev.to===track.from&&dist<CORNER_MAX_LEG[kind]){
+      const legs=this.cornerLegsFor(prev,track,kind)
+      if(cornerPose(prev,prev.offset+extra,legs.legA,track,track.offset+extra,legs.legB,dist,out))return true
+    }
+    return false
+  }
+  private cornerPrev(actor:Actor,track:Track){return actor.cornerInto===track?actor.cornerFrom:undefined}
+  private cornerNext(actor:Actor,track:Track){return actor.plannedExitFrom===track.id?actor.plannedExit:undefined}
+  /** IDOK-731: speed this vehicle may still carry here so that the next corner stays within its sideways grip. */
+  private cornerSpeedCap(actor:Actor,track:Track){
+    if(actor.kind==='person')return Infinity
+    const kind=actor.kind
+    let cap=Infinity
+    const next=this.cornerNext(actor,track)
+    if(next&&next.from===track.to&&!next.walk){
+      const legs=this.cornerLegsFor(track,next,kind)
+      if(legs.legA>0){
+        const corner=Math.max(CORNER_MIN_SPEED,cornerSpeed(legs.radius,CORNER_LATERAL[kind]))
+        cap=approachSpeed(corner,track.length-legs.legA-actor.dist,CORNER_BRAKE)
+      }
+    }
+    const prev=this.cornerPrev(actor,track)
+    if(prev&&prev.to===track.from&&!prev.walk){
+      const legs=this.cornerLegsFor(prev,track,kind)
+      if(legs.legB>0&&actor.dist<legs.legB)cap=Math.min(cap,Math.max(CORNER_MIN_SPEED,cornerSpeed(legs.radius,CORNER_LATERAL[kind])))
+    }
+    return cap
+  }
   nearSolids=(x:number,z:number,visit:(actor:Actor)=>void)=>{
     const col=Math.floor(x/16),row=Math.floor(z/16)
     for(let east=col-1;east<=col+1;east++)for(let south=row-1;south<=row+1;south++){
@@ -2696,14 +2791,18 @@ export class Traffic {
     const pullingOver=actor.dutyState==='pulling_over'||actor.dutyState==='pulled_over'
     const encroachLat=actor.kind==='person'||pullingOver?0:(actor.encroachOffset??0)
     const totalOffset=track.offset+actor.dodge+encroachLat+(actor.wrongWay?WRONG_WAY_LATERAL_OFFSET:0)
-    actor.x=track.start.x+track.dx*dist-track.dz*totalOffset
-    actor.z=track.start.z+track.dz*dist+track.dx*totalOffset
+    const corner=this.cornerScratch
+    const cornering=!actor.wrongWay&&this.cornerPoseFor(actor.kind,track,dist,totalOffset-track.offset,this.cornerPrev(actor,track),this.cornerNext(actor,track),corner)
+    actor.cornerKappa=cornering?corner.kappa:undefined
+    actor.x=cornering?corner.x:track.start.x+track.dx*dist-track.dz*totalOffset
+    actor.z=cornering?corner.z:track.start.z+track.dz*dist+track.dx*totalOffset
     if(actor.kind!=='person'&&track.nearQuietZone&&!track.inQuietZone&&this.isPointQuiet(actor.x,actor.z)){
       actor.dodge=0
       if(actor.encroachOffset)actor.encroachOffset=0
       const baseOff=track.offset+(actor.wrongWay?WRONG_WAY_LATERAL_OFFSET:0)
       actor.x=track.start.x+track.dx*dist-track.dz*baseOff
       actor.z=track.start.z+track.dz*dist+track.dx*baseOff
+      actor.cornerKappa=undefined
       if(actor.wrongWay&&this.isPointQuiet(actor.x,actor.z)){
         actor.x=track.start.x+track.dx*dist-track.dz*track.offset
         actor.z=track.start.z+track.dz*dist+track.dx*track.offset
@@ -2739,7 +2838,7 @@ export class Traffic {
         actor.y=support
       }
     }
-    actor.yaw=actor.wrongWay?Math.atan2(-track.dx,-track.dz):track.yaw
+    actor.yaw=actor.wrongWay?Math.atan2(-track.dx,-track.dz):actor.cornerKappa!==undefined?corner.yaw:track.yaw
   }
   /** Light a lane sees at its end node. Arithmetic lives in `SignalPlan`; this only picks the time. */
   phase(track:{id:number,to:number},time=this.time+this.signalShift):'green'|'red'|'yellow'{
@@ -3545,9 +3644,14 @@ export class Traffic {
       pDist=0;crossing=true
     }
     const off=cTrack.offset+actor.dodge+(testSw-origSideways)+encroachLat+(reverse?WRONG_WAY_LATERAL_OFFSET:0)
-    const nx=cTrack.start.x+cTrack.dx*pDist-cTrack.dz*off
-    const nz=cTrack.start.z+cTrack.dz*pDist+cTrack.dx*off
-    const nyaw=this.computeStepYaw(cTrack,dirX,dirZ,reverse,Math.max(0,testAdv),testSw,crossing)
+    let nx=cTrack.start.x+cTrack.dx*pDist-cTrack.dz*off
+    let nz=cTrack.start.z+cTrack.dz*pDist+cTrack.dx*off
+    let nyaw=this.computeStepYaw(cTrack,dirX,dirZ,reverse,Math.max(0,testAdv),testSw,crossing)
+    // IDOK-731: test the pose the vehicle will really take on a rounded corner.
+    const corner=this.cornerScratch
+    if(!reverse&&this.cornerPoseFor(actor.kind,cTrack,pDist,off-cTrack.offset,cTrack===track?this.cornerPrev(actor,track):track,cTrack===track?this.cornerNext(actor,track):undefined,corner)){
+      nyaw=corner.yaw+turnBy(cTrack.yaw,nyaw);nx=corner.x;nz=corner.z
+    }
     const nc=Math.floor(nx/16),nr=Math.floor(nz/16)
     const ahw=actor.halfWidth??(actor.kind==='car'?0.77:0.3)
     const ahl=actor.halfLength??(actor.kind==='car'?1.8:0.85)
@@ -4058,6 +4162,8 @@ export class Traffic {
         }
       }
       // Duty-mode honk-first -> decelerate -> gentle-hit logic (and anti-clip yield for fleeing scooters).
+      // IDOK-731: brake ahead of a corner and hold its speed through it, so turns are taken, not pivoted.
+      if(!person&&!reverse)maxSpeed=Math.min(maxSpeed,this.cornerSpeedCap(actor,track))
       let desiredSpeed=Math.min(maxSpeed,actor.speed+dt*accelRate)
       if(!person&&officer&&actor.kind==='scooter'&&escaping){
         const odx=officer.x-actor.x,odz=officer.z-actor.z,ody=Math.abs(officer.y-actor.y)
@@ -5181,6 +5287,7 @@ export class Traffic {
         }
         actor.track=chosen
         actor.dist=Math.max(0,actor.dist-prevTrack.length)
+        actor.cornerFrom=prevTrack;actor.cornerInto=chosen
         this.transitions++
         // Clear junctionCommitted once exiting out of the signal group
         if(actor.junctionCommitted!==undefined&&!chosen.isJunctionInternal&&chosen.junctionGroup!==actor.junctionCommitted){
@@ -5194,7 +5301,17 @@ export class Traffic {
       const nextBinKey=Math.floor(actor.x/16)*65536+Math.floor(actor.z/16)
       if(nextBinKey!==prevBinKey)this.insertObstacle(actor)
       // Point the nose where it is going while it swerves.
-      if(sideways&&advance>1e-4&&actor.track===track)actor.yaw=Math.atan2(dirX*advance-track.dz*Math.max(-.6*advance,Math.min(.6*advance,sideways)),dirZ*advance+track.dx*Math.max(-.6*advance,Math.min(.6*advance,sideways)))
+      if(sideways&&advance>1e-4&&actor.track===track){
+        const swerve=Math.atan2(dirX*advance-track.dz*Math.max(-.6*advance,Math.min(.6*advance,sideways)),dirZ*advance+track.dx*Math.max(-.6*advance,Math.min(.6*advance,sideways)))
+        // On a rounded corner the swerve turns the nose away from the curve, not from the straight lane.
+        actor.yaw=actor.cornerKappa!==undefined?actor.yaw+turnBy(track.yaw,swerve):swerve
+      }
+      if(!person){
+        // IDOK-731: sideways acceleration of the turn rolls cars slightly outwards and leans riders in; eased, never snapped.
+        const target=cornerLean(actor.speed*actor.speed*(actor.cornerKappa??0),actor.kind==='scooter')
+        const lean=actor.lean??0
+        actor.lean=lean+(target-lean)*(1-Math.exp(-CORNER_LEAN_RATE*dt))
+      }
       if(person&&actor.waitingForSignal&&waitingSignalYaw!==undefined)actor.yaw=waitingSignalYaw
       else if(person&&!actor.backing&&actor.track===track&&Math.hypot(actor.x-previousX,actor.z-previousZ)>1e-5)actor.yaw=Math.atan2(actor.x-previousX,actor.z-previousZ)
       // Player collision check: sidewalk & nonmotor lane are 100% car-hit-free; walking calmly rarely gets hit;
