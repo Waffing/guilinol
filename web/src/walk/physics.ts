@@ -388,7 +388,12 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       markWorldLocked(label,error)
       return
     }
-    if(probeBodyLocked(label))return
+    // trap 之后 wasm-bindgen 可能还持有借用：此时同步再调 rapier（body.translation）
+    // 会抛 “recursive use of an object … unsafe aliasing in rust”（线上 GUILINOL-FRONTEND-1E）。
+    // 探测推到下一个宏任务，并吞掉探测自身的错误，避免把二次异常当成新故障上报。
+    queueMicrotask(()=>{
+      try{ probeBodyLocked(label) }catch{}
+    })
     if(subsystem==='rapier-trimesh'&&isRapierOomError(error)){
       trimeshTrapCount++
       if(!trimeshDegraded){
