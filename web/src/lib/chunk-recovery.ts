@@ -159,12 +159,15 @@ export async function recoverFromChunkError(
 export interface GuardedChunkLoader {
   readonly state: 'idle' | 'loading' | 'loaded' | 'failed'
   maybeLoad(): boolean
+  reset(): void
 }
 
 /**
  * One-shot hot-path dynamic chunk loader (e.g. post.ts loadHigh()).
  * Moves idle -> loading -> loaded | failed and never resets back to idle after failure,
  * preventing 60fps retry/log storms when a chunk 404s or the user is offline.
+ * Callers may explicitly invoke reset() after a recoverable environment transition
+ * such as webglcontextrestored; a generation counter drops stale in-flight results.
  */
 export function createGuardedChunkLoader<T>(options: {
   load: () => Promise<T>
@@ -173,17 +176,28 @@ export function createGuardedChunkLoader<T>(options: {
   onError?: (error: unknown) => void
 }): GuardedChunkLoader {
   let state: 'idle' | 'loading' | 'loaded' | 'failed' = 'idle'
+  let generation = 0
   return {
     get state() { return state },
     maybeLoad() {
       if (state !== 'idle') return false
       state = 'loading'
+      const run = ++generation
       void options.load().then(
         value => {
+          if (run !== generation) return
           state = 'loaded'
-          options.onLoaded(value)
+          try {
+            options.onLoaded(value)
+          } catch (error) {
+            // A throwing onLoaded must not become an unhandled rejection (IDOK-784).
+            if (run !== generation) return
+            state = 'failed'
+            options.onError?.(error)
+          }
         },
         error => {
+          if (run !== generation) return
           state = 'failed'
           if (isChunkLoadError(error)) {
             options.onChunkError?.(error)
@@ -192,6 +206,10 @@ export function createGuardedChunkLoader<T>(options: {
         },
       )
       return true
+    },
+    reset() {
+      generation++
+      state = 'idle'
     },
   }
 }

@@ -1,4 +1,4 @@
-import {assertModuleExports,createGuardedChunkLoader,recoverFromChunkError} from '../lib/chunk-recovery'
+import {assertModuleExports,createGuardedChunkLoader,isChunkLoadError,recoverFromChunkError} from '../lib/chunk-recovery'
 import * as THREE from 'three'
 import {Effect,EffectComposer,RenderPass,EffectPass,BloomEffect,SMAAEffect,SMAAPreset,HueSaturationEffect,BrightnessContrastEffect,BlendFunction} from 'postprocessing'
 import {N8AOPostPass} from 'n8ao'
@@ -7,6 +7,8 @@ import {env} from './time'
 import {sunShadows} from './sun-shadows'
 import {renderWithLabels} from './nameplates'
 import {isRendererContextLost} from '../shader-warmup'
+import {breadcrumb} from '../sentry'
+import {createHighEffectsGuard} from './high-effects-guard'
 
 export class DisplayScenePass extends RenderPass {
   mapping:THREE.ToneMapping=THREE.NeutralToneMapping
@@ -49,25 +51,46 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
   const saturation=new HueSaturationEffect(), contrast=new BrightnessContrastEffect()
   const grade=new EffectPass(camera,decodeScene(decodeInGrade),saturation,contrast), aa=new EffectPass(camera,new SMAAEffect({preset:SMAAPreset.LOW}))
   for(const pass of [scenePass,decode,ao,glow,grade,aa])composer.addPass(pass)
-  let high:ReturnType<typeof import('./gfx-high').highEffects>|undefined
+  type High=ReturnType<typeof import('./gfx-high').highEffects>
+  // Guard gfx-high pass attachment against WebGL context loss (IDOK-784):
+  // discard results that arrive mid-loss, reload on webglcontextrestored, and degrade to low on hard failure.
+  const highGuard=createHighEffectsGuard<High,EffectPass>({
+    composer,
+    contextLost:()=>isRendererContextLost(renderer),
+    passes:loaded=>[[loaded.rays,()=>composer.passes.indexOf(glow)],[loaded.focus,()=>composer.passes.indexOf(aa)]],
+    resetLoader:()=>highLoader.reset(),
+    reloadHigh:()=>{highLoader.maybeLoad()},
+    isHighRequested:()=>state.quality==='high',
+    onDiscarded(stage){breadcrumb('gfx',{event:'high_discarded_context_lost',stage})},
+    onAttached(){breadcrumb('gfx',{event:'high_attached'})},
+    onFallbackLow(error){
+      console.warn('High effects unavailable',error)
+      breadcrumb('gfx',{event:'high_attach_failed',message:error instanceof Error?error.message:String(error)})
+      if(state.quality!=='low')state.select('low')
+      if(typeof dispatchEvent==='function'&&typeof CustomEvent==='function'){
+        dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'高画质光影加载失败，已降级为低画质 · 点「视野」可调',ms:4200}}))
+      }
+    },
+  })
   const highLoader=createGuardedChunkLoader({
     async load(){
       const mod=await import('./gfx-high')
       return assertModuleExports<typeof import('./gfx-high')>(mod,'./gfx-high',['highEffects']).highEffects(light,camera)
     },
-    onLoaded(loaded){
-      high=loaded
-      composer.addPass(high.rays,composer.passes.indexOf(glow));composer.addPass(high.focus,composer.passes.indexOf(aa))
-    },
+    onLoaded(loaded){highGuard.onLoaded(loaded)},
     onChunkError(error){
+      // recoverFromChunkError only checks /version.json and updates DOM/toast; it never touches renderer/composer.
       void recoverFromChunkError(error,{force:true})
     },
     onError(error){
-      console.warn('High effects unavailable',error)
+      if(isChunkLoadError(error))console.warn('High effects unavailable',error)
+      else highGuard.onLoadError(error,false)
     },
   })
+  renderer.domElement?.addEventListener?.('webglcontextrestored',()=>{highGuard.onContextRestored()})
   let lastTier:Tier|undefined, width=0,height=0,config=state.config,hour=NaN,options=sample(config,env.hour),density=-1
   return {render(focus:THREE.Vector3,cabin=false){
+    if(isRendererContextLost(renderer))return 0
     const canvas=renderer.domElement
     if(canvas.width!==width||canvas.height!==height){width=canvas.width;height=canvas.height;const ratio=renderer.getPixelRatio();composer.setSize(width/ratio,height/ratio,false)}
     if(config!==state.config||Math.abs(hour-env.hour)>.01||!Number.isFinite(hour)){config=state.config;hour=env.hour;options=sample(config,hour)}
@@ -79,7 +102,9 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
       try{renderer.render(scene,camera)}finally{renderer.toneMapping=THREE.NoToneMapping}
       return 0
     }
+    if(highGuard.awaitingRestore)highGuard.onContextRestored()
     if(quality==='high')highLoader.maybeLoad()
+    const high=highGuard.high
     if(lastTier!==quality){
       lastTier=quality;ao.configuration.halfRes=quality!=='high';ao.setQualityMode(quality==='high'?'Low':'Performance')
       if(quality==='low'){ao.configuration.aoSamples=4;ao.configuration.denoiseIterations=1}
