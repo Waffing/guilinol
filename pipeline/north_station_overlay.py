@@ -20,6 +20,8 @@ from road_tunnels import clear_approach_paving, corridor_underpasses
 
 BASE_MANIFEST = '53603ab0cc5b7be725ae9a894ba1b8cf3a80be6e4aa23ad21bcdf235e393b2fc'
 STATION_SEED = 3074411851
+# Entrance hall, relation 14244998.
+HALL_SEED = 2053243945
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -74,7 +76,7 @@ def overlay(base, output):
     buildings = trees = 0
     for tile in affected:
         file = output/tile['file']
-        buildings += remove_station(file)
+        buildings += remove_station(file) + remove_station(file, HALL_SEED)
         tile['bytes'] = file.stat().st_size
         tree_file = file.with_suffix('.trees')
         records = np.frombuffer(gzip.decompress(tree_file.read_bytes()),'<u2').reshape(-1,6)
@@ -82,8 +84,8 @@ def overlay(base, output):
         if inside.any():
             tree_file.write_bytes(gzip.compress(records[~inside].tobytes(),mtime=0))
             trees += int(inside.sum())
-    if buildings != 9:
-        raise ValueError(f'Expected nine station pieces, found {buildings}')
+    if buildings != 11:
+        raise ValueError(f'Expected eleven station pieces, found {buildings}')
     tunnels = corridor_underpasses(bounds,height)
     if {row['stationBore'] for row in tunnels} != set(BORES) or len(tunnels)!=6:
         raise ValueError('Unexpected underpasses')

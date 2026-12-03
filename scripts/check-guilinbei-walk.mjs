@@ -77,7 +77,7 @@ try {
             let hit=false
             for(let k=0;k<70;k++){
               move(dx,dz)
-              hit ||= probe.contactSources.some(c=>c?.source==='building' && Math.abs(c.normal.y)<.2)
+              hit ||= probe.contactSources.some(c=>(c?.source==='building'||c?.source?.startsWith('guilin_north_station/')) && Math.abs(c.normal.y)<.2)
               if(Math.hypot(probe.x-point[0],probe.z-point[1])>1.65)throw Error('Escaped terminal platform')
             }
             if(!hit)throw Error('Missing terminal wall')

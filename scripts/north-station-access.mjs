@@ -41,7 +41,7 @@ try{
         const {stream,manifest}=window.viewer
         const required=manifest.chunks.filter(tile=>points.some(([east,south])=>east>=tile.x&&east<tile.x+256&&south>=tile.z&&south<tile.z+256))
         return required.length&&required.every(tile=>stream.loaded.has(tile))
-      },mode==='car'?[[north[0],north[2]]]:[[-190,-5718],[-225,-5738]],{timeout:90000})
+      },mode==='car'?[[north[0],north[2]]]:[[-190,-5718],[-205,-5691]],{timeout:90000})
       if(mode==='car'){
         await page.waitForFunction(()=>document.querySelector('.vehicle-action')?.textContent?.includes('开车'),null,{timeout:30000})
         if(mobile)await page.locator('.vehicle-action').tap();else await page.keyboard.press('f')
@@ -54,7 +54,7 @@ try{
           await page.keyboard.up('Space')
         }
       }
-      const route=mode==='walk'?[[-200,-5723],[-213,-5731],[-225,-5738]]:
+      const route=mode==='walk'?[[-196,-5704],[-201,-5694],[-205.3,-5690.9]]:
         [[north,mouth],[mouth,exit],[exit,south]].flatMap(([a,b])=>Array.from({length:5},(_,i)=>[a[0]+(b[0]-a[0])*(i+1)/5,a[2]+(b[2]-a[2])*(i+1)/5]))
           .concat(reverse?[[south[0]+1,south[2]-9],[-117,-5921],[-119,-5912],[-134,-5807],[-145,-5726],[-140,-5731]]:[[south[0]-1,south[2]+9],[-184,-5431],[-90,-5417],[-88,-5426],[-69,-5552],[-57,-5624],[-46,-5690],[-44.5,-5700],[-48,-5708],[-56,-5710],[-66,-5711],[-141,-5721],[-140,-5731]])
       if(drive&&!mobile&&!reverse&&bore===drives[0].bore)await page.exposeFunction('captureEntry',()=>page.screenshot({path:report+'.jpg',timeout:180000}))
