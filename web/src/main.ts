@@ -483,7 +483,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     applied:()=>renderer.getSize(viewportSize),resize
   })
   resize(); window.addEventListener('resize',resize)
-  const clock = skyClock(params)
+  const clock = skyClock(params, () => (walker?.active ? {x: walker.position.x, z: walker.position.z} : null))
   // IDOK-502: start the全服 clock calibration early so the opening frame is already on world time.
   installWorldClock(params)
   if(!soloStart)setPreset(camera,params.get('cam')??params.get('spawn'),bounds.bbox)

@@ -2,7 +2,8 @@ import {label, realWorld as realWorldState, setWind, type Weather} from '../look
 import {getPlayMode, onPlayMode} from '../game/play-mode'
 import {onWorldClock, worldSnapshot} from '../global-time'
 import {onPrefs, prefs, setPrefs} from './prefs'
-import {guilinHour, createGuilinWeather, precipAt, windLabel, type RealWeather} from '../look/real-world'
+import {guilinHour, createGuilinWeather, precipAt, windLabel, pickDistrict, fetchZones,
+  type RealWeather, type ZoneWeather} from '../look/real-world'
 
 // 时辰 / 天气 panel (top-left, under the stats line).
 //
@@ -31,8 +32,29 @@ const MAX_GAIN = 0.25
 const WORLD_BLEND_MS = 12000
 /** Anything picked by hand switches fast. */
 const MANUAL_BLEND_MS = 1200
+/** 区县天气每 15 秒按玩家坐标重判一次（与 livePrecip 同频）。 */
+const ZONE_POLL_MS = 15_000
+/** 跨区天气 60 秒过渡：category 在中点切换，温度/降水线性插值。 */
+const ZONE_BLEND_MS = 60_000
+/** 区县聚合 10 分钟缓存（服务端也是 10 分钟，前端别每 15 秒打一次）。 */
+const ZONE_CACHE_MS = 10 * 60_000
 
-export function skyClock(params:URLSearchParams) {
+/** 一次渲染用的天气快照：市级与区县在这层统一。 */
+type SkyWeather = {
+  category: Weather
+  text: string | null
+  temp: number | null
+  humidity: number | null
+  wind: number | null
+  windDir: number | null
+  precip: number | null
+}
+const snapshot = (w: RealWeather | ZoneWeather): SkyWeather => ({
+  category: w.category, text: w.text, temp: w.temp, humidity: w.humidity,
+  wind: w.wind, windDir: w.windDir, precip: w.precip,
+})
+
+export function skyClock(params:URLSearchParams, getPlayer?: () => {x:number; z:number} | null) {
   const explicitTime = params.get('time')
   const weatherParam = params.get('weather')
   const weatherPinValid = WEATHERS.includes(weatherParam as Weather)
@@ -88,33 +110,124 @@ export function skyClock(params:URLSearchParams) {
   /** 桂林时间按分钟变化，2 秒算一次足够，不必每帧跑 Intl。 */
   const REAL_HOUR_MS = 2_000
 
-  /** 把拉取到的桂林实况发布给渲染层（time.evaluate / 云 / 雨共用）。 */
-  function publishWeather(result: RealWeather) {
+  // IDOK-850 区县天气：玩家所在的区县有自己的实况；没有锚点的区域仍旧用市级。
+  /** 当前显示的天气（市级或区县都收敛到这一份）。 */
+  let aim: SkyWeather | null = null
+  /** 正在进行的跨区过渡：60 秒内从 from 线性走到 to。 */
+  let blend: {from: SkyWeather; to: SkyWeather; start: number} | null = null
+  /** 当前所在区县码；null = 市级。 */
+  let activeDistrict: string | null = null
+  /** 当前区县的实况（降水不走分钟曲线，用区县观测值）。 */
+  let zoneWeather: ZoneWeather | null = null
+  let zones: ZoneWeather[] = []
+  let zonesAt = -Infinity
+
+  /** 把一份天气写进渲染层（time.evaluate / 云 / 雨共用）。 */
+  function applySnapshot(w: SkyWeather) {
     Object.assign(realWorldState, {
-      enabled: true, temp: result.temp, humidity: result.humidity,
-      wind: result.wind, windDir: result.windDir,
-      // 分钟级降水：先放 curve[0]，之后由 livePrecip 定时推进（雨会越下越大/渐停）。
-      precip: precipAt(result),
+      enabled: true, temp: w.temp, humidity: w.humidity,
+      wind: w.wind, windDir: w.windDir, precip: w.precip,
     })
-    setWind(result.wind, result.windDir)
+    setWind(w.wind, w.windDir)
+  }
+
+  /** 过渡中的插值：category/text 在中点切换，温度、湿度、风、降水线性走。 */
+  function currentDisplay(now: number): SkyWeather | null {
+    if (!blend) return aim
+    const t = Math.max(0, Math.min(1, (now - blend.start) / ZONE_BLEND_MS))
+    const {from, to} = blend
+    const mix = (a: number | null, b: number | null) => a === null ? b : b === null ? a : a + (b - a) * t
+    return {
+      category: t < 0.5 ? from.category : to.category,
+      text: t < 0.5 ? from.text : to.text,
+      temp: mix(from.temp, to.temp), humidity: mix(from.humidity, to.humidity),
+      wind: mix(from.wind, to.wind), windDir: t < 0.5 ? from.windDir : to.windDir,
+      precip: mix(from.precip, to.precip),
+    }
+  }
+
+  /** 换到新天气：60 秒过渡；没有旧值或差距为零时直接落位。 */
+  function moveTo(target: SkyWeather, now = Date.now()) {
+    const from = currentDisplay(now)
+    if (!from || !realWeather) { aim = target; blend = null; applySnapshot(target); return }
+    const same = from.category === target.category && from.text === target.text
+      && from.temp === target.temp && from.precip === target.precip && from.wind === target.wind
+    if (same) return
+    aim = target
+    blend = {from, to: target, start: now}
+  }
+
+  /** 市级实况：没有区县接管时立刻生效；区县接管时它只作为降水曲线的兜底。 */
+  function adoptCity(result: RealWeather) {
+    const next = snapshot(result)
+    next.precip = precipAt(result)
+    if (activeDistrict) return
+    aim = next; blend = null; applySnapshot(next)
   }
 
   /**
    * 分钟级降水推进：小米给的 120 个点逐分钟 mm/h，每 15 秒按当前时刻插值一次，
    * 写回 realWorldState.precip —— time.ts 的 env.rain 就跟着变化（稀疏雨丝 → 满格）。
+   * 区县接管时用区县观测降水；过渡中由 tick 插值，这里不动。
    */
   function livePrecip() {
-    if (!realWeather || !prefs().realWorld.realWeather || locked()) return
+    if (!prefs().realWorld.realWeather || locked()) return
+    if (blend) return
+    if (zoneWeather) {
+      if (zoneWeather.precip !== null) realWorldState.precip = zoneWeather.precip
+      return
+    }
+    if (!realWeather) return
     const value = precipAt(realWeather)
     if (value !== null) realWorldState.precip = value
   }
   setInterval(livePrecip, 15_000)
+
+  /**
+   * 每 15 秒按玩家 x/z 重判区县：走进另一个区就 60 秒过渡到那个区的实况；
+   * 走出所有锚点覆盖范围（或区县没数据）就回落市级。
+   */
+  let zonePolling = false
+  async function pollZone() {
+    if (zonePolling || !prefs().realWorld.realWeather || locked()) return
+    const p = getPlayer?.() ?? null
+    const district = p ? pickDistrict(p.x, p.z, activeDistrict) : null
+    if (!district) {
+      if (activeDistrict === null) return
+      activeDistrict = null; zoneWeather = null
+      if (realWeather) moveTo(snapshot(realWeather))
+      return
+    }
+    activeDistrict = district.code
+    zonePolling = true
+    try {
+      const now = Date.now()
+      if (!zones.length || now - zonesAt > ZONE_CACHE_MS) {
+        zones = await fetchZones()
+        zonesAt = now
+      }
+    } finally { zonePolling = false }
+    if (locked() || !prefs().realWorld.realWeather) return
+    const zone = zones.find(item => item.code === activeDistrict) ?? null
+    if (!zone || zone.temp === null) {
+      // 该区这次没数据：保持/回到市级，不把一个空区县当成天气。
+      zoneWeather = null
+      if (realWeather) moveTo(snapshot(realWeather))
+      return
+    }
+    zoneWeather = zone
+    moveTo(snapshot(zone))
+  }
+  setInterval(() => { void pollZone() }, ZONE_POLL_MS)
+
   /** 关闭实时天气：交回默认风（云/雨恢复内置观感）并清空场景里的实况数据。 */
   function clearWeather() {
     realWorldState.enabled = false
     realWorldState.temp = null; realWorldState.humidity = null
     realWorldState.wind = null; realWorldState.windDir = null; realWorldState.precip = null
     setWind(null, null)
+    // 区县状态一起清掉：再打开实时天气时从市级重新判断。
+    aim = null; blend = null; zoneWeather = null; activeDistrict = null
   }
   function disableReal(key:'realTime'|'realWeather') {
     if (prefs().realWorld[key]) setPrefs(value => ({...value, realWorld: {...value.realWorld, [key]: false}}))
@@ -171,10 +284,12 @@ export function skyClock(params:URLSearchParams) {
     realTimeBtn.classList.toggle('on', rw.realTime)
     realWeatherBtn.classList.toggle('on', rw.realWeather)
     for(const button of [...hours.buttons.map(([b])=>b),...weathers.buttons.map(([b])=>b),realTimeBtn,realWeatherBtn,flow]) button.disabled = lock
+    // 状态栏跟着「当前显示」的天气走：区县接管时不能再报市级温度。
+    const shownWeather = currentDisplay(Date.now())
     realStatus.textContent = rw.realWeather
-      ? (realWeather
-        ? `${realWeather.text ?? '—'} ${realWeather.temp===null?'':Math.round(realWeather.temp)+'°C'}`
-          + `${realWeather.wind===null?'':' · '+windLabel(realWeather.windDir)+' '+Math.round(realWeather.wind)+'km/h'}`
+      ? (shownWeather
+        ? `${shownWeather.text ?? '—'} ${shownWeather.temp===null?'':Math.round(shownWeather.temp)+'°C'}`
+          + `${shownWeather.wind===null?'':' · '+windLabel(shownWeather.windDir)+' '+Math.round(shownWeather.wind)+'km/h'}`
         : '天气获取中…')
       : ''
     flow.textContent = world?'❚❚':'▶'
@@ -274,11 +389,23 @@ export function skyClock(params:URLSearchParams) {
           void weatherClient.get().then(result => {
             if (!result || !prefs().realWorld.realWeather || locked()) return
             realWeather = result
-            publishWeather(result)
-            if (weather !== result.category) { weather = result.category; blendMs = WORLD_BLEND_MS }
+            adoptCity(result)
+            // 区县接管时天气由区县决定，市级刷新不改 category。
+            if (!activeDistrict && weather !== result.category) { weather = result.category; blendMs = WORLD_BLEND_MS }
             refresh()
           })
         }
+      }
+      // 区县 60 秒过渡：每帧推进插值（只写 CPU 侧 realWorldState，不碰 DOM）。
+      // 放在 realTime 的 early-return 之前，真实时间模式下过渡也照常走完。
+      if (blend) {
+        const now = Date.now()
+        const display = currentDisplay(now)
+        if (display) {
+          applySnapshot(display)
+          if (display.category !== weather) { weather = display.category; blendMs = WORLD_BLEND_MS }
+        }
+        if (now >= blend.start + ZONE_BLEND_MS) blend = null
       }
       if (rw.realTime && !locked()) return
       if(goal !== null) {

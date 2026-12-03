@@ -14,6 +14,7 @@
     "test:watermark": "node --import tsx --test scripts/test-watermark.mjs",
     "test:acro": "node --import tsx --test scripts/test-acro.mjs",
     "test:real-world": "node --import tsx --test scripts/test-real-world.mjs",
+    "test:weather-zones": "node --experimental-strip-types --test scripts/test-weather-zones.mjs",
     "test:clouds": "node --import tsx --test scripts/test-clouds.mjs",
     "test:square-screen": "node --import tsx --test scripts/test-square-screen.mjs",
     "test:square-screen-api": "node --import tsx scripts/square-screen-api-test.mjs",

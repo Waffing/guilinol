@@ -28,6 +28,32 @@ const FAIL_BACKOFF_MS = 30_000
 /** 中国天气网的接口要求带 Referer，否则 403。 */
 const WCN_HEADERS = {'referer': 'http://www.weather.com.cn/', 'user-agent': 'Mozilla/5.0 glol-weather'}
 
+/**
+ * 桂林 17 个区县的中国天气网城市码（市级 101300501 = 桂林）。
+ * 区县之间天气确实不同（同一时刻资源 18.3℃ 雾、恭城 22.4℃ 多云），所以按玩家所在区县取数。
+ */
+export const GUILIN_ZONES = [
+  {code: '101300502', name: '秀峰区'},
+  {code: '101300503', name: '龙胜县'},
+  {code: '101300504', name: '永福县'},
+  {code: '101300505', name: '临桂区'},
+  {code: '101300506', name: '兴安县'},
+  {code: '101300507', name: '灵川县'},
+  {code: '101300508', name: '全州县'},
+  {code: '101300509', name: '灌阳县'},
+  {code: '101300510', name: '阳朔县'},
+  {code: '101300511', name: '恭城县'},
+  {code: '101300512', name: '平乐县'},
+  {code: '101300513', name: '荔浦市'},
+  {code: '101300514', name: '资源县'},
+  {code: '101300515', name: '叠彩区'},
+  {code: '101300516', name: '象山区'},
+  {code: '101300517', name: '七星区'},
+  {code: '101300518', name: '雁山区'},
+]
+/** 区县聚合时同时在飞的请求上限：一次 17 个全打出去会被源站限流，这里最多 5 个。 */
+const ZONE_CONCURRENCY = 5
+
 /** 小米/中国天气网的天气代码 → 中文（中国天气网标准代码表）。 */
 const CODE_TEXT = {
   0: '晴', 1: '多云', 2: '阴', 3: '阵雨', 4: '雷阵雨', 5: '雷阵雨伴有冰雹', 6: '雨夹雪',
@@ -230,6 +256,110 @@ export function mergeWeather(primary, ...fallbacks) {
     }
   }
   return out
+}
+
+/**
+ * 区县实况（`sk_2d/{code}.html`，仍是 `var dataSK={...}`）。
+ * 与市级不同，区县接口把风速放在 `wse`（如 `9km/h`），`WS` 只有「2级」；优先取 wse，取不到再退 WS。
+ */
+export function normalizeZone(body, meta) {
+  const now = parseWcnScript(body)
+  if (!now || typeof now !== 'object') return null
+  const temp = Number(now.temp)
+  if (!Number.isFinite(temp)) return null
+  const number = (value) => {
+    if (value === null || value === undefined) return null
+    const n = Number.parseFloat(String(value).replace(/[^\d.-]/g, ''))
+    return Number.isFinite(n) ? n : null
+  }
+  const wind = number(now.wse) ?? number(now.WS)
+  const precip = number(now.rain)
+  const text = str(now.weather)
+  return {
+    code: meta.code,
+    name: meta.name,
+    category: textToCategory(text, precip),
+    text,
+    temp,
+    humidity: number(now.sd),
+    wind: wind === null ? null : Math.round(wind),
+    windDir: null,
+    precip,
+    observed: str(now.time) || null,
+    stale: false,
+  }
+}
+
+/** 以最多 `limit` 个并发跑完 items，结果按下标原位返回（不串行阻塞）。 */
+export async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length)
+  let cursor = 0
+  const workers = Array.from({length: Math.min(Math.max(1, limit), items.length)}, async () => {
+    while (cursor < items.length) {
+      const index = cursor++
+      out[index] = await fn(items[index], index)
+    }
+  })
+  await Promise.all(workers)
+  return out
+}
+
+/**
+ * 区县天气服务：并发限流拉 17 个区县，10 分钟缓存。
+ * 单个区县失败只把这一项标 `stale`（有上次成功值就沿用，没有就给一条 temp=null 的空记录），
+ * 不影响其他区，也不把接口打成 500。
+ */
+export function createZoneService(fetchFn = fetch, clock = () => Date.now()) {
+  let cached = null
+  let cachedAt = 0
+  let inFlight = null
+  /** 上一次成功的区县实况，用来在单点失败时兜底。 */
+  const lastGood = new Map()
+
+  const one = async (meta) => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), FETCH_MS)
+    try {
+      const response = await fetchFn(`http://d1.weather.com.cn/sk_2d/${meta.code}.html`, {
+        signal: controller.signal, headers: WCN_HEADERS,
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const zone = normalizeZone(await response.text(), meta)
+      if (!zone) throw new Error('unparseable')
+      lastGood.set(meta.code, zone)
+      return zone
+    } catch {
+      const prev = lastGood.get(meta.code)
+      if (prev) return {...prev, stale: true}
+      return {
+        code: meta.code, name: meta.name, category: 'clear', text: null, temp: null,
+        humidity: null, wind: null, windDir: null, precip: null, observed: null, stale: true,
+      }
+    } finally { clearTimeout(timer) }
+  }
+
+  const refresh = async () => {
+    const zones = await mapLimit(GUILIN_ZONES, ZONE_CONCURRENCY, one)
+    return {updatedAt: new Date(clock()).toISOString(), zones}
+  }
+
+  return {
+    /** 返回 {updatedAt, zones:[17]}；整体失败时退回上一次结果。 */
+    async get() {
+      const now = clock()
+      if (cached && now - cachedAt < CACHE_MS) return cached
+      if (!inFlight) inFlight = refresh().finally(() => { inFlight = null })
+      const fresh = await inFlight
+      if (fresh) { cached = fresh; cachedAt = now; return fresh }
+      return cached
+    },
+  }
+}
+
+/** `GET /api/weather/zones` 的响应体；路由与单测共用同一段逻辑。 */
+export async function zonesPayload(service) {
+  const data = await service.get()
+  return data ?? {updatedAt: new Date().toISOString(), zones: []}
 }
 
 /**

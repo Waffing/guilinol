@@ -120,6 +120,70 @@ export function precipAt(weather: RealWeather | null, now = Date.now()): number 
 
 /** 自家源站的天气接口：服务端按「小米 → 气象局 → 天气网」组合后统一返回。 */
 export const WEATHER_API_URL = '/api/weather'
+/** 区县聚合接口：一次给出桂林 17 个区县的实况。 */
+export const ZONES_API_URL = '/api/weather/zones'
+
+/** 一个区县的实况（服务端已把 17 个区县聚合好）。 */
+export interface ZoneWeather {
+  /** 中国天气网区县码，如 101300502。 */
+  code: string
+  name: string
+  category: Weather
+  text: string | null
+  temp: number | null
+  humidity: number | null
+  /** 风速 km/h。 */
+  wind: number | null
+  windDir: number | null
+  precip: number | null
+  observed: string | null
+  /** 这次没取到、沿用了上一次的值（或干脆没数据）。 */
+  stale: boolean
+}
+
+/** 世界坐标里的区县锚点（只收世界 manifest 里确实存在地标的区）。 */
+export interface DistrictAnchor {
+  code: string
+  name: string
+  x: number
+  z: number
+}
+
+/**
+ * 有可靠地标的三个区：独秀峰（秀峰）、叠彩山·明月峰（叠彩）、南溪山小学（象山）。
+ * 七星/雁山等区在世界里没有可信锚点，**不猜坐标**——没有锚点的区域一律用市级天气。
+ */
+export const DISTRICT_ANCHORS: readonly DistrictAnchor[] = [
+  {code: '101300502', name: '秀峰区', x: -513, z: -679},
+  {code: '101300515', name: '叠彩区', x: -111, z: -1463},
+  {code: '101300516', name: '象山区', x: -1969, z: 2331},
+]
+/** 跨区滞回：新区的距离要赢过旧区 40 米才改判，站在边界上不会来回抖。 */
+export const DISTRICT_HYSTERESIS_M = 40
+/** 锚点覆盖半径：只把锚点周边视作该区（约等于区中心的活动范围）；再远就回落到市级天气。 */
+export const DISTRICT_RANGE_M = 2000
+
+/**
+ * 按玩家世界坐标选最近的区县。
+ * 超过锚点覆盖半径、或坐标无效 → null（调用方用市级 101300501 天气）。
+ * prevCode 传入当前所在区，40 米内仍判给旧区，避免边界抖动。
+ */
+export function pickDistrict(x: number, z: number, prevCode: string | null = null): DistrictAnchor | null {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return null
+  const distance = (anchor: DistrictAnchor) => Math.hypot(x - anchor.x, z - anchor.z)
+  let best: DistrictAnchor | null = null
+  let bestDistance = Infinity
+  for (const anchor of DISTRICT_ANCHORS) {
+    const d = distance(anchor)
+    if (d < bestDistance) { best = anchor; bestDistance = d }
+  }
+  if (!best || bestDistance > DISTRICT_RANGE_M) return null
+  if (prevCode && prevCode !== best.code) {
+    const prev = DISTRICT_ANCHORS.find(anchor => anchor.code === prevCode)
+    if (prev && distance(prev) <= bestDistance + DISTRICT_HYSTERESIS_M) return prev
+  }
+  return best
+}
 
 const num = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) ? v : null
 const str = (v: unknown): string | null => typeof v === 'string' && v.trim() ? v.trim() : null
@@ -223,4 +287,47 @@ export function createGuilinWeather(fetchFn: typeof fetch = fetch, clock: () => 
       return inFlight
     },
   }
+}
+
+/**
+ * 解析 `/api/weather/zones`：只收字段齐全（code + temp）的区县，
+ * 没有数据的区县（服务端 temp=null）直接跳过 —— 调用方保留市级天气。
+ */
+export function parseZonesApi(payload: unknown): ZoneWeather[] {
+  const raw = payload && typeof payload === 'object' ? (payload as {zones?: unknown}).zones : null
+  if (!Array.isArray(raw)) return []
+  const zones: ZoneWeather[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const zone = item as Record<string, unknown>
+    const code = str(zone.code)
+    const temp = num(zone.temp)
+    if (!code || temp === null) continue
+    const text = str(zone.text)
+    const category: Weather = zone.category === 'rain' || zone.category === 'mist' || zone.category === 'clear'
+      ? zone.category
+      : textToWeather(text, num(zone.precip))
+    zones.push({
+      code, name: str(zone.name) ?? code, category, text, temp,
+      humidity: num(zone.humidity), wind: num(zone.wind), windDir: num(zone.windDir),
+      precip: num(zone.precip), observed: str(zone.observed), stale: zone.stale === true,
+    })
+  }
+  return zones
+}
+
+/**
+ * 拉一次区县聚合。失败返回空数组（界面继续用市级天气），不抛错、不阻塞渲染。
+ * 调用方自己按 10 分钟缓存，别每帧打。
+ */
+export async function fetchZones(fetchFn: typeof fetch = fetch): Promise<ZoneWeather[]> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), FETCH_MS)
+  try {
+    const response = await fetchFn(ZONES_API_URL, {signal: controller.signal, cache: 'no-store'})
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    return parseZonesApi(await response.json())
+  } catch {
+    return []
+  } finally { clearTimeout(timer) }
 }
