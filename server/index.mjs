@@ -1,5 +1,6 @@
 import {smokeDefaults,validRules} from '../lib/smoke.ts'
 import {gfxDefaults,validGfx} from '../lib/gfx.ts'
+import {normalizeScreen,validScreenUpdate} from '../lib/square-screen.ts'
 import {serve} from '@hono/node-server'
 import {timingSafeEqual} from 'node:crypto'
 import pg from 'pg'
@@ -93,7 +94,25 @@ async function gfxAdmin(request,user){
   await pool.query("INSERT INTO admin_audit(actor_id,action,target_type,target_id,detail) VALUES($1,'gfx.settings','gfx','settings',$2)",[user,config])
   return json({ok:true})
 }
-const env = {...process.env, gfxAdmin,smokeAdmin,npcAdmin,mpAdmin:mp.route, perfQuery:cachedPerfQuery, DB:database(connections), FEEDBACK:bucket(process.env.S3_ENDPOINT)}
+// IDOK-835 中心广场大屏：片源和开关机。玩家靠近广场时每 30 秒读一次，这里缓存 5 秒，不让一群人打满数据库。
+let screenCache={at:0,value:null}
+async function readScreen(){
+  if(screenCache.value&&Date.now()-screenCache.at<5000)return screenCache.value
+  const {rows}=await pool.query("SELECT detail,created_at FROM admin_audit WHERE target_type='square-screen' AND target_id='settings' AND action='screen.settings' ORDER BY id DESC LIMIT 1")
+  const value=normalizeScreen(rows[0]?{...rows[0].detail,updatedAt:Number(rows[0].created_at)*1000}:null)
+  screenCache={at:Date.now(),value}
+  return value
+}
+async function screenAdmin(request,user){
+  if(request.method==='GET')return json(await readScreen())
+  if(request.method!=='PUT')return json({error:'method'},405)
+  const update=await request.json().catch(()=>null)
+  if(!validScreenUpdate(update))return json({error:'invalid screen settings'},400)
+  await pool.query("INSERT INTO admin_audit(actor_id,action,target_type,target_id,detail) VALUES($1,'screen.settings','square-screen','settings',$2)",[user,update])
+  screenCache={at:0,value:null}
+  return json(await readScreen())
+}
+const env = {...process.env, gfxAdmin,smokeAdmin,npcAdmin,screenAdmin,mpAdmin:mp.route, perfQuery:cachedPerfQuery, DB:database(connections), FEEDBACK:bucket(process.env.S3_ENDPOINT)}
 env.loginEvent=async(ip,kind,subject)=>(await pool.query('select web_guard_event($1,$2,$3) banned',[ip,kind,subject])).rows[0].banned
 env.countProtection=category=>pool.query('select web_guard_hit($1)',[category])
 const cheatCaptures=createCheatCaptureService(pool,env,{bucket:env.FEEDBACK,resolvePlace:mp.resolvePlace})
@@ -115,6 +134,7 @@ const apiFetch=async (request,serverEnv) => {
   const url = new URL(request.url)
   if (!url.pathname.startsWith('/api/')) return new Response(null,{status:404})
   if(url.pathname==='/api/smoke')return request.method==='GET'?json(await readSmoke()):json({error:'method'},405)
+  if(url.pathname==='/api/square-screen')return request.method==='GET'?json(await readScreen()):json({error:'method'},405)
   if(url.pathname==='/api/gfx')return request.method==='GET'?json(await readGfx()):json({error:'method'},405)
   if(url.pathname==='/api/npc'){
     if(request.method!=='GET')return json({error:'method'},405)

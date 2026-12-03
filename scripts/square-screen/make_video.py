@@ -4,7 +4,7 @@ Everything here is drawn and synthesized from scratch (no footage, no samples), 
 public/square-screen/ is ours to ship. Five short programmes, 72 s, 100 BPM — one bar is 2.4 s and
 the loop closes on a bar line, so the music wraps without a seam.
 
-    python3 scripts/square-screen/make_video.py            # writes public/square-screen/loop{,-lo}.mp4
+    python3 scripts/square-screen/make_video.py            # writes public/square-screen/{loop,elephant,dance}{,-lo}.mp4
     python3 scripts/square-screen/make_video.py --still 20 # one frame to /tmp-free ./square-screen-20.png
 
 Needs Pillow, numpy, ffmpeg (libx264 + aac) and the Noto CJK fonts.
@@ -601,31 +601,57 @@ def encode(frames_cmd_input, wav, out, scale, crf, maxrate):
     return subprocess.Popen(cmd, stdin=subprocess.PIPE)
 
 
+# Single programmes an admin can pick on their own: name -> SCENES index.
+CLIPS = {'elephant': 2, 'dance': 3}
+
+
+def render_clip_frame(job):
+    """One programme on its own: no crossfade from its neighbour, fading through the brand colour at the loop seam."""
+    index, n = job
+    start, end, draw = SCENES[index]
+    t = n / FPS
+    k = smooth(min(t, end - start - t) / 0.4)
+    return led(Image.blend(Image.new('RGB', (W, H), hexc('#16302a')), draw(t).finish(), k)).tobytes()
+
+
+def produce(pool, name, audio, render, jobs):
+    wav = OUT / f'{name}.tmp.wav'
+    write_wav(wav, audio)
+    outs = [encode(None, wav, OUT / f'{name}.mp4', None, 26, '900k'),
+            encode(None, wav, OUT / f'{name}-lo.mp4', '528:240', 27, '320k')]
+    for data in pool.imap(render, jobs, chunksize=8):
+        for p in outs:
+            p.stdin.write(data)
+    for p in outs:
+        p.stdin.close()
+        if p.wait():
+            sys.exit('ffmpeg failed')
+    wav.unlink()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--still', type=float)
     ap.add_argument('--jobs', type=int, default=4)
+    ap.add_argument('--only', choices=['loop', *CLIPS], help='regenerate one file')
     args = ap.parse_args()
     if args.still is not None:
         Image.fromarray(frame(args.still)).save(f'square-screen-{args.still:g}.png')
         return
     OUT.mkdir(parents=True, exist_ok=True)
-    wav = OUT / 'music.tmp.wav'
-    write_wav(wav, music())
-    hi = encode(None, wav, OUT / 'loop.mp4', None, 26, '900k')
-    lo = encode(None, wav, OUT / 'loop-lo.mp4', '528:240', 27, '320k')
-    total = int(LENGTH * FPS)
+    score = music()
     with Pool(args.jobs) as pool:
-        for n, data in enumerate(pool.imap(render_frame, range(total), chunksize=8)):
-            hi.stdin.write(data)
-            lo.stdin.write(data)
-            if n % 250 == 0:
-                print(f'{n}/{total}', file=sys.stderr)
-    for p in (hi, lo):
-        p.stdin.close()
-        if p.wait():
-            sys.exit('ffmpeg failed')
-    wav.unlink()
+        if args.only in (None, 'loop'):
+            produce(pool, 'loop', score, render_frame, range(int(LENGTH * FPS)))
+        for name, index in CLIPS.items():
+            if args.only not in (None, name):
+                continue
+            start, end, _ = SCENES[index]
+            audio = score[int(start * SR):int(end * SR)].copy()
+            ramp = np.linspace(0, 1, int(0.25 * SR))
+            audio[:len(ramp)] *= ramp
+            audio[-len(ramp):] *= ramp[::-1]
+            produce(pool, name, audio, render_clip_frame, [(index, n) for n in range(round((end - start) * FPS))])
 
 
 if __name__ == '__main__':

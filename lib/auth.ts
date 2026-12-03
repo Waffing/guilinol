@@ -10,6 +10,7 @@ export interface Env {
   appealTriage?:(input:{uid:number;userId:string;banRecordId:string|null;body:string})=>Promise<{ownerMismatch?:boolean;recordId?:string|null;triage?:Record<string,unknown>|null}>
   smokeAdmin?:(request:Request,user:string)=>Promise<Response>
   gfxAdmin?:(request:Request,user:string)=>Promise<Response>
+  screenAdmin?:(request:Request,user:string)=>Promise<Response>
   npcAdmin?:(request:Request)=>Promise<Response>
   RT_JOIN_SECRET?: string
   perfQuery?:(path:string,params:URLSearchParams,runner?:(path:string,params:URLSearchParams)=>Promise<Response>)=>Promise<Response>

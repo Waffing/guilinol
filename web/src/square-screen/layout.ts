@@ -14,15 +14,18 @@ export const RANGE = {draw: 520, play: 280, playMobile: 170, soundNear: 28, soun
 /** The loop is mixed loud; the screen sits under the master volume at this share. */
 export const SCREEN_GAIN = 0.55
 
-export const LOOP = {hi: './square-screen/loop.mp4', lo: './square-screen/loop-lo.mp4', length: 72}
+/** Admins standing this close in front of the screen get the 设置大屏 button. */
+export const ADMIN_RANGE = 40
+/** How often players near the square re-read the screen state (an admin's change reaches everyone within this). */
+export const STATE_POLL_MS = 30000
 
 /** Everyone watches the same moment: the loop is clocked off wall time, not off when you arrived. */
-export function loopPosition(nowMs: number, length = LOOP.length) {
+export function loopPosition(nowMs: number, length: number) {
   return ((nowMs / 1000) % length + length) % length
 }
 
 /** Shortest distance between two positions on a loop of `length` seconds. */
-export function loopDrift(a: number, b: number, length = LOOP.length) {
+export function loopDrift(a: number, b: number, length: number) {
   const d = Math.abs(a - b) % length
   return Math.min(d, length - d)
 }
