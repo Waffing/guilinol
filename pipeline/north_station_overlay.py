@@ -23,7 +23,7 @@ STATION_SEED = 3074411851
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def remove_station(file):
+def remove_station(file, seed=STATION_SEED):
     raw = gzip.decompress(file.read_bytes())
     vertices, indices, size = struct.unpack_from('<3I', raw, 4)
     start = 16924
@@ -38,7 +38,7 @@ def remove_station(file):
     rows = collision[0]
     removed = np.zeros(vertices, dtype=bool)
     for row in rows:
-        if row[5] == STATION_SEED:
+        if row[5] == seed:
             outline = np.concatenate(row[2])
             hits = [(first,end) for first,end in zip(starts,[*starts[1:],vertices])
                     if positions[first,1]==row[1] and np.array_equal(outline,positions[first:first+len(outline),::2])]
@@ -46,7 +46,7 @@ def remove_station(file):
                 raise ValueError('Roof vertices do not match collision rings')
             first,end = hits[0]
             removed[first:end] = True
-    collision[0] = [row for row in rows if row[5] != STATION_SEED]
+    collision[0] = [row for row in rows if row[5] != seed]
     if not removed.any():
         return 0
     hit = removed[faces]

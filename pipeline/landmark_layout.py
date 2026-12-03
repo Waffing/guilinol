@@ -91,6 +91,9 @@ class Layout:
                 x,z = ll2xz(anchor[1],anchor[0])
             for ring in entry.get('treeClearingsMeters',[]):
                 tree_clearings.append(Polygon([(x+east,z+south) for east,south in ring]))
+            if entry['id'] == 'guilin_pagoda':
+                from dudu_grade import TRAIL
+                tree_clearings.append(TRAIL)
             replace = entry.get('replace',[])
             if isinstance(replace,dict):
                 p_comp = polygon(replace['polygon'])

@@ -1,5 +1,6 @@
 {
   "surfaces": {
+    "guilin_pagoda": {"landing": "sidewalk"},
     "guilin_station": {"sidewalk": "sidewalk"},
     "gunanmen": {"sidewalk": "sidewalk"},
     "ronghu": {"sidewalk": "sidewalk"},

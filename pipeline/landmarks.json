@@ -1,4 +1,5 @@
 [
+  {"id":"guilin_pagoda","name":"桂林塔（平安塔）","anchor":"way/362188647","model":"landmarks/guilin_pagoda.glb","collision":"mesh","replace":["way/362188647","1d907e3d-87f0-4241-83d4-5e220a4b4cb8"]},
   {"id":"liangjiang_t2","name":"两江机场二号航站楼","anchor":"way/631243397","model":"landmarks/liangjiang_t2.glb","collision":"mesh","replace":["way/631243397"],"farRadius":3000,"expandedAirport":true},
   {"id":"liangjiang_t1","name":"两江机场一号航站楼","anchor":"way/334128971","model":"landmarks/liangjiang_t1.glb","collision":"mesh","replace":["way/334128971"],"farRadius":3000,"expandedAirport":true},
   {"id":"liangjiang_tower","name":"两江机场塔台","anchor":"way/334129261","model":"landmarks/liangjiang_tower.glb","collision":"mesh","replace":["way/334129261"],"farRadius":3000,"expandedAirport":true},

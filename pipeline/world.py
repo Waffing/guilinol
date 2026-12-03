@@ -329,6 +329,8 @@ def build(bbox, output, palette, workers=4):
         grade_terminal_lanes(terrain,original,left,top,GRID)
     from station_site import grade_station
     grade_station(terrain, original, surface, left, top, carriageway_mask, sidewalk_mask, road_ctrl)
+    from dudu_grade import grade as grade_dudu
+    grade_dudu(terrain, original, surface, left, top)
     ground_mesh_at = build_ground_mesh_lookup(original, surface, left, top, width, depth)
     if play_region:
         from road_tunnels import corridor_underpasses
