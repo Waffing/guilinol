@@ -1471,7 +1471,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         targetHour:snap.hour,targetWeather:snap.weather,remainingMs:snap.remainingMs}},
     /** IDOK-502: force a calibration now (used by scripts/verify-world-time.mjs). */
     calibrateWorldClock:()=>calibrateWorldClock({force:true}),
-    get tour(){return tour},get walk(){return walker},get flag(){return squareFlag},...(params.has('verify')?{heli}:{}),...(cityBus.probe?{bus:cityBus.probe}:{}),
+    get tour(){return tour},get walk(){return walker},get flag(){return squareFlag},get screen(){return squareScreen},...(params.has('verify')?{heli}:{}),...(cityBus.probe?{bus:cityBus.probe}:{}),
     flight: takeFlight,
     setPreset(name:string){if(getPlayMode()==='solo')return {ok:false,code:'FLIGHT_DISABLED_IN_SOLO'}
       setPreset(camera,name,manifest.bbox);camera.updateMatrixWorld();return stats.frame},
@@ -1635,6 +1635,16 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const onFoot=!!walker?.active&&walker.vehicle==='foot'&&!heli.active&&!cityBus.active&&!xxg.isIndoor()&&!szj.isIndoor()
     squareFlag?.tick(dt,walker?.active?walker.footPosition:undefined,camera.position,onFoot)
   }
+  // IDOK-835: the gymnasium LED wall on 中心广场 loops our own video; loaded only when the camera comes near.
+  let squareScreen:ReturnType<typeof import('./square-screen').centralSquareScreen>|undefined, screenRequested=false
+  function screenTick(){
+    if(!screenRequested&&Math.hypot(camera.position.x+784.85,camera.position.z-271.77)<600){
+      screenRequested=true
+      void import('./square-screen').then(mod=>{squareScreen=assertModuleExports<typeof import('./square-screen')>(mod,'./square-screen',['centralSquareScreen']).centralSquareScreen(scene,{lowRes:mobilePerfProfile||gfx.quality==='low',verify:params.has('verify')})})
+        .catch(error=>{console.warn('Square screen unavailable',error);void recoverFromChunkError(error,{force:isChunkLoadError(error)})})
+    }
+    squareScreen?.tick(walker?.active?walker.footPosition:undefined,camera,xxg.isIndoor()||szj.isIndoor())
+  }
   // IDOK-715 F-Y：物理 trap 从 walker.tick() 抛出后，three 的 rAF 循环是「先回调、再订阅下一帧」，
   // 异常逃出去就再也不会订阅 → 画面永久停住、没有提示。这里只拦 Rapier 两类错误，其它照旧抛出。
   let physicsTrapReported = false
@@ -1680,6 +1690,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     gfx.frame(elapsed)
     leaveIndoorIfMoved()
     flagTick(elapsed/1000)
+    screenTick()
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()
     if(!switching&&!anyIndoor){if(walker?.active&&!heli.active&&!cityBus.active)safeWalkerTick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000);cityBus.tick(elapsed/1000)}
     cabinCruise=heli.first&&heli.phase==='cruise'
