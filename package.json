@@ -37,6 +37,7 @@
     "test:underpass": "node --import tsx --test scripts/test-minzu-underpass.mjs",
     "test:marking-seams": "node --import tsx --test scripts/test-marking-seams.mjs",
     "test:merge-gap": "node --import tsx --test scripts/test-merge-gap.mjs",
+    "test:tree-thinning": "node --import tsx --test scripts/test-tree-thinning.mjs",
     "test:side-road-mouths": "node --import tsx --test scripts/test-side-road-mouths.mjs",
     "test:storefronts": "node --import tsx --test scripts/test-storefront-ground.mjs",
     "audit:landmarks": "uv run --locked python pipeline/audit_landmarks.py",
