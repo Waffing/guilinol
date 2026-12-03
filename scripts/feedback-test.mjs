@@ -135,6 +135,8 @@ export async function apiTest({ api, origin, cookie, sql, getCookie }) {
   assert.equal(detail.photos.length, 4)
   await (await import('./admin-test.mjs')).apiTest({ api, sql, id, second, photo, origin, cookie })
   cookie = getCookie()
+  // 普通账号 5 条/24h；已有上线反馈的账号放宽到 20 条（IDOK-830）。先把上线状态摘掉测普通额度
+  await sql(`UPDATE feedback SET status='queued' WHERE id='${id}'`)
   for (let count = 1; count <= 5; count++) {
     // IDOK-219 / IDOK-497: 游戏 bug supports submitting without screenshot/photo/view when user removes it or capture fails.
     const next =
@@ -161,6 +163,8 @@ export async function apiTest({ api, origin, cookie, sql, getCookie }) {
     if (count === 5) {
       const capped = await api(`feedback/${next}/submit`, {}, 429, 'submit_limit')
       assert.match(capped.error.message, /24 小时内最多提交 5 条反馈.*北京时间 \d+\/\d+ \d{2}:\d{2} 后可以再提交/)
+      await sql(`UPDATE feedback SET status='live' WHERE id='${id}'`)
+      await api(`feedback/${next}/submit`, {}, 200)
     } else await api(`feedback/${next}/submit`, {}, 200)
     if (count === 1) {
       const bugNoView = await api(`feedback/${next}`)

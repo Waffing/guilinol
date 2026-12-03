@@ -6,11 +6,15 @@ import {flushMail} from './feedback-mail'
 
 const json = (value: unknown) => Response.json(value, { headers: { 'Cache-Control': 'private, no-store' } })
 const TERMINAL = new Set<string>(TERMINAL_STATUSES)
-// 普通账号 24 小时内最多提交 5 条反馈（草稿不算）。超额时告诉用户额度和恢复时间，不要只说“请求过于频繁”（IDOK-830）
+// 普通账号 24 小时内最多提交 5 条反馈（草稿不算）；已有反馈上线的账号放宽到 20 条。
+// 超额时告诉用户额度和恢复时间，不要只说“请求过于频繁”（IDOK-830）
 const SUBMIT_DAILY_LIMIT = 5
-function submitLimited(oldest: number | null): never {
+const TRUSTED_SUBMIT_DAILY_LIMIT = 20
+const submitLimitSql = (user: string) =>
+  `(CASE WHEN EXISTS(SELECT 1 FROM feedback t WHERE t.user_id=${user} AND t.status='live') THEN ${TRUSTED_SUBMIT_DAILY_LIMIT} ELSE ${SUBMIT_DAILY_LIMIT} END)`
+function submitLimited(limit: number, oldest: number | null): never {
   const reset = oldest == null ? '' : new Date((oldest + 86400) * 1000).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
-  throw new Problem(429, 'submit_limit', `每个账号 24 小时内最多提交 ${SUBMIT_DAILY_LIMIT} 条反馈，你已达到上限。${reset ? `北京时间 ${reset} 后可以再提交，` : '请稍后再提交，'}这条已保存为草稿。`)
+  throw new Problem(429, 'submit_limit', `每个账号 24 小时内最多提交 ${limit} 条反馈，你已达到上限。${reset ? `北京时间 ${reset} 后可以再提交，` : '请稍后再提交，'}这条已保存为草稿。`)
 }
 function transitions(current: string, bridge: boolean, kind?: string | null) {
   const table = kind === APPEAL ? appealEdges : edges
@@ -527,7 +531,7 @@ export async function feedback(request: Request, env: Env, path: string) {
     message = priorityAutoApprove ? '管理员直提已自动批准，等待专职 Agent 开工' : '已提交，等待处理'
     const quotaGuard = priorityAdmin
       ? ''
-      : ` AND (SELECT count(*) FROM feedback f WHERE f.user_id=feedback.user_id AND f.submitted_at>unixepoch()-86400)<${SUBMIT_DAILY_LIMIT}`
+      : ` AND (SELECT count(*) FROM feedback f WHERE f.user_id=feedback.user_id AND f.submitted_at>unixepoch()-86400)<${submitLimitSql('feedback.user_id')}`
     guard = ` AND ((kind IN ('${APPEAL}','${BUG}') AND shot_state!=2 AND length(trim(body))>0) OR (view_json IS NOT NULL AND shot_state=1 AND EXISTS(SELECT 1 FROM feedback_photos WHERE feedback_id=feedback.id AND ready=1)))${quotaGuard}`
   } else if (action === 'supplement') {
     if (row.status !== 'need_info') conflict()
@@ -577,10 +581,12 @@ export async function feedback(request: Request, env: Env, path: string) {
   if (!changed.meta.changes) {
     if (action === 'submit' && !priorityAdmin) {
       const quota = await stmt(
-        'SELECT count(*) AS total,min(submitted_at) AS oldest FROM feedback WHERE user_id=? AND submitted_at>unixepoch()-86400',
+        `SELECT count(*) AS total,min(submitted_at) AS oldest,${submitLimitSql('?')} AS quota_limit FROM feedback WHERE user_id=? AND submitted_at>unixepoch()-86400`,
         user,
-      ).first<{ total: number; oldest: number | null }>()
-      if ((quota?.total ?? 0) >= SUBMIT_DAILY_LIMIT) submitLimited(quota?.oldest ?? null)
+        user,
+      ).first<{ total: number; oldest: number | null; quota_limit: number }>()
+      const limit = Number(quota?.quota_limit ?? SUBMIT_DAILY_LIMIT)
+      if (Number(quota?.total ?? 0) >= limit) submitLimited(limit, quota?.oldest ?? null)
     }
     const activeTable = row.kind === APPEAL ? appealEdges : edges
     if (
