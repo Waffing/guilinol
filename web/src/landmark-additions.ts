@@ -10,6 +10,8 @@ const ADDED:Landmark[]=[
     collision:'mesh',lods:['lod0','lod1'],sphere:[8.75,28.7,0,146.48],bytes:160408},
   {id:'keshijie',name:'客世界',file:'landmarks/keshijie.glb',position:[704.613,154,2034.562],rotation:0,
     collision:'mesh',lods:['lod0','lod1'],sphere:[2,15.435,6.95,130.438],bytes:74960},
+  {id:'zhongshan_north',name:'桂林市中山中学（城北校区）',file:'landmarks/zhongshan_north.glb',position:[1284.41,161.51,-6315.987],rotation:0,
+    collision:'mesh',lods:['lod0','lod1','lod2'],sphere:[0.053,6.737,-1.448,166.503],bytes:1615960},
 ]
 
 export function addLandmarks(manifest:{landmarks?:Landmark[]}){

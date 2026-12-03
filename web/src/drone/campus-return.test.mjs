@@ -16,6 +16,12 @@ test('a wreck on the Yixian sports ground is handed back on the street', () => {
   assert.deepEqual(back,{name:'桂林市逸仙中学',x:-1562,z:1876})
 })
 
+test('a wreck inside the north campus of Zhongshan Middle School is handed back on the street', () => {
+  const back = campusReturn(1230,-6330)
+  assert.deepEqual([back.x,back.z],[1412,-6302.5])
+  assert.equal(campusReturn(back.x,back.z),null)
+})
+
 test('wrecks outside a closed campus stay where they fell', () => {
   assert.equal(campusReturn(-1732.88,1728.56),null) // IDOK-618 player, outside the fence
   assert.equal(campusReturn(NaN,0),null)

@@ -1,4 +1,5 @@
 import {getQuietZoneAt} from '../game/quiet-zones.ts'
+import {inZhongshanNorth} from '../zhongshan-north.ts'
 
 // IDOK-618: the school gates stay shut (docs/schools.md), so a wreck inside one of these campuses can
 // never be reached on foot. It is handed back on the public street outside instead — the same point
@@ -32,6 +33,8 @@ export const CAMPUS_RETURN:Readonly<Record<string,readonly [x:number,z:number]>>
 
 /** Street point for a wreck that came down inside a closed campus, or null when it can be walked to. */
 export function campusReturn(x:number, z:number):{name:string; x:number; z:number}|null {
+  // Not a quiet zone: adding one renumbers the packed traffic lanes (pipeline/traffic.py), so it waits for the next world.
+  if (inZhongshanNorth(x,z)) return {name:'桂林市中山中学（城北校区）',x:1412,z:-6302.5}
   const zone = getQuietZoneAt(x,z,0)
   const spot = zone && CAMPUS_RETURN[zone.id]
   return zone && spot ? {name:zone.name,x:spot[0],z:spot[1]} : null

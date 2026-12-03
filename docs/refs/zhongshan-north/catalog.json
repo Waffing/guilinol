@@ -1,0 +1,27 @@
+{
+  "school_id": "zhongshan-north",
+  "school_osm": "way/978095574",
+  "buildings": [
+    {
+      "source": "桂林生活网教育频道，2023-06-21，一校两区专题",
+      "name": "城北校区外观",
+      "confidence": "photo",
+      "photos": [
+        {
+          "file": "01.jpg",
+          "url": "https://p3.itc.cn/q_70/images03/20230621/dd437e88ca8c42149ba775b572b1fedd.jpeg",
+          "page": "https://m.sohu.com/a/687953751_120998699",
+          "view": "校门外朝门楼正面，方位角未知。只参考上部门楣：浅色横梁、竖向格栅和中轴高起的色块；不采用人物、活动拱门和屏幕文字。",
+          "confidence": "high: 图注点名城北，校方供图"
+        },
+        {
+          "file": "02.jpg",
+          "url": "http://img3.guilinlife.com/edu/News/image/202306/20230621162507_21815.jpg",
+          "page": "https://edu.guilinlife.com/index.php?s=/mobile/news/content/id/1861",
+          "view": "一校两区段落配图，图注点名城北；具体站位、镜头朝向和楼名未核实，不作为尺寸或单栋定位依据。",
+          "confidence": "high: 校区；unknown: 单栋"
+        }
+      ]
+    }
+  ]
+}
