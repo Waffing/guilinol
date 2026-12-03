@@ -21,7 +21,10 @@ const xiaomiUrl = (ts) => 'https://weatherapi.market.xiaomi.com/wtr-v3/weather/a
   + `&ts=${ts}`
 
 const CACHE_MS = 10 * 60_000
+/** 单个上游源的超时：5 秒 < 客户端 6 秒，三源并行时整体不会越过浏览器截止时间。 */
 const FETCH_MS = 5_000
+/** 刷新失败后的退避：30 秒内不再重复打三个源，直接返回缓存（标 stale）或 null。 */
+const FAIL_BACKOFF_MS = 30_000
 /** 中国天气网的接口要求带 Referer，否则 403。 */
 const WCN_HEADERS = {'referer': 'http://www.weather.com.cn/', 'user-agent': 'Mozilla/5.0 glol-weather'}
 
@@ -35,37 +38,100 @@ const CODE_TEXT = {
   29: '浮尘', 30: '扬沙', 31: '强沙尘暴', 53: '霾', 99: '无',
 }
 
-/** 中文天气文本 → 游戏三态：雨雪雷→rain，雾霾沙尘→mist，其余 clear。 */
+/** 中文天气文本 → 游戏三态：雨雪雷→rain，雾霾沙尘烟→mist，其余 clear。 */
 export function textToCategory(text, precip = null) {
   if (typeof precip === 'number' && Number.isFinite(precip) && precip > 0) return 'rain'
   const value = typeof text === 'string' ? text.trim() : ''
   if (!value) return 'clear'
   if (/雨|雪|雷|冰雹|冻雨/.test(value)) return 'rain'
-  if (/雾|霾|沙|尘|浮尘|扬沙/.test(value)) return 'mist'
+  if (/雾|霾|烟|浮尘|扬沙|沙|尘/.test(value)) return 'mist'
   return 'clear'
 }
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null)
 
+/**
+ * 读数 → 数字。null / undefined / 空字符串一律视为**缺失**（返回 null），
+ * 绝不落到 Number() 的 0 —— 否则「没给温度」会变成 0℃，「没给天气」会变成晴。
+ */
+const toNumber = (v) => {
+  if (v === null || v === undefined) return null
+  if (typeof v === 'string' && !v.trim()) return null
+  const value = Number(v)
+  return Number.isFinite(value) ? value : null
+}
+
+/** 06:00–18:00 算白天，其余算夜间（桂林当地时间）。 */
+const isDayHour = (hour) => hour >= 6 && hour < 18
+
+/** 按小时从昼夜两段里选文本/代码；缺一段就退另一段。 */
+function daypart(weather, hour) {
+  const day = isDayHour(hour)
+  const text = (day ? weather.dayText : weather.nightText) ?? weather.dayText ?? weather.nightText ?? null
+  const code = (day ? weather.dayCode : weather.nightCode) ?? weather.dayCode ?? weather.nightCode ?? null
+  return {text, code}
+}
+
+/**
+ * 出接口/读缓存前按当前小时重算昼夜文本与分类。
+ * 缓存里同时存 dayText/nightText（以及各自 code），所以 06:00 / 18:00 边界一到就切换，
+ * 不会把刷新时选定的时段沿用满 10 分钟。
+ */
+export function applyHour(weather, hour) {
+  if (!weather) return null
+  if (weather.dayText == null && weather.nightText == null) return weather
+  const {text, code} = daypart(weather, hour)
+  const resolved = text ?? weather.text ?? null
+  return {
+    ...weather,
+    text: resolved,
+    code: code ?? weather.code ?? null,
+    category: textToCategory(resolved, typeof weather.precip === 'number' ? weather.precip : null),
+  }
+}
+
+/**
+ * 中国气象局的逐日接口在不同部署下会给出三种形状：裸数组、`{daily:[...]}`、
+ * `{data:{daily:[...]}}`（`data` 本身是数组时也认）。统一取第一条。
+ */
+export function firstDaily(payload) {
+  if (Array.isArray(payload)) return payload[0] ?? null
+  if (!payload || typeof payload !== 'object') return null
+  if (Array.isArray(payload.daily)) return payload.daily[0] ?? null
+  const data = payload.data
+  if (Array.isArray(data)) return data[0] ?? null
+  if (data && typeof data === 'object' && Array.isArray(data.daily)) return data.daily[0] ?? null
+  return null
+}
+
 /** 小米天气：current + forecastDaily[0]。最新（约 5 分钟一更），字段最全。 */
 export function normalizeXiaomi(payload, hour = 12) {
   const current = payload && typeof payload === 'object' ? payload.current : null
   if (!current || typeof current !== 'object') return null
-  const code = Number(current.weather)
-  const temp = Number(current.temperature?.value)
-  if (!Number.isFinite(temp)) return null
-  const daily = payload.forecastDaily && payload.forecastDaily.weather
-    ? payload.forecastDaily.weather.value?.[0] : null
-  const day = hour >= 6 && hour < 18
-  const dailyCode = Number(day ? daily?.from : daily?.to)
-  const text = CODE_TEXT[Number.isFinite(code) ? code : NaN] || CODE_TEXT[dailyCode] || null
-  const windSpeed = Number(current.wind?.speed?.value)
-  const windDir = Number(current.wind?.direction?.value)
+  // 读数先过 toNumber：null / '' 是「缺失」，不是 0。
+  const temp = toNumber(current.temperature?.value)
+  if (temp === null) return null
+  const code = toNumber(current.weather)
+  const currentText = code === null ? null : CODE_TEXT[code] ?? null
+  const forecast = payload.forecastDaily?.weather?.value
+  const daily = Array.isArray(forecast) ? forecast[0] : null
+  const fromCode = toNumber(daily?.from)
+  const toCode = toNumber(daily?.to)
+  // 实况代码优先（此刻看到的就是它）；没有实况代码时用逐日的白天 from / 夜间 to。
+  const dayText = currentText ?? (fromCode === null ? null : CODE_TEXT[fromCode] ?? null)
+  const nightText = currentText ?? (toCode === null ? null : CODE_TEXT[toCode] ?? null)
+  // 连天气状态都没有的响应是不完整的：交给下一个源，别当成「晴」。
+  if (!dayText && !nightText) return null
+  const dayCode = code ?? fromCode
+  const nightCode = code ?? toCode
+  const {text, code: resolvedCode} = daypart({dayText, nightText, dayCode, nightCode}, hour)
+  const windSpeed = toNumber(current.wind?.speed?.value)
+  const windDir = toNumber(current.wind?.direction?.value)
   // 分钟级降水：120 个点，逐分钟 mm/h（小米/彩云口径）。用来让雨势随现实变化，而不是一个静态值。
   const minute = payload.minutely && payload.minutely.precipitation ? payload.minutely.precipitation : null
   const series = Array.isArray(minute?.value)
-    ? minute.value.map((v) => Number(v)).filter((v) => Number.isFinite(v) && v >= 0).slice(0, 120)
+    ? minute.value.map(toNumber).filter((v) => v !== null && v >= 0).slice(0, 120)
     : []
   return {
     source: 'xiaomi',
@@ -73,11 +139,12 @@ export function normalizeXiaomi(payload, hour = 12) {
     rainNextAt: str(minute?.pubTime) || str(current.pubTime) || null,
     category: textToCategory(text),
     text,
-    code: Number.isFinite(code) ? code : null,
-    temp: Number.isFinite(temp) ? temp : null,
-    humidity: Number.isFinite(Number(current.humidity?.value)) ? Number(current.humidity.value) : null,
-    wind: Number.isFinite(windSpeed) ? Math.round(windSpeed) : null,
-    windDir: Number.isFinite(windDir) ? windDir : null,
+    code: resolvedCode,
+    dayText, nightText, dayCode, nightCode,
+    temp,
+    humidity: toNumber(current.humidity?.value),
+    wind: windSpeed === null ? null : Math.round(windSpeed),
+    windDir,
     precip: null,
     observed: str(current.pubTime) || null,
   }
@@ -88,19 +155,26 @@ export function normalizeCma(nowPayload, dailyPayload, hour = 12) {
   const data = nowPayload && typeof nowPayload === 'object' ? nowPayload.data : null
   const current = data && typeof data === 'object' ? data.now : null
   if (!current || typeof current !== 'object') return null
-  const daily = dailyPayload && typeof dailyPayload === 'object' && dailyPayload.data
-    ? (dailyPayload.data.daily || [])[0] : null
-  const day = hour >= 6 && hour < 18
-  const text = str(day ? daily?.dayText : daily?.nightText) ?? str(daily?.dayText) ?? str(daily?.nightText)
+  // 逐日可能是裸数组 / {daily:[...]} / {data:{daily:[...]}}，统一取第一条。
+  const daily = firstDaily(dailyPayload)
+  const dayText = str(daily?.dayText)
+  const nightText = str(daily?.nightText)
+  const dayCode = toNumber(daily?.dayCode)
+  const nightCode = toNumber(daily?.nightCode)
   const precip = num(current.precipitation)
   const temp = num(current.temperature)
-  if (temp === null && text === null) return null
+  if (temp === null) return null
+  const {text, code} = daypart({dayText, nightText, dayCode, nightCode}, hour)
+  // 只有温度、没有昼夜预报文本的响应是不完整的（否则会被归成「晴」），交给下一个源；
+  // 实况降水量 > 0 时至少能确定在下雨，按 rain 收下。
+  if (text === null && !(precip !== null && precip > 0)) return null
   const speed = num(current.windSpeed)
   return {
     source: 'cma',
     category: textToCategory(text, precip),
     text,
-    code: num(day ? daily?.dayCode : daily?.nightCode),
+    code,
+    dayText, nightText, dayCode, nightCode,
     temp,
     humidity: num(current.humidity),
     wind: speed === null ? null : Math.round(speed * 3.6),
@@ -160,12 +234,24 @@ export function mergeWeather(primary, ...fallbacks) {
 
 /**
  * 天气服务：小米 → 气象局 → 天气网，取第一个成功的主源，其余补字段；全挂则返回上次缓存（stale）。
- * 缓存 10 分钟；并发请求合并。
+ * 三个源**并行**拉取（单源 5s 超时 < 客户端 6s），缓存 10 分钟；并发请求合并；失败退避 30 秒。
  */
 export function createWeatherService(fetchFn = fetch, clock = () => Date.now()) {
   let cached = null
   let cachedAt = 0
   let inFlight = null
+  /** 上次刷新失败：缓存里的旧数据必须一直按 stale 返回，不能假装新鲜。 */
+  let cachedStale = false
+  /** 失败退避截止时间：这段时间内不再打上游。 */
+  let backoffUntil = 0
+
+  const guilinHour = () => ((new Date(clock()).getUTCHours() + 8) % 24)
+  const shape = (data, stale) => {
+    if (!data) return null
+    // 昼夜文本/分类在**读取时**按当前小时算，缓存里存的是 dayText/nightText 两段。
+    const resolved = applyHour(data, guilinHour())
+    return stale ? {...resolved, stale: true, source: 'stale'} : {...resolved, stale: false}
+  }
 
   const get = async (url, headers) => {
     const controller = new AbortController()
@@ -179,8 +265,8 @@ export function createWeatherService(fetchFn = fetch, clock = () => Date.now()) 
   const getJson = async (url, headers) => JSON.parse(await get(url, headers))
 
   const refresh = async () => {
-    const hour = (new Date(clock()).getUTCHours() + 8) % 24
-    // 三个源并行拉，先全部拿到，再按优先级组合。
+    const hour = guilinHour()
+    // 三个源并行拉，先全部拿到，再按优先级组合（不能 CMA 超时后才去拉小米：那样会撞上客户端 6s 超时）。
     const [xiaomi, cma, wcn] = await Promise.all([
       getJson(xiaomiUrl(Math.floor(clock() / 1000))).then((p) => normalizeXiaomi(p, hour)).catch(() => null),
       Promise.all([getJson(CMA_NOW).catch(() => null), getJson(CMA_DAILY).catch(() => null)])
@@ -201,16 +287,22 @@ export function createWeatherService(fetchFn = fetch, clock = () => Date.now()) 
     /** 返回 { ...weather, sources, stale }。 */
     async get() {
       const now = clock()
-      if (cached && now - cachedAt < CACHE_MS) return { ...cached, stale: false }
+      if (cached && !cachedStale && now - cachedAt < CACHE_MS) return shape(cached, false)
+      // 退避期内不再打上游：有缓存就给缓存（标 stale），没有就 null。
+      if (now < backoffUntil) return shape(cached, true)
       if (!inFlight) inFlight = refresh().finally(() => { inFlight = null })
       const fresh = await inFlight
       if (fresh) {
         cached = fresh
         cachedAt = now
-        return { ...fresh, stale: false }
+        cachedStale = false
+        backoffUntil = 0
+        return shape(fresh, false)
       }
-      if (cached) return { ...cached, stale: true }
-      return null
+      // 刷新失败：旧缓存从此按 stale 返回，并在 30 秒内不再重试。
+      cachedStale = true
+      backoffUntil = now + FAIL_BACKOFF_MS
+      return shape(cached, true)
     },
   }
 }

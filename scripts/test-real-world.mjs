@@ -22,6 +22,12 @@ test('中文天气文本 → 三态', () => {
   assert.equal(textToWeather('阴', 0.8), 'rain')
 })
 
+test('烟雾文本也归 mist（与服务端分类器一致）', () => {
+  assert.equal(textToWeather('烟'), 'mist')
+  assert.equal(textToWeather('烟雾'), 'mist')
+  assert.equal(textToWeather('扬沙'), 'mist')
+})
+
 test('风向角度 → 中文方位', () => {
   assert.equal(windLabel(0), '北风')
   assert.equal(windLabel(90), '东风')
@@ -47,19 +53,103 @@ test('缺 category 时按文本重算', () => {
   assert.equal(got.category, 'rain')
 })
 
+test('解析保留昼夜两段，读取时按小时选', () => {
+  const payload = {source: 'cma', temp: 21, precip: 0, dayText: '小雨', nightText: '阴',
+    dayCode: 7, nightCode: 2}
+  const day = parseWeatherApi(payload, 12)
+  assert.equal(day.text, '小雨')
+  assert.equal(day.category, 'rain')
+  assert.equal(day.code, 7)
+  const night = parseWeatherApi(payload, 22)
+  assert.equal(night.text, '阴')
+  assert.equal(night.category, 'clear')
+  assert.equal(night.code, 2)
+})
+
 test('缓存 10 分钟；接口失败时退回上一次结果并标 stale', async () => {
   let calls = 0
   let mode = 'ok'
+  let now = Date.parse('2026-12-03T21:00:00+08:00')
   const fetchFn = async () => {
     calls += 1
     if (mode === 'down') throw new Error('offline')
     return {ok: true, json: async () => ({source: 'xiaomi', category: 'clear', text: '阴', temp: 21})}
   }
-  const weather = createGuilinWeather(fetchFn)
+  const weather = createGuilinWeather(fetchFn, () => now)
   const first = await weather.get()
   assert.equal(first.temp, 21)
   assert.equal((await weather.get()).temp, 21)
   assert.equal(calls, 1, '十分钟内不重复请求')
+})
+
+test('首次就失败也要退避：没有缓存时 30 秒内不重复请求', async () => {
+  let calls = 0
+  let now = Date.parse('2026-12-03T21:00:00+08:00')
+  const weather = createGuilinWeather(async () => { calls += 1; throw new Error('offline') }, () => now)
+  assert.equal(await weather.get(), null, '没有缓存且请求失败 → null')
+  assert.equal(await weather.get(), null)
+  now += 10_000
+  assert.equal(await weather.get(), null)
+  assert.equal(calls, 1, '30 秒退避期内不得重复请求')
+  now += 30_000
+  await weather.get()
+  assert.equal(calls, 2, '退避结束后才重试')
+})
+
+test('过期数据标 stale，退避期间的下一次读取不能当新鲜数据', async () => {
+  let calls = 0
+  let mode = 'ok'
+  let now = Date.parse('2026-12-03T21:00:00+08:00')
+  const fetchFn = async () => {
+    calls += 1
+    if (mode === 'down') throw new Error('offline')
+    return {ok: true, json: async () => ({source: 'xiaomi', category: 'clear', text: '阴', temp: 21})}
+  }
+  const weather = createGuilinWeather(fetchFn, () => now)
+  assert.equal((await weather.get()).source, 'xiaomi')
+  now += 11 * 60_000
+  mode = 'down'
+  const stale = await weather.get()
+  assert.equal(stale.source, 'stale', '刷新失败后的旧数据必须标 stale')
+  assert.equal(stale.temp, 21, '仍然给出可用的旧温度')
+  now += 5_000
+  const again = await weather.get()
+  assert.equal(again.source, 'stale', '退避期内再读还是 stale，不能变回 xiaomi')
+  assert.equal(calls, 2, '退避期内不重复请求')
+})
+
+test('缓存跨 18:00 边界按当前小时重选昼夜文本', async () => {
+  let now = Date.parse('2026-12-03T17:59:00+08:00')
+  const fetchFn = async () => ({ok: true, json: async () => ({
+    source: 'cma', temp: 21, precip: 0, dayText: '小雨', nightText: '阴', dayCode: 7, nightCode: 2,
+  })})
+  const weather = createGuilinWeather(fetchFn, () => now)
+  const day = await weather.get()
+  assert.equal(day.text, '小雨')
+  assert.equal(day.category, 'rain')
+  now += 2 * 60_000
+  const night = await weather.get()
+  assert.equal(night.text, '阴', '缓存不能沿用上一时段的文本')
+  assert.equal(night.category, 'clear')
+})
+
+test('接口 URL 精确匹配：/api/weather 不会误伤 /api/weather/57957', async () => {
+  // 用 URL.pathname 精确判断；若前端改回直连 CMA（/api/weather/57957），这里会拿到 404 而不是数据。
+  const requested = []
+  const now = Date.parse('2026-12-03T21:00:00+08:00')
+  const fetchFn = async (url) => {
+    requested.push(url)
+    const {pathname} = new URL(url, 'https://glol.example')
+    if (pathname === '/api/weather') {
+      return {ok: true, json: async () => ({source: 'xiaomi', category: 'clear', text: '阴', temp: 21})}
+    }
+    return {ok: false, status: 404, json: async () => ({})}
+  }
+  const weather = createGuilinWeather(fetchFn, () => now)
+  const got = await weather.get()
+  assert.equal(got.temp, 21)
+  assert.deepEqual(requested.map((url) => new URL(url, 'https://glol.example').pathname), ['/api/weather'],
+    '只允许精确命中自家接口，不能连 /api/weather/57957 一起匹配')
 })
 
 test('分钟级降水：按分钟插值，雨势连续变化', () => {

@@ -9,6 +9,7 @@ import {bindEmail,isSocialType,socialCallback,socialConfig,socialConfirm,socialP
 import {unsubscribe} from '../../lib/feedback-mail'
 import {cloudSave} from '../../lib/cloud-save'
 import {walkFog} from '../../lib/walk-fog'
+import {createWeatherService} from '../../server/weather.mjs'
 import {cardsBoard} from '../../lib/cards-board'
 import {walkSpot} from '../../lib/walk-spot'
 import {weakPassword} from '../../lib/weak-password'
@@ -28,7 +29,9 @@ function newPassword(value:unknown) {
   if(weakPassword(pass)) throw new Problem(400,'weak_password','密码过于常见或容易猜测，请换一个更长的独特密码')
   return pass
 }
-const methods:Record<string,string[]>={'rt/ticket':['POST'],health:['GET'],'auth/me':['GET'],'me/avatar':['GET','PUT'],me:['GET','PATCH'],...Object.fromEntries(['register','resend','verify','reset','login','logout','social/start'].map(name=>[`auth/${name}`,['POST']])),'auth/social/callback':['GET'],'auth/social/pending':['GET'],'auth/social/confirm':['POST'],'auth/social/config':['GET'],'auth/social/register':['POST'],'auth/email/bind':['POST']}
+const methods:Record<string,string[]>={'rt/ticket':['POST'],health:['GET'],weather:['GET'],'auth/me':['GET'],'me/avatar':['GET','PUT'],me:['GET','PATCH'],...Object.fromEntries(['register','resend','verify','reset','login','logout','social/start'].map(name=>[`auth/${name}`,['POST']])),'auth/social/callback':['GET'],'auth/social/pending':['GET'],'auth/social/confirm':['POST'],'auth/social/config':['GET'],'auth/social/register':['POST'],'auth/email/bind':['POST']}
+/** 天气服务实例：CF Pages 兜底路由与 Node 服务共用 server/weather.mjs（含小米备用源）。 */
+const weatherService=createWeatherService()
 
 async function handle(request:Request,env:Env) {
   const url=new URL(request.url), path=url.pathname.slice(5), method=request.method, db=env.DB
@@ -83,6 +86,8 @@ async function handle(request:Request,env:Env) {
   // IDOK-502: `now` is the全服 clock authority. Clients calibrate against it (RTT/2 compensated) so
   // every player sees the same hour and weather; it is public and read-only, like `ok`.
   if(path==='health')return json({ok:true,now:Date.now()})
+  // IDOK-851: CF Pages 兜底也要给 /api/weather，否则这里 404、浏览器拿不到服务端的小米备用源。
+  if(path==='weather')return json(await weatherService.get())
   if(method!=='GET'&&request.headers.get('Origin')!==url.origin) throw new Problem(403,'origin','请求来源不符')
   let body:Record<string,unknown>={}
   if(method!=='GET'&&path!=='auth/logout'&&path!=='rt/ticket') {

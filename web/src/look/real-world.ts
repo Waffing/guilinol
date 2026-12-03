@@ -28,6 +28,12 @@ export interface RealWeather {
   code: number | null
   /** 原始中文天气文本（如「多云」「雾转阴」），界面优先用这个。 */
   text: string | null
+  /** 逐日预报的白天/夜间文本。缓存里两段都留着，读取时按当前小时再选一次。 */
+  dayText: string | null
+  nightText: string | null
+  /** 对应 dayText / nightText 的天气代码。 */
+  dayCode: number | null
+  nightCode: number | null
   temp: number | null
   humidity: number | null
   /** 风速，km/h（接口给 m/s，这里换算）。 */
@@ -118,8 +124,21 @@ export const WEATHER_API_URL = '/api/weather'
 const num = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) ? v : null
 const str = (v: unknown): string | null => typeof v === 'string' && v.trim() ? v.trim() : null
 
+/**
+ * 按当前小时从昼夜两段里选文本/代码，并重算分类。
+ * 缓存里存的是 dayText/nightText（服务端也是），所以 06:00 / 18:00 一过就切换，
+ * 不会把上一时段的选择沿用满 10 分钟。
+ */
+export function resolveDaypart(weather: RealWeather, hour = guilinHour()): RealWeather {
+  if (weather.dayText === null && weather.nightText === null) return weather
+  const day = hour >= 6 && hour < 18
+  const text = (day ? weather.dayText : weather.nightText) ?? weather.dayText ?? weather.nightText ?? weather.text
+  const code = (day ? weather.dayCode : weather.nightCode) ?? weather.dayCode ?? weather.nightCode ?? weather.code
+  return {...weather, text, code, category: textToWeather(text, weather.precip)}
+}
+
 /** 解析源站返回；字段不合规时返回 null，调用方保留上一次结果。 */
-export function parseWeatherApi(payload: unknown): RealWeather | null {
+export function parseWeatherApi(payload: unknown, hour = guilinHour()): RealWeather | null {
   if (!payload || typeof payload !== 'object') return null
   const src = payload as Partial<RealWeather> & {stale?: unknown}
   const temp = num(src.temp)
@@ -127,10 +146,14 @@ export function parseWeatherApi(payload: unknown): RealWeather | null {
   if (temp === null && text === null) return null
   const category = src.category === 'rain' || src.category === 'mist' || src.category === 'clear'
     ? src.category : textToWeather(text, num(src.precip))
-  return {
+  const weather: RealWeather = {
     category,
     code: num(src.code),
     text,
+    dayText: str(src.dayText),
+    nightText: str(src.nightText),
+    dayCode: num(src.dayCode),
+    nightCode: num(src.nightCode),
     temp,
     humidity: num(src.humidity),
     wind: num(src.wind),
@@ -144,16 +167,20 @@ export function parseWeatherApi(payload: unknown): RealWeather | null {
       : src.source === 'xiaomi' ? 'xiaomi'
         : src.source === 'weather.com.cn' ? 'weather.com.cn' : 'cma',
   }
+  return resolveDaypart(weather, hour)
 }
 
 /**
  * 取一次桂林实时天气：只打自家 `/api/weather`（服务端统一拉取并组合三个源），失败用上一次结果（标 stale）。
- * 带 10 分钟缓存 + 30 秒失败退避 —— 这个函数可以放心地每秒调用。
+ * 带 10 分钟缓存 + 30 秒失败退避（无论有没有缓存都退避）—— 这个函数可以放心地每秒调用。
  */
-export function createGuilinWeather(fetchFn: typeof fetch = fetch) {
+export function createGuilinWeather(fetchFn: typeof fetch = fetch, clock: () => number = Date.now) {
   let cached: RealWeather | null = null
+  let cachedAt = -Infinity
   let lastTry = -Infinity
   let inFlight: Promise<RealWeather | null> | null = null
+  /** 上次刷新失败：缓存里的旧数据必须一直按 stale 返回，不能假装新鲜。 */
+  let lastStale = false
 
   const get = async (url: string) => {
     const controller = new AbortController()
@@ -165,25 +192,34 @@ export function createGuilinWeather(fetchFn: typeof fetch = fetch) {
     } finally { clearTimeout(timer) }
   }
 
-  const refresh = async (): Promise<RealWeather | null> => {
+  const stale = (hour: number) => cached ? {...resolveDaypart(cached, hour), source: 'stale' as const} : null
+
+  const refresh = async (hour: number): Promise<RealWeather | null> => {
     // 统一由服务端拉取（小米为主、气象局为辅、天气网兜底），前端只认自家接口。
     try {
-      const viaOrigin = parseWeatherApi(await get(WEATHER_API_URL))
-      if (viaOrigin) { cached = viaOrigin; return viaOrigin }
+      const viaOrigin = parseWeatherApi(await get(WEATHER_API_URL), hour)
+      if (viaOrigin) {
+        cached = viaOrigin
+        cachedAt = clock()
+        lastStale = false
+        return resolveDaypart(viaOrigin, hour)
+      }
     } catch { /* 服务端暂时不可用 → 用上一次结果 */ }
-    return cached ? {...cached, source: 'stale'} : null
+    lastStale = true
+    return stale(hour)
   }
 
   return {
     /** 当前天气；到缓存期就返回缓存，否则触发一次刷新。 */
     async get(): Promise<RealWeather | null> {
-      const now = Date.now()
-      if (cached && now - lastTry < CACHE_MS) return cached
-      if (!cached && inFlight) return inFlight
-      if (now - lastTry < FAIL_BACKOFF_MS && cached) return cached
+      const now = clock()
+      const hour = guilinHour(new Date(now))
+      if (cached && !lastStale && now - cachedAt < CACHE_MS) return resolveDaypart(cached, hour)
       if (inFlight) return inFlight
+      // 退避期内不再请求：有缓存返回缓存（标 stale），没有就 null。
+      if (now - lastTry < FAIL_BACKOFF_MS) return lastStale ? stale(hour) : null
       lastTry = now
-      inFlight = refresh().finally(() => { inFlight = null })
+      inFlight = refresh(hour).finally(() => { inFlight = null })
       return inFlight
     },
   }
