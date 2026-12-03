@@ -483,6 +483,7 @@ export async function vehicles(
         mesh.position.set(x, y, z)
         mesh.rotation.y = angle
         mesh.userData.bakedY = y
+        mesh.userData.spawnCoordKey = spawnKey
         store(mesh, pickup, solid)
       }
     }
@@ -823,6 +824,54 @@ export async function vehicles(
     if (nearDownedBike === activeTestRideMesh) nearDownedBike = null
     detachMeshFromCells(activeTestRideMesh)
     activeTestRideMesh = null
+  }
+
+  // IDOK-839：附近玩家正在用的路边车（按车位编号），本地那一份先藏起来，也不能再上
+  let occupied: ReadonlySet<string> = new Set()
+  const spotOf = (mesh: T.Object3D | null) => {
+    const key = mesh?.userData.spawnCoordKey as string | undefined
+    return mesh && key && mesh.userData.ownership !== 'personal' && mesh.userData.ownership !== 'test_ride' ? `spot:${mesh.name}:${key}` : null
+  }
+  const takenByPeer = (mesh: T.Object3D) => {
+    if (!occupied.size) return false
+    const id = spotOf(mesh)
+    return id !== null && occupied.has(id)
+  }
+
+  /** 共乘交接：在指定位置放一辆车；mount=true 直接坐上驾驶位。 */
+  function adoptCar(spot: {p: number; x: number; y: number; z: number; yaw: number}, mount: boolean) {
+    if (mount && (car || bike)) return
+    const mesh = makeVehicleMesh('car', spot.p)
+    mesh.position.set(spot.x, spot.y, spot.z)
+    mesh.rotation.set(0, spot.yaw, 0, 'YXZ')
+    mesh.userData.parkedModel = `car:${spot.p}:false`
+    mesh.userData.bakedY = spot.y
+    if (mount) {
+      car = lastCar = mesh
+      nearBike = null
+      group.add(mesh)
+      carCtrl.mount(spot.yaw, 0)
+      syncHud()
+    } else {
+      marker('car', spot.p)
+      attachMeshToCell(mesh)
+    }
+  }
+
+  /** 原驾驶员下车后车归还在车上的人：撤掉自己停在原地的那辆。 */
+  function dropLastCar() {
+    if (!lastCar || car) return
+    let best: T.Object3D | null = null, bestD = 3
+    for (const cell of visibleCells) for (const child of cell.children) {
+      const d = Math.hypot(child.position.x - lastCar.position.x, child.position.z - lastCar.position.z)
+      if (child.name === 'car' && d < bestD) { best = child; bestD = d }
+    }
+    if (!best) return
+    const cell = best.parent as T.Group
+    pickupHandles.get(best)?.()
+    if (nearBike === best) nearBike = null
+    cell.remove(best)
+    refreshBatch(cell)
   }
 
   function reset(opts?: {unsupportedBike?: boolean; rollingCar?: boolean}) {
@@ -1296,7 +1345,8 @@ export async function vehicles(
           const rolling = !!mesh.userData.rolling
           const damaged = !!mesh.userData.damaged
           const reach = downed || damaged ? 4.4 : isCar ? 4.6 : 4.2
-          const visible = rolling ? false : distance < 110
+          const taken = takenByPeer(mesh)
+          const visible = rolling || taken ? false : distance < 110
           if (visible && mesh.name === 'bike') {
             const farModel = mesh.userData.parkedModel && distance >= 40 ? 'bike:far' : ''
             if (farModel && !models.has(farModel)) models.set(farModel,parkedParts(vehicleModel('bike',0,{distant:true,shared:true})))
@@ -1320,6 +1370,7 @@ export async function vehicles(
           }
           if (visible !== mesh.visible && mesh.userData.parkedModel) visibilityChanged = true
           mesh.visible = visible
+          if (taken) continue
           const vertOk = footY === undefined || Math.abs(mesh.position.y - footY) <= 1.5
           if (damaged && distance < reach && distance < nearDamagedDist && vertOk) {
             nearDamagedBike = mesh
@@ -1726,6 +1777,10 @@ export async function vehicles(
       if (!on) button.onclick = interact
     },
     get car() { return car },
+    get spotId(): string | null { return spotOf(car ?? bike) },
+    setOccupied(ids: ReadonlySet<string>) { occupied = ids },
+    adoptCar,
+    dropLastCar,
     get bike() { return bike },
     get rideKind(): RideKind | null { return bike ? bikeCtrl.kind : null },
     get vehicleType(): EbikeVehicleType | null { return bike && bikeCtrl.kind === 'bike' ? bikeCtrl.vehicleType : null },

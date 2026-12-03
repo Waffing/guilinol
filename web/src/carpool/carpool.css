@@ -1,0 +1,67 @@
+/* 共乘座位牌（IDOK-839）：俯视车形 + 座位，占座用墨、自己用碧玉、空座虚框。只用 theme.css 令牌，不开 backdrop-filter。 */
+.cp-panel,.cp-prompt{font-family:var(--ui-serif);-webkit-tap-highlight-color:transparent}
+.cp-panel[hidden],.cp-prompt[hidden],.cp-panel [hidden]{display:none!important}
+.cp-panel{--cp-w:132px;position:fixed;right:calc(16px + env(safe-area-inset-right));bottom:calc(40px + env(safe-area-inset-bottom));z-index:12;
+  box-sizing:border-box;width:calc(var(--cp-w) + 24px);padding:12px;display:grid;gap:8px;color:var(--ui-text);
+  background:var(--ui-plaque);border-radius:var(--ui-plaque-r);box-shadow:var(--ui-shadow-1);pointer-events:none;
+  font-size:var(--ui-fs-sm);line-height:var(--ui-lh-tight);animation:ui-rise var(--ui-slow) var(--ui-ease) both}
+.cp-panel::after{content:"";position:absolute;inset:var(--ui-plaque-inset);border:1px solid var(--ui-plaque-frame);border-radius:var(--ui-r-xs);pointer-events:none}
+.cp-panel button{pointer-events:auto;font:inherit;touch-action:manipulation;cursor:pointer}
+.cp-head{display:flex;align-items:center;gap:6px;min-height:24px}
+.cp-title{font-weight:600;letter-spacing:var(--ui-track)}
+.cp-count{color:var(--ui-text-2);font-size:var(--ui-fs-xs)}
+.cp-lock{margin-left:auto;padding:3px 6px;border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-xs);background:transparent;color:var(--ui-text-2);font-size:var(--ui-fs-xs)!important;white-space:nowrap}
+.cp-lock[aria-pressed=true]{color:var(--ui-warn);border-color:var(--ui-ochre);background:var(--ui-ochre-wash)}
+.cp-map{position:relative;width:var(--cp-w);height:calc(var(--cp-w)*1.36);margin:0 auto;color:var(--ui-line-strong)}
+.cp-shape{position:absolute;inset:0;width:100%;height:100%}
+.cp-seat{position:absolute;box-sizing:border-box;width:42px;height:46px;padding:2px;display:grid;place-items:center;align-content:center;gap:1px;
+  border:1px solid transparent;border-radius:var(--ui-r-md);color:var(--ui-text);background:transparent;transition:background var(--ui-fast),border-color var(--ui-fast)}
+.cp-seat svg{display:block;width:18px;height:18px}
+.cp-no{font-weight:600;font-size:var(--ui-fs-sm);line-height:18px}
+.cp-name{max-width:38px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:1.2}
+.cp-panel .cp-seat:disabled{cursor:default;opacity:1}
+.cp-seat[data-state=free]{border:1px dashed var(--ui-line-strong);color:var(--ui-text-2)}
+.cp-seat[data-state=taken]{background:var(--ui-ink-800);border-color:var(--ui-line-strong)}
+.cp-seat[data-state=me]{background:var(--ui-jade-500);border-color:var(--ui-jade-300,var(--ui-ok));color:var(--ui-paper)}
+.cp-seat:not(:disabled):hover{background:var(--ui-wash-hover);border-color:var(--ui-line-hover)}
+.cp-seat:focus-visible,.cp-lock:focus-visible,.cp-leave:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:1px}
+.cp-panel[data-mode=car] .cp-seat[data-seat="0"]{left:22px;top:36%}
+.cp-panel[data-mode=car] .cp-seat[data-seat="1"]{right:22px;top:36%}
+.cp-panel[data-mode=car] .cp-seat[data-seat="2"]{left:22px;top:63%}
+.cp-panel[data-mode=car] .cp-seat[data-seat="3"]{right:22px;top:63%}
+.cp-panel[data-mode=bike] .cp-seat{left:45px}
+.cp-panel[data-mode=bike] .cp-seat[data-seat="0"]{top:27%}
+.cp-panel[data-mode=bike] .cp-seat[data-seat="1"]{top:56%}
+.cp-hint{margin:0;color:var(--ui-text-2);font-size:var(--ui-fs-xs);text-align:center}
+.cp-leave{display:flex;align-items:center;justify-content:center;gap:6px;min-height:var(--ui-h);border:0;border-radius:var(--ui-r-xs);color:var(--ui-paper);background:var(--ui-seal);letter-spacing:var(--ui-track)}
+.cp-leave:hover{background:var(--ui-seal-hi)}
+.cp-prompt{position:fixed;left:0;right:0;bottom:calc(128px + env(safe-area-inset-bottom));z-index:13;width:max-content;max-width:calc(100vw - 32px);margin:0 auto;font-size:var(--ui-fs-md)}
+.cp-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+body:is([data-home],[data-photo=on]) :is(.cp-panel,.cp-prompt){display:none!important}
+/* 上车提示和「开车 / 骑车」提示只留一个，F 键对应的就是看得见的那个 */
+body[data-carpool-offer] .vehicle-action{display:none!important}
+body[data-carpool=passenger] :is(.joystick,.btn-jump,.btn-view,.walk-ui,.vehicle-action,.hotbar,.keys-card,.gl-mission-entry,.gl-mission-hud,.cb-vitals,.cb-controls){display:none!important}
+@media (pointer:coarse) and (not (any-pointer:fine)){
+  .cp-panel .ui-key,.cp-prompt .ui-key{display:none}
+  .cp-leave,.cp-prompt{min-height:var(--ui-hit)}
+  .cp-lock{min-height:34px}
+}
+/* 矮窗口 / 横屏手机：单行排座，不画车形，让开右上的工具键 */
+@media (max-height:580px){
+  .cp-panel{width:auto;padding:8px 10px;gap:6px;grid-auto-flow:column;align-items:center;bottom:calc(12px + env(safe-area-inset-bottom))}
+  .cp-map{display:flex;gap:4px;width:auto;height:auto}
+  .cp-shape,.cp-hint,.cp-title{display:none}
+  .cp-panel .cp-seat{position:static}
+  .cp-leave{padding:0 14px}
+}
+/* 驾驶时右下、左下都是仪表和踏板：座位牌收成顶部正中一条 */
+body:not([data-carpool=passenger]) .cp-panel{left:0;right:0;top:calc(66px + env(safe-area-inset-top));bottom:auto;width:max-content;margin:0 auto;
+  padding:7px 9px;gap:8px;grid-auto-flow:column;align-items:center}
+body:not([data-carpool=passenger]) .cp-panel :is(.cp-shape,.cp-title,.cp-hint){display:none}
+body:not([data-carpool=passenger]) .cp-map{display:flex;gap:4px;width:auto;height:auto}
+body:not([data-carpool=passenger]) .cp-panel .cp-seat{position:static;height:42px}
+@media (pointer:coarse) and (not (any-pointer:fine)) and (min-height:501px){
+  .cp-prompt{bottom:calc(var(--stick-top,154px) + 110px)}
+  body:not([data-carpool=passenger]) .cp-panel{top:calc(300px + env(safe-area-inset-top))}
+}
+@media (prefers-reduced-motion:reduce){.cp-panel{animation:none}}

@@ -32,6 +32,7 @@ import {trySoloLandings} from './lib/solo-landing'
 import {helicopter} from './helicopter/runtime'
 import {createCityBusSystem} from './bus'
 import {createTaxiRide} from './taxi-ride'
+import {createCarpool} from './carpool'
 import {isDeepLink} from './deeplink'
 import {readLastView, saveLastView, consumeRestore, applyLastView} from './lastview'
 import {clearMpSpot, readMpSpot, saveMpSpot} from './mp-spot'
@@ -648,6 +649,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   openingStream=stream
   stream.holdBackground=weakHold
   const heli=helicopter(scene,camera,()=>walker,params.has('verify'))
+  const carpool=createCarpool({scene,camera,walker:()=>walker})
   const cityBus=createCityBusSystem({
     scene,camera,walker:()=>walker,
     sampleGround:(x,z,hintY)=>walker?.carSupportAt(x,z,hintY)?.y??walker?.supportAt(x,z,hintY)?.y??stream.groundAt(x,z),
@@ -793,6 +795,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(heli.active){breadcrumb('walkToRefused',{reason,by:'helicopter'});showToast('直升机飞行中无法传送');return Promise.resolve(false)}
     if(cityBus.active){breadcrumb('walkToRefused',{reason,by:'bus'});showToast('乘公交中无法传送，请先到站下车');return Promise.resolve(false)}
     if(taxiRide.active&&!own){breadcrumb('walkToRefused',{reason,by:'taxi'});showToast('坐车中无法传送，请先下车');return Promise.resolve(false)}
+    if(carpool.active){breadcrumb('walkToRefused',{reason,by:'carpool'});showToast('搭车中无法传送，请先下车');return Promise.resolve(false)}
     surfaceTransitCount++
     const parent=titleTransition
     const result=landingQueue.then(()=>request?.aborted?false:land(x,z,yaw,reason,name,parent,request,targetY,own))
@@ -953,14 +956,14 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     throw Error('安全落点的街区不可用，请刷新重试')
   }
   function takeFlight() {
-    if(getPlayMode()==='solo'||heli.active||cityBus.active||taxiRide.active)return {ok:false,code:'FLIGHT_DISABLED_IN_SOLO'} as const
+    if(getPlayMode()==='solo'||heli.active||cityBus.active||taxiRide.active||carpool.active)return {ok:false,code:'FLIGHT_DISABLED_IN_SOLO'} as const
     exitIndoorForSurface()
     walker?.leave()
     showMode()
     return {ok:true} as const
   }
   async function toggle(initial=false){
-    if(getPlayMode()==='solo'||cityBus.active||taxiRide.active)return
+    if(getPlayMode()==='solo'||cityBus.active||taxiRide.active||carpool.active)return
     if(switching)return
     const start=performance.now()
     if(walker?.active){exitIndoorForSurface();walker.leave();operation('switch',start);return}
@@ -1105,7 +1108,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   }
   const tourCamera=camera.clone()
   function saveSolo(exit=false){
-    if(mpEnabled()||!walker?.active||switching||heli.active||cityBus.active||taxiRide.active)return
+    if(mpEnabled()||!walker?.active||switching||heli.active||cityBus.active||taxiRide.active||carpool.active)return
     const indoor=szj.isIndoor()||xxg.isIndoor()
     const pos=walker.position
     if(!shouldPersistSpot({x:pos.x,z:pos.z,isIndoor:indoor}))return
@@ -1696,7 +1699,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       void import('./flag').then(mod=>{squareFlag=assertModuleExports<typeof import('./flag')>(mod,'./flag',['centralSquareFlag']).centralSquareFlag(scene,params.has('verify'))})
         .catch(error=>{console.warn('Flag unavailable',error);void recoverFromChunkError(error,{force:isChunkLoadError(error)})})
     }
-    const onFoot=!!walker?.active&&walker.vehicle==='foot'&&!heli.active&&!cityBus.active&&!taxiRide.active&&!xxg.isIndoor()&&!szj.isIndoor()
+    const onFoot=!!walker?.active&&walker.vehicle==='foot'&&!heli.active&&!cityBus.active&&!taxiRide.active&&!carpool.active&&!xxg.isIndoor()&&!szj.isIndoor()
     squareFlag?.tick(dt,walker?.active?walker.footPosition:undefined,camera.position,onFoot)
   }
   // IDOK-835: the gymnasium LED wall on 中心广场 loops our own video; loaded only when the camera comes near.
@@ -1757,7 +1760,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     flagTick(elapsed/1000)
     screenTick()
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()
-    if(!switching&&!anyIndoor){if(walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)safeWalkerTick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000);cityBus.tick(elapsed/1000);taxiRide.tick(elapsed/1000)}
+    if(!switching&&!anyIndoor){if(walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)safeWalkerTick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000);cityBus.tick(elapsed/1000);taxiRide.tick(elapsed/1000);carpool.tick(elapsed/1000)}
     cabinCruise=heli.first&&heli.phase==='cruise'
     if(frame===1) {
       if(!first)markFirstFrame()

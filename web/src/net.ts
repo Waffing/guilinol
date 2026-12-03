@@ -11,6 +11,7 @@ import {bindTravel,prepareTravel,rejectTravel,travelTarget,type TravelReply} fro
 import {fault} from './telemetry'
 import {WS_MALFORMED_CLOSE_CODE,parseWsFrame} from './lib/ws-frame'
 
+import {bindRide,clearRide,isPassenger,receiveRide} from './carpool/state'
 import type {CaptureClientContext, CheatCapturePacket} from './cheat-capture'
 
 function publish(detail:MpStatus){window.dispatchEvent(new CustomEvent('glol:mp-status',{detail}))}
@@ -84,6 +85,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
       send({t:'roster_unsub'});far.clear()
     }
   }
+  bindRide(send)
   rosterRequester=applySub
   if(subCount>0)applySub()   // 地图先开了、后联网：连上即补订阅
   // 不能像以前那样 6 次之后永久放弃：满员、同一出口 IP 挤爆、切后台被断，都是暂时的。
@@ -168,6 +170,8 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
               }
               onSetback?.(x,floor,z,code);if(code&&code!=='resume_position')rejectTravel(code)}
             welcomed=true;arrival='resume'
+            // 服务端没续上原来的会话：座位也没了（续上时服务端会补发 ride）
+            if(!msg.me?.resumed)clearRide()
             // 续连（CDN 掐断后原地接管）：对账而不是清空重建，否则每 44 秒所有人的模型都会销毁再克隆一遍
             if(msg.me?.resumed){const keep=new Set((msg.players as {id:string}[]).map(p=>p.id))
               for(const p of peers.list())if(!keep.has(p.id))peers.remove(p.id)
@@ -189,6 +193,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
             break}
           // 服务端判定这次移动不合法（超速/飞天/非法瞬移）：把自己拉回服务端认可的位置
           case 'setback':{
+            if(isPassenger())break
             if(typeof msg.x==='number'&&typeof msg.z==='number')onSetback?.(msg.x,typeof msg.y==='number'?msg.y:0,msg.z)
             break}
           // 按需名册：只在打开大地图/玩家列表时订阅；near 是附近快照，full 是全量，其余是增量
@@ -224,6 +229,8 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
           case 'drone_mount_req':window.dispatchEvent(new CustomEvent('glol:drone-mount-req',{detail:{from:msg.from,name:msg.name,req:msg.req}}));break
           case 'drone_mount_res':window.dispatchEvent(new CustomEvent('glol:drone-mount-res',{detail:{from:msg.from,req:msg.req,ok:!!msg.ok}}));break
           // 牌局联机：服务端只转发 cards 信封，业务校验在 cards/room.ts（host 权威）。
+          case 'ride':receiveRide(msg);break
+          case 'ride_ack':window.dispatchEvent(new CustomEvent('glol:ride-ack',{detail:msg}));break
           case 'cards':window.dispatchEvent(new CustomEvent('glol:cards-net',{detail:msg}));break
           case 'avatar':peers.avatar(msg.id,msg.avatar);break
         }
@@ -246,7 +253,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         else retry()}
     }catch{if(version===generation)retry()}
   }
-  function stop(){generation++;clearTimeout(timer);travelReply?.({ok:false});socket?.close(1000,'stop');socket=undefined;peers.clear();update('offline')}
+  function stop(){clearRide('left');generation++;clearTimeout(timer);travelReply?.({ok:false});socket?.close(1000,'stop');socket=undefined;peers.clear();update('offline')}
   function avatarChanged(){if(state==='online')send({t:'avatar',avatar:getAvatar()})}
   let welcomed=false
   function syncMobility(pose:Pose){
@@ -290,10 +297,10 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   window.addEventListener('glol:mp-reconnect',manual)
   // 聊天里的牌局邀请卡片问人数用；只放行牌局包。
   window.addEventListener('glol:cards-send',event=>{const p=(event as CustomEvent<{t?:string}>).detail;if(p?.t==='cards')send(p)})
-  return {list:peers.list,send,emote,status,tick,who:()=>send({t:'who'}),probe:peers.probe,reconnect:manual,
+  return {list:peers.list,vehicle:peers.vehicle,vehicles:peers.vehicles,occupied:peers.occupied,send,emote,status,tick,who:()=>send({t:'who'}),probe:peers.probe,reconnect:manual,
     me:()=>({id:myId,uid:myUid,name:myName}),
     dispose(){disposed=true;unsubscribe();stop();clearTimeout(timer);clearTimeout(rejoinTimer)
-      bindTravel();travelReply?.({ok:false})
+      bindRide();bindTravel();travelReply?.({ok:false})
       if(socket){const ws=socket;socket=undefined;ws.onopen=ws.onmessage=ws.onclose=ws.onerror=null;try{ws.close(1000,'dispose')}catch{}}
       badge?.remove();window.removeEventListener('glol:avatar-change',avatarChanged);window.removeEventListener('glol:mp-reconnect',manual)
       window.removeEventListener('pagehide',pageHide);window.removeEventListener('pageshow',pageShow);publish({state:'off',online:0})}}

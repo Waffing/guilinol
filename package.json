@@ -102,6 +102,7 @@
     "verify:missions": "node scripts/verify-missions.mjs",
     "verify:nav": "node scripts/verify-nav.mjs",
     "check:flags": "node scripts/check-flags.mjs",
+    "verify:carpool": "node scripts/verify-carpool.mjs",
     "check:batcher": "node scripts/check-batcher.mjs",
     "check:commerce": "node scripts/check-commerce-foundation.mjs",
     "verify:commerce": "node scripts/test-guilin-commerce-loop.mjs",

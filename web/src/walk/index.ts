@@ -79,6 +79,7 @@ import {createDamagedBikeSignSprite,hideCompensationBanner,showCompensationBanne
 import {createEbikeAudioEngine} from './ebike-audio'
 import {createCarAudioEngine} from './car-audio'
 import {RIDE_SOUND_EVENT} from './ride-sound-pref'
+import {seatPose} from '../carpool/seats'
 import {clearAvatarPose, ensureAvatarRig, getAvatarJoint, getAvatarJoints} from './avatar-rig'
 import {createLocomotionAnimator} from './locomotion-anim'
 import {isGlobalHotkeyBlocked, isModalOrOverlayOpen, isOnlyMapOpen} from './input-guard'
@@ -528,7 +529,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     smokeMeter?.hide()
     shopOverlay.openSmoke(message)
   }
-  const isPassengerRiding=()=>Boolean(document.body.dataset.helicopter||document.body.dataset.bus||document.body.dataset.taxiRide)
+  const isPassengerRiding=()=>Boolean(document.body.dataset.helicopter||document.body.dataset.bus||document.body.dataset.taxiRide||document.body.dataset.carpool)
   function chooseSmoke(){
     if(isPassengerRiding())return
     if(!usable()||!smokeEnabled())return
@@ -2164,6 +2165,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       const kind=rides.getInteractSnapshot?.().aboardKind
       return {act:'boat',detail:kind==='tour_boat'?'画舫游船':'自由划船'}
     }
+    if(document.body.dataset.carpool)return {act:'car',detail:'搭车'}
     if(rides?.car)return {act:'car',detail:'开车兜风'}
     if(rides?.bike&&rides.rideKind==='bicycle')return {act:'bicycle',detail:'骑单车'}
     if(rides?.bike)return {act:'ebike',detail:rides.bikeOwnership==='test_ride'?'试驾电车':rides.bikeOwnership==='personal'?'个人电车':'共享电车'}
@@ -2175,8 +2177,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   function currentMobility():import('../net').MobilityState{
     if(document.body.dataset.drone==='rc')return {mode:'drone'}
-    if(rides?.car)return {mode:'car',id:rides.car.uuid}
-    if(rides?.bike)return {mode:rides.rideKind==='bicycle'?'bicycle':'bike',id:rides.bikeInstanceId||rides.bike.uuid}
+    // 路边的车按车位编号报，联机服务据此判断是不是已经有人在骑（IDOK-839）
+    if(rides?.car)return {mode:'car',id:rides.spotId??rides.car.uuid}
+    if(rides?.bike)return {mode:rides.rideKind==='bicycle'?'bicycle':'bike',id:rides.spotId??(rides.bikeInstanceId||rides.bike.uuid)}
     if(rides?.boat){
       const kind=rides.getInteractSnapshot?.().aboardKind
       return {mode:'boat',id:kind==='tour_boat'?'tour':'free'}
@@ -2207,6 +2210,20 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       return false
     },
   })
+  // 旁人看到的载具：外观、倾角、车身位置（IDOK-839）。只在载具上才带这些字段。
+  function vehiclePose(y:number){
+    const body=rides?.car??rides?.bike??rides?.boat
+    if(!rides||!body)return {}
+    const vk=rides.car?'car':rides.bike?(rides.rideKind==='bicycle'?'bicycle':rides.isShared?'sbike':'bike'):body.name
+    return {vk,vp:Number(body.userData.paint)||0,vl:rides.bike?Math.round(rides.lean*100)/100:0,vo:Math.round((body.position.y-y)*100)/100}
+  }
+  function passengerPose(point:THREE.Vector3,angle:number,clip:string,dt:number,hidden:boolean,orientation?:THREE.Quaternion){
+        steles?.aerialView(point)
+        figure.position.copy(point);if(orientation)figure.quaternion.copy(orientation);else figure.rotation.set(0,angle,0);figure.visible=!hidden;const next=actions.get(clip)
+        if(next&&action!==next)forceLocomotionClip(next);mixer.update(dt);avatarRig.syncPose()
+        const body={x:point.x,y:point.y+cfg.height/2,z:point.z};guarded('heli:pose',()=>{sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body);sim.syncCachedBodyPose(body)},undefined)
+        sim.guardTrap('heli:net',()=>{net?.tick(dt)},undefined)
+  }
   function captureContext(){
     const act=currentActivity()
     const inVehicle=Boolean(rides?.car||rides?.bike||rides?.boat)
@@ -2262,10 +2279,12 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     {
         net=netModule.attachNet(scene,model.animations,()=>{
           const rc=document.body.dataset.drone==='rc',body=rc?sim.body.translation():null
-          return {x:body?.x??figure.position.x,y:body?body.y-cfg.height/2:figure.position.y+combat.drop,z:body?.z??figure.position.z,
+          const poseY=body?body.y-cfg.height/2:figure.position.y+combat.drop,craft=rides?.car??rides?.bike??rides?.boat
+          return {x:body?.x??figure.position.x,y:poseY,z:body?.z??figure.position.z,
           passenger:document.body.dataset.helicopter?true:undefined,bus:document.body.dataset.bus?(document.body.dataset.busRoute||'?'):undefined,foot:!rides?.bike&&!rides?.car&&!rides?.boat&&(!isPassengerRiding()||!!document.body.dataset.taxiRide),yaw:figure.rotation.y,v:rc?0:poseSpeed(),gr:Number(grounded),
           sc:cigarette.wire,sb:Math.round(cigarette.length*1800),sp:puffSeq,br:brandIndex(cigarette.brand),sd:dropSeq,ss:cigarette.strength,sr:cigarette.remaining,
-          bike:rides?.bike?'bike':'',bx:rides?.bike?.position.x??0,bz:rides?.bike?.position.z??0,byaw:rides?.heading??0}},()=>{const base=currentAvatar()??profile;return {...base,outfit:{...getGameState().wardrobe.equipped}}},camera,currentActivity,combat.receive,(rawX,rawY,rawZ,code)=>{
+          bike:rides?.bike?(rides.rideKind==='bicycle'?'bicycle':'bike'):'',bx:craft?.position.x??0,bz:craft?.position.z??0,byaw:rides?.heading??0,
+          ...vehiclePose(poseY),...(document.body.dataset.carpool?{rd:1}:{}),cr:Number(crouching),...(crashSession||knockdown.isDown?{kd:1}:{})}},()=>{const base=currentAvatar()??profile;return {...base,outfit:{...getGameState().wardrobe.equipped}}},camera,currentActivity,combat.receive,(rawX,rawY,rawZ,code)=>{
             let x=rawX,y=rawY,z=rawZ
             if(code==='resume_position'){
               const hazard=findStairwellHazard(x,z)
@@ -2339,10 +2358,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
             crashSession=null;standUpSession=null;pickupSession=null;bikeObstacle='';knockdown.reset();syncKnockdownDomState(false);resetAirTracker(footY)
             resetPoseSpeed()
             checkDutyOutOfShift(x,footY,z)
-          },captureContext,currentMobility,()=>{
+          },captureContext,currentMobility,reason=>{
             if(document.body.dataset.drone==='rc')window.dispatchEvent(new Event('drone:rc'))
             rides?.clearBoatPose(figure);rides?.dismount()
-            window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'此处无法使用载具，已回到步行',ms:2400}}))
+            window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:reason==='occupied'?'这辆车已经有人在用了':'此处无法使用载具，已回到步行',ms:2400}}))
           },async(x,savedY,z,valid)=>{
             // IDOK-634: 联机重连坐标若落在地下楼梯井挖空区，直接按入口外开阔路面采样，避免在地面挖洞处苦等 10s 超时。
             const hazard=findStairwellHazard(x,z)
@@ -3110,6 +3129,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   // A physics trap anywhere in the step must not escape into the animation loop: three would stop it for good (FRONTEND-Y).
   function tick(dt:number){sim.guardTrap('walk:tick',()=>tickWalk(dt),undefined)}
   function tickWalk(dt:number){wheel.sync();if(!active)return
+    if(document.body.dataset.carpool)return // 搭车中：人物和镜头由 carpool 接管
     if(sim.locked){vx=vz=velocity=accumulator=0;return}
     const stuck=held||mpJoining()
     if(mpJoining()){external=null;jumpTimer=0}
@@ -3199,7 +3219,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(rides?.boat){emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));releaseDynamicBike();input.syncRideHud(null,'boat');input.vehicleControls.consumePulses();if(!stuck)rides.advance(Math.min(.25,dt));boatHudBox.probe=null;boatHudBox.heading=rides.heading;boatHudBox.speed=null;boatHudBox.freeKind=null;boatHudBox.isTourBoat=true;boatHudBox.lightOn=readBoatLightLit(!wasBoat);input.syncBoatHud(boatHudBox);if(!wasBoat){if(wasCar||wasBike){applyFootController();wasCar=wasBike=false;driverPose.reset(active)}yaw=rides.heading+.95;sit()}wasBoat=!!rides.boat;follow(dt);combat.hide();net?.tick(dt);return}
     if(wasBoat){wasBoat=false;clearAvatarPose(figure);restoreFootLocomotion(avatar.clips.idle)}
     if((rides?.car||rides?.bike)&&!vehicleCollisionReady(start.x,start.y,start.z)){
-      rides.stop();vx=vz=accumulator=0;bikeObstacle='streaming';return
+      rides.stop();vx=vz=accumulator=0;bikeObstacle='streaming'
+      net?.tick(dt);return // 等碰撞数据时也要继续联机：否则上车状态发不出去，旁人看到的是定住的人（IDOK-839）
     }
     // 拿着鱼竿也能走动（需求方：不要把人固定在原地）；抛出去后走开会自动收线
     const fishingOnFoot=false
@@ -4433,13 +4454,40 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       begin(){emote.stop();cancelSmoke();selectSlot('hand');actionButton.hidden=true;resetMotion();locomotion.halt();stopLocomotionActions();yaw=0;pitch=.38},
       resetView(nextYaw=0,nextPitch=.34){yaw=nextYaw;pitch=nextPitch},
       view:()=>({yaw,pitch,arm}),
-      pose(point:THREE.Vector3,angle:number,clip:string,dt:number,hidden:boolean,orientation?:THREE.Quaternion){
-        steles?.aerialView(point)
-        figure.position.copy(point);if(orientation)figure.quaternion.copy(orientation);else figure.rotation.set(0,angle,0);figure.visible=!hidden;const next=actions.get(clip)
-        if(next&&action!==next)forceLocomotionClip(next);mixer.update(dt);avatarRig.syncPose()
-        const body={x:point.x,y:point.y+cfg.height/2,z:point.z};guarded('heli:pose',()=>{sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body);sim.syncCachedBodyPose(body)},undefined)
-        sim.guardTrap('heli:net',()=>{net?.tick(dt)},undefined)
-      },end(point:THREE.Vector3){steles?.aerialView();figure.visible=true;guarded('heli:end',()=>{sim.sync(point.x,point.z);if(sim.locked)return;place(point.x,point.z,'heli-exit');resetMotion();restoreFootLocomotion(avatar.clips.idle);follow(0,true)},undefined)}},
+      pose:passengerPose,end(point:THREE.Vector3){steles?.aerialView();figure.visible=true;guarded('heli:end',()=>{sim.sync(point.x,point.z);if(sim.locked)return;place(point.x,point.z,'heli-exit');resetMotion();restoreFootLocomotion(avatar.clips.idle);follow(0,true)},undefined)}},
+    carpool:{
+      setOccupied(ids:ReadonlySet<string>){rides?.setOccupied(ids)},
+      clampCamera(from:THREE.Vector3,to:THREE.Vector3){guarded('carpool:camera',()=>{sim.clampCamera(from,to,cfg.camRadius)},undefined)},
+      /** 乘客坐姿：汽车里看不见人，电动车后座摆关节。 */
+      sit(point:THREE.Vector3,angle:number,turn:THREE.Quaternion,kind:string,seat:number,speed:number,dt:number){
+        clearAvatarPose(figure)
+        passengerPose(point,angle,avatar.clips.idle,dt,kind==='car',turn)
+        if(kind!=='car'){seatPose({joints:avatarRig.joints},kind,seat,speed,0);avatarRig.syncPose()}
+      },
+      /** 下车：先找车旁空位，找不到就站在车的位置上。 */
+      exit(mode:'bike'|'car',x:number,y:number,z:number,heading:number){
+        clearAvatarPose(figure)
+        guarded('carpool:exit',()=>{sim.sync(x,z,true)
+        const found=(mode==='car'?sim.findCarDismount(x,z,heading,y):sim.findLocalDismount(x,z,heading,y))??{x,y:y+cfg.height/2+.055,z,rule:'carpool-origin'}
+        place(x,z,'carpool',true,found)
+        figure.visible=true;facing=heading+avatar.yaw;figure.rotation.set(0,facing,0);yaw=heading;external=null;input.clearRun()
+        restoreFootLocomotion(avatar.clips.idle);follow(0,true);resetPoseSpeed()},undefined)
+      },
+      /** 接手驾驶位（mount）或最后一人下车后把车留在本地。 */
+      adopt(spot:{p:number;x:number;y:number;z:number;yaw:number},mount:boolean){
+        if(mount)guarded('carpool:adopt',()=>{
+          clearAvatarPose(figure);sim.sync(spot.x,spot.z,true)
+          const dest={x:spot.x,y:spot.y+cfg.height/2+.055,z:spot.z}
+          sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.syncCachedBodyPose(dest);safe.set(dest.x,dest.y,dest.z)
+          figure.position.set(spot.x,spot.y,spot.z);figure.visible=true;figure.rotation.set(0,spot.yaw,0);yaw=spot.yaw;external=null
+          restoreFootLocomotion(avatar.clips.idle);resetPoseSpeed()
+        },undefined)
+        rides?.adoptCar(spot,mount)
+        if(mount)net?.tick(0) // 立刻上报，不等下一帧：占座 12 秒没确认会被让出来
+      },
+      /** 自己下了车但车上还有人：本地那辆停着的车交给共乘载具显示。 */
+      surrender(){settleCarRollaway();rides?.dropLastCar()},
+    },
     ebike:{
       get state(){return ebikeState},
       triggerCrash(reason:Exclude<EbikeCrashReason,''>='lowside',side:-1|1=1){if(rides?.bike)triggerTwoWheelCrash(reason,side)},
