@@ -73,6 +73,8 @@ export interface BusAgentState {
   committedSignalNode: number
   /** IDOK-753: seconds this bus has stood still in `traffic_wait` (0 while moving or waiting for anything else). */
   trafficStuckSec?: number
+  /** IDOK-802: another bus goes first but cannot get past this one: roll back a little. */
+  makeRoom?: boolean
   /** IDOK-780: the vehicle without a driver the probe ahead found in the lane, the way round it, and the replan timer. */
   unattended?: Solid
   detour?: BusDetour
@@ -455,7 +457,7 @@ export function stepRouteFleet(
       const stopGap = bus.unattended && !beforeStop ? BUS_UNATTENDED_GAP_M : BUS_FOLLOW_STOP_GAP_M
       // Too close to swing out: roll back a little, like a driver would.
       if (
-        bus.unattended && !beforeStop && bus.speed < 0.05 && obsDist < BUS_UNATTENDED_GAP_M &&
+        (bus.makeRoom || (bus.unattended && !beforeStop && obsDist < BUS_UNATTENDED_GAP_M)) && bus.speed < 0.05 &&
         (bus.trafficStuckSec ?? 0) > BUS_REVERSE_AFTER_SEC && (bus.reversedM ?? 0) < BUS_REVERSE_MAX_M
       ) {
         const back = BUS_REVERSE_SPEED_MS * clampedDt

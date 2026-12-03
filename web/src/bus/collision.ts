@@ -25,6 +25,9 @@ import { BUS_HALF_LENGTH_M, BUS_HALF_WIDTH_M, BUS_HEIGHT_M } from './types.ts'
 export interface BusSolidEntry {
   readonly busId: string
   readonly solid: Solid
+  readonly bus: BusAgentState
+  /** IDOK-802: the bus this one lets go first until they have parted. */
+  yieldTo: BusSolidEntry | null
 }
 
 const busEntries = new Map<string, BusSolidEntry>()
@@ -46,6 +49,8 @@ export function syncBusSolid(bus: BusAgentState, groundY: number): void {
   if (!entry) {
     entry = {
       busId: bus.id,
+      bus,
+      yieldTo: null,
       solid: {
         x: bus.pose.x,
         y: groundY,
@@ -289,6 +294,72 @@ const _inspectPedestrian = (ped: Solid): void => {
   }
 }
 
+/** Seconds two buses must both have stood held up next to each other before one is sent off first. */
+const BUS_PAIR_STUCK_S = 3
+/** Centre distance at which two buses have parted. */
+const BUS_PAIR_PARTED_M = 14
+/** A bus that was let go first but stands this long itself no longer holds up the other. */
+const BUS_PAIR_GIVE_UP_S = 15
+
+/**
+ * IDOK-802: two buses of different routes can lock each other: merging into one street they touch, and the step guard
+ * holds the front one while the rear one waits behind it; or both spawn on the same spot by timetable. Settle who goes
+ * first (the one in front, else the smaller id). That bus ignores the other, which stands until they have parted.
+ * Returns true while `own` has to stand for `other`.
+ */
+function settleBusPair(own: BusSolidEntry, other: BusSolidEntry): boolean {
+  const a = own.solid
+  const b = other.solid
+  const dx = b.x - a.x
+  const dz = b.z - a.z
+  if (dx * dx + dz * dz > BUS_PAIR_PARTED_M * BUS_PAIR_PARTED_M || Math.abs(a.y - b.y) > 3.2) {
+    if (own.yieldTo === other) own.yieldTo = null
+    if (other.yieldTo === own) other.yieldTo = null
+    return false
+  }
+  if (own.yieldTo !== other && other.yieldTo !== own) {
+    const aux = Math.sin(a.yaw)
+    const auz = Math.cos(a.yaw)
+    const bux = Math.sin(b.yaw)
+    const buz = Math.cos(b.yaw)
+    const stuck = (own.bus.trafficStuckSec ?? 0) > BUS_PAIR_STUCK_S && (other.bus.trafficStuckSec ?? 0) > BUS_PAIR_STUCK_S
+    // Oncoming buses in neighbouring lanes stand close without being in each other's way.
+    const reach = !stuck ? 0 : aux * bux + auz * buz < -0.5 ? 0.1 : 1.2
+    if (busObbDepth(a.x, a.z, a.yaw, b.x, b.z, b.yaw, b.halfWidth + reach, b.halfLength + reach) <= 0.03) return false
+    const otherAhead = dx * aux + dz * auz
+    const ownAhead = -(dx * bux + dz * buz)
+    const ownFirst = otherAhead < -0.5 && ownAhead > 0.5 ? true
+      : otherAhead > 0.5 && ownAhead < -0.5 ? false
+        : own.busId < other.busId
+    if (ownFirst) other.yieldTo ??= own
+    else own.yieldTo ??= other
+  }
+  return own.yieldTo === other && (other.bus.trafficStuckSec ?? 0) < BUS_PAIR_GIVE_UP_S
+}
+
+/** Deeper than this two buses already stand in each other (spawned so), and only driving on parts them. */
+const BUS_PAIR_INSIDE_M = 0.3
+/** Clearance the other rolls back to. */
+const BUS_PAIR_ROOM_M = 0.8
+/** The bus let go first waits this long for the other to roll back before it squeezes past. */
+const BUS_PAIR_SQUEEZE_S = 12
+
+/** May the step guard of `bus` ignore `solid`: it goes first, and the other cannot make room by rolling back? */
+function squeezesPast(bus: BusAgentState, solid: Solid): boolean {
+  if (!goesBefore(bus.id, solid)) return false
+  const entry = busEntries.get(bus.id)
+  if (!entry) return false
+  if ((bus.trafficStuckSec ?? 0) > BUS_PAIR_SQUEEZE_S) return true
+  const own = entry.solid
+  return busObbDepth(own.x, own.z, own.yaw, solid.x, solid.z, solid.yaw, solid.halfWidth, solid.halfLength) > BUS_PAIR_INSIDE_M
+}
+
+/** Was `busId` let go first before the bus `solid` belongs to? */
+function goesBefore(busId: string, solid: Solid): boolean {
+  const leader = solid.busId ? busEntries.get(solid.busId)?.yieldTo : null
+  return !!leader && leader.busId === busId
+}
+
 export function probeAheadTrafficDistance(
   busId: string,
   pose: TrafficProbePoint,
@@ -313,7 +384,11 @@ export function probeAheadTrafficDistance(
       }
     }
   }
-  if (bus) bus.unattended = undefined
+  const wasMakingRoom = bus?.makeRoom
+  if (bus) {
+    bus.unattended = undefined
+    bus.makeRoom = false
+  }
   if (!_hasCandidateNear) return Infinity
 
   const poly = bus?.polyline
@@ -354,11 +429,24 @@ export function probeAheadTrafficDistance(
   visitTrafficPedestrians(_probeSamples[0].x, _probeSamples[0].z, _inspectPedestrian)
   visitTrafficPedestrians(_probeSamples[2].x, _probeSamples[2].z, _inspectPedestrian)
 
+  const own = busEntries.get(busId)
   const active = getActiveBusSolids()
   for (let i = 0; i < active.length; i++) {
     const s = active[i]
     if (s.busId === busId) continue
-    _inspectVehicleOrBus(s)
+    const other = s.busId ? busEntries.get(s.busId) : undefined
+    if (own && other && settleBusPair(own, other)) {
+      _curMinGap = 0
+      _curBlocker = null
+      _curUnattended = null
+      // Once asked, keep rolling until there is room to spare, instead of inching back each time the other is held.
+      if (bus && (wasMakingRoom || (other.bus.trafficStuckSec ?? 0) > 0.5)) {
+        bus.makeRoom = busObbDepth(
+          own.solid.x, own.solid.z, own.solid.yaw, s.x, s.z, s.yaw, s.halfWidth + BUS_PAIR_ROOM_M, s.halfLength + BUS_PAIR_ROOM_M,
+        ) > 0
+      }
+    }
+    if (!goesBefore(busId, s)) _inspectVehicleOrBus(s)
   }
 
   // (TS narrows the module-level `let` to null here; the probe callbacks above assign it.)
@@ -535,7 +623,7 @@ function _evalBusStepBlocked(bus: BusAgentState, polyline: BusRoutePolyline, d: 
   if (!_guardBlocked) {
     for (let i = 0; i < active.length; i++) {
       const s = active[i]
-      if (s.busId === bus.id) continue
+      if (s.busId === bus.id || squeezesPast(bus, s)) continue
       _checkBusStepSolid(s)
       if (_guardBlocked) break
     }

@@ -2,11 +2,12 @@
 // The bus is stepped the way bus/schedule.ts steps it: the real probe ahead (brake) plus the real step guard.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {Traffic} from '../web/src/traffic/sim.ts'
 import {clearRegisteredBusSolids,useTrafficSolids} from '../web/src/traffic/contact.ts'
 import {BusRoutePolyline,createPolylineSample} from '../web/src/bus/polyline.ts'
-import {clampBusStepAgainstTraffic,clearBusSolids,probeAheadTrafficDistance,syncBusSolid} from '../web/src/bus/collision.ts'
-import {BUS_FOLLOW_SAFE_GAP_M,BUS_FOLLOW_STOP_GAP_M} from '../web/src/bus/schedule.ts'
+import {clampBusStepAgainstTraffic,clearBusSolids,isBusJunctionExitBlocked,probeAheadTrafficDistance,syncBusSolid} from '../web/src/bus/collision.ts'
+import {BUS_FOLLOW_SAFE_GAP_M,BUS_FOLLOW_STOP_GAP_M,createRouteFleet,stepRouteFleet} from '../web/src/bus/schedule.ts'
 import {BUS_HALF_LENGTH_M,BUS_HALF_WIDTH_M} from '../web/src/bus/types.ts'
 
 const DT=.05
@@ -86,4 +87,54 @@ test('the reported case: a scooter in front of the turning bus moves out of its 
   assert.ok(r.travelled>=60,`bus moved ${r.travelled.toFixed(1)} m`)
   assert.ok(!r.faded,'scooter faded out')
   assert.ok(r.longestStand<=10,`bus stood ${r.longestStand.toFixed(1)} s`)
+})
+
+// IDOK-802: buses of two routes that join the same street (11路 and 2路 at 十字街) must not drive through each other.
+test('two buses whose bodies overlap on a shared street part instead of driving through each other',()=>{
+  clearBusSolids();clearRegisteredBusSolids()
+  const mk=(id,s,speed)=>{
+    const bus={id,routeId:id,polyline:new BusRoutePolyline({id,points:POINTS,stops:[],signals:[]}),s,speed,motion:'cruising',atStopIndex:-1,pose:createPolylineSample(),trafficStuckSec:0}
+    bus.polyline.sample(bus.s,bus.pose);syncBusSolid(bus,0);return bus
+  }
+  // 'merging' joins level with 'main' (centres 3 m apart), as a bus turning in from a side street does.
+  const main=mk('bus-11-0',60,6),merging=mk('bus-2-0',57,6)
+  let worstAfter=0
+  for(let tick=0;tick<30/DT;tick++){
+    stepBus(merging);stepBus(main)
+    if(tick>12/DT){
+      const body=bus=>({x:bus.pose.x,z:bus.pose.z,yaw:bus.pose.yaw,halfWidth:BUS_HALF_WIDTH_M,halfLength:BUS_HALF_LENGTH_M})
+      const a=body(main),b=body(merging)
+      worstAfter=Math.max(worstAfter,overlap(a,b))
+    }
+  }
+  assert.ok(worstAfter<=.05,`buses still overlap by ${worstAfter.toFixed(2)} m after 12 s`)
+})
+
+// IDOK-802: the reported jam, on the real routes: 2路 turns at 十字街 into the street 11路 comes down.
+const ROUTES=JSON.parse(readFileSync(new URL('../web/src/bus/routes-data.json',import.meta.url),'utf8')).routes
+const EPOCH=1764700000
+const ENV={aheadObstacleDistance:probeAheadTrafficDistance,isJunctionExitBlocked:isBusJunctionExitBlocked}
+function runPair(sA,sB,seconds){
+  clearBusSolids();clearRegisteredBusSolids();useTrafficSolids(undefined)
+  const buses=[['11',sA],['2',sB]].map(([id,s])=>{
+    const polyline=new BusRoutePolyline(ROUTES.find(r=>r.id===id)),bus=createRouteFleet(polyline,EPOCH)[0]
+    bus.s=polyline.wrap(s);bus.nextStopIndex=polyline.nextStopIndex(bus.s,.5);polyline.sample(bus.s,bus.pose);syncBusSolid(bus,bus.pose.y)
+    return bus
+  })
+  let worst=0,longest=0,last=0
+  const body=bus=>({x:bus.pose.x,z:bus.pose.z,yaw:bus.pose.yaw,halfWidth:BUS_HALF_WIDTH_M,halfLength:BUS_HALF_LENGTH_M})
+  for(let t=0;t<seconds;t+=DT){
+    for(const bus of buses)stepRouteFleet([bus],DT,EPOCH+t,ENV)
+    for(const bus of buses)syncBusSolid(bus,bus.pose.y)
+    last=overlap(body(buses[0]),body(buses[1]));worst=Math.max(worst,last)
+    longest=Math.max(longest,...buses.map(bus=>bus.trafficStuckSec??0))
+  }
+  return {worst,last,longest}
+}
+test('11路 and 2路 merging at 十字街 neither lock each other nor overlap',()=>{
+  for(let off=-12;off<=12;off+=2){
+    const r=runPair(4862,5620+off,90)
+    assert.ok(r.longest<=20,`offset ${off}: stood ${r.longest.toFixed(1)} s`)
+    assert.ok(r.worst<=.1,`offset ${off}: overlapped ${r.worst.toFixed(2)} m`)
+  }
 })
