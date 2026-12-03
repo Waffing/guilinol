@@ -59,7 +59,7 @@ function landmarkFiles(): Plugin {
 
 function rapierExternalWasm(): Plugin {
   const inlineBase64 = /oC\.toByteArray\("AGFzbQE[A-Za-z0-9+/=]+"\)(?:\.buffer)?/
-  const loaderPath = join(root, 'web/src/lib/rapier-wasm.ts').replace(/\\/g, '/')
+  const loaderPath = join(root, 'web/src/ui/rapier-recovery.ts').replace(/\\/g, '/')
   return {
     name: 'rapier-external-wasm',
     enforce: 'pre',

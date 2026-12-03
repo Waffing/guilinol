@@ -3,7 +3,8 @@ import railwayStyle from '../../../pipeline/railway-style.json'
 import {shareAtmosphere} from './atmosphere'
 import {cityUpgradeUniforms} from '../city-upgrade/state'
 import {groundUpgradeUniforms,sharedGroundDetailTexture} from './urban-ground'
-import {verifyKtx2Transcoder} from '../lib/rapier-wasm'
+import {verifyKtx2Transcoder, type TranscoderAssets} from '../lib/rapier-wasm'
+import {waitForAssetRetry} from '../ui/gl-lost'
 
 export const tileConfig={enabled:true,radius:400,bump:.35,metres:{wall:4,roof:4,road:3,sidewalk:2,bank:3}}
 type Channel=keyof typeof tileConfig.metres
@@ -12,9 +13,29 @@ const ready={value:false}
 let ktx2Promise:Promise<import('three/addons/loaders/KTX2Loader.js').KTX2Loader>|null=null
 export function sharedKtx2Loader(renderer:THREE.WebGLRenderer){
   return ktx2Promise??=(async()=>{
-    await verifyKtx2Transcoder('./basis/')
+    const validated: Partial<TranscoderAssets> = {}
+    let assets: TranscoderAssets
+    for (let round = 0; ; round++) {
+      try { assets = await verifyKtx2Transcoder('./basis/', {round, validated}); break }
+      catch (error) {
+        if (!(error instanceof Error) || !('assetFailure' in error)) throw error
+        await waitForAssetRetry('texture')
+      }
+    }
     const {KTX2Loader}=await import('three/addons/loaders/KTX2Loader.js')
-    return new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(2).detectSupport(renderer)
+    const urls = new Map([
+      ['basis_transcoder.js', URL.createObjectURL(new Blob([assets.js]))],
+      ['basis_transcoder.wasm', URL.createObjectURL(new Blob([assets.wasm]))],
+    ])
+    const manager = new THREE.LoadingManager().setURLModifier(url => urls.get(url) ?? url)
+    try {
+      const loader = new KTX2Loader(manager).setWorkerLimit(2).detectSupport(renderer)
+      await loader.init()
+      return loader
+    } finally {
+      for (const url of urls.values()) URL.revokeObjectURL(url)
+      urls.clear()
+    }
   })().catch(error=>{ktx2Promise=null;throw error})
 }
 export async function loadTiles(renderer:THREE.WebGLRenderer){

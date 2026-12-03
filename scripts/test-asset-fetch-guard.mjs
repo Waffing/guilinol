@@ -5,6 +5,7 @@ import { transformSync } from 'esbuild'
 import {
   fetchValidatedAsset,
   fetchValidatedWasm,
+  loadRapierWasm,
   hasMagicBytes,
   hasWasmMagic,
   isHtmlContentType,
@@ -14,6 +15,27 @@ import {
 } from '../web/src/lib/rapier-wasm.ts'
 
 const VALID_WASM = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]).buffer
+
+test('Rapier backs off across 502 and transport failures without changing diagnostic URLs', async t => {
+  const url = '/assets/r.wasm?v=build#hash'
+  const delays = [], urls = []
+  let recover = true
+  t.mock.method(globalThis, 'setTimeout', (callback, delay) => { delays.push(delay); queueMicrotask(callback) })
+  t.mock.method(globalThis, 'fetch', async request => {
+    urls.push(request)
+    if (urls.length === 1) return new Response(null, { status: 502 })
+    if (!recover || urls.length === 2) throw new TypeError('Load failed')
+    return new Response(VALID_WASM)
+  })
+  assert.deepEqual(await loadRapierWasm(url), VALID_WASM)
+  assert.deepEqual(urls, [url, '/assets/r.wasm?v=build&r=1#hash', '/assets/r.wasm?v=build&r=2#hash'])
+  assert.deepEqual(delays, [300, 800])
+  recover = false
+  urls.length = delays.length = 0
+  await assert.rejects(loadRapierWasm(url), error => error.assetFailure.url === url && error.cause.message === 'Load failed')
+  assert.deepEqual(delays, [300, 800, 2000, 4000])
+  assert.equal(new Set(urls).size, 5)
+})
 
 test('fetchValidatedWasm retries once after transient network/HTML/truncation error and returns ArrayBuffer', async () => {
   let calls = 0
@@ -79,7 +101,7 @@ test('verifyKtx2Transcoder rejects SPA HTML fallback before KTX2Loader can creat
           return new Response(VALID_WASM, { status: 200, headers: { 'content-type': 'application/wasm' } })
         },
       }),
-    /HTML/,
+    error => error.assetFailure?.reason === 'html-content-type' && /HTML/.test(error.cause.message),
   )
 
   await verifyKtx2Transcoder('./basis/', {
@@ -107,7 +129,7 @@ test('rapierExternalWasm transform produces valid JS calling __loadRapierWasm in
   assert.equal(inlineBase64.test(src), true)
   const transformed =
     `import __rapierWasmUrl from './rapier_wasm3d_bg.wasm?url';\n` +
-    `import { loadRapierWasm as __loadRapierWasm } from './web/src/lib/rapier-wasm.ts';\n` +
+    `import { loadRapierWasm as __loadRapierWasm } from './web/src/ui/rapier-recovery.ts';\n` +
     src.replace(inlineBase64, '(yield __loadRapierWasm(__rapierWasmUrl))')
   assert.equal(transformed.includes('module_or_path:(yield __loadRapierWasm(__rapierWasmUrl))'), true)
   // Ensure esbuild parses the transformed bundle cleanly with zero syntax errors.
@@ -190,7 +212,7 @@ test('fetchValidatedWasm updates failure reason on network throw without leaking
     assert.equal(attempt, 2)
     assert.equal(localInfo?.url, '/assets/rapier.wasm')
     assert.equal(localInfo?.status, undefined)
-    assert.equal(localInfo?.reason, 'network-error: Failed to fetch')
+    assert.equal(localInfo?.reason, 'network-transport')
   } finally {
     setAssetFailureReporter(null)
   }

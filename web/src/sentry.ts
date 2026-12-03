@@ -1,6 +1,7 @@
 // Sentry 前端错误上报。DSN 由构建期注入（VITE_SENTRY_DSN），公开仓库里不存任何 key。
 // 只在有 DSN 时初始化：本地开发或没配 DSN 的构建保持原来的行为，不额外加载 SDK。
 import * as Sentry from '@sentry/browser'
+import type {AssetFetchFailure} from './lib/rapier-wasm'
 import {isUserScriptThrow} from './lib/error-normalize'
 import type {SeverityLevel} from '@sentry/browser'
 import {EXPECTED_ABORT_MESSAGE_RE, INJECTED_JSBRIDGE_RE, THIRD_PARTY_WEBVIEW_ERROR_RE, hasOwnOriginFrame, isExpectedAbort, isFramelessSyntaxError, isInjectedRejectionEvent, isInjectedRejectionObject, isThirdPartyWebViewError, isTransportTypeError} from './lib/error-normalize'
@@ -35,6 +36,22 @@ const tracesSampleRate = 0.1
 export const sentryEnabled = Boolean(dsn) && production
 
 let state: (() => { mode: string; x: number; z: number }) | undefined
+const warnedAssets = new Set<string>()
+
+export function reportAssetTransport(info: AssetFetchFailure): boolean {
+  if (info.reason !== 'network-transport' && !info.reason.startsWith('network-error')) return false
+  if (!sentryEnabled) return true
+  breadcrumb('assetTransportFailure', {...info})
+  if (warnedAssets.has(info.url)) return true
+  warnedAssets.add(info.url)
+  const key = `glol.assetTransport:${info.url}`
+  try {
+    if (sessionStorage.getItem(key)) return true
+    sessionStorage.setItem(key, '1')
+  } catch {}
+  captureSignal('asset_fetch_transport_failed', {...info}, {level: 'warning', fingerprint: ['asset_fetch_transport_failed']})
+  return true
+}
 /** telemetry 提供的当前玩法/位置快照，用来给事件打标签（同一个玩家位置便于复现）。 */
 export function setSentryState(read: () => { mode: string; x: number; z: number }) {
   state = read
@@ -78,6 +95,9 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
     ],
     beforeSend(event, hint) {
       if (!isProductionBrowser()) return null
+      const wrapped = hint?.originalException as {assetFailure?: AssetFetchFailure} | undefined
+      const info = wrapped?.assetFailure
+      if (typeof info?.reason === 'string' && typeof info.url === 'string' && reportAssetTransport(info)) return null
       if (isUserScriptThrow(hint?.originalException, event)) return null
       if (isExpectedAbort(hint?.originalException)) return null
       if (isThirdPartyWebViewError(hint?.originalException, event.message)) return null

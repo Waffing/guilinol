@@ -245,7 +245,9 @@ export async function fetchValidatedWasm(
   options: {
     fetchFn?: typeof fetch
     retries?: number
-    retryDelayMs?: number
+    retryDelayMs?: number | ((retry: number) => number)
+    requestUrl?: (attempt: number) => string
+    failureMessage?: string
     signal?: AbortSignal
     onFailure?: AssetFailureReporter
   } = {},
@@ -261,7 +263,7 @@ export async function fetchValidatedWasm(
     let responseStatus: number | undefined
     let responseContentType: string | undefined
     try {
-      const response = await fetchFn(url, { credentials: 'same-origin', signal: options.signal })
+      const response = await fetchFn(options.requestUrl?.(attempt) ?? url, { credentials: 'same-origin', signal: options.signal })
       responseStatus = response.status
       responseContentType = response.headers.get('content-type') ?? ''
       if (!response.ok) {
@@ -308,34 +310,44 @@ export async function fetchValidatedWasm(
           url,
           ...(responseStatus !== undefined ? { status: responseStatus } : {}),
           ...(responseContentType !== undefined ? { contentType: responseContentType } : {}),
-          reason: message ? `network-error: ${message}` : 'network-error',
+          reason: transportReason(message),
         }
       }
       if (options.signal?.aborted) throw error
       if (attempt < retries) {
-        console.warn('[wasm] fetch failed, retrying once', { url, attempt: attempt + 1, reason: lastInfo.reason }, error)
-        await wait(retryDelayMs, options.signal)
+        console.warn('[wasm] fetch failed, retrying', { url, attempt: attempt + 1, reason: lastInfo.reason }, error)
+        await wait(typeof retryDelayMs === 'number' ? retryDelayMs : retryDelayMs(attempt), options.signal)
         continue
       }
     }
   }
 
   ;(options.onFailure ?? reportAssetFailure)(lastInfo, lastError)
-  const wrapped = Object.assign(new Error('物理引擎资源加载失败，请检查网络后刷新重试', { cause: lastError }), {
+  const wrapped = Object.assign(new Error(options.failureMessage ?? '物理引擎资源加载失败，请检查网络后刷新重试', { cause: lastError }), {
     assetFailure: lastInfo,
   })
   throw wrapped
 }
 
-export async function loadRapierWasm(url: string): Promise<ArrayBuffer> {
-  return fetchValidatedWasm(url, {
-    retries: 1,
-    retryDelayMs: 450,
-    onFailure(info, error) {
-      reportAssetFailure(info, error)
+const bootstrapDelays = [300, 800, 2000, 4000] as const
+function bootstrapPolicy(url: string, round: number) {
+  return {
+    retries: bootstrapDelays.length,
+    retryDelayMs: (retry: number) => bootstrapDelays[retry],
+    requestUrl(attempt: number) {
+      const retry = round * (bootstrapDelays.length + 1) + attempt
+      if (!retry) return url
+      const [path, fragment] = url.split(/#(.*)/s)
+      return `${path}${path.includes('?') ? '&' : '?'}r=${retry}${fragment === undefined ? '' : '#' + fragment}`
     },
-  })
+  }
 }
+
+export async function loadRapierWasm(url: string, round = 0): Promise<ArrayBuffer> {
+  return fetchValidatedWasm(url, bootstrapPolicy(url, round))
+}
+
+export interface TranscoderAssets { js: string; wasm: ArrayBuffer }
 
 export async function verifyKtx2Transcoder(
   basePath: string,
@@ -345,14 +357,18 @@ export async function verifyKtx2Transcoder(
     retryDelayMs?: number
     signal?: AbortSignal
     onFailure?: AssetFailureReporter
+    round?: number
+    validated?: Partial<TranscoderAssets>
   } = {},
-): Promise<void> {
+): Promise<TranscoderAssets> {
   const fetchFn = options.fetchFn ?? fetch
-  const retries = options.retries ?? 1
-  const retryDelayMs = options.retryDelayMs ?? 350
   const prefix = basePath.endsWith('/') ? basePath : `${basePath}/`
   const jsUrl = `${prefix}basis_transcoder.js`
   const wasmUrl = `${prefix}basis_transcoder.wasm`
+  const round = options.round ?? 0
+  const policy = bootstrapPolicy(jsUrl, round)
+  const retries = options.retries ?? policy.retries
+  const validated = options.validated ?? {}
 
   const checkJs = async () => {
     let lastError: unknown
@@ -362,7 +378,7 @@ export async function verifyKtx2Transcoder(
       let responseStatus: number | undefined
       let responseContentType: string | undefined
       try {
-        const response = await fetchFn(jsUrl, { credentials: 'same-origin', signal: options.signal })
+        const response = await fetchFn(policy.requestUrl(attempt), { credentials: 'same-origin', signal: options.signal })
         responseStatus = response.status
         responseContentType = response.headers.get('content-type') ?? ''
         if (!response.ok) {
@@ -382,7 +398,7 @@ export async function verifyKtx2Transcoder(
           lastInfo = attemptInfo
           throw new Error('basis_transcoder.js returned HTML or empty body')
         }
-        return
+        return text
       } catch (error) {
         lastError = error
         if (!attemptInfo) {
@@ -391,28 +407,33 @@ export async function verifyKtx2Transcoder(
             url: jsUrl,
             ...(responseStatus !== undefined ? { status: responseStatus } : {}),
             ...(responseContentType !== undefined ? { contentType: responseContentType } : {}),
-            reason: message ? `network-error: ${message}` : 'network-error',
+            reason: transportReason(message),
           }
         }
         if (options.signal?.aborted) throw error
         if (attempt >= retries) {
           ;(options.onFailure ?? reportAssetFailure)(lastInfo, error)
-          throw error
+          throw Object.assign(new Error(`纹理转码器资源加载失败：${lastInfo.reason}`, { cause: error }), { assetFailure: lastInfo })
         }
-        await wait(retryDelayMs, options.signal)
+        await wait(options.retryDelayMs ?? policy.retryDelayMs(attempt), options.signal)
       }
     }
     throw lastError
   }
 
-  await Promise.all([
-    checkJs(),
-    fetchValidatedWasm(wasmUrl, {
+  const [js, wasm] = await Promise.allSettled([
+    validated.js ?? checkJs().then(text => validated.js = text),
+    validated.wasm ?? fetchValidatedWasm(wasmUrl, {
+      ...bootstrapPolicy(wasmUrl, round),
+      failureMessage: '纹理转码器资源加载失败',
       fetchFn,
       retries,
-      retryDelayMs,
+      retryDelayMs: options.retryDelayMs ?? policy.retryDelayMs,
       signal: options.signal,
       onFailure: options.onFailure ?? reportAssetFailure,
-    }),
+    }).then(bytes => validated.wasm = bytes),
   ])
+  if (js.status === 'rejected') throw js.reason
+  if (wasm.status === 'rejected') throw wasm.reason
+  return { js: js.value, wasm: wasm.value }
 }
