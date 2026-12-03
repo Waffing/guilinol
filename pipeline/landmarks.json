@@ -1,4 +1,7 @@
 [
+  {"id":"yushan_gate","name":"虞山公园西门","anchor":[110.2956012,25.3025751],"rotation":76.0,"model":"landmarks/yushan_gate.glb","collision":"mesh","treeClearingsMeters":[[[-6.06,7.76],[-1.7,-9.7],[6.06,-7.76],[1.7,9.7]]]},
+  {"id":"yushan_bridge","name":"虞山桥桥墩","anchor":[110.301650625,25.3011275],"rotation":0.0,"model":"landmarks/yushan_bridge.glb","collision":"mesh"},
+  {"id":"yudi_temple","name":"虞帝庙","anchor":[110.2967753,25.3012879],"rotation":-14.5,"model":"landmarks/yudi_temple.glb","collision":"mesh","replacePolygons":[[[110.29686554121153,25.30132409235625],[110.29683574975174,25.301215567748294],[110.29663714001987,25.301260786334943],[110.29667686196625,25.301369310942896],[110.29686554121153,25.30132409235625]]],"treeClearingsMeters":[[[-10.61,-14.1],[16.11,-7.19],[10.61,14.1],[-16.11,7.19]]]},
   {"id":"chuanshan_gate","name":"穿山公园入口","anchor":[110.2994331,25.2571092],"rotation":0,"model":"landmarks/chuanshan_gate.glb","collision":"mesh"},
   {"id":"xiaodongjiang_bank","name":"小东江岸","anchor":[110.2980627677,25.2552563894],"rotation":0,"model":"landmarks/xiaodongjiang_bank.glb","collision":"mesh"},
   {"id":"shoufo_pagoda","name":"塔山寿佛塔","anchor":[110.2952882,25.2548627],"rotation":0,"model":"landmarks/shoufo_pagoda.glb","collision":"mesh"},
