@@ -49,6 +49,9 @@ const yawAlong=-Math.atan2(U[1],U[0])
 const skewX=U[0]*SKEW+N[0],skewZ=U[1]*SKEW+N[1]
 const yawPortal=-Math.atan2(skewZ,skewX),perV=Math.hypot(skewX,skewZ)
 
+/** Underside of the railway deck in world metres; anything above it is over the underpass, not in it. */
+export const MINZU_SOFFIT_Y=158.7
+
 /** True where the structure replaces a lamp, hedge, planter or median rail. Parked bikes (decor 3) stay. */
 export function insideMinzuUnderpass(x:number,z:number,margin=0){
   const [s,v]=frame(x,z)

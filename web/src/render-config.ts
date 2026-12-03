@@ -1,3 +1,7 @@
+import {isStrictMobileDevice} from './strict-mobile.ts'
+
+export {isStrictMobileDevice}
+
 export type RenderPresetId = 'fast' | 'balanced' | 'far' | 'custom'
 export type RenderRangePreset = RenderPresetId
 export type RenderConfigSource = 'url' | 'storage' | 'default'
@@ -22,12 +26,6 @@ export const RENDER_RADIUS_DEFAULT = 480
 export const RENDER_RADIUS_MOBILE_DEFAULT = 256
 export const RENDER_STORAGE_KEY = 'glol.render-range'
 export const RENDER_RANGE_STORAGE_KEY = RENDER_STORAGE_KEY
-
-/** Strict mobile/touch-only check (IDOK-235 / IDOK-672): excludes touchscreen laptops with a fine pointer. */
-export function isStrictMobileDevice(): boolean {
-  if (typeof matchMedia !== 'function') return false
-  return matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches
-}
 
 function defaultRenderConfig(): RenderRangeConfig {
   if (isStrictMobileDevice()) {

@@ -289,6 +289,39 @@ export function currentMirrorLevel(camera:THREE.PerspectiveCamera) {
   }
   return level
 }
+
+/**
+ * IDOK-447: zero-allocation horizontal distance (m) from (x, z) to the nearest live/far water surface,
+ * capped at `maxDist` so ambient water audio reads world water data directly without duplicating polygons.
+ */
+export function distanceToWater(x:number, z:number, maxDist=96):number {
+  let bestSq = maxDist * maxDist
+  for (const patch of live) {
+    const {min, max} = patch.box
+    const dx = x < min.x ? min.x - x : x > max.x ? x - max.x : 0
+    const dz = z < min.z ? min.z - z : z > max.z ? z - max.z : 0
+    if (dx * dx + dz * dz >= bestSq) continue
+    for (const probe of patch.probes) {
+      const pdx = probe.x - x
+      const pdz = probe.z - z
+      const dSq = pdx * pdx + pdz * pdz
+      if (dSq < bestSq) bestSq = dSq
+    }
+  }
+  if (bestSq < maxDist * maxDist) {
+    // Probes sit on 12 m cell centers (~6 m half-cell radius to shoreline).
+    return Math.max(0, Math.sqrt(bestSq) - 6)
+  }
+  for (const fp of farPatches) {
+    if (fp.hidden) continue
+    const {min, max} = fp.box
+    const dx = x < min.x ? min.x - x : x > max.x ? x - max.x : 0
+    const dz = z < min.z ? min.z - z : z > max.z ? z - max.z : 0
+    const dSq = dx * dx + dz * dz
+    if (dSq < bestSq) bestSq = dSq
+  }
+  return Math.sqrt(bestSq)
+}
 // skip: the first frame is budgeted (≤2 s), so the mirror starts one frame later with a sky-tint fallback.
 export function prepareMirror(camera:THREE.PerspectiveCamera,skip:boolean,blocked?:(eye:THREE.Vector3,water:THREE.Vector3)=>boolean){
   const now=performance.now()

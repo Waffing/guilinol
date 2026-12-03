@@ -64,6 +64,7 @@
     "verify:ride": "node scripts/ride.mjs && node scripts/verify-zone-impact.mjs bike bicycle",
     "verify:ride:stunt": "node scripts/ride-stunt.mjs",
     "verify:ride-audio": "node scripts/ride-audio-levels.mjs",
+    "verify:ambient": "node scripts/verify-ambient.mjs",
     "verify:car": "node scripts/car.mjs",
     "verify:drive": "node scripts/drive.mjs && npm run verify:car && node scripts/verify-zone-impact.mjs car",
     "verify:traffic": "node --import tsx --test web/src/walk/vehicle-launch.test.mjs scripts/test-traffic-knock-overtake.mjs scripts/test-npc-pose-and-sidewalk.mjs && tsx scripts/test-traffic-wall.ts && node --experimental-strip-types scripts/verify-traffic-recovery.mjs && node --experimental-strip-types scripts/verify-traffic.mjs && node --experimental-strip-types scripts/verify-traffic-popin.mjs && node scripts/traffic-street.mjs",

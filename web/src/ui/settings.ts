@@ -6,7 +6,8 @@ import './settings.css'
 import {DEFAULT_PREFS, onPrefs, prefs, setPrefs, THUMB_SCALE_MAX, THUMB_SCALE_MIN, WATERMARK_COLORS, type StatsPrefs, type ThumbLayout, type WatermarkAlign, type WatermarkInfo, type WatermarkOverPlace, type WatermarkStyle} from './prefs'
 import {ACTIONS, binding, bindingLabel, findScopeKeyConflicts, isCustom, keyLabel, reservedFor, resetBindings, setBinding, type Action} from '../input/keymap'
 import {effectiveViewMode, isFirstPerson, onViewMode, setViewMode, viewModeLabel} from '../walk/view-mode'
-import {masterVolume,setMasterVolume,rideSoundMuted,setRideSoundMuted,RIDE_SOUND_EVENT} from '../walk/ride-sound-pref'
+import {masterVolume,setMasterVolume,rideSoundMuted,setRideSoundMuted,RIDE_SOUND_EVENT,VOLUME_EVENT} from '../walk/ride-sound-pref'
+import {AMBIENT_PREF_EVENT,ambientEnabled,ambientVolume,setAmbientEnabled,setAmbientVolume} from '../ambient/pref'
 import {touchUi} from './input-mode'
 
 const STAT_ROWS: [keyof StatsPrefs, string, string][] = [
@@ -82,8 +83,10 @@ function build() {
         <p class="set-note">仅个人 / 预览可用，联机时自动关闭；开启后先传送到当前位置，再随你移动。经纬度只在本机用。</p>
       </section>
       <section class="set-block">${head('sound', '声音')}
-        <label class="set-row set-row--range">${what('总音量', '骑车和鸣笛')}<span class="set-val" data-volume-out></span><input class="set-range" data-volume type="range" min="0" max="1" step="0.01"></label>
+        <label class="set-row set-row--range">${what('总音量', '骑车、鸣笛与环境声')}<span class="set-val" data-volume-out></span><input class="set-range" data-volume type="range" min="0" max="1" step="0.01"></label>
         <label class="set-row">${what('静音', '关掉全部游戏音效')}${toggle('data-mute')}</label>
+        <label class="set-row">${what('环境声', '街道、江水、山鸟、雨声与脚步')}${toggle('data-ambient')}</label>
+        <label class="set-row set-row--range" data-ambient-vol-row>${what('环境音量', '随总音量与静音联动')}<span class="set-val" data-ambient-volume-out></span><input class="set-range" data-ambient-volume type="range" min="0" max="1" step="0.01"></label>
       </section>
       <section class="set-block" data-dev-only>${head('gauge', '读数显示')}
         ${STAT_ROWS.map(([id, label, hint]) => `<label class="set-row">${what(label, hint)}${toggle(`data-stat="${id}"`)}</label>`).join('')}
@@ -161,9 +164,30 @@ function build() {
   const emotes=mask.querySelector<HTMLInputElement>('[data-emotes]')!
   const volume=mask.querySelector<HTMLInputElement>('[data-volume]')!,mute=mask.querySelector<HTMLInputElement>('[data-mute]')!
   const volumeOut=mask.querySelector<HTMLElement>('[data-volume-out]')!,showVolume=()=>{volumeOut.textContent=`${Math.round(volume.valueAsNumber*100)}%`;fill(volume)}
-  volume.value=String(masterVolume());showVolume();volume.oninput=()=>{setMasterVolume(volume.valueAsNumber);showVolume()}
-  mute.checked=rideSoundMuted();mute.onchange=()=>setRideSoundMuted(mute.checked)
-  window.addEventListener(RIDE_SOUND_EVENT,()=>{mute.checked=rideSoundMuted()})
+  const ambientToggle=mask.querySelector<HTMLInputElement>('[data-ambient]')!
+  const ambientVol=mask.querySelector<HTMLInputElement>('[data-ambient-volume]')!
+  const ambientVolOut=mask.querySelector<HTMLElement>('[data-ambient-volume-out]')!
+  const ambientVolRow=mask.querySelector<HTMLElement>('[data-ambient-vol-row]')!
+  const paintSound=()=>{
+    volume.value=String(masterVolume());showVolume()
+    const muted=rideSoundMuted()
+    mute.checked=muted
+    const ambOn=ambientEnabled()
+    ambientToggle.checked=ambOn
+    ambientVol.value=String(ambientVolume())
+    ambientVolOut.textContent=`${Math.round(ambientVol.valueAsNumber*100)}%`
+    fill(ambientVol)
+    ambientVolRow.classList.toggle('is-dim',muted||!ambOn)
+  }
+  paintSound()
+  volume.oninput=()=>{setMasterVolume(volume.valueAsNumber);showVolume()}
+  mute.onchange=()=>{setRideSoundMuted(mute.checked);paintSound()}
+  ambientToggle.onchange=()=>{setAmbientEnabled(ambientToggle.checked);paintSound()}
+  ambientVol.oninput=()=>{setAmbientVolume(ambientVol.valueAsNumber);paintSound()}
+  window.addEventListener(RIDE_SOUND_EVENT,paintSound)
+  window.addEventListener(VOLUME_EVENT,paintSound)
+  window.addEventListener(AMBIENT_PREF_EVENT,paintSound)
+  onPrefs(paintSound)
   emotes.checked=localStorage.getItem('glol.emotes')!=='0'
   emotes.onchange=()=>localStorage.setItem('glol.emotes',emotes.checked?'1':'0')
   const close = () => {
@@ -307,6 +331,18 @@ function paint() {
   paintWatermark()
   paintReal()
   paintKeys()
+  const ambToggle = mask.querySelector<HTMLInputElement>('[data-ambient]')
+  const ambVol = mask.querySelector<HTMLInputElement>('[data-ambient-volume]')
+  const ambVolOut = mask.querySelector<HTMLElement>('[data-ambient-volume-out]')
+  const ambRow = mask.querySelector<HTMLElement>('[data-ambient-vol-row]')
+  if (ambToggle && ambVol && ambVolOut && ambRow) {
+    const on = current.ambient.enabled
+    ambToggle.checked = on
+    ambVol.value = String(current.ambient.volume)
+    ambVolOut.textContent = `${Math.round(current.ambient.volume * 100)}%`
+    fill(ambVol)
+    ambRow.classList.toggle('is-dim', rideSoundMuted() || !on)
+  }
 }
 
 function paintReal() {
