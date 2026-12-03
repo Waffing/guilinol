@@ -13,6 +13,7 @@ import {buildRoadBarriers} from './road-barriers'
 import {emitMinzuUnderpass,isMinzuUnderpassTile,retainEmbankment} from './minzu-underpass'
 import {openDividersAtCrossings} from './crossing-openings.ts'
 import {inAnyMouth,openMouthDecor,openSideRoadMouths,tileMouths} from './side-road-mouths.ts'
+import {inVergePinch,openVergePinches} from './verge-pinches.ts'
 import {dividerBaseLevel,type DeckLine} from './lize-median.ts'
 import {emitRoadDividers,jiefangBridgeheadBaseLevel} from './road-divider-profiles'
 import {isShizijieCrosswalkRing,isShizijieDecorSuppressed,isShizijieSignalSuppressed,touchesShizijieTile} from './shizijie-zone.ts'
@@ -256,7 +257,13 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   // IDOK-772: side roads that stop at the main road's roadside strips get their mouth opened and paved.
   const mouths=tileMouths(origin)
   const opened=mouths.length?openSideRoadMouths(repaired.paths,mouths,Math.min(lower?.[0]??paths.length,platform?.[0]??paths.length,paths.length)):undefined
-  const openedPaths=opened?[...opened.paths,...opened.added]:repaired.paths
+  // IDOK-777: the planter strip gives way where a building squeezes the cycle lane shut.
+  const pinched=openVergePinches(opened?.paths??repaired.paths,origin)
+  const openedPaths=opened||pinched.added.length?[...pinched.paths,...opened?.added??[],...pinched.added]:repaired.paths
+  if(pinched.added.length){
+    decor=decor.filter(([kind,east,south])=>kind!==5||!inVergePinch(origin,east/10,south/10)) as typeof decor
+    beds=beds.filter(([east,south])=>!inVergePinch(origin,east/10,south/10))
+  }
   const activePaths=cornerPits.length?[...openedPaths,...cornerPits.flatMap(pit=>[pit.asphalt,pit.sidewalk])]:openedPaths
   if(mouths.length){
     decor=openMouthDecor(decor,mouths) as typeof decor

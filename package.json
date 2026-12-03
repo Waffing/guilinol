@@ -42,6 +42,7 @@
     "test:merge-gap": "node --import tsx --test scripts/test-merge-gap.mjs",
     "test:tree-thinning": "node --import tsx --test scripts/test-tree-thinning.mjs",
     "test:side-road-mouths": "node --import tsx --test scripts/test-side-road-mouths.mjs",
+    "test:verge-pinches": "node --import tsx --test scripts/test-verge-pinches.mjs",
     "test:storefronts": "node --import tsx --test scripts/test-storefront-ground.mjs",
     "audit:landmarks": "uv run --locked python pipeline/audit_landmarks.py",
     "audit:grounding:market": "uv run --locked python scripts/dongxi/grounding.py",
