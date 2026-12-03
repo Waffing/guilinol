@@ -45,7 +45,7 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
   Sentry.init({
     dsn,
     release,
-    environment: 'production-hk01',
+    environment: 'production',
     tracesSampleRate,
     // 玩家身份、IP、请求体一律不上报：这是公开游戏，用户是学生。
     // v11 用 dataCollection 控制（sendDefaultPii 已移除）。
