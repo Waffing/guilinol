@@ -25,10 +25,11 @@ import * as THREE from 'three'
 
 /**
  * Highest drawn ground or street surface at `(x, z)` within `DRAWN_REACH` of `near`.
+ * `share`: the part of the per-call bucketing budget this call may spend on a tile not read yet; 0 buckets nothing.
  * `undefined`: not known yet (a tile or its street surface still being taken in) — ask again later;
  * `null`: nothing drawn there that can be read.
  */
-export type DrawnGroundAt = (x: number, z: number, near: number, roadOnly?: boolean) => number | null | undefined
+export type DrawnGroundAt = (x: number, z: number, near: number, roadOnly?: boolean, share?: number) => number | null | undefined
 
 const TILE = 256
 /** What counts as the ground at a point: the same band the posts accept around their collider (`bollards.ts` `HEIGHT_BAND`). A wider reach lets a deck edge 0.8 m up hide the pavement under it. */
@@ -166,7 +167,7 @@ export function drawnGround(scene: THREE.Scene, streetMaterial: THREE.Material, 
   }
 
   /** Street surface height at a point, `null` if none within reach, `undefined` while the tile's buckets are being filled. */
-  function streetY(tile: GroundTile, x: number, z: number, near: number, roadOnly: boolean) {
+  function streetY(tile: GroundTile, x: number, z: number, near: number, roadOnly: boolean, share: number) {
     const slice = sliceOf(tile)
     if (!slice) {
       for (const key of buckets.keys()) if ((key as Slice['tile']).x === tile.x && (key as Slice['tile']).z === tile.z) buckets.delete(key)
@@ -191,9 +192,9 @@ export function drawnGround(scene: THREE.Scene, streetMaterial: THREE.Material, 
     }
     const triangles = Math.floor(slice.count / 3)
     if (entry.done < triangles) {
-      const end = Math.min(triangles, entry.done + BUCKET_PER_CALL)
+      const end = Math.min(triangles, entry.done + Math.ceil(BUCKET_PER_CALL * share))
       let t = entry.done
-      for (let writes = 0; t < end && writes < BUCKET_WRITES_PER_CALL; t++) {
+      for (let writes = 0; t < end && writes < BUCKET_WRITES_PER_CALL * share; t++) {
         const i = vertex(t * 3), j = vertex(t * 3 + 1), k = vertex(t * 3 + 2)
         const x0 = Math.min(p[i], p[j], p[k]) - tile.x, x1 = Math.max(p[i], p[j], p[k]) - tile.x
         const z0 = Math.min(p[i + 2], p[j + 2], p[k + 2]) - tile.z, z1 = Math.max(p[i + 2], p[j + 2], p[k + 2]) - tile.z
@@ -216,10 +217,10 @@ export function drawnGround(scene: THREE.Scene, streetMaterial: THREE.Material, 
     return best
   }
 
-  return (x, z, near, roadOnly = false) => {
+  return (x, z, near, roadOnly = false, share = 1) => {
     const tile = tileAt(x, z)
     if (!tile) return undefined
-    const street = streetY(tile, x, z, near, roadOnly)
+    const street = streetY(tile, x, z, near, roadOnly, share)
     if (street === undefined) return undefined
     if (roadOnly) return street
     const ground = groundY(tile, x, z)

@@ -7,7 +7,7 @@ import {releaseSourceGeometry,trafficModelsSliced,trafficMaterial,loadCarMeshes,
 import {crowd,getCrowdThinningZones} from './crowd'
 import {getActiveDutyTraffic, getDutyTrafficExclusionZone} from './duty-traffic'
 import {riderPool} from './rider-pool'
-import {alignWheels,withDrawnGround} from './wheel-pose'
+import {alignWheels,oneBatch,withDrawnGround} from './wheel-pose'
 import {BIKE_PIVOT} from './knock'
 import type {Blocker} from './overtake'
 import {interactions} from './interactions'
@@ -112,8 +112,13 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   let drawnForWheels:DrawnGroundAt|undefined
   // Verify only: time spent aligning wheels and drawn reads, per traffic update (`alignMs`, `drawnReads`);
   // `noDrawnWheels` turns the drawn reading off for a before/after comparison.
+  // At most one batch of bucketing per update (`oneBatch`); tiles already in buckets are read as usual.
   let alignSpent=0,drawnCalls=0,alignIndex=0
-  const wheelGround=withDrawnGround(sampleGround,(x,z,near,roadOnly)=>{if(verify){if(mesh.userData.noDrawnWheels)return null;drawnCalls++}return drawnForWheels?.(x,z,near,roadOnly)})
+  const drawnBatch=oneBatch((x,z,near,roadOnly,share)=>drawnForWheels?.(x,z,near,roadOnly,share))
+  const wheelGround=withDrawnGround(sampleGround,(x,z,near,roadOnly)=>{
+    if(verify){if(mesh.userData.noDrawnWheels)return null;drawnCalls++}
+    return drawnBatch.read(x,z,near,roadOnly)
+  })
   const FAR=75**2 // IDOK-253: detailed car meshes only near the camera, light stand-ins beyond 75 m
   const show=(slot:number,variant:Variant,x:number,y:number,z:number,yaw:number,scale:number,down=false,pitch=0,roll=0,motor?:'car'|'scooter',skipWheelAlign=false,lean=0,bakedFloor=false)=>{
     const lod=models.far[variant.geometry],geometry=lod!==undefined&&(x-camera.position.x)**2+(z-camera.position.z)**2>FAR?lod:variant.geometry
@@ -322,6 +327,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     walking=people.select(sim.actors)
     ridden=riders.select(sim.actors)
     riddenSlots.clear();thrown.clear()
+    drawnBatch.next()
     if(verify){
       const slot=alignIndex++%256
       ;(mesh.userData.alignMs??=[])[slot]=alignSpent;(mesh.userData.drawnReads??=[])[slot]=drawnCalls

@@ -70,8 +70,13 @@ const drawnGround=withDrawnGround(undefined,drawn)
 // 0.3 m apart) is nearly as near: then the station is ambiguous. Under a wheel,
 // the paved surface nearest the centre's (within 1 m), else terrain within 1 m.
 // Paved surfaces within 0.5 m of each other are one layer, seen at the top.
+// TARGET=top (default) | paved (nearest paved surface, no stacking rule) | any
+// (nearest surface of any kind, terrain included) shows how far the figures
+// depend on this definition: `top` resembles how the drawn reader picks.
+const TARGET=process.env.TARGET??'top'
 function paved(x:number,z:number){
   const l=layers(x,z)
+  if(TARGET==='any')return {paved:[...l.road,...l.tunnel,...l.deck,...l.landmark.map(([y])=>y),l.terrain],terrain:l.terrain}
   return {paved:[...l.road,...l.tunnel,...l.deck,...l.landmark.map(([y])=>y)],terrain:l.terrain}
 }
 function centreTarget(x:number,z:number,ref:number){
@@ -81,13 +86,13 @@ function centreTarget(x:number,z:number,ref:number){
   // layer; the top one is what is seen.
   const other=near.find(y=>Math.abs(y-near[0])>.5)
   if(other!==undefined&&Math.abs(other-ref)-Math.abs(near[0]-ref)<.5)return undefined
-  return Math.max(...near.filter(y=>Math.abs(y-near[0])<=.5))
+  return TARGET==='top'?Math.max(...near.filter(y=>Math.abs(y-near[0])<=.5)):near[0]
 }
 function wheelTarget(x:number,z:number,centre:number){
   const p=paved(x,z)
   let best:number|undefined
   for(const y of p.paved)if(Math.abs(y-centre)<=1&&(best===undefined||Math.abs(y-centre)<Math.abs(best-centre)))best=y
-  if(best!==undefined)return Math.max(...p.paved.filter(y=>Math.abs(y-best!)<=.5))
+  if(best!==undefined)return TARGET!=='top'?best:Math.max(...p.paved.filter(y=>Math.abs(y-best!)<=.5))
   return Math.abs(p.terrain-centre)<=1?p.terrain:undefined
 }
 

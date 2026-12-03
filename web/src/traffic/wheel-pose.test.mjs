@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Object3D} from 'three'
-import {alignWheels, withDrawnGround} from './wheel-pose.ts'
+import {alignWheels, oneBatch, withDrawnGround} from './wheel-pose.ts'
 
 const wheels = [{x: -.8, y: 0, z: 1.34}, {x: .8, y: 0, z: 1.34}, {x: -.8, y: 0, z: -1.31}, {x: .8, y: 0, z: -1.31}]
 const REACH = .6
@@ -63,4 +63,15 @@ test('a tile not read yet leaves the pose alone, nothing drawn near keeps the ba
   assert.equal(p.position.y, 10)
   alignWheels(p, wheels, withDrawnGround(undefined, () => null), true)
   assert.equal(p.position.y, 10)
+})
+
+test('one waiting tile stops further bucketing in the update, not the reading of ready tiles', () => {
+  const shares = []
+  const batch = oneBatch((x, z, near, roadOnly, share) => {shares.push(share); return x < 0 ? undefined : 10})
+  assert.equal(batch.read(-1, 0, 10), undefined)
+  assert.equal(batch.read(1, 0, 10), 10)
+  assert.equal(batch.read(-1, 0, 10), undefined)
+  batch.next()
+  batch.read(-1, 0, 10)
+  assert.deepEqual(shares, [1, 0, 0, 1])
 })
