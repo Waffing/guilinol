@@ -5,6 +5,7 @@
 
 import type { DividedCrossing } from './crossing-openings.ts'
 import { ALIGNED_CROSSINGS, CROSSING_DIR } from './aligned-crossings.ts'
+import { SEAM_CROSSINGS } from './seam-crossings.ts'
 
 export interface RoadMarkingNode {
   id: number
@@ -645,12 +646,25 @@ interface GraphEdge {
   forwardOnly: boolean // true if oneway road
   gradeSeparated: boolean // OSM bridge / tunnel: no lane changes, so dividers stay solid
   speedKmh: number
+  /** Mapped lanes per direction of travel (forward, backward); 0 where OSM gives no usable count. */
+  lanesFwd: number
+  lanesBack: number
 }
 
 /**
  * Local shape polygons for GB 5768 road markings expressed in local (along, right) meters
  * where +along points in direction of travel and +right points to driver's right.
  */
+const MIN_LANE_M = 2.8, MAX_LANE_M = 4.0
+
+/** Lanes painted over `width` metres: the mapped count where it fits the surface, else a width split. */
+export function laneCount(width: number, mapped: number, maxN = 5): number {
+  if (mapped >= 1 && width / mapped >= MIN_LANE_M && width / mapped <= MAX_LANE_M) return mapped
+  if (width < 4.5) return 1
+  const n = clamp(Math.round(width / 3.2), 1, maxN)
+  return n > 1 && width / n < MIN_LANE_M ? n - 1 : n
+}
+
 function transformLocalPoly(
   cx: number, cz: number, ux: number, uz: number, rx: number, rz: number,
   pts: readonly Pt[],
@@ -869,9 +883,12 @@ interface LegacyCrosswalkCluster {
   cx: number
   cz: number
   bars: { ring: Pt[]; obb: NonNullable<ReturnType<typeof minDistToRectPoints>> }[]
+  /** Whole-crossing values where a tile border cuts it. */
+  count?: number
+  barWidth?: number
 }
 
-function extractLegacyCrosswalks(
+export function extractLegacyCrosswalks(
   legacyKind2: RoadMarkingBuildInput['legacyKind2'],
   origin: readonly [number, number],
   shouldSuppressCrosswalk?: (ring: readonly Pt[]) => boolean,
@@ -915,6 +932,28 @@ function extractLegacyCrosswalks(
     clusters.push({ cx: sx / q.length, cz: sz / q.length, bars: q })
   }
   return clusters
+}
+
+/**
+ * A zebra next to a tile border is cut in two or missing from the other tile. Give every tile in reach its full
+ * centre and bar count, so both plan the same stop line and line breaks. Bars in other tiles are not drawn here.
+ */
+export function joinSeamCrossings(
+  clusters: readonly LegacyCrosswalkCluster[],
+  origin: readonly [number, number],
+  list: readonly (readonly [number, number, number, number])[] = SEAM_CROSSINGS,
+): LegacyCrosswalkCluster[] {
+  const out = [...clusters]
+  for (const [wx, wz, count, barWidth] of list) {
+    const cx = wx - origin[0], cz = wz - origin[1]
+    if (cx < -32 || cx > TILE_SIZE + 32 || cz < -32 || cz > TILE_SIZE + 32) continue
+    const at = out.findIndex(c => hypot2(c.cx - cx, c.cz - cz) < (c.bars.length >= count ? 1 : count * 0.6))
+    const bars = at < 0 ? [] : out[at].bars
+    const full = { cx, cz, bars, count, barWidth }
+    if (at < 0) out.push(full)
+    else out[at] = full
+  }
+  return out
 }
 
 function subtractIntervals(start: number, end: number, skips: readonly [number, number][]): [number, number][] {
@@ -1058,6 +1097,17 @@ function buildGraphEdges(
     if (!ins.some(o => o.from === d.u)) ins.push({ from: d.u, ux, uz, clsRank: d.clsRank, oneway: d.oneway })
   }
 
+  // A single lane per direction is the pipeline default for untagged roads, so only higher counts are evidence.
+  const slots = new Map<string, Set<number>>()
+  for (const l of graph.lanes) {
+    if (l.kind === 'nonmotor' || l.gradeSeparated === 'jiefang') continue
+    const k = `${l.from}_${l.to}`
+    const set = slots.get(k) ?? new Set<number>()
+    set.add(l.offset)
+    slots.set(k, set)
+  }
+  const mapped = (u: number, v: number) => { const n = slots.get(`${u}_${v}`)?.size ?? 0; return n >= 2 ? n : 0 }
+
   // Merge (u->v) and (v->u) when undirected/two-way
   const edges: GraphEdge[] = []
   const consumed = new Set<string>()
@@ -1093,6 +1143,8 @@ function buildGraphEdges(
       forwardOnly: !twoWay,
       gradeSeparated: !!(d.gs ?? rev?.gs),
       speedKmh: d.speedKmh,
+      lanesFwd: mapped(u, v),
+      lanesBack: mapped(v, u),
     })
   }
 
@@ -1228,6 +1280,48 @@ interface CrossSectionSample {
   hasMedianLeft: boolean
   /** Left edge follows a paired carriageway that converges into the same node (IDOK-729). */
   merging?: boolean
+  /** The road surface runs on past the tile border on this side, so its kerb is not in this tile (IDOK-786). */
+  cutL?: boolean
+  cutR?: boolean
+}
+
+/** Part of the cross-section line through (px, pz) that lies inside the tile. */
+export function tileWindow(px: number, pz: number, rx: number, rz: number): [number, number] | null {
+  let lo = -Infinity, hi = Infinity
+  for (const [p, d] of [[px, rx], [pz, rz]] as const) {
+    if (Math.abs(d) < 1e-6) {
+      if (p < 0 || p > TILE_SIZE) return null
+      continue
+    }
+    const a = -p / d, b = (TILE_SIZE - p) / d
+    lo = Math.max(lo, Math.min(a, b))
+    hi = Math.min(hi, Math.max(a, b))
+  }
+  return lo < hi ? [lo, hi] : null
+}
+
+/**
+ * Road surfaces are clipped to the tile, so a road along a tile border shows only one kerb here. Roads are laid out
+ * symmetrically around their mapped centreline: take the missing kerb from stations of the same road that see it,
+ * else mirror the visible one, never past the middle of the gap to the opposing carriageway.
+ */
+export function fillCutSides(samples: CrossSectionSample[], leftLimit: (s: number) => number): CrossSectionSample[] {
+  const median = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1]
+  const seenL = samples.filter(p => !p.cutL && !p.merging).map(p => p.tL)
+  const seenR = samples.filter(p => !p.cutR).map(p => p.tR)
+  const out: CrossSectionSample[] = []
+  for (const p of samples) {
+    if (p.cutL && p.cutR && !seenL.length && !seenR.length) continue
+    if (p.cutR) p.tR = seenR.length ? median(seenR) : -(p.cutL ? median(seenL) : p.tL)
+    if (p.cutL) {
+      const limit = leftLimit(p.s)
+      p.tL = seenL.length ? median(seenL) : Math.max(-p.tR, limit)
+      if (Number.isFinite(limit)) p.hasMedianLeft = true // paired carriageway: the divider is in the next tile
+    }
+    p.w = p.tR - p.tL
+    if (p.w >= 2.2) out.push(p)
+  }
+  return out
 }
 
 const CLS_MAX_W: Record<string, number> = {
@@ -1240,6 +1334,9 @@ const CLS_MAX_W: Record<string, number> = {
   living_street: 7.5,
   service: 7.5,
 }
+
+/** Undivided two-way roads carry both directions on one surface: 19.5 m secondary and 26 m primary sections are real. */
+const CLS_MAX_W_TWO_WAY: Record<string, number> = { trunk: 28, primary: 28, secondary: 21 }
 
 interface JunctionCore {
   cx: number
@@ -1396,9 +1493,9 @@ function sampleEdgeProfile(
   }
   if (sMax - sMin < 0.8) return []
   const nSteps = Math.max(5, Math.min(48, Math.ceil((sMax - sMin) / 3.0)))
-  const rawSamples: CrossSectionSample[] = []
+  let rawSamples: CrossSectionSample[] = []
   const candBuf: number[] = []
-  const maxW = CLS_MAX_W[e.cls] ?? 13.0
+  const maxW = (e.isTwoWay ? CLS_MAX_W_TWO_WAY[e.cls] : undefined) ?? CLS_MAX_W[e.cls] ?? 13.0
 
   // Pre-collect OPPOSING carriageways running alongside `e` (dot < -0.78) to split merged multi-carriageway k0 polygons
   // without letting same-direction right-turn slip ramps pinch `tR`!
@@ -1416,16 +1513,25 @@ function sampleEdgeProfile(
     const s = sMin + ((sMax - sMin) * i) / nSteps
     const px = e.ax + e.ux * s, pz = e.az + e.uz * s
     const roadInts = roadGrid.scanLineIntervals(px, pz, e.rx, e.rz, -26, 26, candBuf)
+    const win = tileWindow(px, pz, e.rx, e.rz)
+    if (!win) continue
     let chosen: [number, number] | null = null
     let bestDist = 3.2
     for (let j = 0; j < roadInts.length; j++) {
       const [a, b] = roadInts[j]
       if (a <= 0.1 && b >= -0.1) { chosen = [a, b]; break }
+      // Centreline in the next tile: the surface that starts at the border is the far part of this road.
+      if ((win[0] > 0 && win[0] < maxW * 0.5 && a < win[0] + 0.15) || (win[1] < 0 && win[1] > -maxW * 0.5 && b > win[1] - 0.15)) {
+        chosen = [a, b]
+        break
+      }
       const d = Math.min(Math.abs(a), Math.abs(b))
       if (d < bestDist) { bestDist = d; chosen = [a, b] }
     }
     if (!chosen) continue
     let [tL, tR] = chosen
+    let cutL = tL < win[0] + 0.15, cutR = tR > win[1] - 0.15
+    const rawL = tL, rawR = tR
     let hasMedianLeft = false
 
     // 1) Split merged k0 polygons across central guardrails / roadside barriers (decor 1,2,5,6,7)
@@ -1483,7 +1589,10 @@ function sampleEdgeProfile(
         else if (ob >= tR - 0.45 && oa > 0.3) tR = Math.min(tR, oa - 0.15)
       }
     }
-    if (tR - tL < 2.2) continue
+    // A rail, median or kerb found inside the tile bounds the road after all.
+    if (tL > rawL + 0.05 && !merging) cutL = cutL && tL <= rawL + 0.05
+    if (tR < rawR - 0.05) cutR = false
+    if (tR - tL < 2.2 && !cutL && !cutR) continue
 
     const cycInts = cycleGrid.scanLineIntervals(px, pz, e.rx, e.rz, tL - 8, tR + 12, candBuf)
     let cycleRight: [number, number] | null = null
@@ -1525,8 +1634,20 @@ function sampleEdgeProfile(
         }
       }
     }
-    rawSamples.push({ s, tL, tR, w: tR - tL, cycleRight, cycleLeft, auxRight, auxLeft, hasMedianLeft, merging })
+    rawSamples.push({ s, tL, tR, w: tR - tL, cycleRight, cycleLeft, auxRight, auxLeft, hasMedianLeft, merging, cutL, cutR })
   }
+  rawSamples = fillCutSides(rawSamples, s => {
+    let limit = -Infinity
+    if (!e.forwardOnly) return limit
+    const px = e.ax + e.ux * s, pz = e.az + e.uz * s
+    for (const o of parallelOpposing) {
+      const sProj = (px - o.ax) * o.ux + (pz - o.az) * o.uz
+      if (sProj < -1 || sProj > o.len + 1) continue
+      const t = (o.ax + o.ux * sProj - px) * e.rx + (o.az + o.uz * sProj - pz) * e.rz
+      if (t < -1.8) limit = Math.max(limit, 0.5 * t + 0.30)
+    }
+    return limit
+  })
 
   // Filter out stations flared across intersections and lock nominal [nomTL, nomTR] so lines never bend diagonally
   let valid = rawSamples.filter(st => st.w <= maxW)
@@ -1546,7 +1667,8 @@ function sampleEdgeProfile(
   let nomTL = tLs[tLs.length >> 1]
   let nomTR = tRs[tRs.length >> 1]
   // Clamp short <12m one-way intersection connector flares or Jiefang bridgehead tapers to realistic carriageway bounds
-  if (e.forwardOnly && ((e.len < 12.0 && nomTR - nomTL > 9.4) || (parallelOpposing.length && nomTR - nomTL > 12.0))) {
+  const boundedLeft = baseSet.some(st => st.hasMedianLeft)
+  if (e.forwardOnly && !boundedLeft && ((e.len < 12.0 && nomTR - nomTL > 9.4) || (parallelOpposing.length && nomTR - nomTL > 12.0))) {
     nomTL = Math.max(nomTL, -4.75)
     nomTR = Math.min(nomTR, 4.75)
   }
@@ -1560,6 +1682,30 @@ function sampleEdgeProfile(
     st.w = Math.max(2.0, st.tR - st.tL)
   }
   return rawSamples
+}
+
+/**
+ * One carriageway of a divided road lies in the next tile, but its zebra runs on across ours. Lay it out from the gap
+ * to the opposing centreline so that zebra is planned here too; nothing is painted outside this tile.
+ */
+function profileFromPair(e: GraphEdge, edges: readonly GraphEdge[]): CrossSectionSample[] {
+  if (!e.forwardOnly || e.clsRank < 5) return []
+  const inside = (x: number, z: number) => x >= 0 && x <= TILE_SIZE && z >= 0 && z <= TILE_SIZE
+  if (inside(e.ax, e.az) || inside(e.bx, e.bz)) return []
+  const mx = (e.ax + e.bx) / 2, mz = (e.az + e.bz) / 2
+  let half = Infinity
+  for (const o of edges) {
+    if (!o.forwardOnly || o.clsRank < 5 || o.ux * e.ux + o.uz * e.uz > -0.9) continue
+    const s = (mx - o.ax) * o.ux + (mz - o.az) * o.uz
+    if (s < -1 || s > o.len + 1) continue
+    const t = (o.ax + o.ux * s - mx) * e.rx + (o.az + o.uz * s - mz) * e.rz
+    if (t < -7 && t > -22) half = Math.min(half, -t / 2 - 0.3)
+  }
+  if (!Number.isFinite(half)) return []
+  half = Math.min(half, 6.5)
+  return [0, e.len].map(s => ({
+    s, tL: -half, tR: half, w: 2 * half, cycleRight: null, cycleLeft: null, auxRight: null, auxLeft: null, hasMedianLeft: true,
+  }))
 }
 
 function medianWidth(samples: readonly CrossSectionSample[]): number {
@@ -1912,7 +2058,7 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
 
   const { nodeMap, edges, allOutByNode, allInByNode, signalNodes, signalGroupByNode } = buildGraphEdges(origin, roadGraph)
   const merges = carriagewayMerges(edges, nodeMap, signalNodes)
-  const legacyClusters = extractLegacyCrosswalks(legacyKind2, origin, shouldSuppressCrosswalk)
+  const legacyClusters = joinSeamCrossings(extractLegacyCrosswalks(legacyKind2, origin, shouldSuppressCrosswalk), origin)
     .filter(cl => !merges.phantomZebras.some(m => hypot2(cl.cx - m[0], cl.cz - m[1]) < MERGE_ZEBRA_CLEAR_M))
   const junctionCores = buildJunctionCores(origin, roadGraph, nodeMap, allInByNode, allOutByNode, signalNodes, legacyClusters)
   const openings: MappedOpening[] = ALIGNED_CROSSINGS
@@ -2056,7 +2202,8 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
     // Skip tiny corner service slip chords next to intersections (prevents stray corner dashes at Qixing etc.)
     if (e.clsRank <= 1 && e.len < 22 && junctionCores.some(c => hypot2(midX - c.cx, midZ - c.cz) < c.r + 50)) continue
 
-    const profile = sampleEdgeProfile(e, edges, roadGrid, cycleGrid, obstacleGrid, decor, merges.nodes)
+    let profile = sampleEdgeProfile(e, edges, roadGrid, cycleGrid, obstacleGrid, decor, merges.nodes)
+    if (profile.length < 2) profile = profileFromPair(e, edges)
     if (profile.length < 2) continue
     const nomW = medianWidth(profile)
     if (nomW < 3.4) continue
@@ -2198,20 +2345,20 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
       const ctrlPt = nodeMap.get(nidCtrl)
       const hitCoreCtrl = ctrlPt ? junctionCores.find(c => hypot2(ctrlPt[0] - c.cx, ctrlPt[1] - c.cz) <= c.r + 3) : undefined
       const distLo = e.forwardOnly && e.clsRank >= 5 ? -5.0 : 2.0
-      const maxPerp = e.forwardOnly && e.clsRank >= 5 ? Math.max(nomW * 1.45, 9.0) : nomW * 0.95
+      const maxPerp = e.forwardOnly && e.clsRank >= 5 ? Math.max(nomW * 1.45, 9.0) : Math.min(nomW * 0.95, 13.8)
       for (let ci = 0; ci < legacyClusters.length; ci++) {
         const cl = legacyClusters[ci]
         const alongCl = (cl.cx - e.ax) * e.ux + (cl.cz - e.az) * e.uz
         const perpCl = Math.abs((cl.cx - e.ax) * e.rx + (cl.cz - e.az) * e.rz)
         const distFromNode = atEnd ? e.len - alongCl : alongCl
         if (perpCl < maxPerp && distFromNode >= distLo && distFromNode <= 26.0) {
-          const avgW = cl.bars.reduce((s, b) => s + b.obb.minW, 0) / cl.bars.length
+          const avgW = cl.barWidth ?? cl.bars.reduce((s, b) => s + b.obb.minW, 0) / cl.bars.length
           if (avgW >= 0.60) {
             preserveLegacyCluster = cl
             sCross = clamp(alongCl, 1.2, e.len - 1.2)
           }
           consumedClusters[ci] = 1
-        } else if (hitCoreCtrl && hypot2(cl.cx - hitCoreCtrl.cx, cl.cz - hitCoreCtrl.cz) < hitCoreCtrl.r + 18.0 && perpCl < nomW * 1.4 && distFromNode >= -4.0 && distFromNode <= 28.0) {
+        } else if (hitCoreCtrl && hypot2(cl.cx - hitCoreCtrl.cx, cl.cz - hitCoreCtrl.cz) < hitCoreCtrl.r + 18.0 && perpCl < Math.min(nomW * 1.4, 18) && distFromNode >= -4.0 && distFromNode <= 28.0) {
           consumedClusters[ci] = 1
         }
       }
@@ -2277,7 +2424,7 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
                 }
               }
             }
-            for (let t = tSpanL + 0.35; t <= tSpanR - 0.35; t += 1.05) {
+            for (let t = Math.ceil((tSpanL + 0.35) / 1.05) * 1.05; t <= tSpanR - 0.35; t += 1.05) {
               if (medSkipT && t >= medSkipT[0] && t <= medSkipT[1]) continue
               const bx = cwPt[0] + e.rx * t, bz = cwPt[1] + e.rz * t
               if (obstacleGrid.count) {
@@ -2328,8 +2475,7 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
           // Directional turn arrows upstream of stop line (single crisp set outside junction cores)
           const segClear = atEnd ? sStop - startSB.trim : e.len - endSB.trim - sStop
           const halfWApp = e.isTwoWay ? (atEnd ? samp.tR - tMid : tMid - samp.tL) : samp.w
-          const nIn = halfWApp < 4.5 ? 1 : clamp(Math.round(halfWApp / 3.2), 2, 5)
-          const finalIn = nIn > 1 && halfWApp / nIn < 2.65 ? nIn - 1 : nIn
+          const finalIn = laneCount(halfWApp, atEnd ? e.lanesFwd : e.lanesBack, e.isTwoWay ? 4 : 5)
           const wAxMid = origin[0] + sp[0], wAzMid = origin[1] + sp[1]
           const isZsCorridor = inBox(wAxMid, wAzMid, ZHONGSHAN_PLANTER_BOX) && finalIn >= 4
           const effectiveIn = isZsCorridor ? finalIn - 1 : finalIn
@@ -2351,7 +2497,9 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
                   const tCenter = e.isTwoWay && !atEnd
                     ? (0.5 * (sAInfo.tL + sAInfo.tR)) - wLaneSpan * ((li + 0.5) / effectiveIn)
                     : tStartL + wLaneSpan * ((li + 0.5) / effectiveIn)
-                  const acx = aPt[0] + e.rx * tCenter, acz = aPt[1] + e.rz * tCenter
+                  // The outer lane ends at the edge line, not at the kerb
+                  const tArrow = li === effectiveIn - 1 ? tCenter - (atEnd ? 0.3 : -0.3) : tCenter
+                  const acx = aPt[0] + e.rx * tArrow, acz = aPt[1] + e.rz * tArrow
                   if (isBridgeExcluded(origin[0] + acx, origin[1] + acz)) continue
                   emitArrow(emitter, acx, acz, ux, uz, rx, rz, arrType, 'road')
                 }
@@ -2540,7 +2688,7 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
       const startSolidM = e.isTwoWay ? approachSpan(startCtrl.isControlled, e.u, -e.ux, -e.uz, true) : 0
       const crossingSolids: [number, number][] = []
       for (const cl of legacyClusters) {
-        if (cl.bars.length < 3 || junctionCores.some(c => hypot2(cl.cx - c.cx, cl.cz - c.cz) < c.r + 22.0)) continue
+        if ((cl.count ?? cl.bars.length) < 3 || junctionCores.some(c => hypot2(cl.cx - c.cx, cl.cz - c.cz) < c.r + 22.0)) continue
         const along = (cl.cx - e.ax) * e.ux + (cl.cz - e.az) * e.uz
         if (Math.abs((cl.cx - e.ax) * e.rx + (cl.cz - e.az) * e.rz) > nomW * 0.78) continue
         if (along > -CROSSWALK_SOLID_M && along < e.len + CROSSWALK_SOLID_M) crossingSolids.push([along - CROSSWALK_SOLID_M, along + CROSSWALK_SOLID_M])
@@ -2580,8 +2728,8 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
 
           // Subdivide each half if >= 5.3m (2+ motor lanes per direction)
           const halfW = nomW * 0.5
-          const nDir = halfW >= 8.5 ? 3 : halfW >= 5.3 ? 2 : 1
           for (const side of [-1, 1] as const) {
+            const nDir = laneCount(halfW, side > 0 ? e.lanesFwd : e.lanesBack, 4)
             for (let li = 1; li < nDir; li++) {
               const frac = li / nDir
               const tLane = (sp: CrossSectionSample) => {
@@ -2606,8 +2754,7 @@ export function buildRoadMarkings(input: RoadMarkingBuildInput): RoadMarkingBuil
         // Near Shizijie core (<70m), only major cardinal divided arterials (len >= 32m) keep yellow left edge; plaza slip arcs stay white
         const inSzjPlaza = hypot2(midWX - SHIZIJIE_CENTER[0], midWZ - SHIZIJIE_CENTER[1]) < 70
         const hasMed = profile.some(p => p.hasMedianLeft) && (!inSzjPlaza || e.len >= 32.0)
-        const nLanes = nomW < 4.5 ? 1 : clamp(Math.round(nomW / 3.2), 2, 5)
-        const finalN = nLanes > 1 && nomW / nLanes < 2.65 ? nLanes - 1 : nLanes
+        const finalN = laneCount(nomW, e.lanesFwd)
         const [dashLen, gapLen] = laneDash(e.cls, e.speedKmh)
 
         // Left edge line: yellow/white 0.28m beside physical central median (no gullies); 0.60m clear of outer curb otherwise
