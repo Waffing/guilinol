@@ -2,7 +2,7 @@ import {label, realWorld as realWorldState, setWind, type Weather} from '../look
 import {getPlayMode, onPlayMode} from '../game/play-mode'
 import {onWorldClock, worldSnapshot} from '../global-time'
 import {onPrefs, prefs, setPrefs} from './prefs'
-import {guilinHour, createGuilinWeather, wmoLabel, windLabel, type RealWeather} from '../look/real-world'
+import {guilinHour, createGuilinWeather, precipAt, windLabel, type RealWeather} from '../look/real-world'
 
 // 时辰 / 天气 panel (top-left, under the stats line).
 //
@@ -92,10 +92,23 @@ export function skyClock(params:URLSearchParams) {
   function publishWeather(result: RealWeather) {
     Object.assign(realWorldState, {
       enabled: true, temp: result.temp, humidity: result.humidity,
-      wind: result.wind, windDir: result.windDir, precip: result.precip,
+      wind: result.wind, windDir: result.windDir,
+      // 分钟级降水：先放 curve[0]，之后由 livePrecip 定时推进（雨会越下越大/渐停）。
+      precip: precipAt(result),
     })
     setWind(result.wind, result.windDir)
   }
+
+  /**
+   * 分钟级降水推进：小米给的 120 个点逐分钟 mm/h，每 15 秒按当前时刻插值一次，
+   * 写回 realWorldState.precip —— time.ts 的 env.rain 就跟着变化（稀疏雨丝 → 满格）。
+   */
+  function livePrecip() {
+    if (!realWeather || !prefs().realWorld.realWeather || locked()) return
+    const value = precipAt(realWeather)
+    if (value !== null) realWorldState.precip = value
+  }
+  setInterval(livePrecip, 15_000)
   /** 关闭实时天气：交回默认风（云/雨恢复内置观感）并清空场景里的实况数据。 */
   function clearWeather() {
     realWorldState.enabled = false
@@ -108,10 +121,10 @@ export function skyClock(params:URLSearchParams) {
   }
   // 偏好关掉实时天气 / 联机锁定后，及时把场景里的实况清掉。
   onPrefs(value => { if (!value.realWorld.realWeather || locked()) clearWeather() })
-  // 桂林时间 / 实时天气 两个开关按钮；天气按钮带来源标签（晴 · Open-Meteo）。
+  // 桂林时间 / 实时天气 两个开关按钮；天气按钮带来源标签（晴 · 中国气象局）。
   const realRow = document.createElement('span'); realRow.className = 'sky-group sky-real'
   const realTimeBtn = document.createElement('button'); realTimeBtn.textContent = '桂林时间'; realTimeBtn.dataset.real = 'time'; realTimeBtn.title = '用桂林当前真实时间驱动时辰（仅本地预览）'
-  const realWeatherBtn = document.createElement('button'); realWeatherBtn.textContent = '实时天气'; realWeatherBtn.dataset.real = 'weather'; realWeatherBtn.title = '用 Open-Meteo 实时天气驱动晴/雾/雨（仅本地预览）'
+  const realWeatherBtn = document.createElement('button'); realWeatherBtn.textContent = '实时天气'; realWeatherBtn.dataset.real = 'weather'; realWeatherBtn.title = '用中国气象局实时天气驱动晴/雾/雨（仅本地预览）'
   realTimeBtn.onclick = ()=>{ if (locked()) return
     setPrefs(value => ({...value, realWorld: {...value.realWorld, realTime: !value.realWorld.realTime}}))
     if (prefs().realWorld.realTime) { world = false; flowing = false; goal = null; refresh() }
@@ -160,9 +173,8 @@ export function skyClock(params:URLSearchParams) {
     for(const button of [...hours.buttons.map(([b])=>b),...weathers.buttons.map(([b])=>b),realTimeBtn,realWeatherBtn,flow]) button.disabled = lock
     realStatus.textContent = rw.realWeather
       ? (realWeather
-        ? `${wmoLabel(realWeather.code)} ${realWeather.temp===null?'':Math.round(realWeather.temp)+'°C'}`
+        ? `${realWeather.text ?? '—'} ${realWeather.temp===null?'':Math.round(realWeather.temp)+'°C'}`
           + `${realWeather.wind===null?'':' · '+windLabel(realWeather.windDir)+' '+Math.round(realWeather.wind)+'km/h'}`
-          + ` · ${realWeather.source==='open-meteo'?'Open-Meteo':realWeather.source==='wttr.in'?'wttr.in':'缓存'}`
         : '天气获取中…')
       : ''
     flow.textContent = world?'❚❚':'▶'

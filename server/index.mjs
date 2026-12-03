@@ -22,6 +22,7 @@ import {createPerfCache} from './perf-cache.mjs'
 import {fishingStore} from './fishing.mjs'
 import {helicopterStore} from './helicopter.mjs'
 import {traceRoutes} from './trace-routes.mjs'
+import {createWeatherService} from './weather.mjs'
 
 crypto.subtle.timingSafeEqual = (left,right) => left.byteLength===right.byteLength && timingSafeEqual(left,right)
 // 连接/查询都有上限：卡住的查询不能长期占着 5 连接的池子
@@ -129,6 +130,7 @@ const online = presence(pool)
 const mpOnline = mpPresence()
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json','cache-control':'no-store'}})
+const weatherService=createWeatherService()
 
 const apiFetch=async (request,serverEnv) => {
   const url = new URL(request.url)
@@ -136,6 +138,7 @@ const apiFetch=async (request,serverEnv) => {
   if(url.pathname==='/api/smoke')return request.method==='GET'?json(await readSmoke()):json({error:'method'},405)
   if(url.pathname==='/api/square-screen')return request.method==='GET'?json(await readScreen()):json({error:'method'},405)
   if(url.pathname==='/api/gfx')return request.method==='GET'?json(await readGfx()):json({error:'method'},405)
+  if(url.pathname==='/api/weather')return request.method==='GET'?json(await weatherService.get()):json({error:'method'},405)
   if(url.pathname==='/api/npc'){
     if(request.method!=='GET')return json({error:'method'},405)
     const body=JSON.stringify(await readNpc()),etag='"'+Buffer.from(await crypto.subtle.digest('SHA-256',Buffer.from(body))).toString('hex')+'"'

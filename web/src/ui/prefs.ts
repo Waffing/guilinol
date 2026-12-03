@@ -47,7 +47,7 @@ export const WATERMARK_COLORS: [string, string][] = [
 export type RealWorldPrefs = {
   /** 用桂林墙上钟点驱动时辰（0..24）。 */
   realTime: boolean
-  /** 用 Open-Meteo 实时天气驱动晴/雾/雨。 */
+  /** 用中国气象局实时天气驱动晴/雾/雨。 */
   realWeather: boolean
   /** 用体积感 3D 云团替代天空球上的 2D fbm 假云。 */
   clouds3d: boolean

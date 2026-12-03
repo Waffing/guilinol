@@ -126,9 +126,9 @@ function build() {
       </section>
       <section class="set-block set-block--real">${head('vista', '真实世界', `<button type="button" class="set-redo" data-real-reset>${ico('reset')}<span>恢复默认</span></button>`)}
         <label class="set-row">${what('桂林真实时间', '时辰跟随桂林当前钟点')}${toggle('data-real-time')}</label>
-        <label class="set-row">${what('实时天气', '晴/雾/雨跟随 Open-Meteo 实况')}${toggle('data-real-weather')}</label>
+        <label class="set-row">${what('实时天气', '晴/雾/雨跟随中国气象局实况')}${toggle('data-real-weather')}</label>
         <label class="set-row">${what('3D 立体云', '体积感云团替代平面假云')}${toggle('data-real-clouds')}</label>
-        <p class="set-note">仅在个人预览生效，联机时自动交回全服统一时间。天气数据 <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">by Open-Meteo.com</a></p>
+        <p class="set-note">仅在个人预览生效，联机时自动交回全服统一时间。天气数据由服务端聚合小米天气与中国气象局</p>
       </section>
       <section class="set-block set-block--thumb">${head('pad', '手机按键', `<span class="set-tag" data-touch-tag hidden>仅触屏</span><button type="button" class="set-redo" data-thumb-reset>${ico('reset')}<span>恢复默认</span></button>`)}
         <div class="set-seg set-seg--thumb" role="group" aria-label="按键布局">${THUMB_PRESETS.map(([id, label, dots]) => `<button type="button" data-thumb="${id}">${thumbSvg(dots)}<span>${label}</span></button>`).join('')}</div>
