@@ -37,15 +37,15 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   bindTravel(async(reason,x,z)=>{
     const cur=getPose(),dist=Math.hypot(cur.x-x,cur.z-z)
     if(landingPaused && dist>24)return rejectTravel('cooldown')
-    const target=travelTarget(reason,x,z)??null
+    const taxi=reason==='taxi',target=taxi?null:travelTarget(reason,x,z)??null
     if(state!=='online'||dist<=24)return true
     if(travelReply)return rejectTravel('busy')
-    if(!target&&dist>200)return rejectTravel('site')
-    const precheck=dist<=200
+    if(!target&&!taxi&&dist>200)return rejectTravel('site')
+    const precheck=taxi||dist<=200
     return prepareTravel(reason,x,z,()=>new Promise(resolve=>{
       const timeout=setTimeout(()=>travelReply?.({ok:false,code:'timeout'}),4000)
       travelReply=result=>{clearTimeout(timeout);travelReply=undefined;resolve(result)}
-      send({t:'travel',seq:++travelSequence,reason:reason.split(':')[0],target,...(precheck?{precheck:true}:{})})
+      send({t:'travel',seq:++travelSequence,reason:reason.split(':')[0],target:taxi?'taxi':target,...(taxi?{x,z}:{}),...(precheck?{precheck:true}:{})})
     }),delay=>{
       const earliest=performance.now()+delay
       landingPaused=true;stop();arrival='travel'

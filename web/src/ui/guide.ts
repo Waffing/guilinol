@@ -183,7 +183,7 @@ const FEATURES = (): Feature[] => [
     pc: '按 <kbd>V</kbd> 起飞，再按一次落地；<kbd>Q</kbd> <kbd>E</kbd> 降 / 升，Shift 加速。',
     phone: '点右上「起飞」：单指看四周，双指平移，三指上下滑升降。'},
   {seal: '图', title: '地图与传送',
-    pc: `按 <kbd>M</kbd> 开大地图，搜地名或点一处直接过去；卡住了按 <kbd>${k('unstuck')}</kbd> 复位。`,
+    pc: `按 <kbd>M</kbd> 开大地图，搜地名或点一处直接过去；按 <kbd>${k('taxi')}</kbd> 叫龟龟打车；卡住了按 <kbd>${k('unstuck')}</kbd> 复位。`,
     phone: '点右上小圆图，搜地名或点一处直接过去；卡住了点左上复位。'},
   {seal: '印', title: '景册集印章',
     pc: '名胜旁地上的朱红圆圈，走进去就盖一枚印；<kbd>J</kbd> 翻景册看还差哪几处。',

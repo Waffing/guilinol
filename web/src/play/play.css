@@ -49,11 +49,11 @@ body[data-mifen-indoor="1"] .dock .btn-mode{display:none!important}
   font-family:var(--ui-serif);font-size:var(--ui-fs-sm);letter-spacing:.14em;color:var(--ui-text);display:flex;align-items:center;justify-content:flex-start;gap:8px;
   cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
   transition:background var(--ui-fast),color var(--ui-fast),transform var(--ui-fast)}
-.dock-buttons>:is(.dock-book,.dock-photo,.dock-view,.dock-settings,.dock-gear,.dock-drone,.dock-rotate,.dock-about)::before{content:"";flex:none;width:var(--ui-ico);height:var(--ui-ico);
+.dock-buttons>:is(.dock-book,.dock-photo,.dock-taxi,.dock-view,.dock-settings,.dock-gear,.dock-drone,.dock-rotate,.dock-about)::before{content:"";flex:none;width:var(--ui-ico);height:var(--ui-ico);
   background:currentColor;-webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat}
 /* 景册 = 经折册页带小印、拍照 = 取景框框住象鼻山、视角 = 蓑笠翁背影看一峰、设置 = 算盘三档、
    相机 = 相机、无人机 = 桨盘画成方孔钱、横屏 = 手卷横展、关于 = 一轴立轴（挂绳 + 题跋两行 + 落款小印，地杆两头出轴头，免得读成碑座） */
-.dock-book{--ico:url("../ui/ico-book.svg")}.dock-photo{--ico:url("../ui/ico-photo.svg")}
+.dock-book{--ico:url("../ui/ico-book.svg")}.dock-photo{--ico:url("../ui/ico-photo.svg")}.dock-taxi{--ico:url("../ui/ico-turtle.svg")}
 .dock-view{--ico:url("../ui/ico-view.svg")}.dock-settings{--ico:url("../ui/ico-settings.svg")}.dock-gear{--ico:url("../ui/ico-camera.svg")}
 .dock-drone{--ico:url("../ui/ico-drone.svg")}.dock-rotate{--ico:url("../ui/ico-rotate.svg")}
 /* 关于永远排在册页最后（无人机、调键位是后挂进来的），DOM 顺序不动 */
@@ -161,6 +161,7 @@ body:not([data-hud=street]) .road-name{font:var(--ui-fs-xs)/1 var(--ui-serif);le
   -webkit-mask:none;mask:none}
 .atlas-pop .atlas-nav-btn::before{content:"";flex:none;width:var(--ui-ico-sm);height:var(--ui-ico-sm);background:currentColor;
   -webkit-mask:url("../ui/ico-route.svg") center/contain no-repeat;mask:url("../ui/ico-route.svg") center/contain no-repeat}
+.atlas-pop .atlas-taxi-btn::before{-webkit-mask-image:url("../ui/ico-turtle.svg");mask-image:url("../ui/ico-turtle.svg")}
 .atlas-pop .atlas-nav-btn:hover{background:var(--ui-fill);box-shadow:inset 0 0 0 1px var(--ui-line-hover)}
 .atlas-pop .atlas-nav-btn:active{background:var(--ui-fill-2);transform:scale(var(--ui-press))}
 .atlas-pop .atlas-nav-btn:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:2px}

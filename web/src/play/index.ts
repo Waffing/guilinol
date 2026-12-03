@@ -96,7 +96,7 @@ export function play(host:Host) {
   buttons.addEventListener('click',event=>{if((event.target as Element).closest('button'))setMenu(false)})
   document.addEventListener('pointerdown',event=>{if(!buttons.hidden&&!dock.contains(event.target as Node))setMenu(false)})
   addEventListener('keydown',event=>{if(event.code==='Escape'&&!buttons.hidden){setMenu(false);event.preventDefault()}},true)
-  bar.append(more,buttons); buttons.append(book,shutter); dock.append(slot,bar); document.body.append(dock)
+  bar.append(more,buttons); const cab = button('龟龟打车','龟龟打车','dock-taxi','H'); cab.onclick = ()=>window.dispatchEvent(new CustomEvent('taxi:hail')); buttons.append(book,shutter,cab); dock.append(slot,bar); document.body.append(dock)
   // IDOK-635: 全屏 / 退出全屏常驻在「工具」左边（手机横竖屏、桌面都有），工具仍是条上最右一块，册页照旧贴它右对齐弹出。
   mountFullscreenEntry(bar)
   mountHotbar()
@@ -546,6 +546,12 @@ export function play(host:Host) {
     photo.tick(); nav.tick(dt); map?.tick(dt); drone.tick(dt)
   }
   return {tick, spots, goTo, goPoint, openBook, photo, stamps, nav, get map(){return map},
+    /** 龟龟打车（IDOK-840）用的路网和选点入口 */
+    taxiMap:{loadAtlas:async()=>{await ensureMap(); return atlas}, contains:(x:number,z:number)=>!!map?.contains(x,z),
+      pick:(options:import('./map').TaxiPick)=>map?.pickTaxi(options), cancelPick:()=>map?.cancelTaxi(),
+      // 上车点不在跟前时借用导航带路；玩家自己标了导航就不动它
+      guide:(to:{x:number,z:number,name:string})=>{if(nav.target) return; nav.set(to,{source:'map'}); map?.setNavTarget(to,false)},
+      unguide:(to:{x:number,z:number})=>{if(nav.target&&Math.hypot(nav.target.x-to.x,nav.target.z-to.z)<1){nav.set(null,{source:'map'}); map?.setNavTarget(null,false)}}},
     // IDOK-643: 成就引擎读无人机飞行姿态（含高度），不直接依赖遥控模块。
     get dronePose(){return drone.flightPose()}}
 }

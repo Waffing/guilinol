@@ -528,7 +528,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     smokeMeter?.hide()
     shopOverlay.openSmoke(message)
   }
-  const isPassengerRiding=()=>Boolean(document.body.dataset.helicopter||document.body.dataset.bus)
+  const isPassengerRiding=()=>Boolean(document.body.dataset.helicopter||document.body.dataset.bus||document.body.dataset.taxiRide)
   function chooseSmoke(){
     if(isPassengerRiding())return
     if(!usable()||!smokeEnabled())return
@@ -2214,6 +2214,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     const foot=!inVehicle&&!isPassengerRiding()
     const parts:string[]=[]
     if(document.body.dataset.helicopter)parts.push('乘直升机')
+    else if(document.body.dataset.taxiRide)parts.push('打车')
     else if(document.body.dataset.bus)parts.push('乘公交')
     else if(act.detail)parts.push(act.detail)
     else if(act.act==='idle')parts.push('原地待机')
@@ -2262,7 +2263,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         net=netModule.attachNet(scene,model.animations,()=>{
           const rc=document.body.dataset.drone==='rc',body=rc?sim.body.translation():null
           return {x:body?.x??figure.position.x,y:body?body.y-cfg.height/2:figure.position.y+combat.drop,z:body?.z??figure.position.z,
-          passenger:document.body.dataset.helicopter?true:undefined,bus:document.body.dataset.bus?(document.body.dataset.busRoute||'?'):undefined,foot:!rides?.bike&&!rides?.car&&!rides?.boat&&!isPassengerRiding(),yaw:figure.rotation.y,v:rc?0:poseSpeed(),gr:Number(grounded),
+          passenger:document.body.dataset.helicopter?true:undefined,bus:document.body.dataset.bus?(document.body.dataset.busRoute||'?'):undefined,foot:!rides?.bike&&!rides?.car&&!rides?.boat&&(!isPassengerRiding()||!!document.body.dataset.taxiRide),yaw:figure.rotation.y,v:rc?0:poseSpeed(),gr:Number(grounded),
           sc:cigarette.wire,sb:Math.round(cigarette.length*1800),sp:puffSeq,br:brandIndex(cigarette.brand),sd:dropSeq,ss:cigarette.strength,sr:cigarette.remaining,
           bike:rides?.bike?'bike':'',bx:rides?.bike?.position.x??0,bz:rides?.bike?.position.z??0,byaw:rides?.heading??0}},()=>{const base=currentAvatar()??profile;return {...base,outfit:{...getGameState().wardrobe.equipped}}},camera,currentActivity,combat.receive,(rawX,rawY,rawZ,code)=>{
             let x=rawX,y=rawY,z=rawZ

@@ -26,7 +26,7 @@ const thumbSvg = (dots: string) => `<svg viewBox="0 0 56 34" aria-hidden="true">
 // 键位分组：没列到的新动作落进「动作」组，不会凭空消失。
 const KEY_SETS: [string, string, Action[]][] = [
   ['move', '移动', ['forward', 'back', 'left', 'right', 'run', 'jump', 'crouch']],
-  ['act', '动作', ['interact', 'punch', 'rescue', 'emote', 'useItem', 'unstuck']],
+  ['act', '动作', ['interact', 'punch', 'rescue', 'emote', 'useItem', 'unstuck', 'taxi']],
   ['ui', '界面', ['view', 'settings', 'stats']],
   ['duty', '执勤', ['dutyWhistle', 'dutyFlag', 'dutyTicket']],
 ]

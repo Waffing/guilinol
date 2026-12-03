@@ -21,6 +21,7 @@ import {requestRoster} from '../net'
 import {touchUi} from '../ui/input-mode'
 import {soloOffline} from '../ui/mp-pref'
 import type {DroneWreck} from '../drone'
+import {TURTLE_SVG} from '../taxi-ride/ui'
 import {busMapStops, busRoutePath, busRoutes, drawBusMark, type BusMapStop} from './bus-map'
 
 // 地图 (M4): one canvas painter shared by the minimap and the full map. North up, world z grows south.
@@ -102,6 +103,7 @@ function index<T extends Item>(items:T[]) {
     return out
   }
 }
+const turtlePaths = [...TURTLE_SVG.matchAll(/ d="([^"]+)"/g)].map(m=>new Path2D(m[1]))
 function ring(path:Path2D, p:number[], close:boolean) {
   path.moveTo(p[0],p[1]); for(let i=2;i<p.length;i+=2) path.lineTo(p[i],p[i+1]); if(close) path.closePath()
 }
@@ -117,6 +119,14 @@ function bounds(rings:number[][]):[number,number,number,number] {
   for(const p of rings) for(let i=0;i<p.length;i+=2){x0=Math.min(x0,p[i]);x1=Math.max(x1,p[i]);z0=Math.min(z0,p[i+1]);z1=Math.max(z1,p[i+1])}
   return [x0,z0,x1,z1]
 }
+
+/** 龟龟打车选点（IDOK-840）：点哪里都吸附到最近的车行路，只有路上能下单。 */
+export interface TaxiPick {
+  origin:{x:number,z:number}; preset?:{x:number,z:number,name:string}
+  snap(x:number,z:number,reach:number):TaxiChoice|null
+  go(choice:TaxiChoice):void; cancel():void
+}
+export interface TaxiChoice {x:number; z:number; name:string; meta:string; ok:boolean}
 
 export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HTMLElement; stamps:Set<string>;
   goPoint(x:number,z:number,name:string):void; goSpot(spot:Spot):void; goDock(dock:WaterDock):void; goShop?:(shop:ShopTriggerDef)=>void
@@ -632,6 +642,50 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   let pin:{x:number,z:number,name:string,spot?:Spot,landmark?:MapLandmark,dock?:WaterDock,shop?:ShopTriggerDef,peer?:RosterPlayer,wreck?:DroneWreck,bus?:BusMapStop}|null = null
   let busLine = ''
   let navTarget:{x:number,z:number,name:string}|null = null
+  let taxi:TaxiPick|null = null, choice:TaxiChoice|null = null
+  const order = document.createElement('section'); order.className = 'tx-order'; order.hidden = true; order.setAttribute('aria-label','龟龟打车'); order.setAttribute('aria-live','polite')
+  order.innerHTML = `<i class="tx-mark">${TURTLE_SVG}</i><b class="tx-order__name"></b><span class="tx-order__meta ui-num"></span><button type="button" class="ui-seal-btn" data-taxi="go">出发</button>`
+  sheet.append(order)
+  const orderName = order.querySelector('b')!, orderMeta = order.querySelector('span')!, orderGo = order.querySelector('button')!
+  function choose(at:{x:number,z:number,name:string}|null) {
+    choice = at&&built.contains(at.x,at.z)?taxi!.snap(at.x,at.z,36/view.scale):null
+    if(choice&&at!.name&&at!.name!=='这里'&&Math.hypot(choice.x-at!.x,choice.z-at!.z)<320) choice = {...choice,name:at!.name}
+    orderName.textContent = choice?choice.name:at?'附近没有能停车的路':'龟龟打车'
+    orderMeta.textContent = choice?choice.meta:at?'':'在路上点一处'
+    orderGo.disabled = !choice?.ok
+    order.dataset.state = choice?choice.ok?'ok':'short':'empty'
+    redraw()
+  }
+  orderGo.onclick = ()=>{const pick = taxi, to = choice; if(!pick||!to?.ok) return; taxi = null; close(); pick.go(to)}
+  function endTaxi() {delete sheet.dataset.taxi; order.hidden = true; choice = null}
+  function pickTaxi(pick:TaxiPick) {
+    taxi = pick; sheet.dataset.taxi = ''; order.hidden = false
+    open(); followMe = false
+    const to = pick.preset
+    if(to){view.x = (pick.origin.x+to.x)/2; view.z = (pick.origin.z+to.z)/2
+      view.scale = Math.min(.9,.6*Math.min(innerWidth/(Math.abs(to.x-pick.origin.x)+80),innerHeight/(Math.abs(to.z-pick.origin.z)+80)))}
+    else view.scale = Math.min(view.scale,.32)
+    clampView(); choose(to??null)
+  }
+  // 能去的路描成青玉，其余压淡；起点是小圆，终点是龟印。
+  function drawTaxi(g:CanvasRenderingContext2D,w:number,h:number,dpr:number) {
+    g.setTransform(dpr,0,0,dpr,0,0); g.globalAlpha = .34; g.fillStyle = C.paper; g.fillRect(0,0,w,h); g.globalAlpha = 1
+    const k = view.scale, hw = w/2/k, hh = h/2/k
+    g.setTransform(dpr*k,0,0,dpr*k,(w/2-view.x*k)*dpr,(h/2-view.z*k)*dpr); g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#4f7f7a'
+    for(const r of roads(view.x-hw,view.z-hh,view.x+hw,view.z+hh)) {
+      const c = (r as Road).c; if(c>2||(c===2&&k<.16)||(c===1&&k<.05)) continue
+      g.globalAlpha = c===2?.6:.85; g.lineWidth = Math.max([3.4,2.6,1.6][c]/k,c===2?3:5); g.stroke(drawPath(r))
+    }
+    g.setTransform(dpr,0,0,dpr,0,0); g.globalAlpha = 1
+    const X = (x:number)=>w/2+(x-view.x)*k, Z = (z:number)=>h/2+(z-view.z)*k, from = taxi!.origin
+    if(choice){g.strokeStyle = C.seal; g.lineWidth = 2.5; g.setLineDash([2,8]); g.beginPath(); g.moveTo(X(from.x),Z(from.z)); g.lineTo(X(choice.x),Z(choice.z)); g.stroke(); g.setLineDash([])}
+    g.fillStyle = C.ink; g.beginPath(); g.arc(X(from.x),Z(from.z),7,0,Math.PI*2); g.fill(); g.fillStyle = C.paperText; g.beginPath(); g.arc(X(from.x),Z(from.z),3,0,Math.PI*2); g.fill()
+    if(choice) {
+      const x = X(choice.x), y = Z(choice.z)-30
+      g.fillStyle = C.seal; g.beginPath(); g.moveTo(x-6,y+14); g.lineTo(x,y+30); g.lineTo(x+6,y+14); g.fill(); g.beginPath(); g.roundRect(x-18,y-18,36,36,4); g.fill()
+      g.save(); g.translate(x-13.2,y-13.2); g.scale(1.1,1.1); g.strokeStyle = C.paperText; g.lineWidth = 1.5; for(const d of turtlePaths) g.stroke(d); g.restore()
+    }
+  }
   function redraw() {
     if(sheet.hidden) return
     const w = sheet.clientWidth, h = sheet.clientHeight, dpr = Math.min(2,devicePixelRatio)
@@ -642,6 +696,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     fogText.textContent = soloOffline()
       ? '个人模式 · 全图已开 · '
       : `已探明 ${explored >= 1 ? `${explored.toFixed(1)} km²` : `${(explored * 100).toFixed(1)} 公顷`} `
+    if(taxi){drawTaxi(g,w,h,dpr); return}
     if(pin) {
       const x = w/2+(pin.x-view.x)*view.scale, y = h/2+(pin.z-view.z)*view.scale
       if(pin.landmark&&view.scale<.09){
@@ -667,9 +722,11 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     sheet.hidden = false; requestRoster(true); requestAnimationFrame(()=>{sheet.classList.add('show'); redraw();operation('mapOpen',start)})
     if(!touchUi()) input.focus()
   }
-  function close(){sheet.classList.remove('show'); setPin(null); requestRoster(false); input.value = ''; results.innerHTML = ''; input.blur()
+  function close(){const left = taxi; taxi = null; endTaxi(); left?.cancel()
+    sheet.classList.remove('show'); setPin(null); requestRoster(false); input.value = ''; results.innerHTML = ''; input.blur()
     setTimeout(()=>{if(!sheet.classList.contains('show')) sheet.hidden = true},240)}
   function setPin(next:typeof pin) {
+    if(taxi){if(next) choose(next); return}
     if(next?.bus?.id!==pin?.bus?.id) busLine = ''
     pin = next; pop.hidden = !pin
     if(pin) {
@@ -679,7 +736,8 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       const sub = pin.wreck?`${pin.wreck.cause}损坏 · 点「导航过去」走到残骸旁修复`
         :pin.peer?`同城玩家${pin.peer.uid?` · ${pin.peer.uid}`:''}${me?` · ${bearing(me,pin.peer)}`:''}`:pin.shop?pin.shop.displayName:pin.spot?pin.spot.sub:pin.landmark?`${pin.landmark.region} · ${pin.landmark.sub}`:pin.dock?pin.dock.sub:pin.bus?`公交站 · ${pin.bus.routes.length} 条线路停靠`:atlas.roadAt(pin.x,pin.z,40)?.name ?? ''
       const isNav = !!navTarget && Math.hypot(navTarget.x-pin.x,navTarget.z-pin.z)<1
-      pop.innerHTML = `<b>${pin.name}</b>${sub&&sub!==pin.name?`<span>${sub}</span>`:''}${pin.bus?`<div class="atlas-bus">${pin.bus.routes.map(route=>`<button type="button" data-line="${route.id}" aria-pressed="${route.id===busLine}">${route.code}</button>`).join('')}</div>${pin.bus.routes.filter(route=>route.id===busLine).map(route=>`<span>${route.name} · ${route.hours}</span>`).join('')}`:''}<button type="button" data-act="go" ${getPlayMode()==='solo'||pin.wreck?'hidden disabled':''}>前往</button><button type="button" class="atlas-nav-btn" data-act="nav">${isNav?'取消导航':pin.wreck?'导航过去':'标记导航'}</button>`
+      pop.innerHTML = `<b>${pin.name}</b>${sub&&sub!==pin.name?`<span>${sub}</span>`:''}${pin.bus?`<div class="atlas-bus">${pin.bus.routes.map(route=>`<button type="button" data-line="${route.id}" aria-pressed="${route.id===busLine}">${route.code}</button>`).join('')}</div>${pin.bus.routes.filter(route=>route.id===busLine).map(route=>`<span>${route.name} · ${route.hours}</span>`).join('')}`:''}<button type="button" data-act="go" ${getPlayMode()==='solo'||pin.wreck?'hidden disabled':''}>前往</button><button type="button" class="atlas-nav-btn" data-act="nav">${isNav?'取消导航':pin.wreck?'导航过去':'标记导航'}</button>${pin.wreck||document.body.dataset.taxiRide?'':'<button type="button" class="atlas-nav-btn atlas-taxi-btn" data-act="taxi">打车去</button>'}`
+      pop.querySelector<HTMLButtonElement>('[data-act="taxi"]')?.addEventListener('click',()=>{const {x,z,name} = pin!; close(); window.dispatchEvent(new CustomEvent('taxi:hail',{detail:{x,z,name}}))})
       for(const b of Array.from(pop.querySelectorAll<HTMLButtonElement>('[data-line]'))) b.onclick = ()=>{const same = pin!; busLine = busLine===b.dataset.line?'':b.dataset.line!; setPin(same)}
       pop.querySelector<HTMLButtonElement>('[data-act="nav"]')!.onclick = ()=>{
         const target = pin!
@@ -772,7 +830,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   })
 
   let clock = 0
-  return {paint, contains:built.contains, extent:atlas.extent, roadAt:atlas.roadAt.bind(atlas), open, close, get active(){return !sheet.hidden}, get navTarget(){return navTarget}, setNavTarget:(next:typeof navTarget,notify=true)=>{navTarget=next;if(notify)ui.onNav?.(navTarget);drawMini(true);redraw()}, roadName:()=>lastRoad, search:(q:string)=>{input.value = q; input.oninput?.(new Event('input'))},
+  return {paint, contains:built.contains, extent:atlas.extent, roadAt:atlas.roadAt.bind(atlas), open, close, pickTaxi, cancelTaxi(){taxi = null; if(!sheet.hidden) close()}, get active(){return !sheet.hidden}, get navTarget(){return navTarget}, setNavTarget:(next:typeof navTarget,notify=true)=>{navTarget=next;if(notify)ui.onNav?.(navTarget);drawMini(true);redraw()}, roadName:()=>lastRoad, search:(q:string)=>{input.value = q; input.oninput?.(new Event('input'))},
     tick(dt:number){clock += dt; if(clock<.2) return; clock = 0; if(followMe&&!sheet.hidden&&ridingRoute()){const p = here(); view.x = p.x; view.z = p.z; clampView()} if(pin?.peer){const live = roster().players.find(p=>p.id===pin!.peer!.id); if(live){pin.x = live.x; pin.z = live.z}} if(document.body.dataset.photo!=='on') drawMini(); if(!sheet.hidden&&!pointers.size) redraw()}}
 }
 import {registerPageUI} from '../capture-page'

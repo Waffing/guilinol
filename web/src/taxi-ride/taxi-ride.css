@@ -1,0 +1,82 @@
+/* =============================================================================
+ * 龟龟打车（IDOK-840）：车牌签 · 上车朱印 · 地图选点单 · 转场画
+ * 只用 theme.css 令牌。浮在 3D 画布上的件不开 backdrop-filter。
+ * ========================================================================== */
+[data-taxi-ui],.tx-transit,.tx-order{box-sizing:border-box;font-family:var(--ui-serif);-webkit-tap-highlight-color:transparent}
+.tx-turtle{display:block;width:100%;height:100%}
+.tx-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* 车牌签：顶部正中墨匾 */
+.tx-tag{position:fixed;left:0;right:0;top:calc(62px + env(safe-area-inset-top));z-index:12;width:max-content;max-width:calc(100vw - 24px);margin:0 auto;
+  display:flex;align-items:center;gap:10px;min-height:var(--ui-h);padding:5px 5px 5px 8px;color:var(--ui-text);background:var(--ui-plaque);
+  border-radius:var(--ui-plaque-r);box-shadow:var(--ui-shadow-1);font-size:var(--ui-fs-sm);line-height:var(--ui-lh-tight);white-space:nowrap;
+  animation:ui-rise var(--ui-slow) var(--ui-ease) both}
+.tx-tag::after{content:"";position:absolute;inset:var(--ui-plaque-inset);border:1px solid var(--ui-plaque-frame);border-radius:var(--ui-r-xs);pointer-events:none}
+.tx-mark{flex:none;width:28px;height:28px;padding:3px;box-sizing:border-box;border-radius:var(--ui-r-xs);color:var(--ui-paper);background:var(--ui-jade-500)}
+.tx-tag b{font-weight:600;letter-spacing:var(--ui-track)}
+.tx-plate{color:var(--ui-text-2)}
+.tx-state{min-width:3.6em;text-align:right;color:var(--ui-jade-300);font-weight:600}
+.tx-tag button{position:relative;z-index:1;min-width:52px;height:var(--ui-h);padding:0 10px;border:0;border-radius:var(--ui-r-xs);font:inherit;letter-spacing:var(--ui-track);
+  color:var(--ui-text-2);background:transparent;cursor:pointer;touch-action:manipulation}
+.tx-tag button:hover{color:var(--ui-text);background:var(--ui-wash-hover)}
+.tx-tag button:active{color:var(--ui-paper);background:var(--ui-wash-press);transform:scale(var(--ui-press))}
+.tx-tag button:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:var(--ui-focus-in)}
+@media (min-width:700px) and (max-width:1099px){.tx-tag .tx-plate{display:none}}
+@media (max-width:699px){.tx-tag{top:calc(240px + env(safe-area-inset-top))}.tx-tag .tx-plate{display:none}}
+
+.tx-board{position:fixed;left:0;right:0;bottom:calc(128px + env(safe-area-inset-bottom));z-index:12;width:max-content;margin:0 auto;animation:ui-rise var(--ui-slow) var(--ui-ease) both}
+.tx-board .ui-seal-btn{min-height:44px;padding:0 26px;font-size:var(--ui-fs-md);letter-spacing:var(--ui-track)}
+@media (max-width:699px){.tx-board{bottom:calc(226px + env(safe-area-inset-bottom))}}
+@media (max-height:500px){.tx-tag{top:calc(104px + env(safe-area-inset-top))}.tx-board{bottom:calc(98px + env(safe-area-inset-bottom))}}
+@media (pointer:coarse) and (not (any-pointer:fine)){.tx-board .ui-key{display:none}}
+body[data-home] [data-taxi-ui],body[data-photo="on"] [data-taxi-ui]{display:none!important}
+/* 上车到下车之间收起步行界面 */
+body[data-taxi-ride] :is(.joystick,.btn-jump,.btn-view,.walk-ui,.vehicle-action,.hotbar,.keys-card,.gl-mission-entry,.gl-mission-hud,.cb-vitals,.cb-controls,.bus-platform,.shop-prompt){display:none!important}
+
+/* 地图选点：底部宣纸单，全屏唯一朱印是「出发」 */
+.tx-order{position:absolute;left:0;right:0;bottom:calc(18px + env(safe-area-inset-bottom));z-index:3;width:min(440px,calc(100vw - 24px));margin:0 auto;
+  display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:4px 12px;padding:12px 14px;color:var(--ui-ink);background:var(--ui-paper-hi);
+  border-radius:var(--ui-r-paper);box-shadow:var(--ui-shadow-2),inset 0 0 0 1px var(--ui-paper-line);animation:ui-rise var(--ui-slow) var(--ui-ease) both}
+.tx-order .tx-mark{width:44px;height:44px;padding:5px;grid-row:1/3}
+.tx-order__name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:var(--ui-fs-md);letter-spacing:var(--ui-track-body)}
+.tx-order__meta{grid-column:2;color:var(--ui-ink-soft);font-size:var(--ui-fs-sm)}
+.tx-order[data-state=short] .tx-order__meta{color:var(--ui-seal)}
+.tx-order .ui-seal-btn{grid-column:3;grid-row:1/3;min-height:46px;padding:0 24px;font-size:var(--ui-fs-md)}
+.tx-order .ui-seal-btn:disabled{background:var(--ui-ink-3);cursor:default;transform:none}
+.atlas[data-taxi] :is(.atlas-pop,.atlas-legend,.atlas-docks){display:none}
+.atlas[data-taxi] .atlas-here{bottom:calc(110px + env(safe-area-inset-bottom))}
+
+/* ---------------------------------------------------------------------------
+ * 转场画：墨青圆从车的位置展开 → 峰林后退、龟龟车沿路前行 → 淡出
+ * ------------------------------------------------------------------------ */
+.tx-transit{--p:0;position:fixed;inset:0;z-index:112;overflow:hidden;background:var(--ui-paper-3);color:var(--ui-ink);clip-path:circle(0 at 50% 62%);transition:clip-path .7s var(--ui-ease),opacity .5s}
+.tx-transit.in{clip-path:circle(120vmax at 50% 62%)}
+.tx-transit.out{opacity:0}
+.tx-sky{position:absolute;inset:0}
+.tx-sun{position:absolute;right:18%;top:15%;width:clamp(44px,8vmin,76px);aspect-ratio:1;border-radius:50%;background:var(--ui-seal);opacity:.82}
+.tx-hill{position:absolute;left:0;bottom:24%;width:200vmax;height:46vh;transform:translate3d(0,0,0);transition:transform 9s cubic-bezier(.2,.5,.4,1)}
+.tx-hill[data-layer="0"]{height:52vh;fill:var(--ui-jade-300);opacity:.42}
+.tx-hill[data-layer="1"]{height:41vh;fill:var(--ui-jade-500);opacity:.6}
+.tx-hill[data-layer="2"]{height:26vh;fill:var(--ui-jade-700)}
+.in .tx-hill[data-layer="0"]{transform:translate3d(-22vmax,0,0)}
+.in .tx-hill[data-layer="1"]{transform:translate3d(-52vmax,0,0)}
+.in .tx-hill[data-layer="2"]{transform:translate3d(-98vmax,0,0)}
+.tx-river{position:absolute;left:0;right:0;bottom:0;height:24.2%;background:var(--ui-paper-2)}
+.tx-road{position:absolute;left:0;right:0;bottom:13%;height:3px;background:var(--ui-ink-soft)}
+.tx-road i{position:absolute;inset:0;background:var(--ui-seal);transform-origin:0 50%;transform:scaleX(calc(.16 + var(--p)*.62));transition:transform 1.1s var(--ui-ease)}
+.tx-car{position:absolute;left:0;bottom:1px;width:clamp(132px,21vmin,210px);overflow:visible;transform:translate3d(calc(16vw + var(--p)*62vw - 60%),0,0);transition:transform 1.1s var(--ui-ease)}
+.tx-car-turtle{fill:var(--ui-jade-700)}.tx-car-turtle circle{fill:var(--ui-ink)}
+.tx-line{fill:none;stroke:var(--ui-jade-300);stroke-width:1.4}.tx-skin{fill:var(--ui-jade-300)}
+.tx-cream{fill:var(--ui-paper-hi)}.tx-glass{fill:var(--ui-ink-800)}.tx-jade{fill:var(--ui-jade-500)}.tx-lamp{fill:var(--ui-ochre)}
+.tx-car text{fill:var(--ui-paper-hi);font:700 13px var(--ui-serif);text-anchor:middle;letter-spacing:.12em}
+.tx-wheel circle{fill:var(--ui-ink);stroke:var(--ui-paper-2);stroke-width:3}.tx-wheel path{stroke:var(--ui-paper-2);stroke-width:2}
+.tx-wheel{transition:transform 9s cubic-bezier(.2,.5,.4,1)}.in .tx-wheel{transform:rotate(3600deg)}
+.tx-title{position:absolute;left:clamp(24px,8vw,120px);top:clamp(28px,14vh,150px);max-width:min(64vw,720px);display:grid;gap:8px}
+.tx-title small{font-size:var(--ui-fs-sm);letter-spacing:var(--ui-track-title);color:var(--ui-ink-soft)}
+.tx-title b{font-size:var(--ui-fs-2xl);font-weight:700;line-height:var(--ui-lh-tight);letter-spacing:var(--ui-track)}
+.tx-title span{font-size:var(--ui-fs-md);color:var(--ui-ink-soft)}
+.in .tx-title>*{animation:ui-rise var(--ui-slow) var(--ui-ease) .35s both}
+.tx-note{position:absolute;left:0;right:0;bottom:calc(5% + env(safe-area-inset-bottom));margin:0;text-align:center;color:var(--ui-ink-soft);font-size:var(--ui-fs-sm)}
+.tx-transit>button{position:absolute;right:calc(16px + env(safe-area-inset-right));top:calc(16px + env(safe-area-inset-top));color:var(--ui-ink);border-color:var(--ui-paper-line-strong)}
+@media (max-width:699px){.tx-title b{font-size:var(--ui-fs-xl)}.tx-title{max-width:calc(100vw - 48px)}}
+@media (prefers-reduced-motion:reduce){.tx-transit{clip-path:none;opacity:0;transition:opacity .05s}.tx-transit.in{clip-path:none;opacity:1}.tx-transit.out{opacity:0}.tx-hill,.tx-wheel,.tx-car,.tx-road i{transition:none}}

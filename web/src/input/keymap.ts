@@ -21,6 +21,7 @@ export type Action =
   | 'useItem'
   | 'emote'
   | 'unstuck'
+  | 'taxi'
   | DutyAction
 
 export type ActionScope = 'common' | 'duty'
@@ -67,6 +68,7 @@ export const ACTIONS: Definition[] = [
   {id: 'emote', label: '表情动作（长按选择，短按重播）', codes: ['KeyG']},
   {id: 'useItem', label: '使用手中物品', codes: ['KeyY']},
   {id: 'unstuck', label: '复位（卡住 / 落水时回到最近的平地）', codes: ['KeyR']},
+  {id: 'taxi', label: '叫龟龟打车', codes: ['KeyH']},
   {id: 'settings', label: '设置', codes: ['KeyN']},
   {
     id: 'dutyWhistle',
