@@ -27,7 +27,7 @@ def drape_walkways(model, rectangles, glass=None):
         model.pose, model.grade = pose, grade
 
 
-def civic_plaza(builder, ring, frontage=None, refine_outer=False, dressed=False, glass=None, holes=None):
+def civic_plaza(builder, ring, frontage=None, refine_outer=False, dressed=False, glass=None, holes=None, match_terrain=False, close_gaps=None):
     surface = builder.surface
     rotation = np.array([[surface.cos,-surface.sin],[surface.sin,surface.cos]])
     streets = Streets(surface.surface)
@@ -51,6 +51,14 @@ def civic_plaza(builder, ring, frontage=None, refine_outer=False, dressed=False,
         # Close narrow terrain slivers between the plaza outline and its street lip.
         closed = plaza.union(streets_mask).buffer(.25).buffer(-.25)
         plaza = plaza.union(closed.intersection(plaza.buffer(.5)).intersection(streets_mask.buffer(.5)))
+    if close_gaps is not None and not streets_mask.is_empty:
+        # Pave leftover slivers between plaza and street inside this region (landmark-local),
+        # but not planting pits enclosed by the street itself.
+        region = shapely.transform(close_gaps,lambda coords:coords@rotation+origin)
+        covered = shapely.union_all([plaza,streets_mask.intersection(plaza.buffer(6))])
+        slivers = covered.buffer(1.5,join_style='mitre').buffer(-1.5,join_style='mitre').difference(covered)
+        plaza = shapely.union_all([plaza,*(part for part in polygons(slivers.intersection(region))
+                                           if part.intersection(plaza.buffer(.01)).area>.005)])
     footprint = plaza.difference(streets_mask)
     regions = [('pave',footprint)]
     if dressed and not streets_mask.is_empty:
@@ -100,12 +108,19 @@ def civic_plaza(builder, ring, frontage=None, refine_outer=False, dressed=False,
                     if line.length>.04:
                         blend *= min(1,plaza.boundary.distance(point)/line.length)
                     offset += (height-surface.y-ground-offset)*blend*blend*(3-2*blend)
+            if match_terrain: offset = max(offset,.012)
             levels[key] = len(vertices); vertices.append([local[0],ground+offset,local[1]])
         return levels[key]
     for col in range(math.floor(west/4),math.ceil(east/4)):
         for row in range(math.floor(north/4),math.ceil(south/4)):
             cell = shapely.box(col*4,row*4,(col+1)*4,(row+1)*4)
-            for material,part in ((key,part) for key,region in regions for part in polygons(region.intersection(cell))):
+            # Terrain triangles split along this diagonal; following it keeps the ground from piercing the deck.
+            halves = [cell]
+            if match_terrain:
+                (left,top),(right,bottom) = cell.bounds[:2],cell.bounds[2:]
+                halves = [shapely.Polygon([(left,top),(right,top),(left,bottom)]),
+                          shapely.Polygon([(right,top),(right,bottom),(left,bottom)])]
+            for material,part in ((key,part) for key,region in regions for half in halves for part in polygons(region.intersection(half))):
                 if frontage is not None or (refine_outer and boundary.intersects(part)):
                     def refine(ring):
                         result = []
@@ -126,3 +141,7 @@ def civic_plaza(builder, ring, frontage=None, refine_outer=False, dressed=False,
                     faces[material].append([vertex(*point) for point in coords])
     for material, triangles in faces.items():
         if triangles: builder.mesh(vertices,triangles,material,collide=True)
+    def level(x,z):
+        """Deck height at a landmark-local point, for parts that must sit on the paving."""
+        return vertices[vertex(*(np.array([x,z])@rotation+origin))][1]
+    return level
