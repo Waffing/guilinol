@@ -22,10 +22,13 @@ from features import area, points
 from school_frontage import frontage
 
 ROOT = Path(__file__).resolve().parents[1]
-BRIDGES = {'guanyi_bridge':693754766,'lize_bridge':702246385,'ximen_bridge':129250764,'jiefang_bridge':693451306,'huaqiao':246520676}
+BRIDGES = {'guanyi_bridge':693754766,'lize_bridge':702246385,'ximen_bridge':129250764,'nanzhou_bridge':129337919,'jiefang_bridge':693451306,'huaqiao':246520676}
 # Cross-sections of the modeled span, not the decorative approach or stairs.
-SPAN_CORNERS={'guanyi_bridge':(-55,53,20), 'lize_bridge':(-61.5,61.5,11.5), 'ximen_bridge':(-43.24,43.24,9),
+SPAN_CORNERS={'guanyi_bridge':(-55,53,20), 'lize_bridge':(-61.5,61.5,11.5), 'ximen_bridge':(-43.24,43.24,9),'nanzhou_bridge':(-128,90,22.5),
               'jiefang_bridge':(-140.5,140.5,21.5),'huaqiao':(-35.2,35.2,3.6)}
+# Side decks that cannot run the whole mapped span (packed road or bank in the way): the second carriageway.
+# Their ends are measured across the midline of the pair; the distances to the mapped ends are still reported.
+PARTIAL_SPANS={'nanzhou_bridge':264929311}
 PHOTO_TARGETS = {'lize_bridge':[1354,1355,1356,1357], 'ronghu:library':[1337,1338,1339],
                  'gunanmen:gate':[1313,1314,1315,1316]}
 
@@ -134,7 +137,7 @@ def bridge_axis(reference):
     return line.intersection(reference)
 
 
-def bridge_report(key,model,entry,reference):
+def bridge_report(key,model,entry,reference,twin=None):
     vertices=np.frombuffer(subprocess.check_output(['node',ROOT/'pipeline/glb-triangles.mjs',model,'--visible'],timeout=90),'<f4').reshape(-1,3)[:,::2]
     left,right,half_width=SPAN_CORNERS[key]; ends=[]
     for station in (left,right):
@@ -149,6 +152,13 @@ def bridge_report(key,model,entry,reference):
     errors=min(([Point(a).distance(Point(b)) for a,b in zip(actual.coords,order)] for order in
                 ((mapped.coords[0],mapped.coords[-1]),(mapped.coords[-1],mapped.coords[0]))),key=max)
     delta=abs((axis(actual)-axis(mapped)+90)%180-90)
+    if twin is not None:
+        (a,b),(c,d)=((np.array(line.coords[0]),np.array(line.coords[-1])) for line in (mapped,twin))
+        if np.linalg.norm(a-c)>np.linalg.norm(a-d):c,d=d,c
+        start,end=(a+c)/2,(b+d)/2; along=(end-start)/np.linalg.norm(end-start)
+        across=[abs(float(along[0]*(point[1]-start[1])-along[1]*(point[0]-start[0]))) for point in actual.coords]
+        return dict(angleDeg=round(delta,2),endpointM=[round(error,2) for error in errors],lateralM=[round(value,2) for value in across],
+                    partialSpan=True,status='pass' if max(across)<=1 and delta<=5 else 'fail')
     return dict(angleDeg=round(delta,2),endpointM=[round(error,2) for error in errors],
                 status='pass' if max(errors)<=5 and delta<=5 else 'fail')
 
@@ -509,7 +519,8 @@ def main():
         reference=area(element)
         if reference.is_empty:reference=LineString(points(element))
         if key in BRIDGES:
-            row.update(reference=ref,measurement='water-span axis and endpoint distances',**bridge_report(key,ROOT/'public'/spec['model'],entry,reference))
+            row.update(reference=ref,measurement='water-span axis and endpoint distances',**bridge_report(
+                key,ROOT/'public'/spec['model'],entry,reference,LineString(points(osm[f'way/{PARTIAL_SPANS[key]}'])) if key in PARTIAL_SPANS else None))
             row['photos']={str(number):photo_hits(shape,photos[f'IMG_{number}.jpg']) for number in PHOTO_TARGETS.get(key,()) if photos is not None}
             if not photos_pass(row['photos']):row['status']='fail'
             continue

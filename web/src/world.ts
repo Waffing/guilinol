@@ -16,6 +16,7 @@ import {approachDecor,openYangqiaoChannel,yangqiaoDeck} from './yangqiao-deck'
 import {dropMouthFootways,dropRoadFootways,dropStairSlabs,isJiefangMouthTile,isJiefangStairTile} from './jiefang-stairs'
 import {xinyiAsphalt} from './xinyi-bridge'
 import {ximenAsphalt} from './ximen-bridge'
+import {isNanzhouTile,openNanzhouMouths} from './nanzhou-bridge'
 import {clearMinzuUnderpass,isMinzuUnderpassTile} from './minzu-underpass'
 import {isLizeMedianTile,lizeMedian} from './lize-median'
 import {look} from './look/config'
@@ -484,6 +485,11 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   if(isJiefangMouthTile(tile.x,tile.z))dropMouthFootways(paths[0],paths[11])
   const median=isLizeMedianTile(tile.x,tile.z)&&paths[9]?lizeMedian(packedDeck):null
   if(median)paths[9]=[...paths[9]!,...median.decor]
+  if(isNanzhouTile(tile.x,tile.z)){
+    paths[1]=openNanzhouMouths(paths[1],0)
+    if(paths[7])paths[7]=openNanzhouMouths(paths[7],0)
+    if(paths[9])paths[9]=openNanzhouMouths(paths[9],1)
+  }
   if(isMinzuUnderpassTile(tile.x,tile.z)){
     paths[1]=clearMinzuUnderpass(paths[1],0,1)
     if(paths[7])paths[7]=clearMinzuUnderpass(paths[7],0,1.6)
