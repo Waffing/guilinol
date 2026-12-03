@@ -81,7 +81,7 @@ import {createCarAudioEngine} from './car-audio'
 import {RIDE_SOUND_EVENT} from './ride-sound-pref'
 import {clearAvatarPose, ensureAvatarRig, getAvatarJoint, getAvatarJoints} from './avatar-rig'
 import {createLocomotionAnimator} from './locomotion-anim'
-import {isGlobalHotkeyBlocked, isModalOrOverlayOpen} from './input-guard'
+import {isGlobalHotkeyBlocked, isModalOrOverlayOpen, isOnlyMapOpen} from './input-guard'
 import {createInteractArbiter} from './interact-arbiter'
 import type {ShopCloseReason, ShopOverlayHandle} from '../ui/shop-overlay'
 import {getPlayMode, onPlayMode, soloServices} from '../game/play-mode'
@@ -4229,7 +4229,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     }
     const actualSpeed=simSteps>0?traveled/(simSteps*step):Math.hypot(vx,vz)
     visualSpeed=(actualSpeed<.02&&inputMag<=1e-3)?0:THREE.MathUtils.damp(visualSpeed,actualSpeed,22,clampedFrameDt)
-    const onFootStamina=!staminaUnlimited&&active&&!sim.locked&&!stuck&&!piloting&&!aboardGround&&!rides?.boat&&!isPassengerRiding()&&!busyFootAnim&&!crashSession&&!combat.f.down&&!combatStaggered&&!crouching&&document.body.dataset.photo!=='on'&&!isModalOrOverlayOpen()
+    const onFootStamina=!staminaUnlimited&&active&&!sim.locked&&!stuck&&!piloting&&!aboardGround&&!rides?.boat&&!isPassengerRiding()&&!busyFootAnim&&!crashSession&&!combat.f.down&&!combatStaggered&&!crouching&&document.body.dataset.photo!=='on'&&(!isModalOrOverlayOpen()||isOnlyMapOpen())
     const footMovingStamina=inputMag>.06&&(traveled>1e-3||actualSpeed>.15)
     const staminaSnap=staminaUnlimited
       ?stamina.reset()

@@ -183,6 +183,15 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     const d = host.camera.getWorldDirection(new THREE.Vector3()); return Math.atan2(d.x,d.z)
   }
   const here = ()=>{const w = host.walker(); return w?.active?w.position:host.camera.position}
+  /** IDOK-852：最近的足迹（每走 3 m 记一点，留 90 s），大地图上画成一串渐淡的朱点。 */
+  const TRAIL_MS = 90_000, trail:{x:number,z:number,t:number}[] = []
+  function recordTrail() {
+    const p = here(), now = performance.now(), last = trail[trail.length-1]
+    if(last&&Math.hypot(p.x-last.x,p.z-last.z)>400) trail.length = 0 // 传送 / 换场景：旧足迹不连上
+    else if(last&&Math.hypot(p.x-last.x,p.z-last.z)<3) return
+    trail.push({x:p.x,z:p.z,t:now})
+    while(trail.length&&(now-trail[0].t>TRAIL_MS||trail.length>120)) trail.shift()
+  }
 
   // --- 迷雾（IDOK-588 / IDOK-605）：只有走过的地方才是亮的，和 GTA 线下版的开图手感一致。
   // 先在离屏 canvas 上铺一层水汽，再把走过的轨迹向外 FOG_LIT 米（fogAnchors 的圆）挖掉，整层贴上主画布。
@@ -515,6 +524,18 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       g.restore()
     }
     paintWreckMarks(g,w,h,cx,cz,scale,mini)
+    // IDOK-852：大地图上画最近走过的一串朱砂足迹，越早越淡，一眼看出自己正往哪儿走。
+    if(!mini&&trail.length>1) {
+      g.save(); g.fillStyle = C.seal
+      const newest = trail[trail.length-1].t
+      for(let i = 0; i < trail.length-1; i++) {
+        const t = trail[i], x = sx(t.x), y = sz(t.z)
+        if(x<-6||y<-6||x>w+6||y>h+6||Math.hypot(x-hx,y-hy)<14) continue
+        const age = Math.min(1,(newest-t.t)/TRAIL_MS)
+        g.globalAlpha = .75*(1-age)+.08; g.beginPath(); g.arc(x,y,2.6-age*1.2,0,Math.PI*2); g.fill()
+      }
+      g.restore()
+    }
     // Player: vermilion arrow with a paper outline, pointing where the camera faces.
     const a = heading()
     g.save(); g.translate(hx,hy); g.rotate(Math.PI-a)
@@ -631,7 +652,11 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   const shops = listShops()
   const sheet = document.createElement('section'); sheet.className = 'atlas'; sheet.hidden = true
   sheet.innerHTML = `<canvas></canvas><div class="atlas-search"><input type="search" placeholder="搜地名" aria-label="搜索地点" enterkeyhint="search"><div class="atlas-docks">${shops.map(sh=>`<button type="button" class="atlas-shop-btn" data-shop="${sh.shopId}">${sh.mapMarker.label} · ${sh.mapMarker.badge}</button>`).join('')}${waterDocks.map(d=>`<button type="button" data-dock="${d.id}">${d.name} · ${d.badge}</button>`).join('')}</div><ol></ol></div>
-    <button class="atlas-close" aria-label="关闭地图">×</button><button class="atlas-here" aria-label="回到我的位置">◎</button>
+    <i class="atlas-me" aria-hidden="true"></i>
+    <h2 class="atlas-title" aria-hidden="true"><span>桂林</span><b>舆图</b></h2>
+    <i class="atlas-compass" aria-hidden="true"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="29"/><circle cx="32" cy="32" r="23.5" class="thin"/><path d="M32 7 37 32 32 29 27 32Z" class="n"/><path d="M32 57 37 32 32 35 27 32Z"/><path d="M7 32 32 27.5 29 32 32 36.5ZM57 32 32 27.5 35 32 32 36.5Z" class="ew"/></svg><b>北</b></i>
+    <div class="atlas-scale" aria-hidden="true"><i></i><span></span></div>
+    <button class="atlas-close" aria-label="关闭地图">×</button><button class="atlas-here" aria-label="回到我的位置" aria-pressed="true">◎</button>
     <div class="atlas-pop" hidden></div><p class="atlas-legend">朱印＝景册 · 蓝标＝公交站 · 八角标＝区域地标 · 商铺签＝商圈商铺 · <span class="atlas-wreck-legend">橙机＝损坏无人机 · </span><span class="atlas-travel-legend">已开放区域可传送 · </span><span class="atlas-fog"></span>© OpenStreetMap contributors</p>`
   document.body.append(sheet)
   const canvas = sheet.querySelector('canvas')!, input = sheet.querySelector('input')!, results = sheet.querySelector('ol')!, pop = sheet.querySelector<HTMLElement>('.atlas-pop')!
@@ -639,6 +664,37 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   for(const b of Array.from(sheet.querySelectorAll<HTMLButtonElement>('.atlas-docks button[data-dock]'))) b.onclick = ()=>{const d = waterDocks.find(x=>x.id===b.dataset.dock); if(d){close(); ui.goDock(d)}}
   const view = {x:0,z:0,scale:.5}
   const fogText = sheet.querySelector<HTMLElement>('.atlas-fog')!
+  const meRing = sheet.querySelector<HTMLElement>('.atlas-me')!, hereBtn = sheet.querySelector<HTMLButtonElement>('.atlas-here')!
+  const scaleBar = sheet.querySelector<HTMLElement>('.atlas-scale i')!, scaleText = sheet.querySelector<HTMLElement>('.atlas-scale span')!
+  if(fine()) input.placeholder = '搜地名（按 / ）'
+  // 宣纸纹：一小块噪点平铺，正片叠底压在图上；四角再晕一圈淡墨，像一张装裱过的旧图。
+  let grain:CanvasPattern|null|undefined
+  function paperFinish(g:CanvasRenderingContext2D, w:number, h:number, dpr:number) {
+    if(grain===undefined) {
+      const tile = document.createElement('canvas'); tile.width = tile.height = 96
+      const tg = tile.getContext('2d'), img = tg?.createImageData(96,96)
+      if(tg&&img) {
+        let seed = 852
+        for(let i = 0; i < img.data.length; i += 4) {seed = (seed*16807)%2147483647; const v = 214+(seed%42); img.data[i] = v; img.data[i+1] = v-4; img.data[i+2] = v-14; img.data[i+3] = 255}
+        tg.putImageData(img,0,0); grain = g.createPattern(tile,'repeat')
+      } else grain = null
+    }
+    g.save(); g.setTransform(dpr,0,0,dpr,0,0)
+    if(grain){g.globalCompositeOperation = 'multiply'; g.globalAlpha = .32; g.fillStyle = grain; g.fillRect(0,0,w,h); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'}
+    const r = Math.hypot(w,h)/2, vg = g.createRadialGradient(w/2,h/2,r*.62,w/2,h/2,r)
+    vg.addColorStop(0,'rgba(92,70,40,0)'); vg.addColorStop(1,'rgba(92,70,40,.24)')
+    g.fillStyle = vg; g.fillRect(0,0,w,h); g.restore()
+  }
+  /** 比例尺：挑一个 70–150 px 之间的整数距离。 */
+  const STEPS = [20,50,100,200,500,1000,2000,5000,10000,20000]
+  let lastScale = -1
+  function syncScale() {
+    if(view.scale===lastScale) return
+    lastScale = view.scale
+    const m = STEPS.find(d=>d*view.scale>=70) ?? STEPS[STEPS.length-1]
+    scaleBar.style.width = `${Math.round(m*view.scale)}px`; scaleText.textContent = m>=1000?`${m/1000} 公里`:`${m} 米`
+  }
+  function setFollow(on:boolean){followMe = on; hereBtn.setAttribute('aria-pressed',String(on))}
   let pin:{x:number,z:number,name:string,spot?:Spot,landmark?:MapLandmark,dock?:WaterDock,shop?:ShopTriggerDef,peer?:RosterPlayer,wreck?:DroneWreck,bus?:BusMapStop}|null = null
   let busLine = ''
   let navTarget:{x:number,z:number,name:string}|null = null
@@ -660,7 +716,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   function endTaxi() {delete sheet.dataset.taxi; order.hidden = true; choice = null}
   function pickTaxi(pick:TaxiPick) {
     taxi = pick; sheet.dataset.taxi = ''; order.hidden = false
-    open(); followMe = false
+    open(); setFollow(false)
     const to = pick.preset
     if(to){view.x = (pick.origin.x+to.x)/2; view.z = (pick.origin.z+to.z)/2
       view.scale = Math.min(.9,.6*Math.min(innerWidth/(Math.abs(to.x-pick.origin.x)+80),innerHeight/(Math.abs(to.z-pick.origin.z)+80)))}
@@ -690,7 +746,9 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     if(sheet.hidden) return
     const w = sheet.clientWidth, h = sheet.clientHeight, dpr = Math.min(2,devicePixelRatio)
     if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width = Math.round(w*dpr); canvas.height = Math.round(h*dpr)}
-    const g = canvas.getContext('2d')!; paint(g,w,h,dpr,view.x,view.z,view.scale,false)
+    const g = canvas.getContext('2d')!; paint(g,w,h,dpr,view.x,view.z,view.scale,false); paperFinish(g,w,h,dpr)
+    const me = here(); meRing.style.transform = `translate(${Math.round(w/2+(me.x-view.x)*view.scale)}px,${Math.round(h/2+(me.z-view.z)*view.scale)}px)`
+    syncScale(); lastDraw = performance.now(); drawnX = me.x; drawnZ = me.z
     const explored = fogAreaKm2()
     // IDOK-605：8 m 一格之后，走一段街才 0.01 km²，用公顷报出来更直观。
     fogText.textContent = soloOffline()
@@ -711,16 +769,16 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     function axis(value:number,min:number,max:number,pixels:number){const half=pixels/(2*view.scale)
       return half*2>=max-min?(min+max)/2:Math.min(max-half,Math.max(min+half,value))}
     view.x=axis(view.x,northwest.x,southeast.x,sheet.clientWidth);view.z=axis(view.z,northwest.z,southeast.z,sheet.clientHeight)}
-  // 坐车时打开大地图，画面跟着车走；一拖动或搜索就停。
-  let followMe = false
+  // IDOK-852：打开大地图默认跟着自己走（走路、骑车、坐车都算）；一拖动或搜索就停，点「◎」再跟上。
+  let followMe = false, lastDraw = 0, drawnX = NaN, drawnZ = NaN
   function open() {
-    followMe = true
+    setFollow(true)
     sheet.querySelectorAll<HTMLElement>('.atlas-docks').forEach(el=>{el.hidden=getPlayMode()==='solo'})
     const start=performance.now()
     requestMap('overview.bin')
     const p = here(); view.x = p.x; view.z = p.z; view.scale = innerWidth<700?.45:.6
     sheet.hidden = false; requestRoster(true); requestAnimationFrame(()=>{sheet.classList.add('show'); redraw();operation('mapOpen',start)})
-    if(!touchUi()) input.focus()
+    // 不再自动聚焦搜索框：地图开着也能用 WASD 接着走（按 / 再搜）。
   }
   function close(){const left = taxi; taxi = null; endTaxi(); left?.cancel()
     sheet.classList.remove('show'); setPin(null); requestRoster(false); input.value = ''; results.innerHTML = ''; input.blur()
@@ -751,7 +809,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     }
     redraw()
   }
-  function focus(x:number,z:number,scale=Math.max(view.scale,1.1)){followMe = false; view.x = x; view.z = z; view.scale = scale; clampView()}
+  function focus(x:number,z:number,scale=Math.max(view.scale,1.1)){setFollow(false); view.x = x; view.z = z; view.scale = scale; clampView()}
   input.oninput = ()=>{
     const q = input.value.trim()
     const hits:{name:string,sub:string,x:number,z:number,spot?:Spot,landmark?:MapLandmark,dock?:WaterDock,shop?:ShopTriggerDef,bus?:BusMapStop,line?:string}[] = q?[
@@ -780,10 +838,10 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   }
   input.onkeydown = event=>{if(event.key==='Enter') results.querySelector<HTMLElement>('li:not(.none)')?.click(); if(event.key==='Escape'){event.stopPropagation(); close()}}
   sheet.querySelector<HTMLButtonElement>('.atlas-close')!.onclick = close
-  sheet.querySelector<HTMLButtonElement>('.atlas-here')!.onclick = ()=>{const p = here(); focus(p.x,p.z,view.scale); followMe = true; redraw()}
+  sheet.querySelector<HTMLButtonElement>('.atlas-here')!.onclick = ()=>{const p = here(); focus(p.x,p.z,view.scale); setFollow(true); redraw()}
   // Pan / zoom / tap
   const pointers = new Map<number,{x:number,y:number}>(); let moved = 0, pinch = 0
-  canvas.onpointerdown = e=>{followMe = false; safeSetPointerCapture(canvas,e.pointerId); pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); moved = 0
+  canvas.onpointerdown = e=>{setFollow(false); safeSetPointerCapture(canvas,e.pointerId); pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); moved = 0
     if(pointers.size===2){const [a,b] = [...pointers.values()]; pinch = Math.hypot(a.x-b.x,a.y-b.y)}}
   canvas.onpointermove = e=>{const last = pointers.get(e.pointerId); if(!last) return
     if(pointers.size===1){view.x -= (e.clientX-last.x)/view.scale; view.z -= (e.clientY-last.y)/view.scale; moved += Math.abs(e.clientX-last.x)+Math.abs(e.clientY-last.y)}
@@ -809,13 +867,14 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       else setPin({x,z,name:atlas.roadAt(x,z,40)?.name ?? '这里'})
     }}
   canvas.onpointercancel = e=>{pointers.delete(e.pointerId); pinch = 0}
-  canvas.onwheel = e=>{e.preventDefault(); followMe = false; const r = canvas.getBoundingClientRect(), ox = e.clientX-r.left-r.width/2, oy = e.clientY-r.top-r.height/2
+  canvas.onwheel = e=>{e.preventDefault(); setFollow(false); const r = canvas.getBoundingClientRect(), ox = e.clientX-r.left-r.width/2, oy = e.clientY-r.top-r.height/2
     const before = {x:view.x+ox/view.scale,z:view.z+oy/view.scale}; view.scale *= Math.exp(-e.deltaY*.0015); clampView()
     view.x = before.x-ox/view.scale; view.z = before.z-oy/view.scale; clampView(); redraw()}
   addEventListener('resize',redraw)
   mini.onclick = ()=>sheet.hidden?open():close()
   addEventListener('keydown',e=>{
     if(e.code==='Escape'&&!sheet.hidden){close();return}
+    if(e.key==='/'&&!sheet.hidden&&document.activeElement!==input){e.preventDefault(); input.focus(); return}
     if(e.code==='KeyM'&&!e.repeat){
       if(!sheet.hidden){close();return}
       // 不拦默认行为的话，打开后搜索框拿到焦点，这一下的「m」会打进去
@@ -831,6 +890,18 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
 
   let clock = 0
   return {paint, contains:built.contains, extent:atlas.extent, roadAt:atlas.roadAt.bind(atlas), open, close, pickTaxi, cancelTaxi(){taxi = null; if(!sheet.hidden) close()}, get active(){return !sheet.hidden}, get navTarget(){return navTarget}, setNavTarget:(next:typeof navTarget,notify=true)=>{navTarget=next;if(notify)ui.onNav?.(navTarget);drawMini(true);redraw()}, roadName:()=>lastRoad, search:(q:string)=>{input.value = q; input.oninput?.(new Event('input'))},
-    tick(dt:number){clock += dt; if(clock<.2) return; clock = 0; if(followMe&&!sheet.hidden&&ridingRoute()){const p = here(); view.x = p.x; view.z = p.z; clampView()} if(pin?.peer){const live = roster().players.find(p=>p.id===pin!.peer!.id); if(live){pin.x = live.x; pin.z = live.z}} if(document.body.dataset.photo!=='on') drawMini(); if(!sheet.hidden&&!pointers.size) redraw()}}
+    tick(dt:number){
+      recordTrail()
+      // IDOK-852：地图开着时实时跟随 —— 人在动就以 ~25 fps 重画（跟随时镜头平滑追上），静止时仍 5 fps 刷同城玩家。
+      if(!sheet.hidden&&!pointers.size) {
+        const p = here(), now = performance.now()
+        if(followMe){const k = 1-Math.exp(-10*Math.min(.1,dt)); view.x += (p.x-view.x)*k; view.z += (p.z-view.z)*k; clampView()}
+        const moved = Math.hypot(p.x-drawnX,p.z-drawnZ)*view.scale>.4 || followMe&&Math.hypot(p.x-view.x,p.z-view.z)*view.scale>.4
+        if(moved&&now-lastDraw>=40) redraw()
+      }
+      clock += dt; if(clock<.2) return; clock = 0
+      if(pin?.peer){const live = roster().players.find(p=>p.id===pin!.peer!.id); if(live){pin.x = live.x; pin.z = live.z}}
+      if(document.body.dataset.photo!=='on') drawMini()
+      if(!sheet.hidden&&!pointers.size&&performance.now()-lastDraw>=150) redraw()}}
 }
 import {registerPageUI} from '../capture-page'

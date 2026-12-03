@@ -4,7 +4,7 @@ import './vehicle-controls.css'
 import {walkConfig as cfg} from '../walk/config'
 import type {CarDynamicTelemetry} from '../walk/car'
 import type {EbikeTelemetrySnapshot} from '../walk/ebike-fx'
-import {isGlobalHotkeyBlocked, isIndoorSceneActive, isModalOrOverlayOpen, isTextInputTarget, isTouchInControlZone, shouldAdminFeedbackClaimKeyPFromDom} from '../walk/input-guard'
+import {isGlobalHotkeyBlocked, isIndoorSceneActive, isModalOrOverlayOpen, isOnlyMapOpen, isTextInputTarget, isTouchInControlZone, shouldAdminFeedbackClaimKeyPFromDom} from '../walk/input-guard'
 import {hits, type Action} from '../input/keymap'
 import {shouldSuppressRideGearKey} from '../traffic-duty/duty-keys'
 import {rideSoundMuted, setRideSoundMuted} from '../walk/ride-sound-pref'
@@ -352,10 +352,14 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     return isIndoorSceneActive()&&!isTextInputTarget(event.target)&&document.body.dataset.photo!=='on'
       &&!isModalOrOverlayOpen(document,{ignoreIndoor:true})&&MOVE_ACTIONS.some(a=>hits(event.code,a))
   }
+  /** IDOK-852：地图浮层开着时，移动键（不在搜索框里打字时）照常走路，地图上实时看到自己在动。 */
+  function movesUnderMap(event:KeyboardEvent){
+    return !isTextInputTarget(event.target)&&document.body.dataset.photo!=='on'&&MOVE_ACTIONS.some(a=>hits(event.code,a))&&isOnlyMapOpen()
+  }
   window.addEventListener('keydown',event=>{
     if(!active())return
     if(isGlobalHotkeyBlocked(event.target)){
-      if(carriesIntoStreet(event))keys.add(event.code)
+      if(carriesIntoStreet(event)||movesUnderMap(event))keys.add(event.code)
       return
     }
     keys.add(event.code)
@@ -514,7 +518,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     },
     /** Movement intent for this frame. */
     read(dt?:number){
-      if(isModalOrOverlayOpen()||document.body.dataset.tdKnockdown==='1'){
+      if((isModalOrOverlayOpen()&&!isOnlyMapOpen())||document.body.dataset.tdKnockdown==='1'){
         const preserve=document.body.dataset.tdKnockdown==='1'||document.body.dataset.rideCrash==='1'
         if(keys.size||jump||crouch||stick.mag>0)clearTransientInput(true,preserve)
         return {right:0,forward:0,run:false,crouch:false,jump:false}
@@ -534,7 +538,8 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     },
     readRideControls():VehicleRideControlInput{
       if(isModalOrOverlayOpen()){
-        if(keys.size||wheelieTouch||tuckTouch||hornTouch||gearDelta||gearSelect!==null)clearTransientInput(true)
+        // 只开着地图：方向键留着继续开（read() 会读）；喇叭、换挡这些一次性操作本来就进不来，这里照样返回空。
+        if(!isOnlyMapOpen()&&(keys.size||wheelieTouch||tuckTouch||hornTouch||gearDelta||gearSelect!==null))clearTransientInput(true)
         vc.consumePulses()
         return {
           gearDelta:0,gearSelect:null,wheelie:false,tuck:false,recover:false,cycleMod:false,

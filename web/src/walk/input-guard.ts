@@ -87,6 +87,16 @@ function hasOtherModalOrOverlayOpen(doc: Document, exclude: Element): boolean {
   return !!found && found !== exclude
 }
 
+/**
+ * IDOK-852：大地图是浮在画面中间的一张图，四周还露着游戏 —— 只开着地图（没有别的弹层）时，
+ * 移动键和摇杆照常走路 / 开车，地图上的定位跟着动。其它热键仍按弹层处理被拦下。
+ * 只在 isModalOrOverlayOpen() 已经为真时才调用，不进每帧热路径。
+ */
+export function isOnlyMapOpen(doc: Document = document): boolean {
+  const atlas = doc.querySelector('.atlas.show')
+  return !!atlas && !hasOtherModalOrOverlayOpen(doc, atlas)
+}
+
 // The selector scan walks the whole document, and walking, riding, HUD and interaction code ask
 // several times a frame. The answer can only change when the DOM changes, so it is kept until a
 // MutationObserver reports a change that could matter. `takeRecords()` is read on every call, which
