@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import {BUCKET_PER_CALL, BUCKET_WRITES_PER_CALL, drawnGround} from './drawn-ground.ts'
-import {alignWheels, withDrawnGround} from './wheel-pose.ts'
+import {alignWheels, staggeredWheels, withDrawnGround} from './wheel-pose.ts'
 
 const wheels = [{x: -.8, y: 0, z: 1.34}, {x: .8, y: 0, z: 1.34}, {x: -.8, y: 0, z: -1.31}, {x: .8, y: 0, z: -1.31}]
 const REACH = .6
@@ -110,4 +110,34 @@ test('with no budget left a ready tile is read, a cold one is not touched', () =
   assert.equal(read(130, 130, 10, true, none), 10)
   assert.equal(read(386, 130, 10, true, none), undefined)
   assert.deepEqual(none, {triangles: 0, writes: 0})
+})
+
+test('far cars: two groups aligned on alternate updates, the off update reuses the last correction', () => {
+  const s = staggeredWheels(), road = (x, z) => 10.6 - .1 * z, ground = withDrawnGround(undefined, reader((x, z) => [road(x, z)]))
+  const a = {}, b = {}, lane = {}, calls = []
+  const run = owner => {
+    let read = 0
+    const p = pose(10)
+    const how = s.align(p, wheels, (...args) => {read++; return ground(...args)}, true, 0, owner, lane, () => true)
+    calls.push([how, read]); return p
+  }
+  const first = [run(a), run(b)]
+  for (const p of first) assert.ok(Math.abs(p.position.y - 10.6) < 1e-6)
+  s.next()
+  const second = [run(a), run(b)]
+  assert.deepEqual(calls.slice(2).map(c => c[0]).sort(), ['aligned', 'reused'])
+  for (const p of second) {
+    assert.ok(Math.abs(p.position.y - 10.6) < 1e-6, `y ${p.position.y}`)
+    assert.ok(Math.abs(p.rotation.x - Math.atan(.1)) < 1e-6)
+  }
+  assert.equal(calls.find(c => c[0] === 'reused')[1], 0)
+})
+
+test('a new lane drops the correction; a car the physics reached is aligned every update', () => {
+  const s = staggeredWheels(), ground = withDrawnGround(undefined, reader(() => [10.6]))
+  const car = {}, near = {}
+  const once = (owner, track, far) => s.align(pose(10), wheels, ground, true, 0, owner, track, () => far)
+  once(car, 'lane1', true); s.next(); once(car, 'lane1', true); s.next()
+  assert.equal(once(car, 'lane2', true), 'aligned')
+  for (let i = 0; i < 4; i++) {s.next(); assert.equal(once(near, 'lane1', false), 'aligned')}
 })

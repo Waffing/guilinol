@@ -57,3 +57,33 @@ export function withDrawnGround(sampleGround:Ground|undefined,drawn:DrawnAt):Gro
     return undefined
   }
 }
+
+type Pose=Pick<Object3D,'position'|'rotation'>
+/**
+ * IDOK-842 review: the wheels of far cars (beyond the physics, read from the drawn ground) are aligned every other update,
+ * the cars split into two groups by update parity so each update carries half of them. On its off update a car reuses
+ * the correction its last alignment made to the baked pose (height, pitch, roll); a change of lane drops it. A car the
+ * physics reached at its last alignment is aligned every update.
+ */
+export function staggeredWheels(){
+  type Fix={track:object,group:number,far:boolean,valid:boolean,dy:number,dpitch:number,droll:number}
+  const fixes=new WeakMap<object,Fix>()
+  let tick=0,groups=0
+  return {
+    next(){tick++},
+    /** `readFar()` tells whether the alignment just run read the drawn ground (the physics had nothing there). */
+    align(pose:Pose,wheels:readonly Wheel[],ground:Ground,car:boolean,lean:number,owner:object|undefined,track:object|undefined,readFar:()=>boolean):'aligned'|'reused'{
+      let fix=owner&&track?fixes.get(owner):undefined
+      if(owner&&track&&!fix)fixes.set(owner,fix={track,group:groups++&1,far:false,valid:false,dy:0,dpitch:0,droll:0})
+      if(fix&&fix.track!==track){fix.track=track!;fix.valid=false}
+      if(fix?.valid&&fix.far&&(tick&1)!==fix.group){
+        pose.position.y+=fix.dy;pose.rotation.x+=fix.dpitch;pose.rotation.z+=fix.droll
+        return 'reused'
+      }
+      const y=pose.position.y,pitch=pose.rotation.x,roll=pose.rotation.z
+      alignWheels(pose as Object3D,wheels,ground,car,lean)
+      if(fix){fix.valid=true;fix.far=readFar();fix.dy=pose.position.y-y;fix.dpitch=pose.rotation.x-pitch;fix.droll=pose.rotation.z-roll}
+      return 'aligned'
+    },
+  }
+}
