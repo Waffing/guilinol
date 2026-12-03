@@ -5,12 +5,14 @@ from common import load_osm
 from features import area
 from service_streets import bake_footprints
 
+COURT = Polygon([(-235,-5728),(-207,-5758),(-148,-5766),(-152,-5702),(-239,-5687)])
+
 
 def bake(output, manifest, palette):
     rows = load_osm()
     elements = {row['id']: row for row in rows if row['id'] in (6792962, 692420989)}
     # Esri World Imagery, 110.294–110.302 E / 25.328–25.335 N, see docs/layout/guilin-north-station.md.
-    court = Polygon([(-235,-5728),(-207,-5758),(-148,-5766),(-152,-5702),(-239,-5687)])
+    court = COURT
     bay = Polygon([(-142,-5750),(-138,-5747),(-140,-5725),(-144,-5722)])
     bounds = court.union(area(elements[692420989])).envelope.buffer(5)
     buildings = []

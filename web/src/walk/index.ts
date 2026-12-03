@@ -3029,7 +3029,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     const figX=figure.position.x, figZ=figure.position.z
     const surf=sim.groundSurface(figX,figZ,foot), soleY=figure.position.y+liveSoleLocalY()
     const surfaceY=surf?visualFloorAt(figX,figZ,surf.y):undefined, footSink=surfaceY!==undefined?surfaceY-soleY:0
-    return {...(verify?{smoke:cigarette.view()}:{}),x:pos.x,z:pos.z,foot,renderY,renderClearance:foot-(renderY??Infinity),clearance:foot-(sim.surface(pos.x,pos.z,'ground')?.y??Infinity),soleY,surfaceY,surfaceKind:surf?.kind,footSink,inHouse:sim.insideHouse(pos.x,pos.z)||sim.overlaps('building'),
+    return {...(verify?{smoke:cigarette.view()}:{}),x:pos.x,z:pos.z,foot,renderY,renderClearance:foot-(renderY??Infinity),clearance:foot-(sim.surface(pos.x,pos.z,'ground')?.y??Infinity),soleY,surfaceY,surfaceKind:surf?.kind,footSink,inHouse:sim.insideHouse(pos.x,pos.z,foot,foot+cfg.height)||sim.overlaps('building'),
       inPeak:(!inBore&&!!peak&&peak.y>foot+.3)||sim.overlaps('peak'),deck:sim.surface(pos.x,pos.z,'deck')?.y,wet:sim.wet(pos.x,pos.z),blockedWater,resets,steps,physicsMs,elapsed,hits:lastHits,
       contactSources:verify?Array.from({length:sim.controller.numComputedCollisions()},(_,index)=>{
         const contact=sim.controller.computedCollision(index),handle=contact?.collider?.handle
@@ -3638,7 +3638,22 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           if(lm&&lm.y>=wellFloor-1.2)ground=lm
         }
       }
-      if(!ground||next.y-cfg.height/2<ground.y-3){if(place(safe.x,safe.z,'rescue'))resets++;break}
+      if((!ground||nextFoot<ground.y-3)&&rides?.car){
+        const priorFloor=tunnelFloor(manifest.tunnels,pos.x,pos.z,pos.y-cfg.height/2)
+        const target=boreFloor??priorFloor
+        if(target!==undefined&&Math.abs(nextFoot-target)<.2){
+          for(const [east,south] of [[0,0],[.08,0],[0,.08],[.12,0],[0,.12]]){
+            const support=sim.surface(next.x+east,next.z+south,'road',nextFoot+.5,1)
+            const opposite=sim.surface(next.x-east,next.z-south,'road',nextFoot+.5,1)
+            if(support&&opposite&&Math.max(Math.abs(support.y-target),Math.abs(opposite.y-target))<.08){ground=support;break}
+          }
+        }
+      }
+      if(!ground||nextFoot<ground.y-3){
+        if(verify)console.warn('walk:unsupported',JSON.stringify({x:next.x,z:next.z,foot:nextFoot,boreFloor,ground:ground?.y,hits:lastHits}))
+        if(place(safe.x,safe.z,'rescue'))resets++
+        break
+      }
       if(sim.wet(next.x,next.z)){
         const foot=next.y-cfg.height/2,deck=sim.surface(next.x,next.z,'deck')
         if(!deck||foot<deck.y-.35){

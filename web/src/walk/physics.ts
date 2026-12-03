@@ -871,13 +871,13 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     for(const [lx,lz] of loop){if(lx<minX)minX=lx;if(lx>maxX)maxX=lx;if(lz<minZ)minZ=lz;if(lz>maxZ)maxZ=lz}
     return {bottom,top,loop,minX,maxX,minZ,maxZ}
   })
-  function insideHouse(east:number,south:number,y?:number){if(worldLocked)return false;const tile=tileAt(east,south);if(!tile)return false
+  function insideHouse(east:number,south:number,y?:number,upper=y){if(worldLocked)return false;const tile=tileAt(east,south);if(!tile)return false
     const px=(east-tile.x)*100,pz=(south-tile.z)*100
     const inRing=regions.get(tile)?.rings.some(ring=>{
       const [bottom,top,loops]=ring
       if(ring[10])return false
       if(y===undefined && ring[9])return false
-      if(y!==undefined&&(y<bottom/10||y>top/10))return false
+      if(y!==undefined&&((upper??y)<bottom/10||y>top/10))return false
       let inside=false
       for(const loop of loops)for(let at=0,prev=loop.length-1;at<loop.length;prev=at++){
         const [ax,az]=loop[at],[bx,bz]=loop[prev];if((az>pz)!==(bz>pz)&&px<(bx-ax)*(pz-az)/(bz-az)+ax)inside=!inside
@@ -885,7 +885,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     if(inRing)return true
     for(const solid of solidLandmarks){
       if(east<solid.minX||east>solid.maxX||south<solid.minZ||south>solid.maxZ)continue
-      if(y!==undefined&&(y<solid.bottom||y>solid.top))continue
+      if(y!==undefined&&((upper??y)<solid.bottom||y>solid.top))continue
       let inside=false
       const loop=solid.loop
       for(let at=0,prev=loop.length-1;at<loop.length;prev=at++){

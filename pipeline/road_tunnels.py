@@ -47,13 +47,44 @@ def bake(bounds, fields, left, top, grid):
                           maxOffset=float(np.abs(offset[lift>0]).max()),stationRange=[float(station[lift>0].min()),float(station[lift>0].max())]))]
 
 
+NORTH_RAMPS = {1013517918: ((1012107620,6499726361),(1012107618,9044707326)),
+               1013517919: ((1012107625,9337549923),(1012107623,9337549920))}
+
+
+def station_sections(way, ways, height):
+    width = 3.
+    def point(entry, node):
+        location = entry['geometry'][entry['nodes'].index(node)]
+        return np.array(ll2xz(location['lat'],location['lon']))
+
+    def section(source, start, end, low, high, ramp):
+        length = float(np.linalg.norm(end-start))
+        return dict(way=source, stationBore=way['id'], profile_source='estimated', length=length,
+                    portals=[[start[0],low,start[1]],[end[0],high,end[1]]], halfWidth=width,
+                    clearance=4.5, approach=0., openCut=ramp,
+                    stations=[[float(at),low+(high-low)*at/length] for at in [*np.arange(0.,length,4.),length]])
+
+    north,south = (point(way,node) for node in way['nodes'])
+    axis = (south-north)/np.linalg.norm(south-north)
+    lateral = np.array([-axis[1],axis[0]])
+    floor = min(height(*(north+(south-north)*fraction+lateral*offset))
+                for fraction in np.linspace(0,1,130) for offset in (-width,0,width))-6.
+    yield section(way['id'],north,south,floor,floor,False)
+    for mouth,(source,crest_node) in zip((north,south),NORTH_RAMPS[way['id']]):
+        ramp = ways[source]
+        crest = point(ramp,crest_node)
+        yield section(source,mouth,crest,floor,height(*crest),True)
+
+
 def corridor_underpasses(bounds, height):
     """Straight OSM motor underpasses with estimated approach profiles."""
     from shapely.geometry import LineString
 
     widths = {690911289: 4.5, 1494511149: 4.0, 1013517918: 3.0, 1013517919: 3.0}
     result = []
-    for way in load_osm():
+    ids = set(widths) | {source for pair in NORTH_RAMPS.values() for source,_ in pair}
+    ways = {entry['id']:entry for entry in load_osm() if entry['type']=='way' and entry['id'] in ids}
+    for way in ways.values():
         if way['type']!='way' or way['id'] not in widths:
             continue
         points = [ll2xz(pt['lat'],pt['lon']) for pt in way['geometry']]
@@ -61,6 +92,9 @@ def corridor_underpasses(bounds, height):
             continue
         if len(points)!=2 or way.get('tags',{}).get('tunnel')!='yes':
             raise ValueError(f"Recheck corridor underpass {way['id']}")
+        if way['id'] in NORTH_RAMPS:
+            result.extend(station_sections(way,ways,height))
+            continue
         start,end = np.asarray(points)
         length = float(np.linalg.norm(end-start))
         approach = length*.35
@@ -68,14 +102,6 @@ def corridor_underpasses(bounds, height):
         lateral = np.array([-direction[1],direction[0]])
         first,last = height(*start),height(*end)
         samples = sorted({0.,length,approach,length-approach,*np.arange(4.,length,4.)})
-        north_station = way['id'] in (1013517918, 1013517919)
-        depth = 5.3
-        if north_station:
-            for at in samples:
-                if approach <= at <= length-approach:
-                    center = start + direction*at
-                    cover = min(height(*(center+d*lateral)) for d in (-widths[way['id']],0,widths[way['id']]))
-                    depth = max(depth, first+(last-first)*at/length-cover+5.3)
         stations = []
         for at in samples:
             fraction = at/length
@@ -84,7 +110,7 @@ def corridor_underpasses(bounds, height):
             grade = first+(last-first)*fraction
             ground = min(height(*(point+d*lateral)) for d in (-widths[way['id']],0,widths[way['id']]))
             cut = min(1.,at/approach,(length-at)/approach)
-            floor = grade-cut*depth if north_station else grade+cut*(min(ground,grade)-grade-5.3)
+            floor = grade+cut*(min(ground,grade)-grade-5.3)
             stations.append([float(at),round(float(floor),4)])
         result.append(dict(way=way['id'],profile_source='estimated',length=length,
                            portals=[[start[0],first,start[1]],[end[0],last,end[1]]],
@@ -127,7 +153,9 @@ def clear_approach_paving(output, chunks, underpasses):
     for tunnel in underpasses:
         line = LineString([(x,z) for x,_,z in tunnel['portals']])
         approach = tunnel['approach']
-        for start,end in ((0,approach), (line.length-approach,line.length)):
+        for start,end in ([(0,line.length)] if tunnel.get('openCut') else [(0,approach),(line.length-approach,line.length)]):
+            if end<=start:
+                continue
             segment = LineString([line.interpolate(start),line.interpolate(end)])
             ramps.append(segment.buffer(tunnel['halfWidth'], cap_style='flat'))
     cut = union_all(ramps)
@@ -155,6 +183,8 @@ def clear_approach_paving(output, chunks, underpasses):
                 paths.append(item)
         if lower:
             lower[0] = first_lower if lower[0]<len(streets[0]) else len(paths)
+        if streets[0] == paths:
+            continue
         streets[0] = paths
         encoded = json.dumps(collision,separators=(',',':')).encode()
         payload = raw[:12]+struct.pack('<I',len(encoded))+raw[16:start]+encoded+raw[start+size:]

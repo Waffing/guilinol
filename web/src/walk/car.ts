@@ -52,7 +52,7 @@ export interface CarMoveContext {
   heading: number
   speed: number
   step: number
-  insideHouse: (x:number, z:number)=>boolean
+  insideHouse: (x:number, z:number, lower:number, upper:number)=>boolean
   carBlockedAt: (x:number, footY:number, z:number, heading:number, dirSign:-1|0|1)=>boolean
   collisionKind: (dirX:number, dirZ:number)=>'building'|'collision'|''
   stopCar: ()=>void
@@ -492,9 +492,9 @@ export function createCarControl() {
       const leadHouseHit = (cx: number, cz: number) => {
         const bumperZ = sign * 2.16
         return (
-          ctx.insideHouse(cx + fwdX * bumperZ, cz + fwdZ * bumperZ)
-          || ctx.insideHouse(cx + fwdX * bumperZ + rightX * .85, cz + fwdZ * bumperZ + rightZ * .85)
-          || ctx.insideHouse(cx + fwdX * bumperZ - rightX * .85, cz + fwdZ * bumperZ - rightZ * .85)
+          ctx.insideHouse(cx + fwdX * bumperZ, cz + fwdZ * bumperZ,footY,footY+1.55)
+          || ctx.insideHouse(cx + fwdX * bumperZ + rightX * .85, cz + fwdZ * bumperZ + rightZ * .85,footY,footY+1.55)
+          || ctx.insideHouse(cx + fwdX * bumperZ - rightX * .85, cz + fwdZ * bumperZ - rightZ * .85,footY,footY+1.55)
         )
       }
 

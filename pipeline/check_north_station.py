@@ -55,11 +55,12 @@ def check(directory=None):
         print(json.dumps(dict(stationCarriagewayOverlapM2=overlap_m2)))
         assert overlap_m2 < .01, overlap_m2
     else:
-        bores = corridor_underpasses(box(-500,-6000,0,-5400),height)
+        bores = [row for row in corridor_underpasses(box(-500,-6000,0,-5400),height) if row['way'] in BORES]
     assert {entry['way'] for entry in bores} == set(BORES)
     corridors = []
     max_grade = 0
     for bore in bores:
+        assert not bore['openCut'] and bore['approach']==0
         path = LineString([(east,south) for east,_,south in bore['portals']]); corridors.append(path.buffer(bore['halfWidth'],cap_style='flat'))
         for distance, floor in bore['stations']:
             ground = height(*path.interpolate(distance).coords[0])
@@ -74,6 +75,22 @@ def check(directory=None):
             assert min(height(*left),height(*right))-floor>=bore['clearance'], (end,left,right,floor)
         max_grade = max(max_grade,float(np.max(abs(np.diff(floors)/np.diff(stations)))))
         assert abs(floors[0]-bore['portals'][0][1]) < .001 and abs(floors[-1]-bore['portals'][1][1]) < .001
+        if directory:
+            roof = max(floors)+bore['clearance']
+            margins = []
+            for tile in manifest['chunks']:
+                east,south = tile['x'],tile['z']
+                if not corridors[-1].intersects(box(east,south,east+256,south+256)):
+                    continue
+                raw=gzip.decompress((Path(directory)/tile['file']).read_bytes())
+                vertices,indices,size=struct.unpack_from('<3I',raw,4)
+                start=16924+9*vertices+4*indices
+                for bottom,_,loops,*_ in json.loads(raw[start:start+size])[0]:
+                    shape=Polygon(np.asarray(loops[0])/100,[np.asarray(loop)/100 for loop in loops[1:]])
+                    if corridors[-1].intersects(translate(shape,east,south)):
+                        margins.append(bottom/10-roof)
+            assert margins and min(margins)>0,margins
+            print(f"Bore {bore['way']} roof to packed building base: {min(margins):.3f}m minimum")
     assert not corridors[0].intersects(corridors[1])
     print(json.dumps(dict(bearingComponents=len(rows),groundingFailures=len(failures),bores=len(bores),maxGrade=max_grade)))
 
