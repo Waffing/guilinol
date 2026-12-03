@@ -4396,6 +4396,9 @@ export class Traffic {
           if('kind' in other && other.kind==='person'){
             const alignment=track.dx*other.track.dx+track.dz*other.track.dz
             if(lateral>1||Math.abs(alignment)<.8||ahead>4||ahead< -4)continue
+            // IDOK-807: two walkers meeting head-on in a pinch (no room to dodge) used to throttle each other to ~0 forever
+            // (gap*.45 per step) while a queue piled up behind. After a short stall they walk through each other.
+            if(alignment<0&&actor.ghostPassUntil!==undefined&&this.time<actor.ghostPassUntil)continue
             if(alignment<0){if(ahead> -1)keepRight=true}
             else {
               const faster=maxSpeed>(other.pace??1.4)
@@ -4403,6 +4406,7 @@ export class Traffic {
               if(!faster&&ahead<1.2)keepRight=true
             }
             if(ahead>0&&(lateral<.48||alignment>0&&narrow?.singleFile)&&!(squeeze&&alignment<0&&lateral>=.45)){
+              if(alignment<0&&actor.waitingSince!==undefined&&this.time-actor.waitingSince>=1.5)actor.ghostPassUntil=this.time+2.5
               const gap=Math.max(0,ahead-.52)
               advance=Math.min(advance,alignment<0?gap*.45:gap)
             }
