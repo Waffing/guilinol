@@ -6,6 +6,28 @@ import {groundUpgradeUniforms,sharedGroundDetailTexture} from './urban-ground'
 import {verifyKtx2Transcoder, type TranscoderAssets} from '../lib/rapier-wasm'
 import {waitForAssetRetry} from '../ui/gl-lost'
 
+// One sleeper interval across the full ballast bed (IDOK-843). Past ~55 m the
+// sleeper boxes and rail strips are sub-pixel and shimmer into moiré; hardware
+// mip levels average this texture instead.
+let railBed:THREE.DataTexture|null=null
+function railBedTexture(){
+  if(railBed)return railBed
+  const width=128,height=32,pixels=new Uint8Array(width*height*4),style=railwayStyle
+  const colors=[style.ballast,style.sleeper,style.steel].map(s=>parseInt(s.slice(1),16))
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    const across=Math.abs(((x+.5)/width*2-1)*style.ballastHalfWidth)
+    const rail=across>=style.gauge/2 && across<=style.gauge/2+style.headWidth
+    const tie=across<1.275 && Math.min(y+.5,height-y-.5)/height*style.sleeperSpacing<.11
+    const color=colors[rail?2:tie?1:0]
+    pixels.set([color>>16,(color>>8)&255,color&255,255],4*(y*width+x))
+  }
+  railBed=new THREE.DataTexture(pixels,width,height)
+  railBed.wrapT=THREE.RepeatWrapping;railBed.colorSpace=THREE.SRGBColorSpace
+  railBed.generateMipmaps=true;railBed.minFilter=THREE.LinearMipmapLinearFilter;railBed.magFilter=THREE.LinearFilter
+  railBed.needsUpdate=true
+  return railBed
+}
+
 export const tileConfig={enabled:true,radius:400,bump:.35,metres:{wall:4,roof:4,road:3,sidewalk:2,bank:3}}
 type Channel=keyof typeof tileConfig.metres
 const textures=Object.fromEntries(Object.keys(tileConfig.metres).map(key=>[key,{value:null}])) as Record<Channel,{value:THREE.Texture|null}>
@@ -59,6 +81,15 @@ export function tileMaterial(material:THREE.Material,building:boolean){
       vec2 line = 1.0 - smoothstep(vec2(0.008), vec2(0.008) + max(fwidth(cell), vec2(0.001)), edge);
       diffuseColor.rgb *= 1.0 - 0.21 * max(line.x, line.y);
     } else if(vSurface>8.5){float w=clamp(fwidth(vAlong),.015,.25);float line=1.-smoothstep(.09,.09+w,abs(vAlong-.85));diffuseColor.rgb=mix(diffuseColor.rgb,vec3(${new THREE.Color(railwayStyle.station.platformWarning).toArray().join(',')}),line);}`
+  // Ballast bed tops (12..244 = across-track position) fade to the mipmapped bed past 52 m;
+  // rail steel (11) and sleeper boxes stop at 60 m.
+  const railFar = building ? '' : `
+    if (vSurface > 11.5) {
+      vec3 bed = texture2D(uRailBed, vec2((vSurface - 12.) / 232., vAlong / ${railwayStyle.sleeperSpacing.toFixed(2)})).rgb;
+      diffuseColor.rgb = mix(diffuseColor.rgb, bed, smoothstep(52., 60., stDist));
+    } else if (vSurface > 10.5) {
+      if (stDist > 60.) discard;
+    } else`
   const channels:Channel[]=building?['wall','roof']:['road','sidewalk','bank']
   material.customProgramCacheKey=()=>cache+(building?'-tiles':'-tiles-2')
   const legacyRoadColor = new THREE.Color(0x4a4d50)
@@ -73,6 +104,7 @@ export function tileMaterial(material:THREE.Material,building:boolean){
       shader.uniforms.uLegacyRoad={value:legacyRoadColor}
       shader.uniforms.uLegacySidewalk={value:legacySidewalkColor}
       shader.uniforms.uLegacyMarking={value:legacyMarkingColor}
+      shader.uniforms.uRailBed={value:railBedTexture()}
     }
     for(const key of channels)shader.uniforms['tile_'+key]=textures[key]
     if(!building)shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float aSurface; attribute float aAlong; varying float vSurface; varying float vAlong;').replace('#include <begin_vertex>','#include <begin_vertex>\nvSurface=aSurface; vAlong=aAlong;')
@@ -109,8 +141,8 @@ if (uGroundUpgrade < 0.5) {
   }
 }
 #endif`
-    shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>\nuniform bool tilesReady;${building?'':'uniform float uCityUpgradeEnabled; uniform float uGroundUpgrade; uniform sampler2D uStreetMicroTex; uniform vec3 uLegacyRoad, uLegacySidewalk, uLegacyMarking; varying float vSurface; varying float vAlong;'}${channels.map(key=>`uniform sampler2D tile_${key};`).join('')}`)
-      .replace('#include <roughnessmap_fragment>',`float gDetail=1.;\n${roadMacro}\n#ifdef USE_FOG\n${building?'':`${stationFinish}else if(vSurface>7.5){float k=abs(fract(vAlong/.6)-.5);diffuseColor.rgb*=mix(.74,1.,smoothstep(.15,.23,k));}`}if(tilesReady && ${building?'distance(vFogWorld,cameraPosition)':'stDist'}<${tileConfig.radius.toFixed(1)}){${building?
+    shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>\nuniform bool tilesReady;${building?'':'uniform float uCityUpgradeEnabled; uniform float uGroundUpgrade; uniform sampler2D uStreetMicroTex; uniform vec3 uLegacyRoad, uLegacySidewalk, uLegacyMarking; uniform sampler2D uRailBed; varying float vSurface; varying float vAlong;'}${channels.map(key=>`uniform sampler2D tile_${key};`).join('')}`)
+      .replace('#include <roughnessmap_fragment>',`float gDetail=1.;\n${roadMacro}\n#ifdef USE_FOG\n${building?'':`${railFar}${stationFinish}else if(vSurface>7.5){float k=abs(fract(vAlong/.6)-.5);diffuseColor.rgb*=mix(.74,1.,smoothstep(.15,.23,k));}`}if(tilesReady && ${building?'distance(vFogWorld,cameraPosition)':'stDist'}<${tileConfig.radius.toFixed(1)}){${building?
         `if(vRoof>=.5){diffuseColor.rgb*=${sample('roof','vFogWorld.xz')};}else if(vKind<15.5){diffuseColor.rgb*=${sample('wall','vec2(vFacade,vFloor*3.1)')};}`:
         `float stNearFade = 1.0 - smoothstep(140.0, ${tileConfig.radius.toFixed(1)}, stDist);
         if(vSurface<.5){
@@ -151,7 +183,7 @@ if (uGroundUpgrade < 0.5) {
             gDetail = mix(1.0, 0.90 + mk * 0.10, stNearFade);
             diffuseColor.rgb *= gDetail;
           }
-        }else if(vSurface>9.5)diffuseColor.rgb*=mix(vec3(1.),${sample('sidewalk','vFogWorld.xz')},.3);else if(vSurface>6.5){}else if(vSurface>5.5){float dots=length(fract(vFogWorld.xz*12.)-.5);float detail=1.-smoothstep(.02,.08,fwidth(vFogWorld.x)+fwidth(vFogWorld.z));diffuseColor.rgb*=mix(.92,1.12,(1.-smoothstep(.14,.32,dots))*detail);}else if(vSurface>2.5)diffuseColor.rgb*=${sample('bank','vec2(vAlong,vFogWorld.y)')};`}}\n#endif\n#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+(1.-gDetail)*${building?'(vKind<15.5?1.2:0.0)':'2.1'}${building?'':'-spRoadMacro*0.14-(uGroundUpgrade>0.5&&vSurface<.5?0.10:0.0)'},0.32,1.);`)
+        }else if(vSurface>10.5){}else if(vSurface>9.5)diffuseColor.rgb*=mix(vec3(1.),${sample('sidewalk','vFogWorld.xz')},.3);else if(vSurface>6.5){}else if(vSurface>5.5){float dots=length(fract(vFogWorld.xz*12.)-.5);float detail=1.-smoothstep(.02,.08,fwidth(vFogWorld.x)+fwidth(vFogWorld.z));diffuseColor.rgb*=mix(.92,1.12,(1.-smoothstep(.14,.32,dots))*detail);}else if(vSurface>2.5)diffuseColor.rgb*=${sample('bank','vec2(vAlong,vFogWorld.y)')};`}}\n#endif\n#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+(1.-gDetail)*${building?'(vKind<15.5?1.2:0.0)':'2.1'}${building?'':'-spRoadMacro*0.14-(uGroundUpgrade>0.5&&vSurface<.5?0.10:0.0)'},0.32,1.);`)
       .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>\n${building?'':`if(gDetail<.999){vec3 dpx=dFdx(-vViewPosition),dpy=dFdy(-vViewPosition);float h=gDetail*${tileConfig.bump.toFixed(3)},hx=dFdx(h),hy=dFdy(h);vec3 r1=cross(dpy,normal),r2=cross(normal,dpx);float det=dot(dpx,r1);if(abs(det)>1e-7)normal=normalize(abs(det)*normal-sign(det)*(hx*r1+hy*r2));}`}`)
   }
 }

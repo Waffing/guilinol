@@ -509,13 +509,13 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     return Math.max(Number.isFinite(level)?level:fallback,lower+style.stationLevels.roadClearance+.15)
   }
   const railFace:RailFace=(a,b,c,color,along,kind)=>{
-    if(kind>8.5){
+    if(kind===9){
       for(const p of [a,b,c]){fenceXyz.push(p.x,p.y,p.z);fenceRgb.push(color.r,color.g,color.b)}
       fenceAlong.push(...along)
       return
     }
     for(const p of [a,b,c]){xyz.push(p.x,p.y,p.z);rgb.push(color.r,color.g,color.b)}
-    alongVals.push(...along);surfaceKinds.push(kind,kind,kind)
+    alongVals.push(...along);surfaceKinds.push(...(typeof kind==='number'?[kind,kind,kind]:kind.map(Math.round)))
   }
   // Project each part of the steel or rubber panel onto one carriageway
   // triangle. Interpolation between two road samples can bridge a curb edge.
@@ -608,12 +608,21 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     return height
   }:railGround
   const underpass=!!origin&&isMinzuUnderpassTile(origin[0],origin[1])
-  const railBarriers=railwayGeometry(rails,signs,railSupport,crossingHeight,underpass?retainEmbankment(railFace):railFace,box,levelFace,inspectSlope,panels)
+  const sleepers:number[]=[],sleeperColors:number[]=[]
+  const sleeperBox=(x:number,y:number,z:number,w:number,h:number,d:number,yaw:number,tint:THREE.Color)=>{
+    box(x,y,z,w,h,d,yaw,tint)
+    sleepers.push(...mats.splice(-16));sleeperColors.push(...cols.splice(-3))
+  }
+  const railBarriers=railwayGeometry(rails,signs,railSupport,crossingHeight,underpass?retainEmbankment(railFace):railFace,box,levelFace,inspectSlope,panels,sleeperBox)
   let roadBarriers=buildRoadBarriers(decor,railLevel,origin)
   if(underpass){
     const bars=emitMinzuUnderpass((a,b,c,color)=>railFace(a,b,c,color,[0,0,0],7),box,tone.lampHead)
     roadBarriers=Float32Array.from([...roadBarriers,...bars])
   }
+  // Sleepers draw out to 60 m, past the 30 m street detail radius.
+  const sleeperStart=mats.length/16
+  for(const value of sleepers)mats.push(value)
+  for(const value of sleeperColors)cols.push(value)
   const detailCount=mats.length/16
   for(const [x,z] of lamps){const px=x/10,pz=z/10,y=baseLevel(px,pz),yaw=(x*7+z*13)%6/6*Math.PI
     box(px,y+.3,pz,.34,.6,.34,0,tone.lampPole);box(px,y+2.9,pz,.14,5.2,.14,0,tone.lampPole);box(px,y+5.3,pz,1.6,.08,.08,yaw,tone.lampPole)
@@ -663,7 +672,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     positions, normals:surface.getAttribute('normal').array as Float32Array,
     colors:new Float32Array(rgb), kinds:new Uint8Array(surfaceKinds), along:new Float32Array(alongVals),
     fencePositions, fenceNormals, fenceColors:new Float32Array(fenceRgb), fenceAlong:new Float32Array(fenceAlong),
-    detailCount, railLodCount, railBarriers, roadBarriers, parked:Float32Array.from(parked), sidewalk:Float32Array.from(sidewalk), road:Float32Array.from(road),
+    sleeperStart, detailCount, railLodCount, railBarriers, roadBarriers, parked:Float32Array.from(parked), sidewalk:Float32Array.from(sidewalk), road:Float32Array.from(road),
     furnitureMatrices:Float32Array.from(mats), furnitureColors:Float32Array.from(cols),
   }
 }

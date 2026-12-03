@@ -8,14 +8,17 @@ export type RailSection=[number,number,number,number,number,number,number,number
 export type CrossingPanel=[number,number,number,number,number]
 export type CrossingSign=[number,number,number,number]
 type Box=(x:number,y:number,z:number,w:number,h:number,d:number,yaw:number,tint:Color,pitch?:number)=>void
-export type RailFace=(a:Vector3,b:Vector3,c:Vector3,color:Color,along:number[],kind:number)=>void
+// Surface 11 is running-rail steel the far shader drops. Ballast bed tops carry
+// their across-track position as surface 12..244, read by the far bed texture.
+export type RailFace=(a:Vector3,b:Vector3,c:Vector3,color:Color,along:number[],kind:number|number[])=>void
+export const RAIL_STEEL=11,BED_LEFT=12,BED_RIGHT=244
 const ballast=new Color(style.ballast),steel=new Color(style.steel),panel=new Color(style.panel)
 const pole=new Color(style.pole),wire=new Color(style.wire),fence=new Color(style.fence)
 const sleeper=new Color(style.sleeper),warning=new Color(style.warning),concrete=new Color(look.bridgeSide)
 const BRIDGE=1,TUNNEL=2,ELECTRIC=4,FENCE=8,LEVEL=16,RESERVED=32,PAINTED=64
 
 export function railwayGeometry(sections:RailSection[],signs:CrossingSign[],ground:(x:number,z:number)=>number,
-  roadLevel:(x:number,z:number,fallback:number)=>number,face:RailFace,box:Box,levelFace:(a:Vector3,b:Vector3,c:Vector3,color:Color,h:number,painted:boolean)=>void, inspectSlope?:(a:Vector3,b:Vector3,c:Vector3)=>void, panels:CrossingPanel[]=[]){
+  roadLevel:(x:number,z:number,fallback:number)=>number,face:RailFace,box:Box,levelFace:(a:Vector3,b:Vector3,c:Vector3,color:Color,h:number,painted:boolean)=>void, inspectSlope?:(a:Vector3,b:Vector3,c:Vector3)=>void, panels:CrossingPanel[]=[], sleeperBox:Box=box){
   const barriers:number[]=[]
   for(const [ax,az,ay,bx,bz,by,chainage,flags,ends=0] of sections){
     const fitted=flags&LEVEL ? panels.find(p=>p[0]===ax && p[1]===az && p[2]===bx && p[3]===bz) : undefined
@@ -38,8 +41,8 @@ export function railwayGeometry(sections:RailSection[],signs:CrossingSign[],grou
           levelFace(a,c,b,color,hLeft,!!(flags&PAINTED))
           levelFace(a,d,c,color,hLeft,!!(flags&PAINTED))
         }else{
-          face(a,c,b,color,[s,e,e],kind)
-          face(a,d,c,color,[s,s,e],kind)
+          face(a,c,b,color,[s,e,e],kind===8?[BED_LEFT,BED_RIGHT,BED_LEFT]:kind)
+          face(a,d,c,color,[s,s,e],kind===8?[BED_LEFT,BED_RIGHT,BED_RIGHT]:kind)
         }
       }
     }
@@ -96,16 +99,17 @@ export function railwayGeometry(sections:RailSection[],signs:CrossingSign[],grou
       }
       if(flags&BRIDGE)strip(-2.05,2.05,-1.2,-1.2,concrete)
       const start=chainage/100
-      // The far ballast shader carries the same repeat when furniture LOD drops the sleepers.
+      // Sleeper boxes stop at 60 m; beyond that the mipmapped bed texture carries them.
       for(let s=Math.ceil((start-.00001)/style.sleeperSpacing)*style.sleeperSpacing;s<start+len-.00001;s+=style.sleeperSpacing){
         const p=at((s-start)/len,0,-.155)
-        box(p.x,p.y,p.z,.22,.13,2.55,yaw,sleeper)
+        sleeperBox(p.x,p.y,p.z,.22,.13,2.55,yaw,sleeper)
       }
     }
     for(const side of [-1,1]){
       const inner=side*style.gauge/2,outer=inner+side*style.headWidth
-      strip(inner,outer,.009,.009,steel)
-      if(!(flags&LEVEL))strip(outer,outer,.009,-.095,steel)
+      const kind=fitted||(flags&LEVEL)?7:RAIL_STEEL
+      strip(inner,outer,.009,.009,steel,kind)
+      if(!(flags&LEVEL))strip(outer,outer,.009,-.095,steel,kind)
     }
     if(flags&ELECTRIC && !(flags&LEVEL))beam(0,6.1,.027,.027,wire)
     if(flags&(RESERVED|LEVEL))continue

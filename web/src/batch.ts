@@ -57,6 +57,8 @@ export interface TileBatchInput {
   furnitureMatrices:Float32Array
   furnitureColors:Float32Array
   detailCount:number
+  /** Rail sleepers sit at [sleeperStart, detailCount) and draw out to 60 m. */
+  sleeperStart?:number
   railLodCount:number
   parked:Float32Array
 }
@@ -752,10 +754,13 @@ export class ChunkBatcher {
         }
         if(tileDistance<=32){
           for(let index=0;index<item.parked.length/16;index++)if(near(item.parked,index)&&(!this.takenBikes.size||!this.takenBikes.has(`${tile.x}:${tile.z}:${index}`))&&!busShelterClearsParked(item.parked,index))bikes.push(index)
-          for(let index=item.railLodCount;index<item.detailCount;index++){
+          for(let index=item.railLodCount;index<(item.sleeperStart??item.detailCount);index++){
             if(hideOldShops && isCityUpgradeExcludedShopBox(item.furnitureMatrices,index,tileUpgraded))continue
             if(near(item.furnitureMatrices,index))boxes.push(index)
           }
+        }
+        if(tileDistance<=62 && item.sleeperStart!==undefined){
+          for(let index=item.sleeperStart;index<item.detailCount;index++)if(near(item.furnitureMatrices,index,60))boxes.push(index)
         }
         return {item,bikes,boxes}
       })

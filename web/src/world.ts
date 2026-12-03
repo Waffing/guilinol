@@ -618,7 +618,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     tunnelLining:tunnel && 'lining' in tunnel?tunnel.lining.geometry:undefined,
     tunnelLights:tunnel && 'lights' in tunnel?tunnel.lights.geometry:undefined,
     streetFence:streets.fence,
-    detailCount:streets.detailCount,
+    detailCount:streets.detailCount, sleeperStart:streets.sleeperStart,
     railLodCount:streets.railLodCount,
     furnitureMatrices:streets.furnitureMatrices,
     furnitureColors:streets.furnitureColors,

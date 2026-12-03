@@ -144,26 +144,28 @@ export function emitMinzuUnderpass(face:Triangle,box:Box,lampHead:Color){
   return bars
 }
 
-type Corner=readonly [Vector3,number]
+// Corner = point, along, surface kind (ballast tops vary their kind across the bed).
+type Corner=readonly [Vector3,number,number]
 function clip(polygon:readonly Corner[],inside:(p:Vector3)=>number){
   const out:Corner[]=[]
-  polygon.forEach(([p,along],i)=>{
-    const [q,next]=polygon[(i+1)%polygon.length],a=inside(p),b=inside(q)
-    if(a>=0)out.push([p,along])
-    if((a>0&&b<0)||(a<0&&b>0)){const t=a/(a-b);out.push([p.clone().lerp(q,t),along+(next-along)*t])}
+  polygon.forEach(([p,along,kind],i)=>{
+    const [q,next,nextKind]=polygon[(i+1)%polygon.length],a=inside(p),b=inside(q)
+    if(a>=0)out.push([p,along,kind])
+    if((a>0&&b<0)||(a<0&&b>0)){const t=a/(a-b);out.push([p.clone().lerp(q,t),along+(next-along)*t,kind+(nextKind-kind)*t])}
   })
   return out
 }
 
-type AlongFace=(a:Vector3,b:Vector3,c:Vector3,color:Color,along:number[],kind:number)=>void
+type AlongFace=(a:Vector3,b:Vector3,c:Vector3,color:Color,along:number[],kind:number|number[])=>void
 /** Keeps embankment slopes behind the retaining walls; they used to spill over the sidewalk. */
 export function retainEmbankment(face:AlongFace):AlongFace{
   return (a,b,c,color,along,kind)=>{
     const frames=[a,b,c].map(p=>frame(p.x,p.z))
-    const spills=kind<8.5&&frames.some(([s])=>Math.abs(s)>HALF)&&frames.some(([,v])=>v>RETAIN_NORTH&&v<RETAIN_SOUTH)
+    const kinds=typeof kind==='number'?[kind,kind,kind]:kind
+    const spills=kinds.every(k=>k<8.5||k>10.5)&&frames.some(([s])=>Math.abs(s)>HALF)&&frames.some(([,v])=>v>RETAIN_NORTH&&v<RETAIN_SOUTH)
     if(!spills||frames.some(([s,v])=>Math.abs(s)>40||Math.abs(v)>60))return face(a,b,c,color,along,kind)
     const s=(p:Vector3)=>frame(p.x,p.z)[0],v=(p:Vector3)=>frame(p.x,p.z)[1]
-    const whole:Corner[]=[[a,along[0]],[b,along[1]],[c,along[2]]]
+    const whole:Corner[]=[[a,along[0],kinds[0]],[b,along[1],kinds[1]],[c,along[2],kinds[2]]]
     // Over the box only the deck stays; a slope hanging below the soffit would cut through a cell.
     const mid=clip(clip(whole,p=>HALF-s(p)),p=>HALF+s(p)),box=clip(clip(mid,p=>v(p)-NORTH),p=>SOUTH-v(p))
     const pieces=[clip(box,p=>p.y-railhead(v(p))-SOFFIT),clip(mid,p=>NORTH-v(p)),clip(mid,p=>v(p)-SOUTH)]
@@ -172,6 +174,6 @@ export function retainEmbankment(face:AlongFace):AlongFace{
       pieces.push(clip(bank,p=>v(p)-RETAIN_SOUTH),clip(bank,p=>RETAIN_NORTH-v(p)))
     }
     for(const piece of pieces)for(let i=1;i+1<piece.length;i++)
-      face(piece[0][0],piece[i][0],piece[i+1][0],color,[piece[0][1],piece[i][1],piece[i+1][1]],kind)
+      face(piece[0][0],piece[i][0],piece[i+1][0],color,[piece[0][1],piece[i][1],piece[i+1][1]],typeof kind==='number'?kind:[piece[0][2],piece[i][2],piece[i+1][2]])
   }
 }
