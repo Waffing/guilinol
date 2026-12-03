@@ -2,10 +2,11 @@
  * 桂林公交车厢语音播报调度器（IDOK-639）。
  *
  * 复刻桂林公交经典车载广播：
- *  - 上车迎宾：「欢迎乘坐桂林公交 2路 / 11路无人售票车……」
+ *  - 上车迎宾：「欢迎乘坐桂林公交 X 路无人售票车……」
  *  - 桂林文明公益广播：「爱国爱家爱桂林，讲德讲孝讲文明……」
- *  - 起步预报：「车辆起步，请扶好坐稳。下一站，XX……」
- *  - 到站提示：「XX 到了。请从后门下车，开门请当心，下车请注意安全。」
+ *  - 起步预报：「车辆起步，请扶好坐稳。下一站，」+ 站名
+ *  - 到站提示：站名 + 「到了。请从后门下车，开门请当心，下车请注意安全。」
+ *    两句都由公共短语和站名拼成（队列项写作 `a+b`，段间只停 60 ms），加站只需加一条站名语音
  *
  * 工程红线：
  *  - 按需懒加载 `./audio/bus/*.mp3`，首屏零体积；缓存最近使用的 Audio 实例
@@ -17,58 +18,13 @@
 import { masterVolume, RIDE_SOUND_EVENT, rideSoundMuted, VOLUME_EVENT } from '../walk/ride-sound-pref.ts'
 import type { BusRouteId } from './types.ts'
 
-export type BusStopAudioSlug =
-  | 'shizijie'
-  | 'yangqiao'
-  | 'wenminglu'
-  | 'xiangshan'
-  | 'binjianglu'
-  | 'qixing'
-  | 'fengbei'
-  | 'lequn'
-  | 'xicheng'
-  | 'nanmenqiao'
-  | 'guilinzhan'
-
 export const BUS_AUDIO_BASE_URL = './audio/bus'
 
-/** 真实 `bus-stops.json` 站号 → 语音文件 slug 映射（同站南北行复用清晰站名播报）。 */
-export const STOP_ID_TO_AUDIO_SLUG: Readonly<Record<number, BusStopAudioSlug>> = {
-  94: 'shizijie',
-  98: 'shizijie',
-  106: 'yangqiao',
-  109: 'yangqiao',
-  110: 'wenminglu',
-  125: 'xiangshan',
-  104: 'binjianglu',
-  101: 'qixing',
-  51: 'fengbei',
-  72: 'lequn',
-  76: 'lequn',
-  114: 'xicheng',
-  116: 'xicheng',
-  126: 'nanmenqiao',
-  131: 'nanmenqiao',
-  137: 'guilinzhan',
-  139: 'guilinzhan',
-}
-
-/** 根据真实站点 `stopId` 或站名解析对应语音 slug。 */
-export function resolveStopAudioSlug(stopId: number, stopName = ''): BusStopAudioSlug | null {
-  const byId = STOP_ID_TO_AUDIO_SLUG[stopId]
-  if (byId) return byId
-  if (stopName.includes('十字街')) return 'shizijie'
-  if (stopName.includes('阳桥')) return 'yangqiao'
-  if (stopName.includes('文明')) return 'wenminglu'
-  if (stopName.includes('象山')) return 'xiangshan'
-  if (stopName.includes('滨江') || stopName.includes('解放桥')) return 'binjianglu'
-  if (stopName.includes('七星')) return 'qixing'
-  if (stopName.includes('凤北')) return 'fengbei'
-  if (stopName.includes('乐群')) return 'lequn'
-  if (stopName.includes('西城')) return 'xicheng'
-  if (stopName.includes('南门桥')) return 'nanmenqiao'
-  if (stopName.includes('桂林站')) return 'guilinzhan'
-  return null
+/** 站名 → 站名语音 `stop-<hash>`（scripts/gen-bus-audio.mjs 用同一函数命名），同名站共用一条。 */
+export function stopClipId(stopName: string): string {
+  let h = 0x811c9dc5
+  for (const ch of stopName) h = Math.imul(h ^ ch.codePointAt(0)!, 0x01000193)
+  return `stop-${(h >>> 0).toString(16).padStart(8, '0')}`
 }
 
 export function busClipUrl(clipId: string): string {
@@ -88,11 +44,11 @@ export interface BusAnnouncerController {
   /** 玩家刷卡上车后触发：先播线路迎宾，再紧跟桂林公益广告「爱国爱家爱桂林，讲德讲孝讲文明」。 */
   announceBoard(routeId: BusRouteId): void
   /** 起步出站后预报下一站（低优先排队，不打断正在播的迎宾或公益语）。 */
-  announceNextStop(stopId: number, stopName: string): boolean
+  announceNextStop(stopName: string): boolean
   /** 穿插播放桂林公益文明播报（每经过若干站自动触发一次）。 */
   announcePsa(): boolean
   /** 临近到站 / 停稳开门高优播报「XX 到了，请从后门下车」。 */
-  announceArrival(stopId: number, stopName: string): boolean
+  announceArrival(stopName: string): boolean
   /** 调试/验收直播指定 clipId（如 `psa-guilin` / `next-xiangshan`）。 */
   playClip(clipId: string, priority?: 'normal' | 'urgent'): boolean
   /** 离车或切换模式立即停播并清空队列。 */
@@ -155,7 +111,7 @@ export function createBusAnnouncer(): BusAnnouncerController {
     if (disposed || activeAudio || gapTimer !== null) return
     if (queue.length === 0) return
 
-    const nextId = queue.shift()!
+    const [nextId, ...rest] = queue.shift()!.split('+')
     if (muted) {
       queue.length = 0
       return
@@ -183,10 +139,11 @@ export function createBusAnnouncer(): BusAnnouncerController {
       }
       if (!disposed && queue.length > 0) {
         clearGapTimer()
+        if (rest.length) queue.unshift(rest.join('+'))
         gapTimer = setTimeout(() => {
           gapTimer = null
           pumpQueue()
-        }, 420)
+        }, rest.length ? 60 : 420)
       }
     }
 
@@ -246,16 +203,14 @@ export function createBusAnnouncer(): BusAnnouncerController {
       enqueue(`welcome-${routeId}`, 'normal')
       enqueue('psa-guilin', 'normal')
     },
-    announceNextStop(stopId: number, stopName: string) {
-      const slug = resolveStopAudioSlug(stopId, stopName)
-      return slug ? enqueue(`next-${slug}`, 'normal') : false
+    announceNextStop(stopName: string) {
+      return enqueue(`say-next+${stopClipId(stopName)}`, 'normal')
     },
     announcePsa() {
       return enqueue('psa-guilin', 'normal')
     },
-    announceArrival(stopId: number, stopName: string) {
-      const slug = resolveStopAudioSlug(stopId, stopName)
-      return slug ? enqueue(`arrive-${slug}`, 'urgent') : false
+    announceArrival(stopName: string) {
+      return enqueue(`say-chime+${stopClipId(stopName)}+say-arrived`, 'urgent')
     },
     playClip(clipId: string, priority: 'normal' | 'urgent' = 'urgent') {
       return enqueue(clipId, priority)

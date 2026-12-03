@@ -28,6 +28,36 @@ export interface BusScheduleEnv {
    * Returns true if the exit lane beyond signal `nodeS` is backed up (Don't Block the Box).
    */
   isJunctionExitBlocked?(busId: string, polyline: BusRoutePolyline, nodeS: number): boolean
+  /** IDOK-811: false = nobody is anywhere near this bus, so it just follows the timetable. Absent = simulate every bus. */
+  isNearPlayer?(bus: BusAgentState): boolean
+}
+
+/** IDOK-811: refresh the pose of a coasting bus this often (s); nobody sees it, only the distance check needs it. */
+const BUS_COAST_REFRESH_SEC = 0.5
+
+/** Put a bus nobody is near on its timetable position. Every client computes the same place for it. */
+function coast(bus: BusAgentState, dt: number, epochSec: number): void {
+  bus.coastSec = (bus.coastSec ?? BUS_COAST_REFRESH_SEC) + dt
+  if (bus.coasting && bus.coastSec < BUS_COAST_REFRESH_SEC) return
+  bus.coastSec = 0
+  bus.coasting = true
+  bus.s = scheduledBusS(bus.polyline, bus.slotIndex, epochSec)
+  bus.speed = bus.polyline.route.cruiseSpeedMs * 0.7
+  bus.motion = 'cruising'
+  bus.atStopIndex = -1
+  bus.lastDepartedStopIndex = -1
+  bus.nextStopIndex = bus.polyline.nextStopIndex(bus.s, 0.5)
+  bus.doorPhase = 'closed'
+  bus.frontDoorOpen = 0
+  bus.rearDoorOpen = 0
+  bus.committedSignalNode = -1
+  bus.trafficStuckSec = 0
+  bus.reversedM = 0
+  bus.bellRung = false
+  bus.makeRoom = false
+  bus.detour = undefined
+  bus.unattended = undefined
+  bus.polyline.sample(bus.s, bus.pose)
 }
 
 export interface BusAgentState {
@@ -79,6 +109,9 @@ export interface BusAgentState {
   unattended?: Solid
   detour?: BusDetour
   detourRetrySec?: number
+  /** IDOK-811: following the timetable because nobody is near. */
+  coasting?: boolean
+  coastSec?: number
   /** Metres currently rolled back behind the furthest point reached. */
   reversedM?: number
   /** Latest sampled pose along the polyline (reused every frame, zero GC). */
@@ -226,6 +259,11 @@ export function stepRouteFleet(
 
   for (let idx = 0; idx < fleet.length; idx++) {
     const bus = fleet[idx]
+    if (env.isNearPlayer && !env.isNearPlayer(bus)) {
+      coast(bus, clampedDt, epochSec)
+      continue
+    }
+    bus.coasting = false
     const prevS = bus.s
 
     // Measure lateness relative to global timetable (positive = behind schedule).
@@ -355,10 +393,10 @@ export function stepRouteFleet(
     if (bus.committedSignalNode >= 0) {
       let stillNearCommitted = false
       for (let i = 0; i < signals.length; i++) {
+        // An out-and-back line passes the same junction twice, so the node can be listed more than once.
         if (signals[i].node === bus.committedSignalNode) {
           const dLine = polyline.signedDist(frontS, signals[i].stopLineS)
           if (dLine > -38 && dLine < 40) stillNearCommitted = true
-          break
         }
       }
       if (!stillNearCommitted) bus.committedSignalNode = -1

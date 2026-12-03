@@ -55,12 +55,13 @@ test('parse: rows to stops, frames from yaw, malformed rows skipped, Shizijie pr
   assert.ok(near(localX.x, b.tx) && near(localX.z, b.tz) && near(localZ.x, b.nx) && near(localZ.z, b.nz))
 })
 
-test('parse: the real file (219 rows, every excluded stop inside the Shizijie polygon, names lay out)', () => {
+test('parse: the real file (219 OSM rows + those the bus lines need, every excluded stop inside the Shizijie polygon, names lay out)', () => {
   const data = JSON.parse(readFileSync(new URL('../public/street-furniture/bus-stops.json', import.meta.url), 'utf8'))
   const parsed = parseBusStops(data)
   assert.ok(parsed)
   assert.equal(parsed.stops.length + parsed.excluded.length, data.stops.length)
-  assert.equal(data.stops.length, 219)
+  assert.equal(data.osmRows, 219)
+  assert.equal(data.stops.length, data.osmRows + data.extraKeys.length)
   for (const key of parsed.excluded) {
     const [x, z] = key.split(',').map(Number), [rx, rz] = toShizijieRel(x, z)
     assert.ok(pointInRelPoly(rx, rz, SHIZIJIE_DECOR_EXCLUSION_POLY), key)
@@ -600,14 +601,14 @@ test('clearance index: shelter-only, matches brute force on 2000 deterministic p
   assert.ok(hits > 100 && misses > 100 && crossCellHits > 0, `expected mixed hits/misses across cells (hits=${hits}, misses=${misses}, crossCell=${crossCellHits})`)
 })
 
-test('clearance: the real bus-stops.json has 58 shelter zones and blocks every zone centre', () => {
+test('clearance: the real bus-stops.json gives every shelter a zone and blocks every zone centre', () => {
   const data = JSON.parse(readFileSync(new URL('../public/street-furniture/bus-stops.json', import.meta.url), 'utf8'))
   const parsed = parseBusStops(data)
   assert.ok(parsed)
   const expected = parsed.stops.filter(stop => stop.shelter).length
   const clearance = new ShelterClearance(parsed.stops)
   assert.equal(clearance.zones.length, expected)
-  assert.equal(clearance.zones.length, 58)
+  assert.ok(clearance.zones.length >= 58)
   for (const zone of clearance.zones) {
     assert.equal(clearance.blocks(zone.x, zone.z), true, zone.key)
   }

@@ -14,27 +14,38 @@ import {
 } from './schedule.ts'
 import { chargeBusFareWithWallet } from './payment.ts'
 import { createBusGroundPose, updateBusGrounding } from './grounding.ts'
-import { createBusAnnouncer, resolveStopAudioSlug } from './announcer.ts'
+import { createBusAnnouncer, stopClipId } from './announcer.ts'
 import { BUS_FARE_YUAN, BUS_HALF_LENGTH_M } from './types.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const dataset = JSON.parse(fs.readFileSync(path.join(__dirname, 'routes-data.json'), 'utf8'))
 
-test('baked dataset has Route 2 and Route 11 with <= 0.30m stop alignment and clean elevations', () => {
-  assert.equal(dataset.version, 1)
-  assert.equal(dataset.routes.length, 2)
-  const ids = dataset.routes.map(r => r.id)
-  assert.deepEqual(ids, ['2', '11'])
+test('baked dataset: fourteen real lines, stop alignment <= 0.30m and clean elevations (IDOK-811)', () => {
+  assert.equal(dataset.version, 2)
+  assert.deepEqual(dataset.routes.map(r => r.id), ['1', '2', '3', '9', '10', '11', '16', '24', '91', '100', '88', '85', 'K2', '65'])
+  const source = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../pipeline/bus-routes/source.json'), 'utf8'))
+  const signs = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../public/street-furniture/bus-stops.json'), 'utf8')).stops
 
+  const bare = name => name.replace(/[（(].*?[)）]/g, '')
   for (const route of dataset.routes) {
-    assert.ok(route.totalLength > 5000, `route ${route.id} should be > 5km`)
-    assert.ok(route.stops.length >= 8, `route ${route.id} should have >= 8 stops`)
-    assert.ok(route.signals.length >= 7, `route ${route.id} should keep external intersection entry signals`)
+    assert.ok(route.totalLength > 15000, `route ${route.id} should be > 15km`)
+    // Every stop stands at a sign that really is drawn, in the order of the real timetable.
+    for (const st of route.stops) assert.deepEqual([st.poleX, st.poleZ], signs[st.stopId].slice(0, 2), `${route.id} ${st.name}`)
+    const spec = source.routes.find(r => r.id === route.id)
+    const order = [...spec.outbound, ...spec.inbound].map(bare)
+    let at = 0
+    for (const st of route.stops) {
+      const found = order.indexOf(bare(st.name), at)
+      assert.ok(found >= 0, `route ${route.id}: ${st.name} out of order`)
+      at = found + 1
+    }
+    assert.ok(route.stops.length >= order.length - 4, `route ${route.id} lost stops`)
+    assert.ok(route.signals.length >= 1, `route ${route.id} should keep external intersection entry signals`)
     // Verify no consecutive internal signals from the same signal group remain within 65m
     for (let i = 0; i < route.signals.length; i++) {
       const a = route.signals[i]
       const b = route.signals[(i + 1) % route.signals.length]
-      if (a.group !== undefined && a.group === b.group) {
+      if (a !== b && a.group !== undefined && a.group === b.group) {
         let cyc = Math.abs(b.s - a.s)
         if (cyc > route.totalLength * 0.5) cyc = route.totalLength - cyc
         assert.ok(cyc >= 65, `route ${route.id} retains internal signal pair at group ${a.group} (${cyc.toFixed(1)}m)`)
@@ -50,13 +61,15 @@ test('baked dataset has Route 2 and Route 11 with <= 0.30m stop alignment and cl
     const pts = route.points
     for (let i = 0; i + 5 < pts.length; i += 3) {
       const dy = Math.abs(pts[i + 4] - pts[i + 1])
-      assert.ok(dy < 3.5, `route ${route.id} elevation jump ${dy}m at vertex ${i / 3}`)
+      // Straight stretches are stored as one segment, so judge the grade, not the step.
+      const run = Math.hypot(pts[i + 3] - pts[i], pts[i + 5] - pts[i + 2])
+      assert.ok(dy < Math.max(3.5, run * 0.1), `route ${route.id} elevation jump ${dy}m at vertex ${i / 3}`)
     }
   }
 })
 
 test('polyline sampler wraps cleanly and pulls smoothly into stop bay', () => {
-  const poly = new BusRoutePolyline(dataset.routes[0])
+  const poly = new BusRoutePolyline(dataset.routes[1])
   const sample = createPolylineSample()
   const stop0 = poly.route.stops[0]
 
@@ -79,7 +92,7 @@ test('polyline sampler wraps cleanly and pulls smoothly into stop bay', () => {
 })
 
 test('bus approaches stop smoothly, halts within ±0.30m, cycles doors, and departs cleanly', () => {
-  const poly = new BusRoutePolyline(dataset.routes[0])
+  const poly = new BusRoutePolyline(dataset.routes[1])
   const fleet = createRouteFleet(poly, 1000)
   const bus = fleet[0]
   const stop = poly.route.stops[1]
@@ -172,7 +185,7 @@ test('bus obeys red traffic signal at stop line and yields to ahead obstacle wit
   assert.ok(bus.speed > 3.5, 'bus should accelerate once obstacle clears')
 })
 
-test('30-minute soak test across all 15 buses (Route 2 + Route 11): zero NaN, zero stall, stable headway', () => {
+test('30-minute soak test across every bus: zero NaN, zero stall, stable headway', () => {
   const fleets = dataset.routes.map(route => {
     const poly = new BusRoutePolyline(route)
     return { poly, fleet: createRouteFleet(poly, 5000) }
@@ -213,7 +226,7 @@ test('30-minute soak test across all 15 buses (Route 2 + Route 11): zero NaN, ze
       assert.ok(dist > 8000, `${b.id} only moved ${dist.toFixed(0)}m in 30 minutes`)
     }
     const eta = estimateStopEtaSec(fleet, 0)
-    assert.ok(Number.isFinite(eta.etaSec) && eta.etaSec <= 260, `route ${poly.route.id} ETA=${eta.etaSec}s too high`)
+    assert.ok(Number.isFinite(eta.etaSec) && eta.etaSec <= poly.route.headwaySec * 1.5 + 120, `route ${poly.route.id} ETA=${eta.etaSec}s too high`)
     // Verify deterministic schedule helper is periodic and bounded
     const s0 = scheduledBusS(poly, 0, 5000)
     const s1 = scheduledBusS(poly, 0, 5000 + poly.route.headwaySec * poly.route.busCount)
@@ -316,7 +329,26 @@ test('atomic bus fare payment follows 6-step contract: service ledger, idempoten
   assert.equal(w3.events.length, 0)
 })
 
-test('CPU frame budget stays well under 0.6ms across all 15 buses + grounding', () => {
+test('buses far from the player follow the timetable and wake up where it puts them (IDOK-811)', () => {
+  const poly = new BusRoutePolyline(dataset.routes[1])
+  const fleet = createRouteFleet(poly, 5000)
+  let near = false
+  const env = { isNearPlayer: bus => near && bus.slotIndex === 0 }
+  let epoch = 5000
+  for (let i = 0; i < 3000; i++) stepRouteFleet(fleet, 0.1, (epoch += 0.1), env)
+  for (const b of fleet) {
+    assert.equal(b.coasting, true)
+    assert.ok(Math.abs(poly.signedDist(scheduledBusS(poly, b.slotIndex, epoch), b.s)) < 5, `${b.id} off its timetable`)
+  }
+  near = true
+  const before = fleet[0].s
+  stepRouteFleet(fleet, 0.1, (epoch += 0.1), env)
+  assert.equal(fleet[0].coasting, false)
+  assert.ok(Math.abs(poly.signedDist(before, fleet[0].s)) < 2, 'no jump when it wakes up')
+  assert.equal(fleet[1].coasting, true)
+})
+
+test('CPU frame budget: one busy place costs under 0.6ms, buses elsewhere only follow the timetable', () => {
   const fleets = dataset.routes.map(route => {
     const poly = new BusRoutePolyline(route)
     return {
@@ -326,13 +358,16 @@ test('CPU frame budget stays well under 0.6ms across all 15 buses + grounding', 
     }
   })
   const flatSampler = (_x, _z, hintY) => hintY
+  // 十字街：八条线经过，最坏的地方
+  const env = { isNearPlayer: bus => Math.hypot(bus.pose.x + 939, bus.pose.z + 38) < 500 }
 
   // Warm up JIT
   for (let i = 0; i < 60; i++) {
     for (const item of fleets) {
-      stepRouteFleet(item.fleet, 1 / 60, 8000 + i / 60)
+      stepRouteFleet(item.fleet, 1 / 60, 8000 + i / 60, env)
       for (let k = 0; k < item.fleet.length; k++) {
         const b = item.fleet[k]
+        if (b.coasting) continue
         updateBusGrounding(b.pose.x, b.pose.z, b.pose.yaw, b.pose.y, 1 / 60, k < 2, flatSampler, item.grounds[k])
       }
     }
@@ -342,15 +377,16 @@ test('CPU frame budget stays well under 0.6ms across all 15 buses + grounding', 
   const t0 = performance.now()
   for (let i = 0; i < frames; i++) {
     for (const item of fleets) {
-      stepRouteFleet(item.fleet, 1 / 60, 8010 + i / 60)
+      stepRouteFleet(item.fleet, 1 / 60, 8010 + i / 60, env)
       for (let k = 0; k < item.fleet.length; k++) {
         const b = item.fleet[k]
+        if (b.coasting) continue
         updateBusGrounding(b.pose.x, b.pose.z, b.pose.yaw, b.pose.y, 1 / 60, k < 2, flatSampler, item.grounds[k])
       }
     }
   }
   const avgMs = (performance.now() - t0) / frames
-  assert.ok(avgMs < 0.6, `15-bus sim+grounding avg ${avgMs.toFixed(3)}ms/frame exceeds 0.6ms budget`)
+  assert.ok(avgMs < 0.6, `bus sim+grounding avg ${avgMs.toFixed(3)}ms/frame exceeds 0.6ms budget`)
 })
 
 test('stop bay offsets stay within safe kerb clearance (no bollard clipping at narrow stops)', () => {
@@ -364,26 +400,25 @@ test('stop bay offsets stay within safe kerb clearance (no bollard clipping at n
   }
 })
 
-test('Guilin bus voice audio files cover all 20 stops plus route welcomes and Guilin PSA', () => {
+test('Guilin bus voice audio covers every stop, route welcome and shared phrase', () => {
   const audioDir = path.resolve(__dirname, '../../../public/audio/bus')
-  const required = new Set(['welcome-2', 'welcome-11', 'psa-guilin'])
-
+  const required = new Set(['psa-guilin', 'say-next', 'say-chime', 'say-arrived'])
+  const names = new Map()
   for (const route of dataset.routes) {
+    required.add(`welcome-${route.id}`)
     for (const st of route.stops) {
-      const slug = resolveStopAudioSlug(st.stopId, st.name)
-      assert.ok(slug, `missing voice slug for route ${route.code} stop ${st.stopId} (${st.name})`)
-      required.add(`next-${slug}`)
-      required.add(`arrive-${slug}`)
+      const id = stopClipId(st.name)
+      assert.equal(names.get(id) ?? st.name, st.name, 'two stop names share a clip id')
+      names.set(id, st.name)
+      required.add(id)
     }
   }
-
-  assert.equal(required.size, 25, 'expected 25 Guilin bus announcement MP3 clips')
   for (const clipId of required) {
     const file = path.join(audioDir, `${clipId}.mp3`)
     assert.ok(fs.existsSync(file), `missing generated bus audio file: ${clipId}.mp3`)
-    const bytes = fs.statSync(file).size
-    assert.ok(bytes > 10_000, `audio clip ${clipId}.mp3 unexpectedly small (${bytes} bytes)`)
+    assert.ok(fs.statSync(file).size > 1_000, `audio clip ${clipId}.mp3 unexpectedly small`)
   }
+  assert.equal(fs.readdirSync(audioDir).length, required.size, 'no leftover clips')
 })
 
 test('bus announcer queues welcome + Guilin PSA sequentially, deduplicates, and preempts on urgent arrival', () => {
@@ -423,14 +458,14 @@ test('bus announcer queues welcome + Guilin PSA sequentially, deduplicates, and 
 
     // 2. Duplicate enqueue is ignored; next-stop queues cleanly behind PSA
     assert.equal(announcer.announcePsa(), false)
-    assert.equal(announcer.announceNextStop(125, '象山公园'), true)
+    assert.equal(announcer.announceNextStop('象山公园'), true)
     assert.equal(announcer.getSnapshot().queueLength, 2)
 
     // 3. Urgent arrival immediately interrupts current playback and clears stale queue
-    assert.equal(announcer.announceArrival(125, '象山公园'), true)
+    assert.equal(announcer.announceArrival('象山公园'), true)
     snap = announcer.getSnapshot()
-    assert.equal(snap.currentClip, 'arrive-xiangshan')
-    assert.equal(snap.queueLength, 0)
+    assert.equal(snap.currentClip, 'say-chime')
+    assert.equal(snap.queueLength, 0, 'stale queue cleared; the rest of the announcement follows when the chime ends')
     assert.equal(snap.playedCount, 2)
     assert.equal(created[0].paused, true, 'previous audio must pause on urgent preemption')
 

@@ -2,7 +2,7 @@
  * 桂林真实路线可乘坐公交车运行时总控（IDOK-639）。
  *
  * 完整体验闭环：
- *  - 全城 2 路（8 辆）+ 11 路（7 辆）共 15 辆公交车按 24 小时全局时刻表确定性运行
+ *  - 10 条现实线路（IDOK-811，数据见 docs/bus-routes.md）按 24 小时全局时刻表运行；只有玩家附近的车逐帧模拟，其余直接取时刻表位置
  *  - `tour` 模式下自动复用现成 `busStops()` 显示站牌，切入 `solo` 时自动让位避免双绘
  *  - 站台候车实时倒计时 → 停稳开门靠近前门按 `F` 刷卡/投币（¥2，幂等原子扣费，`tour` 免票体验）
  *  - 自动步入前门落座默认靠窗观景黄金座（`R2`），默认切入车厢第一人称自由环顾窗外桂林山水
@@ -22,6 +22,7 @@ import { createBusAnnouncer } from './announcer.ts'
 import { placeBusCabinCamera } from './cabin-camera.ts'
 import {
   clearBusSolids,
+  dropBusSolid,
   isBusJunctionExitBlocked,
   probeAheadTrafficDistance,
   setExemptBusCollision,
@@ -87,6 +88,7 @@ export interface CityBusOptions {
 export interface BusUnit {
   readonly agent: BusAgentState
   readonly route: BakedBusRoute
+  /** Built (or taken back from the pool) on first use and returned when the bus goes out of sight. */
   readonly model: BusModelHandle
   readonly ground: BusGroundPose
   lod: BusLodLevel
@@ -102,6 +104,9 @@ const SHOW_DIST_SQ = (MOBILE_BUS_BUDGET ? 190 : 240) ** 2
 const HIDE_DIST_SQ = (MOBILE_BUS_BUDGET ? 215 : 265) ** 2
 const LOD0_DIST_SQ = (MOBILE_BUS_BUDGET ? 32 : 44) ** 2
 const LOD1_DIST_SQ = (MOBILE_BUS_BUDGET ? 88 : 125) ** 2
+/** Simulate a bus within this distance of the player; farther ones follow the timetable (well outside SHOW_DIST). */
+const WAKE_DIST_SQ = 420 ** 2
+const SLEEP_DIST_SQ = 500 ** 2
 const PLATFORM_DETECT_RADIUS = 26
 const BOARD_DOOR_RADIUS = 6.8
 const BOARD_STOP_RADIUS = 9.5
@@ -130,6 +135,29 @@ export function createCityBusSystem(options: CityBusOptions) {
   const units: BusUnit[] = []
   const unitByBusId = new Map<string, BusUnit>()
 
+  const modelPool = new Map<BusRouteId, BusModelHandle[]>()
+  const unitModels = new Map<BusUnit, BusModelHandle>()
+  function modelOf(unit: BusUnit): BusModelHandle {
+    let model = unitModels.get(unit)
+    if (!model) {
+      model = modelPool.get(unit.route.id)?.pop() ?? createBusModel(unit.route.code, unit.route.accent)
+      model.root.visible = unit.visible
+      model.setLod(unit.lod)
+      busGroup.add(model.root)
+      unitModels.set(unit, model)
+    }
+    return model
+  }
+  function releaseModel(unit: BusUnit) {
+    const model = unitModels.get(unit)
+    if (!model) return
+    unitModels.delete(unit)
+    model.root.removeFromParent()
+    const pool = modelPool.get(unit.route.id)
+    if (pool) pool.push(model)
+    else modelPool.set(unit.route.id, [model])
+  }
+
   const startEpochSec = worldNow() / 1000
   for (const route of DATASET.routes) {
     const poly = new BusRoutePolyline(route)
@@ -137,13 +165,12 @@ export function createCityBusSystem(options: CityBusOptions) {
     const fleet = createRouteFleet(poly, startEpochSec)
     fleets.set(route.id, fleet)
     for (const agent of fleet) {
-      const model = createBusModel(route.code, route.accent)
-      model.root.visible = false
-      busGroup.add(model.root)
       const unit: BusUnit = {
         agent,
         route,
-        model,
+        get model() {
+          return modelOf(this)
+        },
         ground: createBusGroundPose(agent.pose.y),
         lod: 2,
         visible: false,
@@ -152,7 +179,6 @@ export function createCityBusSystem(options: CityBusOptions) {
       }
       units.push(unit)
       unitByBusId.set(agent.id, unit)
-      syncBusSolid(agent, agent.pose.y)
     }
   }
 
@@ -579,13 +605,36 @@ export function createCityBusSystem(options: CityBusOptions) {
     },
   }
 
+  let wakeX = 0
+  let wakeZ = 0
+  scheduleEnv.isNearPlayer = bus => {
+    if (activeUnit?.agent === bus) return true
+    const dSq = (bus.pose.x - wakeX) ** 2 + (bus.pose.z - wakeZ) ** 2
+    if (bus.coasting === false) return dSq <= SLEEP_DIST_SQ
+    if (dSq > WAKE_DIST_SQ) return false
+    // 时刻表位置上正好压着一辆正在模拟的车：先不醒，等错开。
+    for (let i = 0; i < units.length; i++) {
+      const other = units[i].agent
+      if (other !== bus && other.coasting === false && Math.hypot(other.pose.x - bus.pose.x, other.pose.z - bus.pose.z) < 16) return false
+    }
+    return true
+  }
+
   function stepModelsAndAudio(dt: number, focusX: number, focusZ: number) {
     let nearestMotorDist = Infinity
     let nearestMotorSpeed = 0
 
     for (let i = 0; i < units.length; i++) {
       const u = units[i]
-      const { agent, route, model, ground } = u
+      const { agent, route, ground } = u
+      if (agent.coasting) {
+        if (u.visible) {
+          u.visible = false
+          releaseModel(u)
+        }
+        dropBusSolid(agent.id)
+        continue
+      }
       const dx = agent.pose.x - focusX
       const dz = agent.pose.z - focusZ
       const distSq = dx * dx + dz * dz
@@ -594,10 +643,10 @@ export function createCityBusSystem(options: CityBusOptions) {
       // Visibility hysteresis
       if (!u.visible && (isActive || distSq <= SHOW_DIST_SQ)) {
         u.visible = true
-        model.root.visible = true
+        u.model.root.visible = true
       } else if (u.visible && !isActive && distSq > HIDE_DIST_SQ) {
         u.visible = false
-        model.root.visible = false
+        releaseModel(u)
       }
 
       // Grounding: full 4-wheel sampler for near/active buses, baked fallback afar
@@ -618,6 +667,7 @@ export function createCityBusSystem(options: CityBusOptions) {
 
       if (!u.visible) continue
 
+      const model = u.model
       const nextLod: BusLodLevel = isActive || distSq <= LOD0_DIST_SQ ? 0 : distSq <= LOD1_DIST_SQ ? 1 : 2
       if (nextLod !== u.lod) {
         u.lod = nextLod
@@ -643,7 +693,7 @@ export function createCityBusSystem(options: CityBusOptions) {
           if (rideLastArriveStop !== agent.atStopIndex) {
             const curStop = route.stops[agent.atStopIndex]
             rideLastArriveStop = agent.atStopIndex
-            if (!announcer.announceArrival(curStop.stopId, curStop.name)) {
+            if (!announcer.announceArrival(curStop.name)) {
               sound.playStopChime()
             }
           }
@@ -661,13 +711,13 @@ export function createCityBusSystem(options: CityBusOptions) {
 
           if (departedDist > 18 && distRem > 75 && rideLastNextStop !== agent.nextStopIndex) {
             rideLastNextStop = agent.nextStopIndex
-            announcer.announceNextStop(upcoming.stopId, upcoming.name)
+            announcer.announceNextStop(upcoming.name)
             if (rideStopsRidden >= 2 && rideStopsRidden % 2 === 0) {
               announcer.announcePsa()
             }
           } else if (distRem < 52 && rideLastArriveStop !== agent.nextStopIndex) {
             rideLastArriveStop = agent.nextStopIndex
-            if (!announcer.announceArrival(upcoming.stopId, upcoming.name)) {
+            if (!announcer.announceArrival(upcoming.name)) {
               sound.playStopChime()
             }
           }
@@ -983,11 +1033,6 @@ export function createCityBusSystem(options: CityBusOptions) {
       }
     }
 
-    // Step deterministic bus fleets
-    for (const fleet of fleets.values()) {
-      stepRouteFleet(fleet, safeDt, epochSec, scheduleEnv)
-    }
-
     const player = walker()
     // 兜底：乘车中步行者被别的路径 leave 掉，不能留着 data-bus / active 把传送、切模式全锁死
     if (phase !== 'idle' && !player?.active) abortRide()
@@ -1002,6 +1047,14 @@ export function createCityBusSystem(options: CityBusOptions) {
         ? player.position.z
         : camera.position.z
 
+    wakeX = focusX
+    wakeZ = focusZ
+
+    // Step the fleets (only buses near the player are simulated)
+    for (const fleet of fleets.values()) {
+      stepRouteFleet(fleet, safeDt, epochSec, scheduleEnv)
+    }
+
     syncTourStops(safeDt, focusX, focusZ)
     stepModelsAndAudio(safeDt, focusX, focusZ)
     updatePlatformUi(player)
@@ -1015,9 +1068,8 @@ export function createCityBusSystem(options: CityBusOptions) {
     announcer.dispose()
     sound.dispose()
     ui.dispose()
-    for (const u of units) {
-      u.model.dispose()
-    }
+    for (const model of unitModels.values()) model.dispose()
+    for (const pool of modelPool.values()) for (const model of pool) model.dispose()
     busGroup.removeFromParent()
     delete document.body.dataset.bus
     delete document.body.dataset.busRoute
@@ -1074,6 +1126,7 @@ export function createCityBusSystem(options: CityBusOptions) {
         const fleet = fleets.get(routeId)
         if (!fleet?.length) return null
         const bus = fleet[0]
+        bus.coasting = false
         const stop = bus.polyline.route.stops[stopIndex]
         if (!stop) return null
         if (leadM <= 0.1) {

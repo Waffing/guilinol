@@ -103,7 +103,7 @@ function makeNpc(track, dist, kind = 'car', speed = 8) {
   }
 }
 
-test('S1: 2 路经路口组 1165065809 转弯（2345 -> 9980 -> 9922）剔除内部信号且全周期零路口内停车', () => {
+test('S1: 公交经路口组 1165065809 剔除内部信号且全周期零路口内停车', () => {
   const route2 = busDataset.routes.find(r => r.id === '2')
   const route11 = busDataset.routes.find(r => r.id === '11')
   assert.ok(route2 && route11, '2 路与 11 路烘焙数据存在')
@@ -111,8 +111,10 @@ test('S1: 2 路经路口组 1165065809 转弯（2345 -> 9980 -> 9922）剔除内
   // Verify zero internal signal entries remain in baked bus routes
   const sigGroupByNode = new Map(fullGraph.signals.map(s => [s.node, s.group]))
   const laneById = new Map(fullGraph.lanes.map(l => [l.id, l]))
-  for (const r of [route2, route11]) {
+  const devNodes = new Set(fullGraph.nodes.map(n => n.id))
+  for (const r of busDataset.routes) {
     for (const sig of r.signals) {
+      if (!devNodes.has(sig.node)) continue // 开发世界只有市中心，线路跑全城
       const lane = laneById.get(sig.laneId)
       assert.ok(lane, `${r.code} 信号车道 ${sig.laneId} 必须存在于最新路网（防幽灵永久红灯）`)
       const fromGrp = sigGroupByNode.get(lane.from)
@@ -133,11 +135,11 @@ test('S1: 2 路经路口组 1165065809 转弯（2345 -> 9980 -> 9922）剔除内
   const group1165Nodes = new Set(
     cellMinus3_1.signals.filter(s => s.group === 1165065809).map(s => s.node),
   )
-  const entrySig = route2.signals.find(s => group1165Nodes.has(s.node))
-  assert.ok(entrySig, '2 路包含 1165065809 进口道信号')
-  assert.equal(entrySig.laneId, 2345, '2 路从车道 2345 进入 1165065809')
+  const through = busDataset.routes.find(r => r.signals.some(s => group1165Nodes.has(s.node)))
+  assert.ok(through, '有线路经过 1165065809')
+  const entrySig = through.signals.find(s => group1165Nodes.has(s.node))
 
-  const poly = new BusRoutePolyline(route2)
+  const poly = new BusRoutePolyline(through)
   const plan = new SignalPlan(cellMinus3_1.signals)
   assert.equal(DEFAULT_ALL_RED_SEC, 2, '多相位信号具备 2 秒全红清空时间')
 
@@ -650,7 +652,7 @@ test('S7: 同绿灯相位对向左转让直行，130m 视野内零重叠、零 g
   )
 })
 
-test('S8: 3 辆 11 路以串车状态（间距 35m）起步，30 分钟无头仿真后车头时距恢复均匀（CV ≤ 0.35）', () => {
+test('S8: 3 辆 11 路以串车状态（间距 35m）起步，跑完约 6 圈后车头时距恢复均匀（CV ≤ 0.35）', () => {
   clearBusSolids()
   const route11 = busDataset.routes.find(r => r.id === '11')
   const poly = new BusRoutePolyline(route11)
@@ -669,17 +671,19 @@ test('S8: 3 辆 11 路以串车状态（间距 35m）起步，30 分钟无头仿
   }
 
   const plan = new SignalPlan(fullGraph.signals)
-  const xichengDepartures = [] // stop index 2 (西城路口)
+  const xicheng = route11.stops.findIndex(s => s.name === '西城路口')
+  const steps = Math.round(route11.totalLength * 6 / 6.4 / 0.05)
+  const xichengDepartures = []
   const prevAtStop = new Map()
 
-  for (let step = 0; step < 36000; step++) {
+  for (let step = 0; step < steps; step++) {
     const t = (step + 1) * 0.05
     stepRouteFleet(fleet, 0.05, t, {
       signalColor: (node, laneId) => plan.color(node, laneId, t),
     })
     for (const b of fleet) {
       const prev = prevAtStop.get(b.id) ?? -1
-      if (prev === 2 && b.atStopIndex === -1) {
+      if (prev === xicheng && b.atStopIndex === -1) {
         xichengDepartures.push(t)
       }
       prevAtStop.set(b.id, b.atStopIndex)
@@ -698,7 +702,7 @@ test('S8: 3 辆 11 路以串车状态（间距 35m）起步，30 分钟无头仿
   const spatialCv = stdGap / meanGap
 
   // Check headway CV on the second half of departures at 西城路口 (after initial recovery)
-  const settledDeps = xichengDepartures.filter(t => t >= 900)
+  const settledDeps = xichengDepartures.filter(t => t >= steps * 0.05 / 2)
   assert.ok(settledDeps.length >= 3, `后半程西城路口正常发车次数充足 (${settledDeps.length})`)
   const timeGaps = []
   for (let i = 1; i < settledDeps.length; i++) timeGaps.push(settledDeps[i] - settledDeps[i - 1])
@@ -709,7 +713,7 @@ test('S8: 3 辆 11 路以串车状态（间距 35m）起步，30 分钟无头仿
 
   assert.ok(
     spatialCv <= 0.35,
-    `30 分钟后 3 辆 11 路空间间距变异系数 ${spatialCv.toFixed(3)} 必须 ≤ 0.35 (gaps=${spatialGaps.map(g => g.toFixed(0)).join(',')})`,
+    `6 圈后 3 辆 11 路空间间距变异系数 ${spatialCv.toFixed(3)} 必须 ≤ 0.35 (gaps=${spatialGaps.map(g => g.toFixed(0)).join(',')})`,
   )
   assert.ok(
     timeCv <= 0.35,

@@ -1,32 +1,36 @@
 #!/usr/bin/env node
 /**
- * 离线烘焙桂林真实公交线路数据（IDOK-639）。
+ * 离线烘焙公交线路数据 web/src/bus/routes-data.json（IDOK-639，IDOK-811 换成现实线路）。
  *
- * 从真实路网 `/public/world/roads/graph.json.gz` 与真实站牌 `public/street-furniture/bus-stops.json`
- * 提取 2 条贯穿桂林城心核心景点的全连通公交环线（2 路山水观光环线、11 路中山路—桂林站干线）：
+ * 线路号、站序、起终点来自 pipeline/bus-routes/source.json（现实站序 + 出处），站牌落位来自 resolved.json
+ * （scripts/resolve-bus-routes.mjs 按路网选定）。本脚本只负责把它们变成行车折线：
  *  - 严格沿最右侧机动车道中心线行驶（ax = a.x - dz * off, az = a.z + dx * off）
- *  - 零侵入静谧校园区与步行街无车区（完全继承 graph.json.gz 真实机动车道）
  *  - 修复桥梁单点河床凹陷（grade-clamped baked Y；运行期仍优先贴合 carSupportAt/groundAt）
  *  - 保留沿途路口红绿灯 (node, laneId) 与停车线弧长，供运行期直接读取 `citySignalColor`
- *  - 精确对齐停靠弧长：使 10.5m 公交前门（+3.7m 车中心前向）对准站牌/候车亭
+ *  - 精确对齐停靠弧长：使 10.5m 公交前门（+3.55m）对准站牌
  *
- * 用法：node scripts/bake-bus-routes.mjs
+ * 用法：node --import tsx scripts/bake-bus-routes.mjs <完整世界目录>，整条链路见 docs/bus-routes.md。
  */
 
 import fs from 'node:fs'
 import path from 'node:path'
-import zlib from 'node:zlib'
-import { fileURLToPath } from 'node:url'
+import { buildRightmostMotorGraph, loadGraph, loadStops, routeSearch, sampleEdgeHeight } from './lib/bus-graph.mjs'
+import { inRegion } from '../lib/play-region.ts'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const ROOT = path.resolve(__dirname, '..')
-
-const GRAPH_CANDIDATES = [
-  path.join(ROOT, 'public/world/roads/graph.json.gz'),
-  '/Users/pan-work/guilinol/public/world/roads/graph.json.gz',
-]
-const STOPS_PATH = path.join(ROOT, 'public/street-furniture/bus-stops.json')
-const OUT_PATH = path.join(ROOT, 'web/src/bus/routes-data.json')
+/** 路缘有护栏桩、不能往里靠的站（bus-stops.json 行号：象山公园、七星公园）。 */
+const NO_BAY = new Set([125, 101])
+const OUT_PATH = 'web/src/bus/routes-data.json'
+const SOURCE_DIR = 'pipeline/bus-routes'
+/** 计划平均速度（含停站与红灯）。 */
+const SCHEDULE_SPEED_MS = 6.4
+/**
+ * 车辆数（IDOK-811：路上不能全是公交）。全城车队按线路长度分配，同时限制最挤的路段：
+ * 几条线重叠的街道上，每公里（两个方向合计）最多 MAX_PER_KM 辆；每条线至少 3 辆、发车间隔最长 20 分钟。
+ */
+const FLEET_BUDGET = 64
+const MAX_PER_KM = 4
+const MIN_BUSES = 3
+const MAX_HEADWAY_SEC = 1200
 
 /** 前门相对车辆中心的纵向偏移（m），用于让前门精准停靠站牌前。 */
 const FRONT_DOOR_LONGITUDINAL_M = 3.55
@@ -34,265 +38,6 @@ const FRONT_DOOR_LONGITUDINAL_M = 3.55
 const REAR_DOOR_LONGITUDINAL_M = -0.85
 /** 上下车站台点相对车道中心向右侧（路缘侧）偏移（m）。 */
 const CURB_PLATFORM_OFFSET_M = 2.05
-
-/** 两条桂林真实线路定义（站点 id 均对应 public/street-furniture/bus-stops.json 真实行号）。 */
-const ROUTE_SPECS = [
-  {
-    id: '2',
-    code: '2路',
-    name: '桂林山水观光环线',
-    subtitle: '十字街 · 象山 · 解放桥 · 七星 · 伏波 · 王城',
-    accent: 'jade',
-    headwaySec: 150,
-    busCount: 8,
-    cruiseSpeedMs: 10.2, // ~36.7 km/h 观光舒适巡航
-    stops: [
-      { stopId: 94, displayName: '十字街中心广场', landmark: '中山中路 · 东西巷' },
-      { stopId: 106, displayName: '阳桥', landmark: '日月双塔 · 榕杉湖' },
-      { stopId: 110, displayName: '文明路', landmark: '杉湖畔 · 老街区' },
-      { stopId: 125, displayName: '象山公园', landmark: '象鼻山 · 水月洞' },
-      { stopId: 104, displayName: '滨江路·解放桥西', landmark: '漓江水岸 · 小香港' },
-      { stopId: 101, displayName: '七星公园', landmark: '花桥 · 七星岩' },
-      { stopId: 51, displayName: '凤北路口', landmark: '伏波山 · 叠彩山' },
-      { stopId: 72, displayName: '乐群路口', landmark: '靖江王城 · 独秀峰' },
-    ],
-  },
-  {
-    id: '11',
-    code: '11路',
-    name: '中山路—桂林站干线',
-    subtitle: '十字街 · 阳桥 · 南门桥 · 桂林站 · 王城',
-    accent: 'ochre',
-    headwaySec: 150,
-    busCount: 7,
-    cruiseSpeedMs: 10.8, // ~38.9 km/h 城心主干线
-    stops: [
-      { stopId: 94, displayName: '十字街中心广场', landmark: '中山中路（南行）' },
-      { stopId: 106, displayName: '阳桥', landmark: '日月双塔（南行）' },
-      { stopId: 114, displayName: '西城路口', landmark: '榕湖西 · 步行街' },
-      { stopId: 131, displayName: '南门桥南', landmark: '桃花江 · 南门桥' },
-      { stopId: 137, displayName: '桂林站', landmark: '桂林火车站（落客）' },
-      { stopId: 139, displayName: '桂林站（北行）', landmark: '桂林火车站进城' },
-      { stopId: 126, displayName: '南门桥南（北行）', landmark: '中山南路北行' },
-      { stopId: 116, displayName: '西城路口（北行）', landmark: '西城路 · 榕湖' },
-      { stopId: 109, displayName: '阳桥（北行）', landmark: '日月双塔（北行）' },
-      { stopId: 98, displayName: '十字街中心广场（北行）', landmark: '中心广场 · 微笑堂' },
-      { stopId: 76, displayName: '乐群路口（北行）', landmark: '靖江王城西门' },
-      { stopId: 72, displayName: '乐群路口（南行）', landmark: '中山中路回城' },
-    ],
-  },
-]
-
-function loadGraph() {
-  const graphPath = GRAPH_CANDIDATES.find(p => fs.existsSync(p))
-  if (!graphPath) {
-    throw new Error(`Cannot locate graph.json.gz in: ${GRAPH_CANDIDATES.join(', ')}`)
-  }
-  return JSON.parse(zlib.gunzipSync(fs.readFileSync(graphPath)).toString('utf8'))
-}
-
-function loadStops() {
-  const raw = JSON.parse(fs.readFileSync(STOPS_PATH, 'utf8'))
-  return raw.stops.map((r, id) => ({
-    id,
-    x: r[0],
-    z: r[1],
-    yaw: r[2],
-    shelter: r[3] === 1 || r[3] === true,
-    side: r[4] === -1 ? -1 : 1,
-    name: typeof r[5] === 'string' ? r[5].trim() : '',
-    en: typeof r[6] === 'string' ? r[6].trim() : '',
-    nx: Math.sin(r[2]),
-    nz: Math.cos(r[2]),
-    tx: Math.cos(r[2]),
-    tz: -Math.sin(r[2]),
-  }))
-}
-
-function buildRightmostMotorGraph(g) {
-  const nodes = new Map(g.nodes.map(n => [n.id, n]))
-  const signalsByNode = new Map(g.signals.map(s => [s.node, s]))
-
-  // Each directed (from, to) keeps the rightmost motor lane (highest offset).
-  const rightEdge = new Map()
-  for (const l of g.lanes) {
-    if (l.kind !== 'motor') continue
-    const a = nodes.get(l.from)
-    const b = nodes.get(l.to)
-    if (!a || !b) continue
-    const dx = b.x - a.x
-    const dz = b.z - a.z
-    const len = Math.hypot(dx, dz)
-    if (len < 0.25) continue
-    const ux = dx / len
-    const uz = dz / len
-    const off = l.offset || 0
-    const key = `${l.from}:${l.to}`
-    const prev = rightEdge.get(key)
-    if (!prev || off > prev.off) {
-      rightEdge.set(key, {
-        id: l.id,
-        from: l.from,
-        to: l.to,
-        len,
-        off,
-        width: l.width || 3,
-        cls: l.cls || 'tertiary',
-        speedKmh: l.speedKmh || 40,
-        heights: Array.isArray(l.heights) && l.heights.length >= 4 ? l.heights : null,
-        ax: a.x - uz * off,
-        az: a.z + ux * off,
-        ay: a.y,
-        bx: b.x - uz * off,
-        bz: b.z + ux * off,
-        by: b.y,
-        ux,
-        uz,
-      })
-    }
-  }
-
-  const out = new Map()
-  for (const e of rightEdge.values()) {
-    let list = out.get(e.from)
-    if (!list) {
-      list = []
-      out.set(e.from, list)
-    }
-    list.push(e)
-  }
-
-  // Build expanded node sets for each logical signal group (includes <=55m internal connector paths)
-  const groupNodes = new Map()
-  for (const s of g.signals) {
-    let set = groupNodes.get(s.group)
-    if (!set) {
-      set = new Set()
-      groupNodes.set(s.group, set)
-    }
-    set.add(s.node)
-  }
-  const expandedGroupNodes = new Map()
-  for (const [grp, coreNodes] of groupNodes) {
-    const exp = new Set(coreNodes)
-    for (const startNode of coreNodes) {
-      const stack = [{ u: startNode, d: 0, pathNodes: [startNode] }]
-      while (stack.length > 0) {
-        const { u, d, pathNodes } = stack.pop()
-        if (pathNodes.length > 4) continue
-        for (const edge of out.get(u) || []) {
-          if (d + edge.len > 55) continue
-          if (coreNodes.has(edge.to) && edge.to !== startNode) {
-            for (const pn of pathNodes) exp.add(pn)
-          } else if (!pathNodes.includes(edge.to)) {
-            stack.push({ u: edge.to, d: d + edge.len, pathNodes: [...pathNodes, edge.to] })
-          }
-        }
-      }
-    }
-    expandedGroupNodes.set(grp, exp)
-  }
-
-  const motorByPair = new Map()
-  const motorIncident = new Map()
-  for (const l of g.lanes) {
-    if (l.kind !== 'motor') continue
-    const k = `${l.from}:${l.to}`
-    let arr = motorByPair.get(k)
-    if (!arr) { arr = []; motorByPair.set(k, arr) }
-    arr.push(l)
-    for (const nid of [l.from, l.to]) {
-      let inc = motorIncident.get(nid)
-      if (!inc) { inc = []; motorIncident.set(nid, inc) }
-      inc.push(l)
-    }
-  }
-
-  return { nodes, signalsByNode, expandedGroupNodes, motorByPair, motorIncident, rightEdge, out }
-}
-
-function nearestRightLane(stop, rightEdge) {
-  let best = null
-  for (const l of rightEdge.values()) {
-    const t = Math.max(0, Math.min(1, ((stop.x - l.ax) * l.ux + (stop.z - l.az) * l.uz) / l.len))
-    const px = l.ax + l.ux * l.len * t
-    const pz = l.az + l.uz * l.len * t
-    const d = Math.hypot(px - stop.x, pz - stop.z)
-    if (d > 18) continue
-    // Stop must sit on the right side (-uz, +ux) of the directed lane.
-    const rightDot = (stop.x - px) * -l.uz + (stop.z - pz) * l.ux
-    if (rightDot <= 0.3) continue
-    if (!best || d < best.d) {
-      best = { d, t, px, pz, lane: l }
-    }
-  }
-  return best
-}
-
-function shortestPath(startNode, endNode, out) {
-  const dist = new Map([[startNode, 0]])
-  const prev = new Map()
-  const prevDir = new Map()
-  const pq = [[0, startNode]]
-
-  while (pq.length) {
-    let minIdx = 0
-    for (let i = 1; i < pq.length; i++) {
-      if (pq[i][0] < pq[minIdx][0]) minIdx = i
-    }
-    const [d, u] = pq.splice(minIdx, 1)[0]
-    if (d > (dist.get(u) ?? Infinity)) continue
-    if (u === endNode) break
-    const edges = out.get(u)
-    if (!edges) continue
-    const pd = prevDir.get(u)
-    for (const e of edges) {
-      let pen = 1.0
-      if (e.cls === 'service' || e.cls === 'residential' || e.cls === 'unclassified') pen = 3.5
-      else if (e.cls === 'living_street') pen = 6.0
-      let turnPen = 0
-      if (pd) {
-        const dot = pd[0] * e.ux + pd[1] * e.uz
-        if (dot < -0.5) turnPen = 180
-        else if (dot < 0.0) turnPen = 18
-      }
-      const nd = d + e.len * pen + turnPen
-      if (nd < (dist.get(e.to) ?? Infinity)) {
-        dist.set(e.to, nd)
-        prev.set(e.to, e)
-        prevDir.set(e.to, [e.ux, e.uz])
-        pq.push([nd, e.to])
-      }
-    }
-  }
-
-  if (!prev.has(endNode)) return null
-  const path = []
-  let cur = endNode
-  while (cur !== startNode) {
-    const e = prev.get(cur)
-    path.push(e)
-    cur = e.from
-  }
-  path.reverse()
-  return path
-}
-
-function sampleEdgeHeight(edge, t) {
-  if (!edge.heights) return edge.ay + (edge.by - edge.ay) * t
-  const h = edge.heights
-  for (let i = 0; i + 3 < h.length; i += 2) {
-    const t0 = h[i]
-    const y0 = h[i + 1]
-    const t1 = h[i + 2]
-    const y1 = h[i + 3]
-    if (t <= t1 || i + 4 >= h.length) {
-      const u = t1 > t0 ? Math.max(0, Math.min(1, (t - t0) / (t1 - t0))) : 0
-      return y0 + (y1 - y0) * u
-    }
-  }
-  return edge.by
-}
 
 /**
  * 去除局部桥面单点河床凹陷：若某点比左右 35m 邻域连线低超过 2.0m 且总跌落宽度 < 70m，
@@ -351,54 +96,31 @@ function repairBridgeDips(pts) {
   return { totalLen, repaired }
 }
 
-/**
- * 清理相邻过近 (<0.6m) 或几乎共线的冗余顶点（但保留站点与信号灯关键锚点附近顶点），
- * 并在大拐角处保证足够圆滑控制点。
- */
 function round2(v) {
   return Math.round(v * 100) / 100
 }
 
-function bakeRoute(spec, stops, graph) {
+function bakeRoute(spec, stops, extraKeys, graph, search, tunnels) {
   const { rightEdge, out, signalsByNode, expandedGroupNodes, motorByPair, motorIncident, nodes } = graph
-  const matchedStops = spec.stops.map(s => {
-    const stop = stops[s.stopId]
-    if (!stop) throw new Error(`Missing stopId ${s.stopId}`)
-    const match = nearestRightLane(stop, rightEdge)
-    if (!match) throw new Error(`No right-side motor lane for stop ${s.stopId} (${s.displayName})`)
-    return { ...s, stop, match }
-  })
-
-  // Stitch closed chain of edges across all stops.
-  const fullEdges = []
-  const stopRecords = []
-
-  for (let i = 0; i < matchedStops.length; i++) {
-    const cur = matchedStops[i]
-    const next = matchedStops[(i + 1) % matchedStops.length]
-    const curEdgeStartIdx = fullEdges.length
-    // Record stop on cur.match.lane (it will be appended if not identical to previous leg's end).
-    if (!fullEdges.length || fullEdges[fullEdges.length - 1].id !== cur.match.lane.id) {
-      fullEdges.push(cur.match.lane)
-    }
-    const stopEdgeIdx = fullEdges.length - 1
-    stopRecords.push({
-      spec: cur,
-      edgeIdx: stopEdgeIdx,
-      edgeT: cur.match.t,
+  const rowOf = ref => (typeof ref === 'number' ? ref : stops.length - extraKeys.length + extraKeys.indexOf(ref))
+  const matched = spec.stops
+    .filter(st => typeof st.ref === 'number' || extraKeys.includes(st.ref))
+    .map(st => {
+      const stop = stops[rowOf(st.ref)]
+      const lane = rightEdge.get(st.edge)
+      if (!lane) throw new Error(`${spec.code} ${st.name}: 路网里没有车道 ${st.edge}`)
+      const along = ((stop.x - lane.ax) * lane.ux + (stop.z - lane.az) * lane.uz) / lane.len
+      return { ...st, stop, stopId: stop.id, displayName: st.name, lane, t: Math.max(0.001, Math.min(0.999, along)) }
     })
-
-    const leg = shortestPath(cur.match.lane.to, next.match.lane.from, out)
-    if (!leg) {
-      throw new Error(
-        `Route ${spec.id}: no path from stop ${cur.stopId}(${cur.displayName}) to ${next.stopId}(${next.displayName})`
-      )
-    }
-    for (const e of leg) {
-      if (fullEdges.length && fullEdges[fullEdges.length - 1].id === e.id) continue
-      fullEdges.push(e)
-    }
-    void curEdgeStartIdx
+  const fullEdges = [matched[0].lane]
+  const stopRecords = [{ spec: matched[0], edgeIdx: 0, edgeT: matched[0].t }]
+  for (let i = 0; i < matched.length; i++) {
+    const last = i === matched.length - 1
+    const next = last ? matched[0] : matched[i + 1]
+    const leg = search.path(matched[i], next)
+    if (!leg) throw new Error(`${spec.code}: ${matched[i].name} → ${next.name} 不通`)
+    fullEdges.push(...leg.edges.slice(1, last ? -1 : undefined))
+    if (!last) stopRecords.push({ spec: next, edgeIdx: fullEdges.length - 1, edgeT: next.t })
   }
 
   // Convert stitched directed edges into continuous closed polyline points + exact arc lengths for stops & signals.
@@ -437,7 +159,7 @@ function bakeRoute(spec, stops, graph) {
         accumS += segD
         localS += segD
       }
-      rawPts.push({ x, y, z, s: accumS, speedKmh: e.speedKmh })
+      rawPts.push({ x, y, z, s: accumS, speedKmh: e.speedKmh, graded: Boolean(e.heights) })
     }
 
     // Advance by final sub-segment to edge end (bx, bz) so next edgeStartS aligns accurately.
@@ -446,7 +168,7 @@ function bakeRoute(spec, stops, graph) {
     if (tailD >= 0.3) {
       accumS += tailD
       localS += tailD
-      rawPts.push({ x: e.bx, y: sampleEdgeHeight(e, 1), z: e.bz, s: accumS, speedKmh: e.speedKmh })
+      rawPts.push({ x: e.bx, y: sampleEdgeHeight(e, 1), z: e.bz, s: accumS, speedKmh: e.speedKmh, graded: Boolean(e.heights) })
     }
     edgeLenArr[i] = Math.max(0.1, accumS - edgeStartS[i])
 
@@ -493,7 +215,10 @@ function bakeRoute(spec, stops, graph) {
   }
 
   // Repair bridge dips & compute exact cyclic total length.
+  tunnels(rawPts)
+  const rawY = rawPts.map(p => p.y)
   const { repaired } = repairBridgeDips(rawPts)
+  const lift = rawPts.reduce((best, p, i) => (Math.abs(p.y - rawY[i]) > Math.abs(best.d) ? { d: p.y - rawY[i], x: p.x | 0, z: p.z | 0 } : best), { d: 0 })
 
   // Recompute exact arc length `s` after any cleanup.
   let totalLength = 0
@@ -534,7 +259,7 @@ function bakeRoute(spec, stops, graph) {
   }
 
   // Project each stop onto the final closed polyline near its matched edge to eliminate any arc-length drift.
-  function projectStopNearS(targetX, targetZ, hintS, searchWindow = 160) {
+  function projectStopNearS(targetX, targetZ, hintS, searchWindow = 70) {
     let bestD = Infinity
     let bestS = wrapS(hintS)
     for (let i = 0; i < rawPts.length; i++) {
@@ -569,14 +294,21 @@ function bakeRoute(spec, stops, graph) {
     const roughS = wrapS(edgeStartS[rec.edgeIdx] + edgeLenArr[rec.edgeIdx] * rec.edgeT)
     const { poleS, lateralDist } = projectStopNearS(rec.spec.stop.x, rec.spec.stop.z, roughS)
     // Bus center stops FRONT_DOOR_LONGITUDINAL_M behind the pole so the front door opens right beside the sign!
-    const stopS = wrapS(poleS - FRONT_DOOR_LONGITUDINAL_M)
-    const center = sampleAtS(stopS)
+    let stopS = wrapS(poleS - FRONT_DOOR_LONGITUDINAL_M)
+    let center = sampleAtS(stopS)
+    // 站牌旁的车道带弯时，投影点减固定长度会差几十厘米：沿线微调到前门正对站牌。
+    for (let k = 0; k < 12; k++) {
+      const err = (rec.spec.stop.x - center.x) * center.ux + (rec.spec.stop.z - center.z) * center.uz - FRONT_DOOR_LONGITUDINAL_M
+      if (Math.abs(err) < 0.02) break
+      stopS = wrapS(stopS + err * 0.8)
+      center = sampleAtS(stopS)
+    }
     const rx = -center.uz
     const rz = center.ux
 
     // Conservative bay pull-in only on very wide multi-lane trunks (lateralDist > 5.8m),
     // keeping >= 4.4m clearance from kerbside bollards/poles so the chassis never clips street furniture.
-    const bayOffset = lateralDist > 5.8 ? Math.min(1.2, lateralDist - 5.2) : 0
+    const bayOffset = NO_BAY.has(rec.spec.stopId) ? 0 : lateralDist > 5.8 ? Math.min(1.2, lateralDist - 5.2) : 0
     const stopX = center.x + rx * bayOffset
     const stopZ = center.z + rz * bayOffset
 
@@ -599,8 +331,8 @@ function bakeRoute(spec, stops, graph) {
     return {
       index,
       stopId: rec.spec.stopId,
-      name: rec.spec.displayName,
-      landmark: rec.spec.landmark,
+      name: rec.spec.displayName.startsWith('十字街') ? rec.spec.displayName : rec.spec.displayName.replace(/[（(].*?[)）]/g, ''),
+      landmark: `开往 ${rec.spec.dir ? spec.outbound[0] : spec.outbound.at(-1)}`.replace(/[（(].*?[)）]/g, ''),
       poleX: round2(rec.spec.stop.x),
       poleZ: round2(rec.spec.stop.z),
       shelter: rec.spec.stop.shelter,
@@ -640,33 +372,36 @@ function bakeRoute(spec, stops, graph) {
     })
   }
 
-  // Compact numeric flat array [x, y, z, ...] for ultra-fast load & tiny bundle size.
+  // Drop points the line does not need (5 cm sideways, 6 cm in height): 10 citywide loops stay small enough to bundle.
   const points = []
-  for (const p of rawPts) {
-    points.push(round2(p.x), round2(p.y), round2(p.z))
+  let from = 0
+  for (let i = 0; i < rawPts.length; ) {
+    points.push(round2(rawPts[i].x), round2(rawPts[i].y), round2(rawPts[i].z))
+    from = i
+    let to = i + 1
+    while (to + 1 < rawPts.length && rawPts[to + 1].s - rawPts[from].s < 160 && straight(rawPts, from, to + 1)) to++
+    i = to
   }
 
   console.log(
     `[bake] ${spec.code} ${spec.name}: ${(totalLength / 1000).toFixed(2)} km, ` +
       `${rawPts.length} pts, ${bakedStops.length} stops, ${signals.length} signals, ` +
-      `bridgeDipsRepaired=${repaired}, closeGap=${closeGap.toFixed(2)}m`
+      `bridgeDipsRepaired=${repaired} (max ${lift.d.toFixed(1)} m @ ${lift.x},${lift.z}), closeGap=${closeGap.toFixed(2)}m`
   )
-  for (const st of bakedStops) {
-    console.log(
-      `   #${String(st.index + 1).padStart(2)} ${st.name.padEnd(14)} s=${String(st.s).padStart(7)}m ` +
-        `bay=${st.bayOffset}m signGap=${st.signGapM}m longErr=${st.longErrM}m`
-    )
-  }
-
+  bakedStops.forEach((st, i) => {
+    if (i > 1 && st.s <= bakedStops[i - 1].s) throw new Error(`${spec.code}: ${st.name} 的停靠弧长没有递增`)
+    if (st.signGapM > 12 || st.longErrM > 0.3) console.log(`   ! ${st.name} signGap=${st.signGapM} longErr=${st.longErrM}`)
+  })
   return {
     id: spec.id,
     code: spec.code,
     name: spec.name,
-    subtitle: spec.subtitle,
+    subtitle: spec.name,
     accent: spec.accent,
-    headwaySec: spec.headwaySec,
-    busCount: spec.busCount,
-    cruiseSpeedMs: spec.cruiseSpeedMs,
+    hours: spec.hours,
+    headwaySec: 0,
+    busCount: 0,
+    cruiseSpeedMs: 10.8,
     totalLength: round2(totalLength),
     stops: bakedStops,
     signals,
@@ -674,22 +409,85 @@ function bakeRoute(spec, stops, graph) {
   }
 }
 
-function main() {
-  const g = loadGraph()
-  const stops = loadStops()
-  const graph = buildRightmostMotorGraph(g)
-
-  const routes = ROUTE_SPECS.map(spec => bakeRoute(spec, stops, graph))
-  const payload = {
-    version: 1,
-    generatedBy: 'scripts/bake-bus-routes.mjs',
-    routes,
+function straight(pts, a, b) {
+  const A = pts[a], B = pts[b], L = Math.hypot(B.x - A.x, B.z - A.z)
+  if (L < 1) return false
+  for (let i = a + 1; i < b; i++) {
+    const p = pts[i], t = ((p.x - A.x) * (B.x - A.x) + (p.z - A.z) * (B.z - A.z)) / (L * L)
+    if (Math.abs((p.x - A.x) * (B.z - A.z) - (p.z - A.z) * (B.x - A.x)) / L > 0.05 || Math.abs(A.y + (B.y - A.y) * t - p.y) > 0.06) return false
   }
+  return true
+}
 
-  fs.mkdirSync(path.dirname(OUT_PATH), { recursive: true })
-  const json = JSON.stringify(payload)
+/** 隧道里的路网节点取的是山体高程：改用 manifest.tunnels 的路面纵断面（洞口连线插值）。 */
+function tunnelHeights(manifest) {
+  const list = (manifest.tunnels ?? []).filter(t => t.length > 60).map(t => ({ a: t.portals[0], b: t.portals.at(-1), half: t.halfWidth }))
+  return pts => {
+    for (const p of pts) for (const t of list) {
+      const dx = t.b[0] - t.a[0], dz = t.b[2] - t.a[2], L2 = dx * dx + dz * dz
+      const u = ((p.x - t.a[0]) * dx + (p.z - t.a[2]) * dz) / L2
+      if (p.graded || u < 0 || u > 1 || Math.abs((p.x - t.a[0]) * dz - (p.z - t.a[2]) * dx) / Math.sqrt(L2) > t.half + 3) continue
+      p.y = t.a[1] + (t.b[1] - t.a[1]) * u
+      break
+    }
+  }
+}
+
+/** 每条线经过的 100 m 格子（同一格同一条线只算一次，往返两个方向各算一次）。 */
+function cellsOf(route) {
+  const cells = new Map()
+  const p = route.points
+  for (let i = 0; i < p.length; i += 3) {
+    const j = (i + 3) % p.length, n = Math.max(1, Math.ceil(Math.hypot(p[j] - p[i], p[j + 2] - p[i + 2]) / 25))
+    for (let k = 0; k < n; k++) {
+      const x = p[i] + ((p[j] - p[i]) * k) / n, z = p[i + 2] + ((p[j + 2] - p[i + 2]) * k) / n
+      const dx = p[j] - p[i], dz = p[j + 2] - p[i + 2]
+      const key = `${Math.floor(x / 100)},${Math.floor(z / 100)},${Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'e' : 'w') : dz > 0 ? 's' : 'n'}`
+      cells.set(key, true)
+    }
+  }
+  return [...cells.keys()].map(k => k.split(',').slice(0, 2).join(','))
+}
+
+function sizeFleet(routes) {
+  const cells = routes.map(cellsOf)
+  const total = routes.reduce((n, r) => n + r.totalLength, 0)
+  let headway = total / SCHEDULE_SPEED_MS / FLEET_BUDGET
+  const count = r => Math.max(MIN_BUSES, Math.round(r.totalLength / SCHEDULE_SPEED_MS / Math.min(MAX_HEADWAY_SEC, headway)))
+  let worst
+  for (let pass = 0; pass < 40; pass++) {
+    const load = new Map()
+    routes.forEach((r, i) => {
+      const perCell = (count(r) / r.totalLength) * 100 // buses in 100 m of this line
+      for (const c of cells[i]) load.set(c, (load.get(c) ?? 0) + perCell)
+    })
+    worst = [...load.entries()].sort((a, b) => b[1] - a[1])[0]
+    if (worst[1] * 10 <= MAX_PER_KM) break
+    headway *= 1.05
+  }
+  for (const r of routes) {
+    r.busCount = count(r)
+    r.headwaySec = Math.round(r.totalLength / SCHEDULE_SPEED_MS / r.busCount)
+  }
+  const [x, z] = worst[0].split(',').map(v => v * 100)
+  console.log(`[bake] 车队 ${routes.reduce((n, r) => n + r.busCount, 0)} 辆，基准发车间隔 ${(Math.min(MAX_HEADWAY_SEC, headway) / 60).toFixed(1)} 分钟；最挤路段 (${x},${z}) 每公里 ${(worst[1] * 10).toFixed(2)} 辆`)
+}
+
+function main() {
+  const world = process.argv[2]
+  if (!world) throw new Error('usage: bake-bus-routes.mjs <world dir>')
+  const manifest = JSON.parse(fs.readFileSync(path.join(world, 'manifest.json'), 'utf8'))
+  const source = JSON.parse(fs.readFileSync(path.join(SOURCE_DIR, 'source.json'), 'utf8'))
+  const resolved = new Map(JSON.parse(fs.readFileSync(path.join(SOURCE_DIR, 'resolved.json'), 'utf8')).map(r => [r.id, r.stops]))
+  const { stops, extraKeys } = loadStops()
+  const graph = buildRightmostMotorGraph(loadGraph(world), (x, z) => inRegion(manifest, x, z))
+  const search = routeSearch(graph, { uturn: 2000 })
+  const tunnels = tunnelHeights(manifest)
+  const routes = source.routes.map(r => bakeRoute({ ...r, stops: resolved.get(r.id) }, stops, extraKeys, graph, search, tunnels))
+  sizeFleet(routes)
+  const json = JSON.stringify({ version: 2, generatedBy: 'scripts/bake-bus-routes.mjs', routes })
   fs.writeFileSync(OUT_PATH, json + '\n', 'utf8')
-  console.log(`[bake] Wrote ${OUT_PATH} (${(Buffer.byteLength(json) / 1024).toFixed(1)} KB)`)
+  console.log(`[bake] ${routes.length} 条线 ${routes.reduce((n, r) => n + r.busCount, 0)} 辆车 ${new Set(routes.flatMap(r => r.stops.map(s => s.stopId))).size} 个站牌 ${(Buffer.byteLength(json) / 1024).toFixed(1)} KB`)
 }
 
 main()

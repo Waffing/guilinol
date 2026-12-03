@@ -11,6 +11,7 @@
 
 import {
   clearRegisteredBusSolids,
+  dropRegisteredBusSolid,
   getActiveBusSolids,
   syncRegisteredBusSolid,
   visitTrafficPedestrians,
@@ -81,6 +82,15 @@ export function syncBusSolid(bus: BusAgentState, groundY: number): void {
     s.isDwelling = isDwelling
   }
   syncRegisteredBusSolid(entry.solid)
+}
+
+/** Forget a bus that went back to following the timetable far from the player. */
+export function dropBusSolid(busId: string): void {
+  const entry = busEntries.get(busId)
+  if (!entry) return
+  busEntries.delete(busId)
+  dropRegisteredBusSolid(entry.solid)
+  for (const other of busEntries.values()) if (other.yieldTo === entry) other.yieldTo = null
 }
 
 /** Unregister all bus solids on cleanup/dispose. */

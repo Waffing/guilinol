@@ -47,6 +47,11 @@ const activeBusList:Solid[]=[]
 export function syncRegisteredBusSolid(solid:Solid):void{
   if(!activeBusList.includes(solid))activeBusList.push(solid)
 }
+/** IDOK-811: a bus nobody is near leaves the registry, so 88 citywide buses cost the traffic scan nothing. */
+export function dropRegisteredBusSolid(solid:Solid):void{
+  const i=activeBusList.indexOf(solid)
+  if(i>=0)activeBusList.splice(i,1)
+}
 export function clearRegisteredBusSolids():void{
   activeBusList.length=0
 }
