@@ -3933,10 +3933,18 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         bankAnchor.x=next.x;bankAnchor.z=next.z;bankStuck=0
       }else if(inputMag>.1&&(bankStuck+=step)>=BANK_STUCK_SEC){
         bankStuck=0
-        const shore=sim.onBankFoot(next.x,next.z,next.y-cfg.height/2)?sim.findFlatGround(next.x,next.z):null
+        // IDOK-836: a submerged step / rail / road under the feet makes onBankFoot false, yet every neighbouring cell is
+        // wet, so blockedWater cancels all movement. Pushing against the water with no way out is stuck too.
+        const wadeTrapped=blockedWater&&sim.wet(next.x,next.z)
+        const shore=wadeTrapped||sim.onBankFoot(next.x,next.z,next.y-cfg.height/2)?sim.findFlatGround(next.x,next.z):null
         if(shore&&place(shore.x,shore.z,'shore-rescue',true,shore)){
           resets++;poseInterp.snap(shore.x,shore.y,shore.z)
           window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'岸太陡爬不上去，已把你送回岸上',ms:2400}}))
+          break
+        }
+        if(wadeTrapped&&place(safe.x,safe.z,'shore-rescue-safe',true)){
+          resets++;poseInterp.snap(safe.x,safe.y,safe.z)
+          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'水里出不来，已把你送回上一个安全的位置',ms:2400}}))
           break
         }
       }
