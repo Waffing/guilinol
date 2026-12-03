@@ -2029,7 +2029,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     let candidateCount=0
     const normal=prefound??sim.findWalkableSpawn(x,z,override,false,undefined,(...args)=>{candidateCount++;reject?.(...args)})
     if(!normal && reason.startsWith('solo'))breadcrumb('soloSpawnSearchFailed',{x,z,grid:2,radius:cfg.search,candidateCount,reason})
-    const found=normal??(reason==='solo-safe'?sim.findFlatGround(x,z):null)
+    const found=normal??(reason==='solo-safe'?(sim.findFlatGround(x,z)??sim.fixedSoloLanding()):null)
     if(verify)spawns.push({reason,from:[x,z],to:found?[found.x,found.z]:null,distance:found?Math.hypot(found.x-x,found.z-z):null,rule:found?.rule??'none'})
     if(!found)return false
     sim.body.setTranslation(found,true);sim.body.setNextKinematicTranslation(found);sim.safeStep('place');safe.set(found.x,found.y,found.z);resetMotion();return true}

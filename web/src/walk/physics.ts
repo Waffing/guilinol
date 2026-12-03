@@ -1013,8 +1013,23 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     return best??steep??enclosed
   }
   function hasDeck(east:number,south:number){const tile=tileAt(east,south);return !!(tile&&stream.loaded.get(tile)?.deck.length)}
+  let gateFooting:R.Collider|null=null
+  function clearGateFooting(){if(gateFooting){remove(gateFooting);gateFooting=null}}
+  function fixedSoloLanding(){
+    const {x,z}=cfg.gate, tile=tileAt(x,z), data=tile&&stream.loaded.get(tile)
+    if(worldLocked||!tile||!data||!withinBounds(x,z))return null
+    const sample=Math.round((z-tile.z)/4)*65+Math.round((x-tile.x)/4)
+    const terrainY=Math.max(data.terrain[sample],data.water[sample])/10
+    const halfWidth=1.5, halfHeight=.05, castY=4000
+    const footprint=new R.Cuboid(halfWidth,halfHeight,halfWidth)
+    const hit=world.castShape({x,y:castY,z},identity,down,footprint,0,6000,false,undefined,undefined,capsule)
+    const floor=Math.max(terrainY,hit?castY-hit.time_of_impact+halfHeight:-Infinity)
+    if(!Number.isFinite(floor))return null
+    gateFooting=add(R.ColliderDesc.cuboid(halfWidth,halfHeight,halfWidth).setTranslation(x,floor+halfHeight,z),'ground')
+    return {x,y:floor+2*halfHeight+cfg.height/2+.055,z,rule:'solo-fixed-gate'}
+  }
   function overlaps(kind:Kind){if(worldLocked)return false;return !!world.intersectionWithShape(body.translation(),identity,shape,undefined,undefined,capsule,undefined,kind==='deck'?deckFilter:coll=>kinds.get(coll.handle)===kind)}
-  function clear(){if(worldLocked)return;lastTreeScanX=Infinity;lastTreeScanZ=Infinity;lastForestLoaded=-1;lastSyncX=Infinity;lastSyncZ=Infinity;lastSyncTileRev=-1;lastSyncLmCount=-1;lastSyncRadius=-1;lastSyncPeaks=-1;lastSyncModels=-1;hasDeferredSurfaces=false;hasPendingRegionUpgrade=false;for(const region of regions.values()){region.colliders.forEach(remove);region.barrierColliders.forEach(remove)}regions.clear();mountains.forEach(remove);mountains.clear();failedPeaks.clear();modelMountains.forEach(list=>list.forEach(remove));modelMountains.clear();trunks.forEach(remove);trunks.clear();landmarks.forEach(colliders=>colliders.forEach(remove));landmarks.clear();landmarkBounds.clear();for(const colliders of obstacleColliders.values())colliders.forEach(remove);obstacleColliders.clear();for(const spec of obstacleVolumeSpecs.values())materializeObstacleVolume(spec);if(obstacleVolumeSpecs.size)safeStep('clear')}
+  function clear(){if(worldLocked)return;clearGateFooting();lastTreeScanX=Infinity;lastTreeScanZ=Infinity;lastForestLoaded=-1;lastSyncX=Infinity;lastSyncZ=Infinity;lastSyncTileRev=-1;lastSyncLmCount=-1;lastSyncRadius=-1;lastSyncPeaks=-1;lastSyncModels=-1;hasDeferredSurfaces=false;hasPendingRegionUpgrade=false;for(const region of regions.values()){region.colliders.forEach(remove);region.barrierColliders.forEach(remove)}regions.clear();mountains.forEach(remove);mountains.clear();failedPeaks.clear();modelMountains.forEach(list=>list.forEach(remove));modelMountains.clear();trunks.forEach(remove);trunks.clear();landmarks.forEach(colliders=>colliders.forEach(remove));landmarks.clear();landmarkBounds.clear();for(const colliders of obstacleColliders.values())colliders.forEach(remove);obstacleColliders.clear();for(const spec of obstacleVolumeSpecs.values())materializeObstacleVolume(spec);if(obstacleVolumeSpecs.size)safeStep('clear')}
   function findLocalDismount(cx:number,cz:number,heading:number,bikeY:number){
     if(worldLocked)return null
     const local=probeLocalDismount({world,capsule,shape,kinds,stream,tileAt,surface,wet,insideHouse},cx,cz,heading,bikeY)
@@ -1237,7 +1252,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   }
   return {
     world,body,capsule,controller,kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
-    get locked(){return worldLocked},
+    fixedSoloLanding,get locked(){return worldLocked},
     getCachedBodyPose(){return {x:lastValidBodyPose.x,y:lastValidBodyPose.y,z:lastValidBodyPose.z}},
     syncCachedBodyPose(pos:{x:number;y:number;z:number}){
       if(isFiniteVec3(pos.x,pos.y,pos.z)){lastValidBodyPose.x=pos.x;lastValidBodyPose.y=pos.y;lastValidBodyPose.z=pos.z}
