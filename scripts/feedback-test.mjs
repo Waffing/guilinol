@@ -158,7 +158,10 @@ export async function apiTest({ api, origin, cookie, sql, getCookie }) {
       await api(`feedback/${plain}/submit`, {}, 409)
       await api(`feedback/${plain}`, null, 200, null, { method: 'DELETE' })
     }
-    await api(`feedback/${next}/submit`, {}, count === 5 ? 429 : 200)
+    if (count === 5) {
+      const capped = await api(`feedback/${next}/submit`, {}, 429, 'submit_limit')
+      assert.match(capped.error.message, /24 小时内最多提交 5 条反馈.*北京时间 \d+\/\d+ \d{2}:\d{2} 后可以再提交/)
+    } else await api(`feedback/${next}/submit`, {}, 200)
     if (count === 1) {
       const bugNoView = await api(`feedback/${next}`)
       assert.equal(bugNoView.view, null)
