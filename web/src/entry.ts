@@ -1,6 +1,7 @@
 import './sentry-boot'
 import {getPlayMode, lastPlayMode, linkedPlayMode, setPlayMode, type PlayMode} from './game/play-mode'
 import './telemetry'
+import {captureError} from './sentry'
 import {createExpectedAbort} from './lib/error-normalize'
 import './ui/theme.css'
 import './ui/hud.css'
@@ -38,13 +39,15 @@ const harness = deepLink && ['127.0.0.1', 'localhost'].includes(location.hostnam
 let engine: Promise<typeof import('./main')> | undefined
 const loadEngine = () =>
   (engine ??= loadPageChunk(() => import('./main'))
-    .then(mod => assertModuleExports<typeof import('./main')>(mod, './main', ['boot', 'setPaused', 'setTitleTransition', 'waitForMode', 'leaveLocation', 'enterLocation']))
+    .then(mod => assertModuleExports<typeof import('./main')>(mod, './main', ['boot', 'setPaused', 'setTitleTransition', 'waitForMode', 'leaveLocation', 'enterLocation', 'modeSwitchBlocked']))
     .catch(error => {
       engine = undefined
       void recoverFromChunkError(error, { force: isChunkLoadError(error) })
       throw error
     }))
 let started = false
+// IDOK-782：切换失败后连恢复落地也没成功，人还没站到街上；下次进入即使模式没变也要重新落地。
+let stranded = false
 
 import {mpEnabled,setMpEnabled,waitForOnline} from './ui/mp-pref'
 import {finishEntry,traceEntry,traceMark} from './entry-trace'
@@ -68,7 +71,7 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
   const wasOnline=mpEnabled(),changed=previous!==mode||wasOnline!==online
   let loader:FullLoader|undefined,cover:Veil|undefined,timer=0,cancelTimer=0
   const unbind:(()=>void)[]=[]
-  let main:typeof import('./main')|undefined
+  let main:typeof import('./main')|undefined,left=false
   const cancel=()=>{controller.abort(createExpectedAbort('entry-cancel'));if(initial)location.replace(location.pathname)}
   try {
     if (!harness) {
@@ -98,11 +101,15 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
     main=await loadEngine();traceMark('engine');clearInterval(timer);if(loader)phaseProgress('manifest',ENGINE_SHARE,1,'')
     main.setTitleTransition({signal:controller.signal,view:cover,cancel})
     controller.signal.throwIfAborted()
-    if(started&&changed)main.leaveLocation()
+    // 直升机上 walkTo 一律拒绝：先离场再落地必然失败，所以离场前就拦下（IDOK-782）。
+    const blocked=started&&changed?main.modeSwitchBlocked():''
+    if(blocked)throw Error(blocked)
+    if(started&&changed){left=true;main.leaveLocation()}
     if(changed||remember)setMpEnabled(online,!online&&mode==='solo')
     await setPlayMode(mode,false,controller.signal)
     if(started)await main.waitForMode()
-    if(started&&changed&&previous===mode)await main.enterLocation()
+    if(started&&(changed||stranded)&&previous===mode)await main.enterLocation()
+    stranded=false
     controller.signal.throwIfAborted()
     title.close()
     if(started){if(creator)await main.spawnCreatedCharacter();main.setPaused(false);finishEntry()}
@@ -134,7 +141,11 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
       return
     }
     main?.setTitleTransition(undefined)
-    if(changed&&started){main?.leaveLocation(false);setMpEnabled(wasOnline);await setPlayMode(previous,false);await main?.waitForMode();if(previous===mode)await main?.enterLocation()}
+    if(left){
+      // 恢复落地再失败也要走到下面的 openTitle，否则玩家卡在没有角色的画面里。
+      try{main?.leaveLocation(false);setMpEnabled(wasOnline);await setPlayMode(previous,false);await main?.waitForMode();if(previous===mode)await main?.enterLocation();stranded=false}
+      catch(failure){stranded=true;captureError(failure,{stage:'mode-switch-recovery',mode,previous})}
+    }
     main?.setPaused(true)
     openTitle(started)
     if(!controller.signal.aborted){

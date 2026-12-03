@@ -85,6 +85,8 @@ let modeReady = Promise.resolve()
 export const waitForMode = () => modeReady
 export let leaveLocation:(remember?:boolean)=>void=()=>{}
 export let enterLocation:()=>Promise<void>=async()=>{}
+/** 现在不能切换模式的原因；空串表示可以切换。 */
+export let modeSwitchBlocked:()=>string=()=>''
 export function setPaused(on:boolean){paused=on}
 import {mountDevHud} from './ui/hud-dev'
 import {armOrientationGate} from './ui/orientation'
@@ -746,8 +748,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let surfaceTransitCount=0
   let exitIndoorForSurface: () => { x: number; z: number; yaw: number } | null = () => null
   function walkTo(x:number,z:number,yaw:number,reason:string,name?:string,request?:AbortSignal,targetY?:number){
-    if(heli.active){showToast('直升机飞行中无法传送');return Promise.resolve(false)}
-    if(cityBus.active){showToast('乘公交中无法传送，请先到站下车');return Promise.resolve(false)}
+    if(heli.active){breadcrumb('walkToRefused',{reason,by:'helicopter'});showToast('直升机飞行中无法传送');return Promise.resolve(false)}
+    if(cityBus.active){breadcrumb('walkToRefused',{reason,by:'bus'});showToast('乘公交中无法传送，请先到站下车');return Promise.resolve(false)}
     surfaceTransitCount++
     const parent=titleTransition
     const result=landingQueue.then(()=>request?.aborted?false:land(x,z,yaw,reason,name,parent,request,targetY))
@@ -1068,6 +1070,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     saveMpSpot({x:pos.x,z:pos.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
     pushSpot('solo',exit)
   }
+  modeSwitchBlocked=()=>heli.active?'直升机飞行中无法切换模式，请先下机':''
   leaveLocation=(remember=true)=>{
     if(remember){if(getPlayMode()==='tour')tourCamera.copy(camera);else saveSolo(true)}
     cityBus.abort()
