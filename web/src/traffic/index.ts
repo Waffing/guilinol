@@ -107,11 +107,15 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const slotAlignedY=new Float64Array(SLOTS).fill(NaN)
   const slotAlignedPitch=new Float32Array(SLOTS)
   const slotAlignedRoll=new Float32Array(SLOTS)
-  // IDOK-842: beyond the walking physics the wheels read the ground as drawn (`wheelGround` in wheel-pose.ts).
+  // IDOK-842: beyond the walking physics the wheels read the ground as drawn (`withDrawnGround` in wheel-pose.ts).
+  // Lanes with a baked `floor` profile (bridges, tunnels, crossings: decks are not in the drawn street) keep it.
   let drawnForWheels:DrawnGroundAt|undefined
-  const wheelGround=withDrawnGround(sampleGround,(x,z,near,roadOnly)=>drawnForWheels?.(x,z,near,roadOnly))
+  // Verify only: time spent aligning wheels and drawn reads, per traffic update (`alignMs`, `drawnReads`);
+  // `noDrawnWheels` turns the drawn reading off for a before/after comparison.
+  let alignSpent=0,drawnCalls=0,alignIndex=0
+  const wheelGround=withDrawnGround(sampleGround,(x,z,near,roadOnly)=>{if(verify){if(mesh.userData.noDrawnWheels)return null;drawnCalls++}return drawnForWheels?.(x,z,near,roadOnly)})
   const FAR=75**2 // IDOK-253: detailed car meshes only near the camera, light stand-ins beyond 75 m
-  const show=(slot:number,variant:Variant,x:number,y:number,z:number,yaw:number,scale:number,down=false,pitch=0,roll=0,motor?:'car'|'scooter',skipWheelAlign=false,lean=0)=>{
+  const show=(slot:number,variant:Variant,x:number,y:number,z:number,yaw:number,scale:number,down=false,pitch=0,roll=0,motor?:'car'|'scooter',skipWheelAlign=false,lean=0,bakedFloor=false)=>{
     const lod=models.far[variant.geometry],geometry=lod!==undefined&&(x-camera.position.x)**2+(z-camera.position.z)**2>FAR?lod:variant.geometry
     if(slotGeometry[slot]!==geometry){batch.setGeometryIdAt(slot,geometryIds[geometry]);slotGeometry[slot]=geometry}
     if(slotPaint[slot]!==variant.paint){batch.setColorAt(slot,variant.paint);slotPaint[slot]=variant.paint}
@@ -120,8 +124,11 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     if(transforms[offset]===x&&transforms[offset+1]===y&&transforms[offset+2]===z&&transforms[offset+3]===yaw&&transforms[offset+4]===scale&&transforms[offset+5]===Number(down)&&transforms[offset+6]===pitch&&transforms[offset+7]===roll+lean)return
     transforms[offset]=x;transforms[offset+1]=y;transforms[offset+2]=z;transforms[offset+3]=yaw;transforms[offset+4]=scale;transforms[offset+5]=Number(down);transforms[offset+6]=pitch;transforms[offset+7]=roll+lean
     pose.position.set(x,y+(down?.16:0),z);pose.rotation.set(down?-Math.PI/2:pitch,yaw,roll+lean,'YXZ');pose.scale.setScalar(Math.max(scale,.001))
-    if(motor&&!skipWheelAlign){
-      alignWheels(pose,models.geometries[variant.geometry].userData.wheels,wheelGround,motor==='car',lean)
+    const ground=bakedFloor?sampleGround:wheelGround
+    if(motor&&ground&&!skipWheelAlign){
+      const alignStart=verify?performance.now():0
+      alignWheels(pose,models.geometries[variant.geometry].userData.wheels,ground,motor==='car',lean)
+      if(verify)alignSpent+=performance.now()-alignStart
       slotAlignedY[slot]=pose.position.y
       slotAlignedPitch[slot]=pose.rotation.x
       slotAlignedRoll[slot]=pose.rotation.z
@@ -315,6 +322,11 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     walking=people.select(sim.actors)
     ridden=riders.select(sim.actors)
     riddenSlots.clear();thrown.clear()
+    if(verify){
+      const slot=alignIndex++%256
+      ;(mesh.userData.alignMs??=[])[slot]=alignSpent;(mesh.userData.drawnReads??=[])[slot]=drawnCalls
+      alignSpent=0;drawnCalls=0
+    }
     let motors=0,pedestrians=0,queued=0,redStops=0
     if(verify){mesh.userData.simTime=sim.time;mesh.userData.motorIds.length=0;mesh.userData.approaches=[];mesh.userData.allMotors=[];mesh.userData.motorLanes=[];mesh.userData.pedestriansDetail=[]}
     let totalNpc=0,compliantNpc=0,totalScooters=0,violatorScooters=0,noHelmetScooters=0,multiViolScooters=0,helmetVisualMismatch=0
@@ -378,7 +390,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       const stepLag=(actor.kind!=='person'&&!isRidden&&actor.speed>.05)?Math.min(.05,Math.max(0,accumulator)):0
       const sx=stepLag?actor.x+Math.sin(actor.yaw)*actor.speed*stepLag:actor.x
       const sz=stepLag?actor.z+Math.cos(actor.yaw)*actor.speed*stepLag:actor.z
-      show(index,activeVariant,sx,actor.y,sz,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind,false,actor.lean??0)
+      show(index,activeVariant,sx,actor.y,sz,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind,false,actor.lean??0,!!actor.track?.floor)
     })
     people.animate(dt,accumulator)
     showThrown(dt)

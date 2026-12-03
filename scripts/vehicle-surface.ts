@@ -19,6 +19,20 @@ class Triangles {
         }
     }
   }
+  // Heights with the slope (radians) of each triangle hit, as the physics ray reports it.
+  slopes(x:number,z:number){
+    const out:[number,number][]=[],v=this.vertices
+    for(const i of this.bins.get(Math.floor(x/8)+','+Math.floor(z/8))??[]){
+      const ax=v[i+3]-v[i],ay=v[i+4]-v[i+1],az=v[i+5]-v[i+2],bx=v[i+6]-v[i],by=v[i+7]-v[i+1],bz=v[i+8]-v[i+2]
+      const det=ax*bz-az*bx
+      if(Math.abs(det)<1e-8)continue
+      const dx=x-v[i],dz=z-v[i+2],a=(dx*bz-dz*bx)/det,b=(dz*ax-dx*az)/det
+      if(a<-1e-6||b<-1e-6||a+b>1.000001)continue
+      const nx=ay*bz-az*by,ny=az*bx-ax*bz,nz=ax*by-ay*bx
+      out.push([v[i+1]+a*ay+b*by,Math.acos(Math.min(1,Math.abs(ny)/Math.hypot(nx,ny,nz)))])
+    }
+    return out
+  }
   hits(x:number,z:number){
     const ys=[],v=this.vertices
     for(const i of this.bins.get(Math.floor(x/8)+','+Math.floor(z/8))??[]){
@@ -54,7 +68,7 @@ function tileSurface(world,entry,tunnels){
     const i=(row*65+col)*s,u=x/step-col,v=z/step-row,a=grid[i],b=grid[i+s],c=grid[i+s*65],d=grid[i+s*66]
     return u+v<=1?a+(b-a)*u+(c-a)*v:d+(c-d)*(1-u)+(b-d)*(1-v)
   }
-  const roads=streetGeometry(paths,ground).road
+  const street=streetGeometry(paths,ground),roads=street.road
   joinPortalRoads(entry,tunnels,[roads])
   const modified=bed&&new Set(bed.drop),replacement=bed&&new Triangles(Float32Array.from(bed.vertices.flat()))
   function visibleGround(x,z){
@@ -65,22 +79,21 @@ function tileSurface(world,entry,tunnels){
     const hits=replacement.hits(x,z)
     return hits.length?Math.max(...hits):ground(x,z)
   }
-  return {ground:visibleGround,road:new Triangles(roads),deck:new Triangles(Float32Array.from({length:triangles*9},(_,i)=>data.readInt16LE(deckStart+2*i)/100))}
+  return {ground:visibleGround,road:new Triangles(roads),sidewalk:new Triangles(street.sidewalk),deck:new Triangles(Float32Array.from({length:triangles*9},(_,i)=>data.readInt16LE(deckStart+2*i)/100))}
 }
 
-// Per-layer readings at one point, the way the walking physics sees them:
-// `carSupportAt` (web/src/walk/support.ts) picks a deck or landmark, then a
-// road, then terrain. Used by the grounding audit (IDOK-842).
+// Per-layer readings at one point (IDOK-842 grounding audit). `road` and
+// `sidewalk` are the drawn street surface (street-worker.ts), `terrain` the
+// tile ground; tunnel and cut floors are physics roads only (physics.ts) and
+// are not drawn street; landmark hits carry their slope for `carSupportAt`.
 export function vehicleLayers(world,m){
   const {tileAt,landmarks}=surfaceSources(world,m)
   return (x:number,z:number)=>{
     const ox=Math.floor(x/256)*256,oz=Math.floor(z/256)*256,tile=tileAt(ox,oz)
-    const lx=x-ox,lz=z-oz,landmark:number[]=[]
-    for(const mesh of landmarks.get(ox+','+oz)??[])if(!mesh.bikeDeck)landmark.push(...mesh.triangles.hits(x,z))
-    const road=tile.road.hits(lx,lz)
-    // Tunnel and cut floors are road colliders too (station-tunnels.ts).
-    for(const t of nearbyTunnels(m.tunnels??[],x,z)){const floor=floorLevel(t,x,z);if(floor!==undefined)road.push(floor)}
-    return {terrain:tile.ground(lx,lz),road,deck:tile.deck.hits(lx,lz),landmark}
+    const lx=x-ox,lz=z-oz,landmark:[number,number][]=[],tunnel:number[]=[]
+    for(const mesh of landmarks.get(ox+','+oz)??[])if(!mesh.bikeDeck)landmark.push(...mesh.triangles.slopes(x,z))
+    for(const t of nearbyTunnels(m.tunnels??[],x,z)){const floor=floorLevel(t,x,z);if(floor!==undefined)tunnel.push(floor)}
+    return {terrain:tile.ground(lx,lz),road:tile.road.hits(lx,lz),sidewalk:tile.sidewalk.hits(lx,lz),deck:tile.deck.hits(lx,lz),landmark,tunnel}
   }
 }
 

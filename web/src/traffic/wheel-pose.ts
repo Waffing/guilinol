@@ -29,25 +29,30 @@ export function alignWheels(pose:Object3D,wheels:readonly Wheel[],ground:Ground,
 }
 
 type DrawnAt=(x:number,z:number,near:number,roadOnly?:boolean)=>number|null|undefined
-/** Offsets from the baked height around which the drawn ground is read for a wheel, in order. */
-export const WHEEL_DRAWN_BANDS=[.5,-.5,1.5] as const
+/** How far above or below the baked height a sunk or floating lane profile is looked for, beyond the drawn reader's own reach. */
+export const WHEEL_DRAWN_STEP=1.2
 
 /**
  * IDOK-842: the ground under a traffic wheel. The walking physics (`sampleGround`) only reaches 384 m on desktop and
  * 96 m on phones; beyond it a car kept its lane's baked height, which on most lanes is a coarse profile under the drawn
- * road (city audit `scripts/vehicle-grounding.ts`: 7.9% of wheel positions more than 0.25 m off, mostly sunk). There
- * the wheel reads the ground as drawn (`drawn-ground.ts`): the carriageway first, then any street surface or the tile
- * ground, within its reach of a band just above the baked height, one just below, then one higher up. A tile not yet
- * read gives `undefined`, which leaves the pose as the caller set it.
+ * road. There the wheel reads the ground as drawn (`drawn-ground.ts`), carriageway first, then any street surface or
+ * the tile ground:
+ * - a surface within the reader's reach (0.6 m) of the baked height is the lane's own;
+ * - else one in the band just above or just below (`WHEEL_DRAWN_STEP`), if only one of the two has one; with both, the
+ *   lane's layer is not known (an underpass beneath a deck, a ramp beside a road) and the wheel reads nothing.
+ * Nothing read (or a tile not read yet) gives `undefined`, which leaves the baked pose as the caller set it.
  */
 export function withDrawnGround(sampleGround:Ground|undefined,drawn:DrawnAt):Ground{
   return (x,z,reference,car)=>{
     const support=sampleGround?.(x,z,reference,car)
     if(support!==undefined&&support!==null)return support
-    for(const roadOnly of [true,false])for(const band of WHEEL_DRAWN_BANDS){
-      const found=drawn(x,z,reference+band,roadOnly)
-      if(found===undefined)return undefined
-      if(found!==null)return found
+    for(const roadOnly of [true,false]){
+      const own=drawn(x,z,reference,roadOnly)
+      if(own!==null)return own??undefined
+      const above=drawn(x,z,reference+WHEEL_DRAWN_STEP,roadOnly),below=drawn(x,z,reference-WHEEL_DRAWN_STEP,roadOnly)
+      if(above===undefined||below===undefined)return undefined
+      if(above!==null&&below!==null)return undefined
+      if(above!==null||below!==null)return above??below!
     }
     return undefined
   }
