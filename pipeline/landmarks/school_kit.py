@@ -939,6 +939,39 @@ class SchoolBuilder:
                 self.hit_f.extend([(hb, hb + 1, hb + 2), (hb, hb + 2, hb + 3)])
         self.cap_polygon(pts, y1, cap_region or wall_region)
 
+    def ground_wall(self, start, end, y0: float, y1: float, region: str):
+        """Wall panel whose foot follows the terrain instead of running level through a slope."""
+        (x0, z0), (x1, z1) = start, end
+        step, ox, oz = self.surface.surface.grid, self.surface.x, self.surface.z
+
+        def foot(t):
+            return self.ground(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t) - 0.04
+
+        # Terrain is linear between the grid lines and the NE-SW cell diagonals.
+        cuts = {0.0, 1.0}
+        for a, b in ((x0 + ox, x1 + ox), (z0 + oz, z1 + oz), (x0 + ox + z0 + oz, x1 + ox + z1 + oz)):
+            if abs(b - a) > 1e-6:
+                lo, hi = sorted((a, b))
+                cuts.update((k * step - a) / (b - a) for k in range(math.ceil(lo / step), math.floor(hi / step) + 1))
+        cuts = sorted(cuts)
+        feet = [(t, foot(t)) for t in cuts]
+        profile = feet[:1]
+        for (ta, ya), (tb, yb) in zip(feet, feet[1:]):
+            profile.extend(sorted((ta + (tb - ta) * (y - ya) / (yb - ya), y)
+                                  for y in (y0, y1) if min(ya, yb) < y < max(ya, yb)))
+            profile.append((tb, yb))
+        for (ta, ya), (tb, yb) in zip(profile, profile[1:]):
+            ya, yb = (min(max(y, y0), y1) for y in (ya, yb))
+            if tb - ta < 1e-6 or min(ya, yb) > y1 - 0.001:
+                continue
+            xa, za, xb, zb = (x0 + (x1 - x0) * ta, z0 + (z1 - z0) * ta, x0 + (x1 - x0) * tb, z0 + (z1 - z0) * tb)
+            self.add_quad_world([(xa, ya, za), (xb, yb, zb), (xb, y1, zb), (xa, y1, za)], region, full_rect=False)
+
+    def buried(self, start, end, top: float) -> bool:
+        """Whether the terrain covers everything below `top` along this stretch of wall."""
+        (x0, z0), (x1, z1) = start, end
+        return all(self.ground(x0 + (x1 - x0) * k / 8, z0 + (z1 - z0) * k / 8) > top for k in range(9))
+
     def footprint_building(self, ring_xz: list[tuple[float, float]], *,
                            bid: str, source_id: str,
                            floors: int = 3, floor_h: float = 3.45,
@@ -952,6 +985,7 @@ class SchoolBuilder:
                            bay_target_m: float = 3.6,
                            instanced_windows: bool = True,
                            low_plinth: bool = False,
+                           ground_cut: bool = False,
                            win_frame_reg: str = 'win_frame'):
         """Extrude exact OSM/Overture polygon, grounded via `ground()`, with instanced 3D window & rail modules."""
         old = self.pose
@@ -984,7 +1018,11 @@ class SchoolBuilder:
 
         # Grounded plinth skirt from ground(x,z)-0.04 up to sill + ground floor base
         plinth_top = y_base + 0.45 if low_plinth else max(sill + 0.65, y_base + 0.75)
-        self.prism(pts, y_base - 0.04, plinth_top - (y_base - 0.04), 'wall_base', cap_region='pave_grey', collide=False, ground_skirt=not low_plinth)
+        if ground_cut:
+            for start, end in zip(pts, pts[1:] + pts[:1]):
+                self.ground_wall(start, end, y_base - 0.04, plinth_top, 'wall_base')
+        else:
+            self.prism(pts, y_base - 0.04, plinth_top - (y_base - 0.04), 'wall_base', cap_region='pave_grey', collide=False, ground_skirt=not low_plinth)
 
         # Collision prism from y_base to y_base + total_h
         if self.collide:
@@ -1029,19 +1067,25 @@ class SchoolBuilder:
                     t0, t1 = bi / n_bays, (bi + 1) / n_bays
                     bx0, bz0 = x0 + dx * t0, z0 + dz * t0
                     bx1, bz1 = x0 + dx * t1, z0 + dz * t1
-                    self.add_quad_world([(bx0, draw_fy0, bz0), (bx1, draw_fy0, bz1), (bx1, fy1, bz1), (bx0, fy1, bz0)],
-                                        reg, full_rect=(reg in ('win_wall', 'win_base')))
+                    if ground_cut:
+                        self.ground_wall((bx0, bz0), (bx1, bz1), draw_fy0, fy1, reg)
+                    else:
+                        self.add_quad_world([(bx0, draw_fy0, bz0), (bx1, draw_fy0, bz1), (bx1, fy1, bz1), (bx0, fy1, bz0)],
+                                            reg, full_rect=(reg in ('win_wall', 'win_base')))
                     # Instanced 3D window frame unit in lod0 (projected flush on wall)
                     if self.detail and instanced_windows and (fl >= 1 or low_plinth) and bay_len >= 2.2 and not is_corridor:
                         mx, mz = (bx0 + bx1) * 0.5, (bz0 + bz1) * 0.5
                         win_w = min(2.6, bay_len * 0.68)
-                        self.add_instance(
-                            f'win_{win_frame_reg}',
-                            lambda wf=win_frame_reg: make_window_bay_template(3.0, 2.0, wf, lod=0),
-                            mx, fy0 + 0.72, mz, yaw=edge_yaw, sx=win_w / 3.0, sy=1.0, sz=1.0, use_pose=False,
-                        )
+                        wx, wz = dx / edge_len * win_w * 0.5, dz / edge_len * win_w * 0.5
+                        if not (ground_cut and self.buried((mx - wx, mz - wz), (mx + wx, mz + wz), fy0 + 2.72)):
+                            self.add_instance(
+                                f'win_{win_frame_reg}',
+                                lambda wf=win_frame_reg: make_window_bay_template(3.0, 2.0, wf, lod=0),
+                                mx, fy0 + 0.72, mz, yaw=edge_yaw, sx=win_w / 3.0, sy=1.0, sz=1.0, use_pose=False,
+                            )
                     # Night-lit windows in lod0
-                    if self.detail and fl >= 1 and edge_len >= 6.0 and ((bi + fl * 2 + i) % 6 == 1):
+                    if (self.detail and fl >= 1 and edge_len >= 6.0 and ((bi + fl * 2 + i) % 6 == 1)
+                            and not (ground_cut and self.buried((bx0, bz0), (bx1, bz1), fy0 + floor_h * 0.80))):
                         tm0, tm1 = t0 + 0.18 / n_bays, t1 - 0.18 / n_bays
                         lx0, lz0 = x0 + dx * tm0 + nx * 0.06, z0 + dz * tm0 + nz * 0.06
                         lx1, lz1 = x0 + dx * tm1 + nx * 0.06, z0 + dz * tm1 + nz * 0.06
@@ -1057,7 +1101,16 @@ class SchoolBuilder:
                         self.box(0.0, fy0, 0.0, edge_len + 0.12, 1.05, 0.22, breg)
                     else:
                         breg = parapet_reg if (fl < floors - 1 and parapet_reg != 'wall_main') else 'white'
-                        self.box(0.0, fy0 - 0.10, 0.0, edge_len + 0.14, 0.22, 0.20, breg)
+                        # Leave out the bays where a slope covers the whole band.
+                        shown = [not (ground_cut and self.buried((x0 + dx * k / n_bays, z0 + dz * k / n_bays),
+                                                                 (x0 + dx * (k + 1) / n_bays, z0 + dz * (k + 1) / n_bays),
+                                                                 fy0 + 0.12)) for k in range(n_bays)]
+                        if all(shown):
+                            self.box(0.0, fy0 - 0.10, 0.0, edge_len + 0.14, 0.22, 0.20, breg)
+                        else:
+                            for k in (k for k in range(n_bays) if shown[k]):
+                                self.box((k + 0.5) * bay_len - edge_len * 0.5, fy0 - 0.10, 0.0,
+                                         bay_len + 0.14, 0.22, 0.20, breg)
                     self.pose = (0.0, 0.0, 0.0, 0.0)
 
         # Roof cap & parapet + instanced railings
