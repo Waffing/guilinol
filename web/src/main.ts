@@ -15,6 +15,7 @@ import {breadcrumb, captureError, captureSignal} from './sentry'
 import {createWebGLContextGuard,isRendererContextLost,landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
 import {vehicleModel} from './walk/vehicle-model'
 import {bytes, fetchAsset, measureFirstWorldBytes, openingTerrain, startOverview, type Manifest} from './world'
+import {registerWorldHashes} from './world-url'
 import {Stream} from './stream'
 import {flightFocus} from './flight-focus'
 import {flight} from './flight'
@@ -195,6 +196,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     })
     identifyWorld(manifestBytes)
     const manifest:Manifest = JSON.parse(new TextDecoder().decode(manifestBytes))
+    registerWorldHashes(manifest)
     if(manifest.version!==4 || manifest.chunkSize!==256 || manifest.grid!==4) throw Error('Unsupported world format')
     addLandmarks(manifest)
     hideLegacyBuildings(manifest)

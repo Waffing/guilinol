@@ -1,3 +1,4 @@
+import {worldUrl} from './world-url'
 import * as THREE from 'three'
 import {look} from './look/config'
 import {nightLit, nightPeaks} from './look/night'
@@ -382,7 +383,7 @@ function assemblePeaks(data:PeakWorkerOutput, models:THREE.Object3D[]):PeaksGrou
       const loader = new GLTFLoader().setKTX2Loader(basis).setMeshoptDecoder(MeshoptDecoder)
       for(const entry of entries){
         if(!entry.model) continue
-        const url = entry.model.includes('/')?`./${entry.model}`:`./world/${entry.model}`
+        const url = entry.model.includes('/')?`./${entry.model}`:worldUrl(entry.model)
         try{
           const {scene} = await loader.loadAsync(url)
           const holder = new THREE.Group()

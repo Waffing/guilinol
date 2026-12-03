@@ -1,3 +1,4 @@
+import {worldUrl} from '../world-url'
 import * as THREE from 'three'
 import type {Host} from './host'
 import {pointAt,TURN_TEXT,type Maneuver,type Route,type RouteMode,type TurnKind} from '../map/route'
@@ -138,7 +139,7 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
     requestedAt = {x:p.x,z:p.z}
     lastMode = mode
     worker ??= createWorker()
-    const msg:RouteRequest = {id:++requestId,url:new URL(`./world/${host.manifest.atlas.file}`,location.href).href,fx:p.x,fz:p.z,tx:target.x,tz:target.z,mode}
+    const msg:RouteRequest = {id:++requestId,url:new URL(worldUrl(host.manifest.atlas.file),location.href).href,fx:p.x,fz:p.z,tx:target.x,tz:target.z,mode}
     worker.postMessage(msg)
   }
   function createWorker() {

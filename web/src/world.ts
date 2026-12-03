@@ -1,3 +1,4 @@
+import {fetchWorld,worldUrl} from './world-url'
 import {cacheResponse,fault} from './telemetry'
 import {captureError,captureSignal} from './sentry'
 import {installAssetReporter} from './asset-reporter'
@@ -50,6 +51,8 @@ export function physicalBuildingRings(tile:Tile, rendered:Building[]):Building[]
 export interface Manifest {
   airportProps?:Asset
   airportMarkings?:Asset
+  hashes?:Record<string,string>
+  tileHashes?:string
   region?:import('../../lib/play-region').Region
   tunnels?:Tunnel[]
   groundCutouts?:GroundCutout[]
@@ -65,7 +68,8 @@ type ByteProgress=(done:number,total:number)=>void
 installAssetReporter((info, error) => fault('error', info.url, info.status ?? 0, error))
 
 export async function fetchAsset(file:string, signal?:AbortSignal,progress?:ByteProgress) {
-  const data = await fetchValidatedAsset(`./world/${file}`, {
+  const data = await fetchValidatedAsset(worldUrl(file), {
+    fetchFn: (_url, init) => fetchWorld(file, init),
     retries: 2,
     retryDelayMs: 350,
     signal,
@@ -433,7 +437,7 @@ async function evictCorruptWorldAsset(file:string){
   if(typeof caches==='undefined')return
   try{
     const cache=await caches.open('glol-world-v1')
-    const url=new URL(`./world/${file}`,document.baseURI)
+    const url=new URL(worldUrl(file),document.baseURI)
     await cache.delete(url.origin+url.pathname)
   }catch{/**/}
 }

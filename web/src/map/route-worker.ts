@@ -7,7 +7,9 @@ export type RouteReply = {id:number; route:ReturnType<typeof findRoute>; buildMs
 
 let graph:Promise<{g:RouteGraph,ms:number}>|undefined, reported = false
 async function load(url:string) {
-  const response = await fetch(url)
+  let response = await fetch(url)
+  // Same fallback as fetchWorld() in world-url.ts.
+  if(response.status===404) response = await fetch(url.replace(/\.[0-9a-f]{8}(?=\.[a-z0-9]+$)/,''))
   if(!response.ok||!response.body) throw Error(`atlas HTTP ${response.status}`)
   const data = await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json() as {roads:RouteRoad[]}
   const start = performance.now(), g = buildRouteGraph(data.roads)

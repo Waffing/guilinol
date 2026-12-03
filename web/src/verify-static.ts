@@ -1,10 +1,11 @@
+import {fetchWorld} from './world-url'
 import * as THREE from 'three'
 import type {Host} from './play/host'
 import type {Tile} from './world'
 
 export async function makeStaticVerifier(host:Host){
   const file=(host.manifest.peaks as {autoCatalog?:string}).autoCatalog
-  const rows:{name:string;target:number}[]=file?await fetch('./world/'+file).then(response=>response.json()):[]
+  const rows:{name:string;target:number}[]=file?await fetchWorld(file).then(response=>response.json()):[]
   return staticVerifier(host,new Map(rows.map(row=>[row.name,row.target])))
 }
 

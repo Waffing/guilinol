@@ -1,3 +1,4 @@
+import {fetchWorld} from '../world-url'
 import type {Manifest} from '../world'
 
 const kinds = ['scenic','peak','gate','bridge','museum','park','water','memorial','road','school'] as const
@@ -74,7 +75,7 @@ function indexed(data:AtlasData):Atlas {
 }
 
 export async function loadAtlas(manifest:Manifest):Promise<Atlas> {
-  const response=await fetch(`./world/${manifest.atlas.file}`)
+  const response=await fetchWorld(manifest.atlas.file)
   if(!response.ok || !response.body) throw Error(`Atlas: HTTP ${response.status}`)
   return indexed(await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json())
 }

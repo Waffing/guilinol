@@ -1,3 +1,4 @@
+import {fetchWorld} from '../world-url'
 import * as THREE from 'three'
 import {FLOW_DESKTOP_ACTORS,FLOW_MOBILE_ACTORS,MAX_ACTORS,MOBILE_ACTORS,Traffic,type Actor,type CityFlowOptions,type Graph} from './sim'
 import {env} from '../look/time'
@@ -37,7 +38,7 @@ export interface MountActorSnapshot {
 
 async function loadGraph(key:string,rules:typeof npcDefaults,surfaceAt?:Traffic['surfaceAt'],actorCap?:number,flowOptions?:CityFlowOptions){
   const start=performance.now()
-  const response=await fetch(`/world/roads/${key}.json.gz`)
+  const response=await fetchWorld(`roads/${key}.json.gz`)
   if(!response.ok||!response.body)throw Error(`traffic graph: ${response.status}`)
   const bytes=await response.arrayBuffer()
   const downloaded=performance.now()
@@ -60,7 +61,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const flowOptions:CityFlowOptions=cityFlowEnabled
     ?{enabled:true,walkGraph:true,initialHour:env.hour,initialWeather:env.weather}
     :{enabled:false}
-  const index=await fetch('/world/roads/cells.json')
+  const index=await fetchWorld('roads/cells.json')
   if(!index.ok)throw Error(`traffic cells: ${index.status}`)
   const cells=new Set<string>(await index.json())
   const carMeshes=loadCarMeshes().catch(error=>{console.warn('Traffic car meshes unavailable, using procedural cars',error);return []})
@@ -92,7 +93,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     }
     return out
   }
-  const parkingIndex:Record<string,number>=await fetch('/world/roads/parking/index.json').then(r=>r.ok?r.json():{}).catch(()=>({}))
+  const parkingIndex:Record<string,number>=await fetchWorld('roads/parking/index.json').then(r=>r.ok?r.json():{}).catch(()=>({}))
   const models=await trafficModelsSliced(await carMeshes),SLOTS=STATIC+9*Math.max(0,...Object.values(parkingIndex))
   const batch=new THREE.BatchedMesh(SLOTS,models.geometries.reduce((sum,g)=>sum+g.attributes.position.count,0),0,trafficMaterial())
   batch.name='G2 traffic visuals';batch.frustumCulled=false;batch.perObjectFrustumCulled=true;scene.add(batch)
@@ -137,7 +138,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       const cell=`${col+dx}_${row+dz}`;if(parkingIndex[cell])needed.add(cell)
     }
     for(const cell of cache.keys())if(!needed.has(cell))cache.delete(cell)
-    for(const cell of needed)if(!cache.has(cell))cache.set(cell,fetch(`/world/roads/parking/${cell}.json.gz`).then(async response=>{
+    for(const cell of needed)if(!cache.has(cell))cache.set(cell,fetchWorld(`roads/parking/${cell}.json.gz`).then(async response=>{
       if(!response.ok)throw Error(`parking ${cell}: ${response.status}`)
       const bytes=await response.arrayBuffer();const signature=new Uint8Array(bytes)
       return new Response(signature[0]===31&&signature[1]===139?new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')):bytes).json()

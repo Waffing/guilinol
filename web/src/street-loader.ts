@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js'
 import type {StreetData, StreetRequest, StreetResponse, Streets} from './street-worker'
 import {tilePart} from './world-parts'
+import {fetchWorld} from './world-url'
 import type {RoadMarkingBusStop, RoadMarkingGraph, RoadMarkingLane, RoadMarkingNode, RoadMarkingSignal} from './road-markings'
 
 interface RawRoadCell {
@@ -14,10 +15,10 @@ let cellsPromise: Promise<Set<string> | null> | undefined
 let busStopsPromise: Promise<RoadMarkingBusStop[]> | undefined
 const cellCache = new Map<string, Promise<RawRoadCell | null>>()
 
-async function fetchJsonMaybeGzip<T>(url: string): Promise<T | null> {
+async function fetchJsonMaybeGzip<T>(url: string, load: (url: string) => Promise<Response> = fetch): Promise<T | null> {
   if (typeof fetch !== 'function') return null
   try {
-    const res = await fetch(url)
+    const res = await load(url)
     if (!res.ok) return null
     const buf = await res.arrayBuffer()
     const bytes = new Uint8Array(buf)
@@ -33,7 +34,7 @@ async function fetchJsonMaybeGzip<T>(url: string): Promise<T | null> {
 
 function getRoadCells(): Promise<Set<string> | null> {
   if (!cellsPromise) {
-    cellsPromise = fetchJsonMaybeGzip<string[]>('./world/roads/cells.json').then(list => (list ? new Set(list) : null))
+    cellsPromise = fetchJsonMaybeGzip<string[]>('roads/cells.json', fetchWorld).then(list => (list ? new Set(list) : null))
   }
   return cellsPromise
 }
@@ -51,7 +52,7 @@ function getRoadCell(key: string): Promise<RawRoadCell | null> {
   if (!p) {
     p = getRoadCells().then(cells => {
       if (cells && !cells.has(key)) return null
-      return fetchJsonMaybeGzip<RawRoadCell>(`./world/roads/${key}.json.gz`)
+      return fetchJsonMaybeGzip<RawRoadCell>(`roads/${key}.json.gz`, fetchWorld)
     })
     cellCache.set(key, p)
   }

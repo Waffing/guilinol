@@ -32,7 +32,7 @@ function loadedWorldPaths(): string[] {
       const url = new URL(entry.name)
       if (url.origin !== location.origin) continue
       const p = url.pathname
-      if (/^\/landmarks\/[^/]+\.(?:glb|json)$/.test(p) || /^\/city-upgrade\/(?:index\.json|shards\/.+\.json)$/.test(p) || /^\/world\/(?:manifest\.json|opening\.bin|peaks[^/]*\.bin|overview[^/]*|underlay[^/]*|.+\.glc)$/.test(p)) {
+      if (/^\/landmarks\/[^/]+\.(?:glb|json)$/.test(p) || /^\/city-upgrade\/(?:index\.json|shards\/.+\.json)$/.test(p) || /^\/world\/(?:opening(?:\.[0-9a-f]{8})?\.bin|peaks[^/]*\.bin|overview[^/]*|underlay[^/]*|.+\.glc)$/.test(p)) {
         out.push(p)
       }
     }

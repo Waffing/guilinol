@@ -1,3 +1,4 @@
+import {fetchWorld} from '../world-url'
 import {inRegion} from '../../../lib/play-region'
 import {ll2xz} from '../../../lib/projection'
 import type {Manifest} from '../world'
@@ -20,7 +21,7 @@ type Payload = {version:number; paths:[string,number[][]][];labels:Label[]}
 const layers = ['lake','pond','secondary','primary','trunk','motorway','ring','rail']
 const distant = new Set(['lake','primary','trunk','motorway','ring','rail'])
 export async function loadRegional(file:string){
-  const response = await fetch(`./world/${file}`)
+  const response = await fetchWorld(file)
   if(!response.ok || !response.body) throw Error(`Cannot load ${file}`)
   const data:Payload = await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json()
   if(data.version!==1) throw Error('Unsupported regional map')
