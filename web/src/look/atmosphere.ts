@@ -79,7 +79,8 @@ export function sky() {
   // Re-centre on whichever camera is rendering (main or water mirror) and refresh the matrix now —
   // matrixWorld was computed before this pass started.
   mesh.onBeforeRender=(_r,_s,camera)=>{mesh.position.copy(camera.position);mesh.updateMatrixWorld()}
-  return Object.assign(mesh,{update(){uniforms.sunUp.value=env.sunUp;uniforms.cover.value=env.clouds}})
+  // coverScale: 3D 云场开启时调低圆顶上的 2D fbm 假云，避免两套云叠加糊成一片（IDOK-真实世界）。
+  return Object.assign(mesh,{update(coverScale = 1){uniforms.sunUp.value=env.sunUp;uniforms.cover.value=env.clouds*coverScale}})
 }
 
 export function outerGround(extent:[number,number,number,number]) {

@@ -1,6 +1,8 @@
-import {label, type Weather} from '../look/time'
+import {label, realWorld as realWorldState, setWind, type Weather} from '../look/time'
 import {getPlayMode, onPlayMode} from '../game/play-mode'
 import {onWorldClock, worldSnapshot} from '../global-time'
+import {onPrefs, prefs, setPrefs} from './prefs'
+import {guilinHour, createGuilinWeather, wmoLabel, windLabel, type RealWeather} from '../look/real-world'
 
 // 时辰 / 天气 panel (top-left, under the stats line).
 //
@@ -74,8 +76,54 @@ export function skyClock(params:URLSearchParams) {
     return {group,buttons,refresh(){for(const [b,value] of buttons) b.classList.toggle('on',active(value as never))}}
   }
   // A mood pick is a deliberate local preview: sweep to it, then hold. 「全服」 comes back.
-  const hours = row(moods,(h:number)=>{world = false; flowing = false; goal = h},(h:number)=>{const d=Math.abs(hour-h)%24;return Math.min(d,24-d)<1.25})
-  const weathers = row(skies,(w:Weather)=>{world = false; flowing = false; weather = w; blendMs = MANUAL_BLEND_MS},(w:Weather)=>weather===w)
+  const hours = row(moods,(h:number)=>{world = false; flowing = false; goal = h; disableReal('realTime')},(h:number)=>{const d=Math.abs(hour-h)%24;return Math.min(d,24-d)<1.25})
+  const weathers = row(skies,(w:Weather)=>{world = false; flowing = false; weather = w; blendMs = MANUAL_BLEND_MS; disableReal('realWeather')},(w:Weather)=>weather===w)
+
+  // IDOK-真实世界：桂林墙上钟点 + 实时天气（都是本地预览选项，联机自动锁定）。
+  const weatherClient = createGuilinWeather()
+  let realWeather: RealWeather | null = null
+  let lastRealFetch = -Infinity
+  let lastRealHour = -Infinity
+  const REAL_FETCH_MS = 5 * 60_000
+  /** 桂林时间按分钟变化，2 秒算一次足够，不必每帧跑 Intl。 */
+  const REAL_HOUR_MS = 2_000
+
+  /** 把拉取到的桂林实况发布给渲染层（time.evaluate / 云 / 雨共用）。 */
+  function publishWeather(result: RealWeather) {
+    Object.assign(realWorldState, {
+      enabled: true, temp: result.temp, humidity: result.humidity,
+      wind: result.wind, windDir: result.windDir, precip: result.precip,
+    })
+    setWind(result.wind, result.windDir)
+  }
+  /** 关闭实时天气：交回默认风（云/雨恢复内置观感）并清空场景里的实况数据。 */
+  function clearWeather() {
+    realWorldState.enabled = false
+    realWorldState.temp = null; realWorldState.humidity = null
+    realWorldState.wind = null; realWorldState.windDir = null; realWorldState.precip = null
+    setWind(null, null)
+  }
+  function disableReal(key:'realTime'|'realWeather') {
+    if (prefs().realWorld[key]) setPrefs(value => ({...value, realWorld: {...value.realWorld, [key]: false}}))
+  }
+  // 偏好关掉实时天气 / 联机锁定后，及时把场景里的实况清掉。
+  onPrefs(value => { if (!value.realWorld.realWeather || locked()) clearWeather() })
+  // 桂林时间 / 实时天气 两个开关按钮；天气按钮带来源标签（晴 · Open-Meteo）。
+  const realRow = document.createElement('span'); realRow.className = 'sky-group sky-real'
+  const realTimeBtn = document.createElement('button'); realTimeBtn.textContent = '桂林时间'; realTimeBtn.dataset.real = 'time'; realTimeBtn.title = '用桂林当前真实时间驱动时辰（仅本地预览）'
+  const realWeatherBtn = document.createElement('button'); realWeatherBtn.textContent = '实时天气'; realWeatherBtn.dataset.real = 'weather'; realWeatherBtn.title = '用 Open-Meteo 实时天气驱动晴/雾/雨（仅本地预览）'
+  realTimeBtn.onclick = ()=>{ if (locked()) return
+    setPrefs(value => ({...value, realWorld: {...value.realWorld, realTime: !value.realWorld.realTime}}))
+    if (prefs().realWorld.realTime) { world = false; flowing = false; goal = null; refresh() }
+  }
+  realWeatherBtn.onclick = ()=>{ if (locked()) return
+    const on = !prefs().realWorld.realWeather
+    setPrefs(value => ({...value, realWorld: {...value.realWorld, realWeather: on}}))
+    if (on) { lastRealFetch = -Infinity; refresh() }
+    else clearWeather() // 关掉实时天气：温度/风/雨立即交回默认场景
+  }
+  const realStatus = document.createElement('span'); realStatus.className = 'sky-real-status'
+  realRow.append(realTimeBtn, realWeatherBtn, realStatus)
 
   window.addEventListener('glol:mp-status', event => {
     const next = (event as CustomEvent<{state?: string}>).detail?.state ?? 'off'
@@ -86,22 +134,37 @@ export function skyClock(params:URLSearchParams) {
       // Entering multiplayer: a local preview cannot come along. A capture anchor keeps its pin,
       // and an in-progress photo shoot keeps its preview until the shutter bar is closed.
       if(!anchored() && !shooting()) {world = true; goal = null; flowing = true}
+      // 真实时间/天气是本地选项，联机一律交回全服。
+      if (prefs().realWorld.realTime || prefs().realWorld.realWeather)
+        setPrefs(value => ({...value, realWorld: {...value.realWorld, realTime: false, realWeather: false}}))
     }
     refresh()
   })
+  // 设置面板里改了真实世界开关，时辰面板的按钮/状态跟着刷新。
+  onPrefs(() => { refresh(); setAuto(getPlayMode()==='solo') })
 
   flow.onclick = ()=>{if(locked())return
     if(world){world = false; flowing = false} else {world = true; flowing = true; goal = null}
     refresh()}
   follow.onclick = ()=>{world = true; flowing = true; goal = null; refresh()}
-  panel.append(time,sourceTag,hours.group,weathers.group,flow,follow,fold); document.body.append(panel)
+  panel.append(time,sourceTag,hours.group,weathers.group,realRow,flow,follow,fold); document.body.append(panel)
 
   let lockedShown:boolean|null = null
   let shownHour = ''
   function refresh(){
     const lock = locked()
+    const rw = prefs().realWorld
     hours.refresh(); weathers.refresh()
-    for(const button of [...hours.buttons.map(([b])=>b),...weathers.buttons.map(([b])=>b),flow]) button.disabled = lock
+    realTimeBtn.classList.toggle('on', rw.realTime)
+    realWeatherBtn.classList.toggle('on', rw.realWeather)
+    for(const button of [...hours.buttons.map(([b])=>b),...weathers.buttons.map(([b])=>b),realTimeBtn,realWeatherBtn,flow]) button.disabled = lock
+    realStatus.textContent = rw.realWeather
+      ? (realWeather
+        ? `${wmoLabel(realWeather.code)} ${realWeather.temp===null?'':Math.round(realWeather.temp)+'°C'}`
+          + `${realWeather.wind===null?'':' · '+windLabel(realWeather.windDir)+' '+Math.round(realWeather.wind)+'km/h'}`
+          + ` · ${realWeather.source==='open-meteo'?'Open-Meteo':realWeather.source==='wttr.in'?'wttr.in':'缓存'}`
+        : '天气获取中…')
+      : ''
     flow.textContent = world?'❚❚':'▶'
     // IDOK-542: the flow key carries an icon too (font-size:0); keep the character for a11y and scripts.
     flow.dataset.sky = world?'pause':'play'
@@ -146,7 +209,9 @@ export function skyClock(params:URLSearchParams) {
 
   function setAuto(on:boolean) {
     // Solo 单人模式下界面不显示时辰面板（IDOK-154）；时间仍然来自全服时钟。
-    panel.hidden = on
+    // 但 IDOK-真实世界：桂林真实时间/天气是「个人预览」选项，solo 下也应可用，因此强制显示面板。
+    const showReal = prefs().realWorld.realTime || prefs().realWorld.realWeather
+    panel.hidden = on && !showReal
     // Entering solo must not freeze whatever local preview the tour panel was showing.
     if(on && !anchored()) {goal = null; world = true; flowing = true}
     refresh()
@@ -176,6 +241,34 @@ export function skyClock(params:URLSearchParams) {
     get source(){return source},
     rate:1/60,
     tick(dt:number){
+      const rw = prefs().realWorld
+      // IDOK-真实世界：桂林真实时间 / 实时天气只在本地预览生效；联机时由全服接管（偏好也会被关掉）。
+      if (rw.realTime && !locked()) {
+        // 桂林时间按分钟变化，2 秒算一次足够，不必每帧跑 Intl。
+        const now = Date.now()
+        if (now - lastRealHour > REAL_HOUR_MS) {
+          lastRealHour = now
+          hour = guilinHour()
+          world = false; flowing = false; goal = null; blendMs = MANUAL_BLEND_MS
+          // 天气仍按下面的实时逻辑推进；这里只更新时间文本，尽量少碰 DOM。
+          const text = label(hour)
+          if(text !== shownHour){shownHour = text; refresh()}
+        }
+      }
+      if (rw.realWeather && !locked()) {
+        const now = Date.now()
+        if (now - lastRealFetch > REAL_FETCH_MS) {
+          lastRealFetch = now
+          void weatherClient.get().then(result => {
+            if (!result || !prefs().realWorld.realWeather || locked()) return
+            realWeather = result
+            publishWeather(result)
+            if (weather !== result.category) { weather = result.category; blendMs = WORLD_BLEND_MS }
+            refresh()
+          })
+        }
+      }
+      if (rw.realTime && !locked()) return
       if(goal !== null) {
         // Travel forward through the day to the picked hour in ~1.5 s, so the sky sweeps rather than cuts.
         const ahead = ((goal-hour)%24+24)%24, stepH = Math.max(.02,ahead)*Math.min(1,dt*2.2)

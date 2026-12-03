@@ -64,6 +64,8 @@ export const atmo = {
   uHazeNear:{value:color()}, uHazeFar:{value:color()}, uHorizon:{value:color()},
   uFog:{value:new THREE.Vector4()}, uFogBands:{value:new THREE.Vector4(look.fogBlueFrom,look.fogBlueTo,look.fogHorizonFrom,look.fogHorizonTo)},
   uNight:{value:0}, uTime:{value:0}, uRain:{value:0},
+  /** 实时风：x/z 为风吹去方向的单位向量，w 存风速 km/h（云与雨丝共用）。 */
+  uWind:{value:new THREE.Vector4(1,0,0,11)},
   uSun:{value:new THREE.Vector3()}, uSunColor:{value:color()}, uGrade:{value:new THREE.Vector2(1,1)},
 }
 let fogRangeScale = 1
@@ -73,6 +75,19 @@ export function setFogMetrics(metrics:{fogLengthScale:number; fogBlueFrom:number
   fogRangeScale = nextScale
   atmo.uFogBands.value.set(metrics.fogBlueFrom,metrics.fogBlueTo,metrics.fogHorizonFrom,metrics.fogHorizonTo)
 }
+/** 实时天气注入点（由 sky.ts 在拉取到桂林天气后调用；关闭实时天气时 clearRealWorld）。 */
+export const realWorld = {
+  enabled:false, temp:null as number | null, humidity:null as number | null,
+  wind:null as number | null, windDir:null as number | null, precip:null as number | null,
+}
+/** 气象来向角 → 风「吹去」的单位方向（x 东、z 南；北风=来向0 ⇒ 吹向南=+z）。 */
+export function setWind(speed:number|null, fromDeg:number|null) {
+  const kmh = speed !== null && Number.isFinite(speed) ? Math.max(0, speed) : 11
+  const dir = fromDeg !== null && Number.isFinite(fromDeg) ? fromDeg : 0
+  const rad = (dir + 180) * Math.PI / 180
+  atmo.uWind.value.set(Math.sin(rad), 0, -Math.cos(rad), kmh)
+}
+
 export const env = {
   hour:13.5, weather:'clear' as Weather, sunDir:new THREE.Vector3(), sunColor:color(), sunPower:0,
   hemiSky:color(), hemiGround:color(), hemiPower:0, zenith:color(), horizon:color(), glow:color(),
@@ -108,6 +123,12 @@ export function evaluate(hour:number, weather:Weather, blend=1) {
   const target = weatherFx[weather]
   for(const key of Object.keys(env.mix) as (keyof typeof env.mix)[]) env.mix[key] += (target[key]-env.mix[key])*blend
   env.weather = weather
+  // 实时天气（可选）：冷暖改变阳光色调与画面饱和度；降水量让雨丝更密/更稀。
+  // 不使用绝对温标，只以 22°C 为舒适基点做有界微调，避免极端值把配色推飞。
+  if (realWorld.enabled && realWorld.temp !== null && Number.isFinite(realWorld.temp)) {
+    const warm = Math.max(-1, Math.min(1, (22 - realWorld.temp) / 18)) // 冷→+1，热→−1
+    env.sunColor.lerp(new THREE.Color(warm > 0 ? 0xbcd2ff : 0xffd9a8), Math.abs(warm) * 0.22)
+  }
   const m = env.mix
   fogLength *= m.fog*fogRangeScale; fogBoost += m.boost
   const dark = env.night
@@ -119,14 +140,24 @@ export function evaluate(hour:number, weather:Weather, blend=1) {
   env.sunPower *= m.dim; env.hemiPower *= .75+.25*m.dim
   env.water.lerp(grey.clone().multiplyScalar(.7),m.grey*.5)
   env.clouds = Math.min(1,env.clouds+m.clouds); env.rain = m.rain
+  // 实时降水：有雨数据时按比例缩放雨丝强度（小雨 0.3mm/h → 稀疏，大雨 ≥8mm/h → 满格）。
+  if (realWorld.enabled && realWorld.precip !== null && Number.isFinite(realWorld.precip)) {
+    if (realWorld.precip < 0.05) env.rain = 0
+    else env.rain = Math.max(0.25, Math.min(1, 0.25 + Math.log2(1 + realWorld.precip) / 4))
+  }
   env.sunUp = THREE.MathUtils.smoothstep(env.sunDir.y,-.04,.12)*(1-dark)
   // Fog is mixed after tone mapping + sRGB encode, so its colours go up already in display space.
   atmo.uHazeNear.value.copy(env.hazeNear).convertLinearToSRGB(); atmo.uHazeFar.value.copy(env.hazeFar).convertLinearToSRGB()
   atmo.uHorizon.value.copy(env.horizon).convertLinearToSRGB()
   atmo.uFog.value.set(fogLength,fogBoost,look.heightFogBase,fogFalloff)
-  atmo.uNight.value = dark; atmo.uRain.value = m.rain
+  atmo.uNight.value = dark; atmo.uRain.value = env.rain
   // Phase 2 street grade: punchier by day, a touch more saturated at night; rain flattens contrast a little.
-  atmo.uGrade.value.set(lerpN(look.gradeDay[0],look.gradeNight[0],dark),lerpN(look.gradeDay[1],look.gradeNight[1],dark)*(1-.04*m.rain))
+  const warmth = realWorld.enabled && realWorld.temp !== null && Number.isFinite(realWorld.temp)
+    ? Math.max(-1, Math.min(1, (22 - realWorld.temp) / 18)) : 0
+  atmo.uGrade.value.set(
+    lerpN(look.gradeDay[0],look.gradeNight[0],dark) * (1 - warmth * 0.06),
+    (lerpN(look.gradeDay[1],look.gradeNight[1],dark)*(1-.04*m.rain)) * (1 + warmth * 0.05),
+  )
   atmo.uSun.value.copy(env.sunDir); atmo.uSunColor.value.copy(env.sunColor).multiplyScalar(env.sunPower*env.sunUp)
 }
 

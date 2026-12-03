@@ -124,6 +124,12 @@ function build() {
           </div></div>
         <label class="set-row">${what('显示 logo 与项目名', '关掉则只留底图/信息')}${toggle('data-wm-brand')}</label>
       </section>
+      <section class="set-block set-block--real">${head('vista', '真实世界', `<button type="button" class="set-redo" data-real-reset>${ico('reset')}<span>恢复默认</span></button>`)}
+        <label class="set-row">${what('桂林真实时间', '时辰跟随桂林当前钟点')}${toggle('data-real-time')}</label>
+        <label class="set-row">${what('实时天气', '晴/雾/雨跟随 Open-Meteo 实况')}${toggle('data-real-weather')}</label>
+        <label class="set-row">${what('3D 立体云', '体积感云团替代平面假云')}${toggle('data-real-clouds')}</label>
+        <p class="set-note">仅在个人预览生效，联机时自动交回全服统一时间。天气数据 <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">by Open-Meteo.com</a></p>
+      </section>
       <section class="set-block set-block--thumb">${head('pad', '手机按键', `<span class="set-tag" data-touch-tag hidden>仅触屏</span><button type="button" class="set-redo" data-thumb-reset>${ico('reset')}<span>恢复默认</span></button>`)}
         <div class="set-seg set-seg--thumb" role="group" aria-label="按键布局">${THUMB_PRESETS.map(([id, label, dots]) => `<button type="button" data-thumb="${id}">${thumbSvg(dots)}<span>${label}</span></button>`).join('')}</div>
         <label class="set-row set-row--range">${what('按钮大小', '窄屏自动收小')}<output class="set-val" data-thumb-scale-out></output><input class="set-range" type="range" data-thumb-scale min="${THUMB_SCALE_MIN}" max="${THUMB_SCALE_MAX}" step="0.05"></label>
@@ -222,6 +228,15 @@ function build() {
   mask.querySelector('[data-watermark-reset]')!.addEventListener('click', () => setWatermark({...DEFAULT_PREFS.watermark}))
   onPrefs(() => paintWatermark())
 
+  // IDOK-真实世界：桂林时间 / 实时天气 / 3D 云。
+  const setReal = (patch: Partial<ReturnType<typeof prefs>['realWorld']>) =>
+    setPrefs(value => ({...value, realWorld: {...value.realWorld, ...patch}}))
+  mask.querySelector<HTMLInputElement>('[data-real-time]')!.addEventListener('change', event => setReal({realTime: (event.target as HTMLInputElement).checked}))
+  mask.querySelector<HTMLInputElement>('[data-real-weather]')!.addEventListener('change', event => setReal({realWeather: (event.target as HTMLInputElement).checked}))
+  mask.querySelector<HTMLInputElement>('[data-real-clouds]')!.addEventListener('change', event => setReal({clouds3d: (event.target as HTMLInputElement).checked}))
+  mask.querySelector('[data-real-reset]')!.addEventListener('click', () => setReal({...DEFAULT_PREFS.realWorld}))
+  onPrefs(() => paintReal())
+
   onPrefs(() => paintThumb())
   onViewMode(() => paint())
   mask.querySelector('.set-block--keys .set-reset')!.addEventListener('click', () => {
@@ -290,7 +305,16 @@ function paint() {
   }
   paintThumb()
   paintWatermark()
+  paintReal()
   paintKeys()
+}
+
+function paintReal() {
+  if (!mask) return
+  const rw = prefs().realWorld
+  mask.querySelector<HTMLInputElement>('[data-real-time]')!.checked = rw.realTime
+  mask.querySelector<HTMLInputElement>('[data-real-weather]')!.checked = rw.realWeather
+  mask.querySelector<HTMLInputElement>('[data-real-clouds]')!.checked = rw.clouds3d
 }
 
 function paintWatermark() {

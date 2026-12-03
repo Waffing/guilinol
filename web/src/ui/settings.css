@@ -16,6 +16,7 @@
 .set-ico[data-ico="pad"]{--ico:url("./ico-pad.svg")}
 .set-ico[data-ico="keys"]{--ico:url("./ico-keys.svg")}
 .set-ico[data-ico="seal"]{--ico:url("./ico-seal.svg")}
+.set-block--real .set-note a{color:var(--ui-jade-700);text-decoration:underline}
 .set-ico[data-ico="reset"]{--ico:url("./ico-reset.svg")}
 .set-ico{width:var(--ui-ico-sm);height:var(--ui-ico-sm)}
 
@@ -183,6 +184,6 @@ body:not([data-debug]) [data-dev-only]{display:none}
 @media (max-height:500px){
   .about-mask>.about-panel.settings{width:min(680px,100%);max-height:calc(100dvh - 32px)}
   .set-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:10px}
-  .set-cols>.set-block--thumb,.set-cols>.set-block--keys{grid-column:1/-1}
+  .set-cols>.set-block--thumb,.set-cols>.set-block--keys,.set-cols>.set-block--real{grid-column:1/-1}
   .about-panel.settings>header{padding-bottom:4px}
 }

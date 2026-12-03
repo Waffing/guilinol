@@ -40,8 +40,8 @@ export interface Flight {
   landing:number
 }
 
-/** DJI caps manual flight at 500 m above the takeoff point; so do we. */
-export const MAX_AGL = 500
+/** 云海观光：升限抬到云层上方（约 1100 m AGL），两种机型都能手动飞上去俯瞰云海。 */
+export const MAX_AGL = 1100
 
 /**
  * IDOK-658: 遥控画面里那枚人工水平仪要看得见「机身在倾」。
@@ -194,7 +194,7 @@ export function stepFlight(flight:Flight, dt:number, sticks:Sticks, groundAt:(x:
   flight.pos.z += gustZ * dt
   flight.pos.addScaledVector(flight.vel,dt)
 
-  // Ceiling: 500 m above the takeoff point, and never below the terrain.
+  // Ceiling: above the cloud layer, and never below the terrain.
   const maxY = flight.home.y + MAX_AGL
   if (flight.pos.y > maxY) { flight.pos.y = maxY; flight.vel.y = Math.min(0,flight.vel.y) }
   const floor = groundY + half
@@ -238,7 +238,7 @@ function homeSticks(flight:Flight, groundY:number):Sticks {
   const wantYaw = Math.atan2(-toHome.x,-toHome.z)
   const delta = Math.atan2(Math.sin(wantYaw - flight.yaw),Math.cos(wantYaw - flight.yaw))
   // IDOK-529: the old line kept feeding +0.35 throttle for as long as the aircraft was high, so a
-  // return trip climbed until it hit the 500 m ceiling and never came down. Fly a fixed cruise
+  // return trip climbed until it hit the ceiling and never came down. Fly a fixed cruise
   // altitude instead, then drop straight onto the pad once it is overhead.
   const ceilingAgl = Math.max(RTH_CRUISE_AGL, flight.home.y - groundY + RTH_CRUISE_AGL)
   let throttle = 0

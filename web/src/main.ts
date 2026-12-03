@@ -1,7 +1,7 @@
 import {addLandmarks} from './landmark-additions'
 import {hideLegacyBuildings} from './legacy-hidden'
 import {prepareCityAudioDuringLoad} from './city-audio'
-import {onPrefs} from './ui/prefs'
+import {onPrefs, prefs} from './ui/prefs'
 import {bindingLabel, hits} from './input/keymap'
 import {inRegion,nearestPlayable} from '../../lib/play-region'
 import {installGeolocation} from './geolocation'
@@ -21,6 +21,7 @@ import {flight} from './flight'
 import {look} from './look/config'
 import {gfxState} from './look/gfx-state'
 import {installAtmosphere, outerGround, sky} from './look/atmosphere'
+import {createClouds, type CloudFieldWithFollow} from './look/clouds'
 import {startPeaks} from './peaks'
 import {presets,setPreset,pickSpawn,spawnPool} from './presets'
 import {enterLanding} from './mp-travel'
@@ -332,6 +333,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   scene.matrixAutoUpdate = false
   scene.fog = new THREE.Fog(look.hazeNear,0,1)
   const dome = sky(), drops = freezeStatic(rain()); scene.add(dome,drops)
+  // IDOK-真实世界：3D 体积感云场（实例化 puff 云团）。默认开启；关掉时用天空球的 2D fbm 云。
+  const clouds3d = createClouds() as CloudFieldWithFollow
+  scene.add(clouds3d)
+  clouds3d.visible = prefs().realWorld.clouds3d
+  onPrefs(value => { clouds3d.visible = value.realWorld.clouds3d })
   camera.layers.enable(WATER_LAYER)
   camera.layers.enable(MAIN_DETAIL_LAYER)
   const light = new THREE.DirectionalLight(look.sunColor,look.sunPower)
@@ -541,7 +547,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     light.position.copy(light.target.position).addScaledVector(env.sunDir,240); light.color.copy(env.sunColor); light.intensity = env.sunPower
     hemi.color.copy(env.hemiSky); hemi.groundColor.copy(env.hemiGround); hemi.intensity = env.hemiPower
     renderer.toneMappingExposure = env.exposure; windowLight.value = env.night
-    dome.update(); drops.update()
+    if (clouds3d.visible) {
+      clouds3d.update(elapsed/1000)
+      clouds3d.follow(camera)
+      dome.update(0.28) // 让位给 3D 云团，只保留淡淡的一层高空薄云
+    } else dome.update()
+    drops.update()
   }
 
   async function presentOpening(){

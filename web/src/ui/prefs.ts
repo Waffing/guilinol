@@ -41,7 +41,19 @@ export const WATERMARK_COLORS: [string, string][] = [
   ['#7a2e24', '朱砂'],
   ['#3c5a46', '松绿'],
 ]
-export type Prefs = {autoFullscreen: boolean; stats: StatsPrefs; view: ViewMode; keys: Record<string, string[]>; gear: GearPrefs; thumb: ThumbPrefs; watermark: WatermarkPrefs}
+
+// IDOK-真实世界：桂林真实时间 / 实时天气 / 3D 云。
+//   三项都只在「个人预览」里生效，联机时自动锁定为全服统一时钟与天气。
+export type RealWorldPrefs = {
+  /** 用桂林墙上钟点驱动时辰（0..24）。 */
+  realTime: boolean
+  /** 用 Open-Meteo 实时天气驱动晴/雾/雨。 */
+  realWeather: boolean
+  /** 用体积感 3D 云团替代天空球上的 2D fbm 假云。 */
+  clouds3d: boolean
+}
+
+export type Prefs = {autoFullscreen: boolean; stats: StatsPrefs; view: ViewMode; keys: Record<string, string[]>; gear: GearPrefs; thumb: ThumbPrefs; watermark: WatermarkPrefs; realWorld: RealWorldPrefs}
 
 const STORAGE_KEY = 'glol.prefs'
 
@@ -53,13 +65,14 @@ export const DEFAULT_PREFS: Prefs = {
   gear: {equipped: 'mirrorless', owned: ['mirrorless', 'pocket']},
   thumb: {layout: 'arc', scale: 1, mirror: false},
   watermark: {enabled: false, style: 'bar', color: '#1b2a33', align: 'center', info: 'date', overPlace: 'bottom', showBrand: true},
+  realWorld: {realTime: false, realWeather: false, clouds3d: true},
 }
 
 let current: Prefs = load()
 const listeners = new Set<(next: Prefs) => void>()
 
 function defaults(): Prefs {
-  return {...DEFAULT_PREFS, stats: {...DEFAULT_PREFS.stats}, keys: {}, gear: {equipped: DEFAULT_PREFS.gear.equipped, owned: [...DEFAULT_PREFS.gear.owned]}, thumb: {...DEFAULT_PREFS.thumb}, watermark: {...DEFAULT_PREFS.watermark}}
+  return {...DEFAULT_PREFS, stats: {...DEFAULT_PREFS.stats}, keys: {}, gear: {equipped: DEFAULT_PREFS.gear.equipped, owned: [...DEFAULT_PREFS.gear.owned]}, thumb: {...DEFAULT_PREFS.thumb}, watermark: {...DEFAULT_PREFS.watermark}, realWorld: {...DEFAULT_PREFS.realWorld}}
 }
 
 function load(): Prefs {
@@ -87,6 +100,7 @@ function load(): Prefs {
       gear: loadGear(raw.gear),
       thumb: loadThumb(raw.thumb),
       watermark: loadWatermark(raw.watermark),
+      realWorld: loadRealWorld(raw.realWorld),
     }
   } catch {
     return defaults()
@@ -118,6 +132,16 @@ export function loadWatermark(raw: unknown): WatermarkPrefs {
     info,
     overPlace,
     showBrand: value.showBrand !== false,
+  }
+}
+
+export function loadRealWorld(raw: unknown): RealWorldPrefs {
+  const fallback = DEFAULT_PREFS.realWorld
+  const value = (raw && typeof raw === 'object' ? raw : {}) as Partial<RealWorldPrefs>
+  return {
+    realTime: typeof value.realTime === 'boolean' ? value.realTime : fallback.realTime,
+    realWeather: typeof value.realWeather === 'boolean' ? value.realWeather : fallback.realWeather,
+    clouds3d: typeof value.clouds3d === 'boolean' ? value.clouds3d : fallback.clouds3d,
   }
 }
 
