@@ -258,6 +258,20 @@ def main():
                 row.update(reference=ref,centroidM=round(offset,2))
             row['status']='pass' if passed else 'fail'
             continue
+        if key in ('fanglian_pavilion','ludi_entrance'):
+            shape = footprint(ROOT/'public'/spec['model'],entry)
+            if key == 'fanglian_pavilion':
+                # Independent west-bank landing and aerial centre of the main hall.
+                ref = 'way/257923243 and west-bank orthophoto'
+                west = Point(-3577.3,-3033)
+                hall = Point(-3557.3,-3033)
+                passed = shape.distance(west)<1 and shape.covers(hall) and 150<shape.area<290
+            else:
+                ref = 'node/776085121'
+                mouth = Point((110.2647407-LON0)*MLON,(LAT0-25.3089517)*MLAT)
+                passed = shape.covers(mouth) and shape.centroid.distance(mouth)<3 and 80<shape.area<140
+            row.update(reference=ref,projectedAreaM2=round(shape.area,2),status='pass' if passed else 'fail')
+            continue
         if key in ('shoufo_pagoda', 'chuanshan_gate', 'xiaodongjiang_bank'):
             model = ROOT/'public'/spec['model']
             if key == 'shoufo_pagoda':
