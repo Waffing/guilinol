@@ -42,7 +42,7 @@ export async function profile(page,api,pool){
     const rows=[]
     while(rows.length<count){
       if(mode!=='walk'){
-        await page.evaluate(()=>window.viewer.walkTo(-805.8,257.6,-1.57,'benchmark'))
+        await page.evaluate(()=>window.viewer.walkTo(-942.3,222.1,-1.57,'benchmark'))
         const joined=await command('join',{mode});assert.ok(joined.mine?.offered)
         assert.ok((await command('confirm',{ticket:joined.mine.ticket})).flight)
         api.advance(30000);await phase('cruise')

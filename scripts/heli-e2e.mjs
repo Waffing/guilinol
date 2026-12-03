@@ -12,7 +12,7 @@ const {services}=await import('../lib/helicopter-clock.ts');const {withQueueData
 await withQueueDatabase(async pool=>{
 const api=await fixture(pool)
 const audit=process.env.HELI_RT_AUDIT==='1'
-if(audit)for(const migration of ['024-mp-anti-cheat','025-mp-reviews'])await pool.query(await readFile(`deploy/postgres/${migration}.sql`,'utf8'))
+if(audit)for(const migration of ['024-mp-anti-cheat','025-mp-reviews','026-mp-cheat-captures','030-mp-ban-records','032-mp-positions'])await pool.query(await readFile(`deploy/postgres/${migration}.sql`,'utf8'))
 const output=process.env.HELI_CAPTURE_DIR??'captures/helicopter',server=await preview({root:'web',configFile:'web/vite.config.ts',plugins:[api.plugin],...(process.env.HELI_COMPARE_DIST?{build:{outDir:process.env.HELI_COMPARE_DIST}}:{}),preview:{host:'127.0.0.1',port:0}})
 let browser
 const rt=spawn(process.execPath,[process.env.HELI_RT_ENTRY??'rt/server-realtime.mjs'],{env:{PORT:'0',RT_BIND_HOST:'127.0.0.1',RT_JOIN_SECRET:api.secret,...(audit?{DATABASE_URL:pool.options.connectionString}:{})},stdio:['ignore','pipe','inherit']})
@@ -35,12 +35,15 @@ try{
   },quick?8:120).then(sample=>{console.log('FRAME_SAMPLE',JSON.stringify({label,...sample}));return sample.fps})
   const url=`${origin}/?verify&solo=1&mp=1&flow=0&radius=480${process.env.HELI_PROFILE?'&frameProfile':''}`
   if(audit){
+    // The server places a joining player at their stored position.
+    await pool.query('INSERT INTO mp_positions(uid,x,y,z) VALUES(100001,-942.3,153.89,222.1)')
     const frames=[]
     page.on('websocket',socket=>socket.on('framesent',({payload})=>{const packet=JSON.parse(String(payload));frames.push({at:Date.now(),type:packet.t,foot:packet.foot,bike:packet.bike,y:packet.y})}))
     await page.goto(url.replace('mp=1','mp=0'),{waitUntil:'domcontentloaded'})
     await page.waitForFunction(()=>window.viewer?.walk?.active,null,{timeout:180000})
-    assert.ok(await page.evaluate(()=>window.viewer.walkTo(-805.8,257.6,-1.57,'benchmark')))
+    assert.ok(await page.evaluate(async()=>{for(let i=0;i<4;i++)if(await window.viewer.walkTo(-942.3,222.1,-1.57,'benchmark'))return true;return false}))
     await page.evaluate(()=>{localStorage.setItem('glol.mp','1');window.dispatchEvent(new CustomEvent('glol:mp-pref',{detail:true}))})
+    await page.waitForFunction(()=>window.viewer.walk.net&&!document.querySelector('.mp-gate:not([hidden])'),null,{timeout:300000,polling:200})
     await page.locator('.heli-prompt').click();await page.getByRole('button',{name:'加入队列'}).click()
     const start=Date.now();await page.getByRole('button',{name:'确认登机'}).click();await phase('ascend');await phase('cruise')
     await page.waitForFunction(()=>window.viewer.heli.phase==='landed',null,{timeout:480000});await page.keyboard.press('KeyF');await phase('idle')
@@ -68,7 +71,7 @@ try{
   if(process.env.HELI_PROFILE){await (await import('./heli-profile.mjs')).profile(page,api,pool);return}
   const baseline=await fps('walk')
   if(process.env.HELI_PERF_ONLY){
-    await page.evaluate(()=>window.viewer.walkTo(-805.8,257.6,-1.57,'benchmark'))
+    await page.evaluate(()=>window.viewer.walkTo(-942.3,222.1,-1.57,'benchmark'))
     const cmd=(action,fields={})=>page.evaluate(async body=>{const response=await fetch('/api/helicopter',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});return response.json()},{action,...fields})
     for(const mode of ['low','high','dynamic']){
       const join=await cmd('join',{mode});assert.ok(join.mine?.offered,JSON.stringify(join))
@@ -79,10 +82,12 @@ try{
     return
   }
   await shot('01-spawn')
+  // The parterre stands between the spawn and the pad, so the walk starts on its open west side.
+  assert.ok(await page.evaluate(()=>window.viewer.walkTo(-948,190,0,'plaza-e2e')))
   const approach=await page.evaluate(()=>{
     const player=window.viewer.walk
     for(let frame=0;frame<1000;frame++){
-      const current=player.position,dx=-805.8-current.x,dz=257.6-current.z,distance=Math.hypot(dx,dz)
+      const current=player.position,dx=-942.3-current.x,dz=222.1-current.z,distance=Math.hypot(dx,dz)
       if(distance<2){player.drive(0,0);return true}player.drive(dx/distance,dz/distance);player.tick(1/30)
     }
     return player.position.toArray()

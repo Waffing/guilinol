@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 export async function handoff({page,other,url,api,output}){
-  const door=client=>client.evaluate(()=>window.viewer.walkTo(-805.8,257.6,-1.57,'queue-handoff'))
+  const door=client=>client.evaluate(()=>window.viewer.walkTo(-942.3,222.1,-1.57,'queue-handoff'))
   const show=client=>client.locator('.heli-prompt').evaluate(button=>button.click())
   const choose=async(client,text)=>{const button=client.getByRole('button',{name:text,exact:true});await button.waitFor();await button.evaluate(element=>element.click())}
   const wait=(client,fn)=>client.waitForFunction(fn,null,{timeout:120000,polling:250})

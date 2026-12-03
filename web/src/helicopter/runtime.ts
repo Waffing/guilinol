@@ -35,7 +35,7 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
   hint.className='heli-prompt';notice.className='heli-mode-notice';notice.textContent='进入单人或联机模式后可乘坐观光直升机';panel.className='heli-panel'
   for(const element of [notice,hint])element.hidden=true
   const altitude:Record<TourMode,string>={low:'楼顶上方 40–70 m',high:'离地 250 m 以上',dynamic:'55–260 m 起伏'}
-  panel.innerHTML=`<header class="heli-head"><div><small>滨江路 · 小香港停机坪</small><h2>直升机观光</h2></div><form method="dialog"><button class="heli-close" aria-label="关闭">×</button></form></header>`+
+  panel.innerHTML=`<header class="heli-head"><div><small>榕城路 · 中心广场停机坪</small><h2>直升机观光</h2></div><form method="dialog"><button class="heli-close" aria-label="关闭">×</button></form></header>`+
     `<div class="heli-scroll"><div class="heli-body"><figure class="heli-route"><svg class="heli-map" viewBox="-1550 -1550 1650 2870" aria-label="观光环线"></svg><figcaption>环线 · 依次途经景册十景</figcaption></figure>`+
     `<ol class="heli-spots">${spots.map(spot=>`<li>${spot.name}</li>`).join('')}</ol></div>`+
     `<fieldset class="heli-modes"><legend>观光模式</legend>${Object.entries(modes).map(([id,item],index)=>`<label><input type="radio" name="heli-mode" value="${id}"${index?'':' checked'}><b>${item.label}</b><span>${item.description}</span><em>${altitude[id as TourMode]} · ${Math.floor(schedules[id as TourMode].total/60)} 分 ${schedules[id as TourMode].total%60} 秒</em></label>`).join('')}</fieldset></div>`+

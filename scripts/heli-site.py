@@ -7,12 +7,12 @@ from xml.etree import ElementTree as ET
 root = ET.parse(sys.argv[1])
 nodes = {node.get('id'): ((float(node.get('lon'))-110.3)*111320*math.cos(math.radians(25.28)),
                           -(float(node.get('lat'))-25.28)*110574) for node in root.findall('node')}
-svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="-990 95 355 300" width="710" height="600">',
-       '<rect x="-990" y="95" width="355" height="300" fill="#f8f7ee"/>']
+svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1040 95 405 300" width="810" height="600">',
+       '<rect x="-1040" y="95" width="405" height="300" fill="#f8f7ee"/>']
 for way in root.findall('way'):
     tags = {tag.get('k'): tag.get('v') for tag in way.findall('tag')}
     points = [nodes[ref.get('ref')] for ref in way.findall('nd')]
-    if not any(-990 <= east <= -635 and 95 <= south <= 395 for east, south in points):
+    if not any(-1040 <= east <= -635 and 95 <= south <= 395 for east, south in points):
         continue
     coords = ' '.join(f'{east:.1f},{south:.1f}' for east, south in points)
     if way.get('id') == '1521982963':
@@ -24,10 +24,10 @@ for way in root.findall('way'):
         svg.append(f'<polyline points="{coords}" fill="none" stroke="#aa865b" stroke-width="{width}"/>')
 svg += ['<circle cx="-824.4" cy="239.6" r="39.5" fill="none" stroke="#9cafa5"/>',
         '<circle cx="-824.4" cy="239.6" r="12.5" fill="#8dbac4"/>',
-        '<circle cx="-808" cy="258" r="7.5" fill="#f3a536" stroke="#5b460d"/>',
+        '<circle cx="-944.5" cy="222.5" r="7.5" fill="#f3a536" stroke="#5b460d"/>',
         '<circle cx="-844" cy="208" r="2" fill="#1947a1"/>',
-        '<g font-family="sans-serif" font-size="7"><text x="-842" y="204">Spawn</text><text x="-800" y="262">Helipad</text>',
-        '<text x="-985" y="366">Brown: OSM roads / footpaths · Grey: buildings</text>',
-        '<text x="-985" y="376">Violet: underground mall · Blue: authored fountain</text>',
-        '<text x="-985" y="387">© OpenStreetMap contributors · north up · metres</text></g></svg>']
+        '<g font-family="sans-serif" font-size="7"><text x="-842" y="204">Spawn</text><text x="-975" y="211">Helipad</text>',
+        '<text x="-1035" y="366">Brown: OSM roads / footpaths · Grey: buildings</text>',
+        '<text x="-1035" y="376">Violet: underground mall · Blue: authored fountain</text>',
+        '<text x="-1035" y="387">© OpenStreetMap contributors · north up · metres</text></g></svg>']
 Path('docs/helicopter-site.svg').write_text('\n'.join(svg)+'\n')

@@ -1,5 +1,5 @@
-export const routeVersion='plaza-v2'
-export const padElevation=153.97
+export const routeVersion='plaza-v3'
+export const padElevation=153.89
 const preferred={low:360,high:280,dynamic:330}
 export type FlightMode=keyof typeof preferred
 const maxSpeed=4,maxAcceleration=1.5,margin=2.5
@@ -17,7 +17,7 @@ function service(mode:FlightMode,depart:number,arrive:number){
   const start=3,stop=4,cruise=Math.min(preferred[mode],420-start-ascend-descend-stop)
   return {depart,arrive,start,stop,cruise,ascend,descend,total:start+ascend+cruise+descend+stop}
 }
-export const services={low:service('low',234,234),high:service('high',439,441),dynamic:service('dynamic',234,234)}
+export const services={low:service('low',254,254),high:service('high',459,459),dynamic:service('dynamic',254,254)}
 export const cruiseSeconds={low:services.low.cruise,high:services.high.cruise,dynamic:services.dynamic.cruise}
 export function queueETA(mode:FlightMode,now:number,start:number,modes:FlightMode[]){
   return Math.ceil(Math.max(0,services[mode].total-(now-start)/1000)+modes.reduce((sum,next)=>sum+services[next].total,0))

@@ -19,7 +19,7 @@ try{
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?verify&play=solo`,{waitUntil:'commit'})
   await page.waitForFunction(()=>window.viewer?.walk?.active&&document.querySelector('#boot')?.hidden!==false,null,{timeout:200000,polling:200})
   // The cabin model (and so boarding) only loads within 60 m of the helipad.
-  assert(await page.evaluate(async()=>{for(let i=0;i<4;i++)if(await window.viewer.walk.enter(-822,236,0,'map'))return true;return false}),'could not reach the helipad')
+  assert(await page.evaluate(async()=>{for(let i=0;i<4;i++)if(await window.viewer.walk.enter(-940,208,0,'map'))return true;return false}),'could not reach the helipad')
   t0=Date.now()
   await page.waitForFunction(()=>window.viewer.heli.active,null,{timeout:120000,polling:200})
   await page.evaluate(()=>document.querySelector('.btn-menu').click())

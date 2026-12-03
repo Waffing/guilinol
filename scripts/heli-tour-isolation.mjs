@@ -11,7 +11,7 @@ try{
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?verify&flow=0&radius=480`,{waitUntil:'domcontentloaded'})
   await page.waitForFunction(()=>window.viewer?.stats.firstMs>0,null,{timeout:120000})
   assert.equal(await page.evaluate(()=>document.body.dataset.mode),'fly')
-  assert.ok(await page.evaluate(()=>window.viewer.walkTo(-805.8,257.6,-1.57,'heli-tour-test')))
+  assert.ok(await page.evaluate(()=>window.viewer.walkTo(-942.3,222.1,-1.57,'heli-tour-test')))
   await page.locator('.heli-mode-notice').waitFor({state:'visible',timeout:60000});await page.keyboard.press('KeyF')
   assert.equal(await page.locator('.heli-panel[open]').count(),0)
   assert.equal(await page.evaluate(()=>localStorage.getItem('glol.save.v1')),null)
