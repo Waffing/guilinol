@@ -40,6 +40,11 @@ def street(model,way):
               if (abs(p[1])<20)==upper]
         gap=np.min(abs(xy[:,axis,None]-ends),axis=1)
         curb*=np.clip((gap-10)/4,0,1)
+        if upper:
+            # One open mouth for both ramps of a pair: no sidewalk island between.
+            mouth=[OSM[ramp][-1 if ramp in (RAMPS[1],RAMPS[2]) else 0,0]
+                   for ramp in (RAMPS[:2] if way==UPPER_ROADS[0] else RAMPS[2:])]
+            curb[(xy[:,0]>min(mouth))&(xy[:,0]<max(mouth))]=0
     if way in RAMPS:
         # The sidewalk meets the receiving sidewalk at the kerb, not in the
         # middle of the receiving road. Keep the last few metres as asphalt.
@@ -94,6 +99,29 @@ def street(model,way):
 
 
 STAIR_PARAPET_Z=21.1
+
+
+def gore(model,pair):
+    """Pave between the inner edges of a ramp pair, so both read as one carriageway.
+
+    The strip reuses the ramp edge vertices on both sides: a resampled edge
+    would leave hairline cracks against the ramps (IDOK-804)."""
+    edges=[]
+    for way in pair:
+        xy,n,_,y=section(way)
+        points=xy+n*widths(way)[0][:,None]
+        edges.append([vertex(p,h) for p,h in zip(points,y)])
+    a,b=edges[0],edges[1][::-1] # the two ways run in opposite directions
+    i=j=0
+    while i<len(a)-1 or j<len(b)-1:
+        # Advance along whichever side gives the shorter diagonal.
+        left=j==len(b)-1 or (i<len(a)-1 and np.linalg.norm(a[i+1]-b[j])<np.linalg.norm(a[i]-b[j+1]))
+        corner=a[i+1] if left else b[j+1]
+        face=[a[i],b[j],corner]
+        up=np.cross(face[1]-face[0],face[2]-face[0])[1]
+        if abs(up)>1e-6:
+            model.mesh(face,[[0,1,2] if up>0 else [0,2,1]],'road',True)
+        i,j=(i+1,j) if left else (i,j+1)
 
 
 def stair_section(way):
@@ -226,4 +254,5 @@ def east_stairs(model,way,frame):
 
 def interchange(model):
     for way in RAMPS+UPPER_ROADS+LOWER_ROADS+SIDE_ROAD+FOOTWAYS:street(model,way)
+    for pair in (RAMPS[:2],RAMPS[2:]):gore(model,pair)
     for way in WEST_STAIRS:stairs(model,way)

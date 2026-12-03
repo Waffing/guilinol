@@ -13,7 +13,7 @@ import {alignCrossings} from './aligned-crossings'
 import {closeVergeNotches} from './verge-notches'
 import {widenShizijieCorners} from './shizijie-kerb'
 import {approachDecor,openYangqiaoChannel,yangqiaoDeck} from './yangqiao-deck'
-import {dropRoadFootways,dropStairSlabs,isJiefangStairTile} from './jiefang-stairs'
+import {dropMouthFootways,dropRoadFootways,dropStairSlabs,isJiefangMouthTile,isJiefangStairTile} from './jiefang-stairs'
 import {xinyiAsphalt} from './xinyi-bridge'
 import {ximenAsphalt} from './ximen-bridge'
 import {clearMinzuUnderpass,isMinzuUnderpassTile} from './minzu-underpass'
@@ -481,6 +481,7 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const packedDeck = Float32Array.from(new Int16Array(buffer.slice(end,tail)),value=>value/100)
   const stairTile=isJiefangStairTile(tile.x,tile.z)
   if(stairTile)dropRoadFootways(paths[0],paths[11])
+  if(isJiefangMouthTile(tile.x,tile.z))dropMouthFootways(paths[0],paths[11])
   const median=isLizeMedianTile(tile.x,tile.z)&&paths[9]?lizeMedian(packedDeck):null
   if(median)paths[9]=[...paths[9]!,...median.decor]
   if(isMinzuUnderpassTile(tile.x,tile.z)){

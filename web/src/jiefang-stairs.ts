@@ -16,6 +16,11 @@ const SLABS:{level:number; min:Pair; max:Pair}[]=[
 // The fourth was graded to the flat north slab and floats over the bank paving.
 const FOOTWAYS=['13712,17254,14817,17801','21599,5211,22654,5875','18680,9974,19503,10571','20733,4871,21715,5437']
 
+// Tile 103_38, west interchange: two footway slivers left across the open ramp mouths (IDOK-804).
+const MOUTH_FOOTWAYS=['15257,21092,16229,21465','14235,24801,15227,25223']
+
+export function isJiefangMouthTile(x:number,z:number){return x===-512&&z===-256}
+
 export function isJiefangStairTile(x:number,z:number){return x===-256&&z===0}
 
 export function dropStairSlabs(deck:Float32Array,thin:Set<number>,asphalt:number[]){
@@ -33,14 +38,19 @@ export function dropStairSlabs(deck:Float32Array,thin:Set<number>,asphalt:number
   return {deck:Float32Array.from(kept),thin:newThin,asphalt:newAsphalt}
 }
 
+/** Drops the slivers the west ramp mouths now pave over. */
+export function dropMouthFootways(paths:Path[],lower?:[number,...unknown[]]|null){
+  return dropRoadFootways(paths,lower,MOUTH_FOOTWAYS)
+}
+
 /** Removes the footways in place. `lower` starts with the index of the first lower-road path. */
-export function dropRoadFootways(paths:Path[],lower?:[number,...unknown[]]|null){
+export function dropRoadFootways(paths:Path[],lower?:[number,...unknown[]]|null,footways=FOOTWAYS){
   let removed=0
   for(let index=paths.length-1;index>=0;index--){
     const [kind,shell,...holes]=paths[index]
     if(kind!==1||!shell?.length||holes.length||(lower&&index>=lower[0]))continue
     const xs=shell.map(point=>point[0]),zs=shell.map(point=>point[1])
-    if(!FOOTWAYS.includes([Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs)].join()))continue
+    if(!footways.includes([Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs)].join()))continue
     paths.splice(index,1);removed++
   }
   if(lower)lower[0]-=removed
