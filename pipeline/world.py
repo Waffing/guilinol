@@ -355,7 +355,10 @@ def build(bbox, output, palette, workers=4):
 
     peak_centers = {p['name']: p['center'] for p in peaks['entries']}
     peak_lm_names = {'fubo': '伏波山', 'diecai': '明月峰', 'duxiu': '独秀峰'}
+    peak_surface = PeakSurface(output, peaks, left, top, CHUNK)
     def lm_elevation(x, z, entry):
+        if entry['id'] == 'shoufo_pagoda':
+            return round(peak_surface.height(x, z, ground_mesh_at(x, z)), 2)
         if entry['id']=='fubo' and '伏波山' in peak_centers:
             return peak_centers['伏波山'][1]
         if entry['id'] in peak_lm_names and peak_lm_names[entry['id']] in peak_centers:
@@ -391,7 +394,6 @@ def build(bbox, output, palette, workers=4):
     if downtown:
         downtown.landmarks(landmarks)
     structural_entries = [entry for entry in landmarks if entry['id'] in (*peak_lm_names, 'guilin_theater')]
-    peak_surface = PeakSurface(output, peaks, left, top, CHUNK)
     @lru_cache(maxsize=262144)
     def structural_ground(east,south):
         return peak_surface.height(east,south,ground_mesh_at(east,south))

@@ -895,6 +895,8 @@ def run_audit(world_dir: Path, root: Path) -> dict:
 
     # Landmarks vertical placement check
     peak_lm_map = {'fubo': '伏波山', 'diecai': '明月峰', 'duxiu': '独秀峰'}
+    from landmarks.world_surface import Surface
+    surface = Surface(world_dir)
     for lid, ldata in landmarks.items():
         lm = ldata['entry']
         px, py, pz = lm['position']
@@ -926,7 +928,7 @@ def run_audit(world_dir: Path, root: Path) -> dict:
                 other_issues.append(make_issue('floatingOrBuried', px, pz, ymin - gm,
                                                f'Bridge landmark {lid} piers float at {ymin:.2f} above {gm:.2f}', landmark=lid))
         else:
-            gm = ground_mesh_y(px, pz)
+            gm = surface.sample(px, pz)[0] if lid == 'shoufo_pagoda' else ground_mesh_y(px, pz)
             # Check both that visual bottom isn't floating > 0.20m above anchor ground, and datum py isn't off >0.5m
             if not is_wet(px, pz):
                 if ymin - gm > 0.20:
@@ -1006,8 +1008,6 @@ def run_audit(world_dir: Path, root: Path) -> dict:
 
     # 4e. Landmark-Landmark and Landmark-ProceduralBuilding overlaps (> 0.5 m²)
     proc_index = STRtree(proc_bldg_polys)
-    from landmarks.world_surface import Surface
-    surface = Surface(root/'public/world')
     @lru_cache(maxsize=262144)
     def ground(east,south):
         return surface.sample(east,south)[0]
