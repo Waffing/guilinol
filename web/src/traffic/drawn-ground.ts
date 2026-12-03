@@ -25,10 +25,14 @@ import * as THREE from 'three'
 
 /**
  * Highest drawn ground or street surface at `(x, z)` within `DRAWN_REACH` of `near`.
+ * `budget`: what is left for putting street triangles into buckets, shared by the calls given the same object and
+ * reduced by what they really use; with nothing left a tile not ready yet is `undefined` at no cost, ready ones are read.
+ * Without it every call has its own `BUCKET_PER_CALL` / `BUCKET_WRITES_PER_CALL`.
  * `undefined`: not known yet (a tile or its street surface still being taken in) — ask again later;
  * `null`: nothing drawn there that can be read.
  */
-export type DrawnGroundAt = (x: number, z: number, near: number, roadOnly?: boolean) => number | null | undefined
+export type BucketBudget = {triangles: number, writes: number}
+export type DrawnGroundAt = (x: number, z: number, near: number, roadOnly?: boolean, budget?: BucketBudget) => number | null | undefined
 
 const TILE = 256
 /** What counts as the ground at a point: the same band the posts accept around their collider (`bollards.ts` `HEIGHT_BAND`). A wider reach lets a deck edge 0.8 m up hide the pavement under it. */
@@ -166,7 +170,7 @@ export function drawnGround(scene: THREE.Scene, streetMaterial: THREE.Material, 
   }
 
   /** Street surface height at a point, `null` if none within reach, `undefined` while the tile's buckets are being filled. */
-  function streetY(tile: GroundTile, x: number, z: number, near: number, roadOnly: boolean) {
+  function streetY(tile: GroundTile, x: number, z: number, near: number, roadOnly: boolean, budget: BucketBudget) {
     const slice = sliceOf(tile)
     if (!slice) {
       for (const key of buckets.keys()) if ((key as Slice['tile']).x === tile.x && (key as Slice['tile']).z === tile.z) buckets.delete(key)
@@ -181,7 +185,9 @@ export function drawnGround(scene: THREE.Scene, streetMaterial: THREE.Material, 
     const vertexIndex = (corner: number) => base + (ids ? ids[corner] : corner)
     const vertex = (corner: number) => vertexIndex(corner) * 3
     let entry = buckets.get(slice.tile)
-    if (!entry || entry.indices !== ids || entry.count !== slice.count) {
+    const stale = !entry || entry.indices !== ids || entry.count !== slice.count
+    if ((stale ? slice.count >= 3 : entry!.done < Math.floor(slice.count / 3)) && (budget.triangles <= 0 || budget.writes <= 0)) return undefined
+    if (!entry || stale) {
       // A tile reloaded: start over. Tiles that are gone are dropped as they are found.
       const live = new Set<object>()
       for (const layer of layers) if (layer.parent === scene) for (const item of layer.userData.tileSlices() as Slice[]) live.add(item.tile)
@@ -191,17 +197,18 @@ export function drawnGround(scene: THREE.Scene, streetMaterial: THREE.Material, 
     }
     const triangles = Math.floor(slice.count / 3)
     if (entry.done < triangles) {
-      const end = Math.min(triangles, entry.done + BUCKET_PER_CALL)
+      const end = Math.min(triangles, entry.done + budget.triangles)
       let t = entry.done
-      for (let writes = 0; t < end && writes < BUCKET_WRITES_PER_CALL; t++) {
+      for (; t < end && budget.writes > 0; t++) {
         const i = vertex(t * 3), j = vertex(t * 3 + 1), k = vertex(t * 3 + 2)
         const x0 = Math.min(p[i], p[j], p[k]) - tile.x, x1 = Math.max(p[i], p[j], p[k]) - tile.x
         const z0 = Math.min(p[i + 2], p[j + 2], p[k + 2]) - tile.z, z1 = Math.max(p[i + 2], p[j + 2], p[k + 2]) - tile.z
         const c0 = Math.max(0, Math.floor(x0 / BUCKET)), c1 = Math.min(BUCKETS - 1, Math.floor(x1 / BUCKET))
         const r0 = Math.max(0, Math.floor(z0 / BUCKET)), r1 = Math.min(BUCKETS - 1, Math.floor(z1 / BUCKET))
         for (let row = r0; row <= r1; row++) for (let col = c0; col <= c1; col++) (entry.cells[row * BUCKETS + col] ??= []).push(t)
-        writes += Math.max(0, r1 - r0 + 1) * Math.max(0, c1 - c0 + 1)
+        budget.writes -= Math.max(0, r1 - r0 + 1) * Math.max(0, c1 - c0 + 1)
       }
+      budget.triangles -= t - entry.done
       entry.done = t
       if (t < triangles) return undefined
     }
@@ -216,10 +223,10 @@ export function drawnGround(scene: THREE.Scene, streetMaterial: THREE.Material, 
     return best
   }
 
-  return (x, z, near, roadOnly = false) => {
+  return (x, z, near, roadOnly = false, budget = {triangles: BUCKET_PER_CALL, writes: BUCKET_WRITES_PER_CALL}) => {
     const tile = tileAt(x, z)
     if (!tile) return undefined
-    const street = streetY(tile, x, z, near, roadOnly)
+    const street = streetY(tile, x, z, near, roadOnly, budget)
     if (street === undefined) return undefined
     if (roadOnly) return street
     const ground = groundY(tile, x, z)

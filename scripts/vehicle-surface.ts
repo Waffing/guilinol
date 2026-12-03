@@ -19,6 +19,20 @@ class Triangles {
         }
     }
   }
+  // Heights with the slope (radians) of each triangle hit, as the physics ray reports it.
+  slopes(x:number,z:number){
+    const out:[number,number][]=[],v=this.vertices
+    for(const i of this.bins.get(Math.floor(x/8)+','+Math.floor(z/8))??[]){
+      const ax=v[i+3]-v[i],ay=v[i+4]-v[i+1],az=v[i+5]-v[i+2],bx=v[i+6]-v[i],by=v[i+7]-v[i+1],bz=v[i+8]-v[i+2]
+      const det=ax*bz-az*bx
+      if(Math.abs(det)<1e-8)continue
+      const dx=x-v[i],dz=z-v[i+2],a=(dx*bz-dz*bx)/det,b=(dz*ax-dx*az)/det
+      if(a<-1e-6||b<-1e-6||a+b>1.000001)continue
+      const nx=ay*bz-az*by,ny=az*bx-ax*bz,nz=ax*by-ay*bx
+      out.push([v[i+1]+a*ay+b*by,Math.acos(Math.min(1,Math.abs(ny)/Math.hypot(nx,ny,nz)))])
+    }
+    return out
+  }
   hits(x:number,z:number){
     const ys=[],v=this.vertices
     for(const i of this.bins.get(Math.floor(x/8)+','+Math.floor(z/8))??[]){
@@ -54,7 +68,7 @@ function tileSurface(world,entry,tunnels){
     const i=(row*65+col)*s,u=x/step-col,v=z/step-row,a=grid[i],b=grid[i+s],c=grid[i+s*65],d=grid[i+s*66]
     return u+v<=1?a+(b-a)*u+(c-a)*v:d+(c-d)*(1-u)+(b-d)*(1-v)
   }
-  const roads=streetGeometry(paths,ground).road
+  const street=streetGeometry(paths,ground),roads=street.road
   joinPortalRoads(entry,tunnels,[roads])
   const modified=bed&&new Set(bed.drop),replacement=bed&&new Triangles(Float32Array.from(bed.vertices.flat()))
   function visibleGround(x,z){
@@ -65,10 +79,25 @@ function tileSurface(world,entry,tunnels){
     const hits=replacement.hits(x,z)
     return hits.length?Math.max(...hits):ground(x,z)
   }
-  return {ground:visibleGround,road:new Triangles(roads),deck:new Triangles(Float32Array.from({length:triangles*9},(_,i)=>data.readInt16LE(deckStart+2*i)/100))}
+  return {ground:visibleGround,road:new Triangles(roads),sidewalk:new Triangles(street.sidewalk),deck:new Triangles(Float32Array.from({length:triangles*9},(_,i)=>data.readInt16LE(deckStart+2*i)/100))}
 }
 
-export function vehicleSurface(world,m){
+// Per-layer readings at one point (IDOK-842 grounding audit). `road` and
+// `sidewalk` are the drawn street surface (street-worker.ts), `terrain` the
+// tile ground; tunnel and cut floors are physics roads only (physics.ts) and
+// are not drawn street; landmark hits carry their slope for `carSupportAt`.
+export function vehicleLayers(world,m){
+  const {tileAt,landmarks}=surfaceSources(world,m)
+  return (x:number,z:number)=>{
+    const ox=Math.floor(x/256)*256,oz=Math.floor(z/256)*256,tile=tileAt(ox,oz)
+    const lx=x-ox,lz=z-oz,landmark:[number,number][]=[],tunnel:number[]=[]
+    for(const mesh of landmarks.get(ox+','+oz)??[])if(!mesh.bikeDeck)landmark.push(...mesh.triangles.slopes(x,z))
+    for(const t of nearbyTunnels(m.tunnels??[],x,z)){const floor=floorLevel(t,x,z);if(floor!==undefined)tunnel.push(floor)}
+    return {terrain:tile.ground(lx,lz),road:tile.road.hits(lx,lz),sidewalk:tile.sidewalk.hits(lx,lz),deck:tile.deck.hits(lx,lz),landmark,tunnel}
+  }
+}
+
+function surfaceSources(world,m){
   const chunks=new Map(m.chunks.map(e=>[e.x+','+e.z,e])),cache=new Map()
   const tunnels=m.tunnels??[],landmarks=new Map<string,any[]>()
   const roles=JSON.parse(fs.readFileSync('pipeline/seam-surfaces.json','utf8'))
@@ -100,14 +129,23 @@ export function vehicleSurface(world,m){
         }
     }
   }
+  function tileAt(ox:number,oz:number){
+    const key=ox+','+oz
+    if(!cache.has(key)){
+      if(!chunks.has(key))throw Error('No rendered chunk at '+[ox,oz])
+      if(cache.size>=48)cache.delete(cache.keys().next().value)
+      cache.set(key,tileSurface(world,chunks.get(key),nearbyTunnels(tunnels,ox+128,oz+128)))
+    }
+    return cache.get(key)
+  }
+  return {tileAt,landmarks,tunnels}
+}
+
+export function vehicleSurface(world,m){
+  const {tileAt,landmarks,tunnels}=surfaceSources(world,m)
   return (x,z,lane,diagnostic?:{hidden:boolean,deck?:number,missingFloor?:boolean,road?:number,terrain?:number})=>{
     const ox=Math.floor(x/256)*256,oz=Math.floor(z/256)*256,key=ox+','+oz
-    if(!cache.has(key)){
-      if(!chunks.has(key))throw Error('No rendered chunk at '+[x,z])
-      if(cache.size>=48)cache.delete(cache.keys().next().value)
-      cache.set(key,tileSurface(world,chunks.get(key),nearbyTunnels(tunnels,x,z)))
-    }
-    const tile=cache.get(key),lx=x-ox,lz=z-oz
+    const tile=tileAt(ox,oz),lx=x-ox,lz=z-oz
     const local=nearbyTunnels(tunnels,x,z)
     for(const t of local){
       if(t.way!==lane.way)continue
