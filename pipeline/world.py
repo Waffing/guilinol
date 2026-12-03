@@ -208,7 +208,8 @@ def build(bbox, output, palette, workers=4):
         return terrain[row, col] / 10, surface[row, col]
 
     pavement, airport_buildings = airfield() if play_region else (None, [])
-    from airport import toll_canopies
+    from airport import toll_canopies, treeless_airside
+    treeless = unary_union([pavement, treeless_airside()]) if pavement is not None else None
     canopies = toll_canopies(bounds) if play_region else []
     airport_buildings.extend(canopies)
     raw_foots = raw_overture_footprints(bounds)
@@ -547,8 +548,8 @@ def build(bbox, output, palette, workers=4):
                     geometry.extend([[], [], [], floors])
                 collision = json.dumps(geometry, separators=(',', ':')).encode()
                 tbuf = trees[origin]
-                if tbuf and pavement is not None and pavement.intersects(tile):
-                    tbuf = clear_pavement_trees(tbuf,origin,pavement)
+                if tbuf and treeless is not None and treeless.intersects(tile):
+                    tbuf = clear_pavement_trees(tbuf,origin,treeless)
                 if tbuf and fubo is not None and tile.intersects(fubo.park):
                     tbuf = fubo.walkway_trees(tbuf,origin)
                 if tbuf:

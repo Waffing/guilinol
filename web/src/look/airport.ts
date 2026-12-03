@@ -34,12 +34,37 @@ export function airportLook(material:THREE.Material):boolean {
   material.metalness = .1
   material.onBeforeCompile = (shader:Shader)=>{
     shareAtmosphere(shader)
+    // Mullions and transoms (IDOK-711), ruled in metres on the wall plane: no extra geometry or draw call.
+    // Positions are taken relative to the airport so they keep millimetre precision.
+    shader.vertexShader = shader.vertexShader.replace('#include <common>',`#include <common>
+varying vec3 vPanePos;
+varying vec3 vPaneNormal;`).replace('#include <project_vertex>',`#include <project_vertex>
+mat4 paneMatrix = modelMatrix;
+paneMatrix[3].xyz -= vec3(-25500., 158., 7000.);
+vPanePos = (paneMatrix * vec4(transformed, 1.)).xyz;
+vPaneNormal = mat3(modelMatrix) * objectNormal;`)
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>',`#include <common>
-uniform float uNight;`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+uniform float uNight;
+varying vec3 vPanePos;
+varying vec3 vPaneNormal;
+// Coverage of a line of the given width repeated every period, filtered to its average when far away.
+float paneLine(float along, float period, float width) {
+  float blur = max(fwidth(along), .0001);
+  float offset = abs(fract(along / period + .5) - .5) * period;
+  float line = clamp((width * .5 - offset) / blur + .5, 0., 1.);
+  return mix(line, width / period, smoothstep(.25, .6, blur / period));
+}`).replace('#include <color_fragment>',`#include <color_fragment>
+vec3 paneNormal = normalize(vPaneNormal);
+vec2 paneFlat = paneNormal.xz / max(length(paneNormal.xz), .001);
+float paneWall = smoothstep(.6, .8, length(paneNormal.xz));
+float paneAlong = dot(vPanePos.xz, vec2(-paneFlat.y, paneFlat.x));
+float paneFrame = paneWall * max(paneLine(paneAlong, 1.5, .12), paneLine(vPanePos.y, 2.2, .09));
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.30, .35, .38), paneFrame);`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
 float skyFacing = clamp(normal.y * .5 + .5, 0., 1.);
 vec3 skyGlint = mix(vec3(.30,.39,.45), vec3(.52,.62,.68), skyFacing);
-totalEmissiveRadiance = totalEmissiveRadiance * uNight + skyGlint * .32 * (1. - uNight);`)
+totalEmissiveRadiance = totalEmissiveRadiance * uNight + skyGlint * .32 * (1. - uNight);
+totalEmissiveRadiance *= 1. - .85 * paneFrame;`)
   }
-  material.customProgramCacheKey = ()=>'guilinol-airport-glass'
+  material.customProgramCacheKey = ()=>'guilinol-airport-glass-panes'
   return true
 }

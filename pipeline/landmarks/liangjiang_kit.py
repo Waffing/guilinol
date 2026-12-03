@@ -76,9 +76,29 @@ def front_sign(batch,text,easting,base,width,height):
                     for along,up in vertices],faces,'airport_red')
 
 
+def ground_glazing(batch, solid, foot, head):
+    """Glazed bays between concrete piers along the lower storey, set into the wall and the ground."""
+    for polygon in polygons(solid):
+        ring=polygon.simplify(.4).exterior
+        for first,last in zip(ring.coords,list(ring.coords)[1:]):
+            first,last=np.asarray(first),np.asarray(last)
+            length=np.linalg.norm(last-first)
+            if length<6: continue
+            tangent=(last-first)/length
+            outward=np.array([tangent[1],-tangent[0]])*(1 if ring.is_ccw else -1)
+            count=1 if batch.level==2 else max(1,round(length/9))
+            step=length/count
+            for index in range(count):
+                begin,end=first+tangent*(index*step+.8),first+tangent*((index+1)*step-.8)
+                # Simplifying moves the line by up to .4 m, so the back edge reaches well inside the wall.
+                bay=Polygon([begin-outward*.8,end-outward*.8,end+outward*.12,begin+outward*.12])
+                batch.slab(bay,foot,head,'airport_glass_lit')
+
+
 def terminal_one(batch, footprint, solid):
     west,north,east,south=footprint.bounds
     batch.slab(solid,-.2,6.8,'airport_concrete')
+    ground_glazing(batch,solid,-.2,5.6)
     batch.slab(footprint,6.8,9,'airport_glass_lit')
     def arch(easting,southing):
         phase=(2*easting-west-east)/(east-west)
@@ -140,6 +160,7 @@ def roof_panel(batch, panel, arch, rise, cuts, sill):
 def terminal_two(batch, footprint, solid):
     sill = 11
     batch.slab(solid,-.3,7,'airport_concrete')
+    ground_glazing(batch,solid,-.3,5.8)
     batch.slab(footprint,7,sill,'airport_glass_lit')
     west,north,east,south = footprint.bounds
     span = south-north

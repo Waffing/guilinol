@@ -51,6 +51,37 @@ class LiangjiangSnapshot(unittest.TestCase):
         for kind,count in [('taxiway',96),('apron',2),('parking_position',66)]:
             self.assertEqual(len(sources[kind]),count)
 
+    def test_car_park_bays_stay_in_the_mapped_lots(self):
+        from airport_parking import AISLE,CELL_LIMIT,DEPTH,WIDTH,bays,parked_cars
+        from features import area,points
+        shapes=[]
+        for run in bays(self.elements):
+            for (x,z),(nx,nz),(ux,uz) in run:
+                half=WIDTH/2-.01
+                shapes.append(shapely.Polygon([(x+ux*u+nx*v,z+uz*u+nz*v) for u,v in [(-half,0),(half,0),(half,DEPTH),(-half,DEPTH)]]))
+        self.assertGreater(len(shapes),3000)
+        lots=unary_union([area(row) for row in self.elements if row['type']!='node' and row.get('tags',{}).get('amenity')=='parking'])
+        aisles=unary_union([LineString(points(row)) for row in self.elements if row['type']=='way'
+                            and row.get('tags',{}).get('service')=='parking_aisle' and len(points(row))>1])
+        self.assertTrue(all(lots.covers(shape) for shape in shapes))
+        self.assertGreater(min(aisles.distance(shape) for shape in shapes),AISLE-.1)
+        tree=shapely.STRtree(shapes)
+        left,right=tree.query(shapes,predicate='intersects')
+        self.assertLess(max(shapes[a].intersection(shapes[b]).area for a,b in zip(left,right) if a<b),.03)
+        cars=parked_cars(self.elements,lambda *_:160.,{'-100_28':[None]*30})
+        self.assertEqual(len(cars['-100_28']),CELL_LIMIT-30)
+        self.assertLessEqual(max(map(len,cars.values())),CELL_LIMIT)
+
+    def test_airside_has_no_trees_and_landside_keeps_them(self):
+        from airport import treeless_airside
+        zone=treeless_airside()
+        props=layout(self.elements,self.bounds,lambda *_:160.)
+        for kind in ('approachLight','papi','edgeLight'):
+            self.assertTrue(all(zone.covers(Point(row[0],row[2]).buffer(20)) for row in props[kind]),kind)
+        # Planting along the landside approach road and in the northern offices.
+        for east,south in [(-25560,7100),(-25400,5900)]:
+            self.assertFalse(zone.intersects(Point(east,south)))
+
     def test_finished_yellow_mesh_excludes_runway(self):
         from airport_pavement import write_markings
         _,sources=pavement_sources(self.elements)

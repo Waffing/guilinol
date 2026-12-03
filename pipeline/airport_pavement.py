@@ -132,6 +132,8 @@ def write_markings(output,bounds,ground):
                     return [begin+(60+up)*along+(across_pos+index*7-6)*across for across_pos,up in ring.coords]
                 glyph=digits[digit]
                 polygon(Polygon(transform(glyph.exterior),[transform(hole) for hole in glyph.interiors]),'marking_white')
+    from airport_parking import bay_lines
+    for line in bay_lines(load_osm()): stroke(line,'marking_white',.12)
     file=output/'airport-markings.json'
     file.write_text(json.dumps(vertices,separators=(',',':')))
     return dict(file=file.name,bytes=file.stat().st_size)
