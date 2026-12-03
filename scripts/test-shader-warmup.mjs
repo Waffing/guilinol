@@ -166,6 +166,19 @@ test('water.renderMirror skips safely on lost WebGL context and resetWaterMirror
   assert.equal(waterMaterial.uniforms.uMirrorReady.value, 0)
 })
 
+test('warm-ups compile inside the display state the scene is drawn in (IDOK-781)',async()=>{
+  const {setCompileState}=await import('../web/src/shader-warmup.ts')
+  const seen=[]
+  const renderer={toneMapping:0,info:{programs:[]},compile(){seen.push(renderer.toneMapping)}}
+  await warmShaders(renderer,{},{},{})
+  setCompileState(renderer,compile=>{const previous=renderer.toneMapping;renderer.toneMapping=7;try{compile()}finally{renderer.toneMapping=previous}})
+  await warmShaders(renderer,{},{},{})
+  assert.equal(renderer.toneMapping,0,'display state is restored after the compile')
+  setCompileState(renderer,null)
+  await warmShaders(renderer,{},{},{})
+  assert.deepEqual(seen,[0,7,0])
+})
+
 test('IDOK-784: isRendererContextLost treats null getContext() and null getContextAttributes() as lost', () => {
   assert.equal(isRendererContextLost(null), false)
   assert.equal(isRendererContextLost({ getContext: () => null }), true)

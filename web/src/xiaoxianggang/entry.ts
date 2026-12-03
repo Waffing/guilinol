@@ -1,3 +1,4 @@
+import { backgroundOpen } from '../after-entry.ts'
 import type {
   XxgHostContext,
   XxgIndoorMetrics,
@@ -98,7 +99,7 @@ export function mountLazyXiaoxianggang(
         return
       }
       const w = ctx.getWalker()
-      if (w && Math.hypot(w.position.x + 892, w.position.z - 214) <= 112) {
+      if (w && backgroundOpen() && Math.hypot(w.position.x + 892, w.position.z - 214) <= 112) {
         void ensureMounted()
       }
     },

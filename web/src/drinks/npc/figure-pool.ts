@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
 import type { Avatar } from '../../../../lib/avatar'
+import { backgroundSlot } from '../../after-entry.ts'
 import { avatar as figureSpec } from '../../look/avatar.ts'
 import { blendPasserbyWeights, syncPasserbyActions } from '../../traffic/crowd-anim.ts'
 import type { Age } from '../../traffic/crowd.ts'
@@ -766,6 +767,8 @@ export class DrinksFigurePool {
   private async buildTemplate(kind: NpcFigureKind, id: string, look: PasserbyLook): Promise<FigureTemplate | null> {
     const mods = this.modules
     if (!mods) return null
+    await backgroundSlot()
+    if (this.disposed) return null
     const model = await mods.previewCharacter(look)
     const scene = model.scene
     if (look.hairTint) {

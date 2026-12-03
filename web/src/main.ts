@@ -50,6 +50,8 @@ import type {Host} from './play/host'
 import {streamIndicator,veil,type FullLoader,type Veil} from './ui/loading'
 import {assertModuleExports,isChunkLoadError,loadPageChunk} from './lib/chunk-recovery'
 import {ENGINE_SHARE,OPENING_SHARE,phaseProgress,phaseStep,stepReported} from './loading-phase'
+import {nextTask} from './after-entry'
+import {entrySnapshot,finishEntry,previousEntry,traceMark} from './entry-trace'
 import {isWeakNetwork} from './lib/network'
 import {warmWorldPrecache} from './precache'
 import {recoverFromChunkError} from './ui/update-check'
@@ -169,7 +171,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   if (crash?.crashed && !readCrashReported(sessionStorage)) {
     // 手机前台被系统杀掉属于产品事实而不是错误：降为 info，每标签页只报一次（IDOK-715 J）
     markCrashReported(sessionStorage)
-    captureSignal('Page reloaded after a foreground crash', {radius:rangeStore.getMetrics().radius,dpr:devicePixelRatio,reduced:!!crash.reduced}, {level:'info', fingerprint:['foreground-crash']})
+    captureSignal('Page reloaded after a foreground crash', {radius:rangeStore.getMetrics().radius,dpr:devicePixelRatio,reduced:!!crash.reduced,previousEntry:previousEntry()}, {level:'info', fingerprint:['foreground-crash']})
   }
   const initialMetrics = rangeStore.getMetrics()
   setFogMetrics(initialMetrics)
@@ -198,10 +200,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const terrain=hasOpening
     ? await openingTerrain(byteStage(false)).catch(()=>null)
     : null
+  traceMark('opening')
   const previousWorld=terrain?null:await readManifest()
   entrySignal?.throwIfAborted()
   await loader.showBeforeBlockingWork()
   await prepareCityAudioDuringLoad()
+  traceMark('renderer')
   const bounds=terrain??previousWorld!
   const renderer = new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',preserveDrawingBuffer:params.has('verify')})
   renderer.debug.checkShaderErrors = import.meta.env.DEV || params.has('debug')
@@ -266,9 +270,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       showContextLostBanner('画面未能自动恢复，请点击刷新')
     },
     onReport(report: WebGLRecoveryReport) {
-      breadcrumb('webglRecovery', { ...report })
+      // IDOK-781: a loss during the entry carries the entry's phase marks and its longest main-thread stalls.
+      const entry = entrySnapshot()
+      const detail = entry && entry.elapsed < 120_000 ? { ...report, entry } : { ...report }
+      breadcrumb('webglRecovery', detail)
       // 只有没恢复成功才值得一条 error：恢复成功也上报会把 H/9 的结局重复记一遍（IDOK-715 W）
-      if (!report.recovered) captureSignal('webgl_recovery_failed', { ...report }, { fingerprint: ['webgl_recovery_failed'] })
+      if (!report.recovered) captureSignal('webgl_recovery_failed', detail, { fingerprint: ['webgl_recovery_failed'] })
     },
   })
   document.addEventListener('visibilitychange', () => {
@@ -456,6 +463,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const stats = {firstMs:0,readyMs:0,openingRingMs:0,firstWorldBytes:0,ms:0,calls:0,shadowCasters:0,frame:0,loaded:0,pending:0,visited:0,failures:0,
     geometries:0,textures:0,dpr:currentDpr}
   function markFirstFrame(){
+    traceMark('firstFrame')
     void import('./look/post')
       .then(module=>{post=assertModuleExports<typeof import('./look/post')>(module,'./look/post',['mainPass']).mainPass(renderer,scene,camera,light,gfx)})
       .catch(error=>{console.warn('Graphics effects unavailable',error);void recoverFromChunkError(error,{force:isChunkLoadError(error)})})
@@ -700,7 +708,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
   }
   syncLandmarkWatch()
+  traceMark('ring')
   await guarded(stream.loadOpeningRing(openingFocus,ringProgress))
+  traceMark('scenery')
   stats.openingRingMs=performance.now()
   checkpoint()
   const {base,peaks}=await guarded(scenery)
@@ -758,12 +768,14 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const parent=transition?.view??bootView
     const cover=parent??veil(reason==='flight'||reason.startsWith('solo')?'正在落地':reason==='creator'?'正在进入桂林':`正在前往${name?' '+name:'目的地'}`,{onCancel:titleTransition?.cancel??(()=>controller.abort(createExpectedAbort('land-cancel'))),destination:name})
     try{
-      signal.throwIfAborted();primeLanding(x,z,signal)
+      signal.throwIfAborted();traceMark('land');primeLanding(x,z,signal)
       const player=await Promise.race([loadWalker(),interrupted])
       // Travel: let the haze close fully before the camera jumps, so the cut is never seen.
       if(name&&!parent&&!matchMedia('(prefers-reduced-motion: reduce)').matches)await new Promise(resolve=>setTimeout(resolve,450))
       if(signal.aborted)return false
-      cover.progress(.3,'步行模块已就绪')
+      // Walker setup and the landing are both long; do not let them run as one task (IDOK-781).
+      await Promise.race([nextTask(),interrupted])
+      cover.progress(.3,'步行模块已就绪');traceMark('landEnter')
       const desiredY=typeof targetY==='number'&&Number.isFinite(targetY)
         ? targetY
         : (reason==='traffic-duty'||reason==='traffic-duty:bridge'||name==='解放桥')&&isOnJiefangBridgeDeck({x,z})
@@ -787,13 +799,13 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       if(completed&&request){stream.tick(player.position);stream.updateLandmarks?.(player.position);cover.progress(1);return true}
       signal.throwIfAborted()
       if(completed){
-        stage='landing content'
+        stage='landing content';traceMark('landContent')
         await Promise.race([prepareLandingContent?.(),interrupted]);clearTimeout(deadline)
         stream.tick(player.position)
         stream.updateLandmarks?.(player.position)
       }
       if(completed&&shouldWarmLanding(reason,touchUi(),renderer.extensions.has('KHR_parallel_shader_compile'))){
-        const budget=landingWarmBudget(start)
+        const budget=landingWarmBudget(start);traceMark('landWarm')
         const skipped=new Promise<void>(resolve=>budget.signal.aborted?resolve():budget.signal.addEventListener('abort',()=>resolve(),{once:true}))
         try{
           if(!walkProgramsReady&&!budget.signal.aborted){
@@ -1742,6 +1754,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       staticAudit=await makeStaticVerifier(host);publishViewer()
     }
     if(!walkProgramsReady&&(soloStart||creatorSpawn||walkStart||params.has('view')))await warmPrograms(scene,quickWarmBudget(900))
+    traceMark('loop')
     glGuard.setLoop(animate)
     if(!soloStart&&!creatorSpawn){
       const token=params.get('view')
@@ -1752,7 +1765,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     phaseProgress('playable',.8,1,'')
     if(weakRange)showToast('网络较慢，已先用「极速」视野加载 · 点「视野」可调',4200)
     await nextFrame()
+    traceMark('arrival')
     await finishLoading()
+    finishEntry()
     flushBootToasts()
   }catch(error){
     stopLandmarkWatch()

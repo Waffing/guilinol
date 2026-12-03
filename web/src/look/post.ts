@@ -6,7 +6,7 @@ import {type gfxState,sample,type Tier} from './gfx-state'
 import {env} from './time'
 import {sunShadows} from './sun-shadows'
 import {renderWithLabels} from './nameplates'
-import {isRendererContextLost} from '../shader-warmup'
+import {isRendererContextLost,setCompileState} from '../shader-warmup'
 import {breadcrumb} from '../sentry'
 import {createHighEffectsGuard} from './high-effects-guard'
 
@@ -89,13 +89,21 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
   })
   renderer.domElement?.addEventListener?.('webglcontextrestored',()=>{highGuard.onContextRestored()})
   let lastTier:Tier|undefined, width=0,height=0,config=state.config,hour=NaN,options=sample(config,env.hour),density=-1
+  const direct=()=>state.quality==='low'&&(state.direct||(!options.ao.lowEnabled&&options.saturation===1&&options.contrast===1))
+  // IDOK-781: warm-ups compile with the tone mapping the scene is drawn with below (the direct path and
+  // DisplayScenePass both set it only for the scene draw), so their programs are the ones the frame uses.
+  setCompileState(renderer,compile=>{
+    const previous=renderer.toneMapping
+    renderer.toneMapping=direct()?nativeTone[state.direct?'neutral':options.toneMapping]:nativeTone[options.toneMapping]
+    try{compile()}finally{renderer.toneMapping=previous}
+  })
   return {render(focus:THREE.Vector3,cabin=false){
     if(isRendererContextLost(renderer))return 0
     const canvas=renderer.domElement
     if(canvas.width!==width||canvas.height!==height){width=canvas.width;height=canvas.height;const ratio=renderer.getPixelRatio();composer.setSize(width/ratio,height/ratio,false)}
     if(config!==state.config||Math.abs(hour-env.hour)>.01||!Number.isFinite(hour)){config=state.config;hour=env.hour;options=sample(config,hour)}
     const quality=state.quality
-    if(quality==='low'&&(state.direct||(!options.ao.lowEnabled&&options.saturation===1&&options.contrast===1))){
+    if(direct()){
       shadows(quality,options.shadow,focus)
       renderer.toneMapping=nativeTone[state.direct?'neutral':options.toneMapping]
       renderer.toneMappingExposure=env.exposure*(state.direct?1:options.exposure)

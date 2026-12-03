@@ -1,3 +1,4 @@
+import {nextTask} from '../after-entry'
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {shareAtmosphere} from '../look/atmosphere'
@@ -651,62 +652,115 @@ export function releaseSourceGeometry(geometries:T.BufferGeometry[]){
   }
 }
 
+/** Every vehicle model in one go: seconds on a throttled phone. Pages use trafficModelsSliced(); tests and duty traffic may block. */
 export function trafficModels(cars:CarMesh[]=[]){
+  const build=buildTrafficModels(cars)
+  for(;;){const step=build.next();if(step.done)return step.value}
+}
+/** Same result, at most about 8 ms per task plus the length of one model (IDOK-781). */
+export async function trafficModelsSliced(cars:CarMesh[]=[]){
+  const build=buildTrafficModels(cars)
+  for(let start=performance.now();;){
+    const step=build.next()
+    if(step.done)return step.value
+    if(performance.now()-start>=8){await nextTask();start=performance.now()}
+  }
+}
+function* buildTrafficModels(cars:CarMesh[]){
   const geometries:T.BufferGeometry[]=[]
   const add=(g:T.BufferGeometry)=>geometries.push(g)-1
   const small=(g:T.BufferGeometry)=>{g.scale(CAR_SCALE,CAR_SCALE,CAR_SCALE);for(const wheel of g.userData.wheels){wheel.x*=CAR_SCALE;wheel.y*=CAR_SCALE;wheel.z*=CAR_SCALE}g.computeBoundingSphere();g.computeBoundingBox();return add(g)}
+  yield
   const sedan=small(car(sedanSpec)),hatch=small(car(hatchSpec)),suv=small(car(suvSpec)),van=small(car(vanSpec)),
     lorry=small(truck()),patrol=small(police())
   // 行驶车用精模（同屏只有几辆），停放车用 @far 轻量版（一屏可能上百辆）
   const taxiSign=(k:Kit)=>{k.box(.6,.15,.26,0,1.52,-.25,0xf2d36b,LAMP);k.box(.64,.04,.3,0,1.44,-.25,0x2b2f33)}
   const bake=(name:string,fallback:number,body?:number,extra?:(k:Kit)=>void)=>{const mesh=cars.find(item=>item.name===name);return mesh?small(bakedCar(mesh,body,extra)):fallback}
+  yield
   const cabFallback=small(taxi())
+  yield
   const saloon=bake('saloon',sedan),mini=bake('mini',hatch),coupe=bake('coupe',sedan),sport=bake('sport',sedan),
     cab=bake('saloon',cabFallback,0x2f8a7c,taxiSign)            // 出租车：同款车身，桂林出租车青绿色 + 顶灯
   // 远处（>75 m）换轻量替身；近处用精模。far[geometry] = 替身 id
+  yield
   const liteSedan=small(liteCar(sedanSpec)),liteHatch=small(liteCar(hatchSpec)),
     liteCab=small(liteCar(sedanSpec,0x2f8a7c,NONE,k=>k.box(.6,.15,.26,0,1.57,-.1,0xf2d36b,LAMP)))
   const far:Record<number,number>={[saloon]:liteSedan,[mini]:liteHatch,[coupe]:liteSedan,[sport]:liteSedan,[cab]:liteCab}
 
   // E-bike & shared bicycle bare meshes (for near rigged rider-pool) + stand-in rider meshes + >75 m LODs
+  yield
   const ebikeBare=add(twoWheelBare('ebike',false)),ebikeFarBare=add(twoWheelBare('ebike',true))
+  yield
   const ebikeDeliveryBare=add(twoWheelBare('ebike',false,0x29343b)),ebikeDeliveryFarBare=add(twoWheelBare('ebike',true,0x29343b))
+  yield
   const ebikeModBare=add(twoWheelBare('ebike',false,undefined,false,true)),ebikeModFarBare=add(twoWheelBare('ebike',true,undefined,false,true))
+  yield
   const bicycleBare=add(twoWheelBare('bicycle',false)),bicycleFarBare=add(twoWheelBare('bicycle',true))
+  yield
   const bicycleDoubleBare=add(twoWheelBare('bicycle',false,undefined,true)),bicycleDoubleFarBare=add(twoWheelBare('bicycle',true,undefined,true))
 
+  yield
   const ebikeHelmA=add(scooter({subtype:'ebike',violation:'none',jacket:0x465460,pants:0x2d3340,helmet:0xf0f0ea,noHelmet:false}))
+  yield
   const ebikeHelmB=add(scooter({subtype:'ebike',violation:'none',jacket:0x3f5a4c,pants:0x2b2f36,helmet:0xd8423a,hairStyle:'pony',noHelmet:false}))
+  yield
   const ebikeHelmBox=add(scooter({subtype:'ebike',violation:'none',jacket:0xd98a2b,pants:0x252a30,helmet:0xe6b235,box:0x29343b,noHelmet:false}))
+  yield
   const ebikeNoHelmA=add(scooter({subtype:'ebike',violation:'no_helmet',jacket:0x728795,pants:0x2a2c30,hairStyle:'short',noHelmet:true}))
+  yield
   const ebikeNoHelmB=add(scooter({subtype:'ebike',violation:'no_helmet',jacket:0x9a3f35,pants:0x28344a,hairStyle:'long',noHelmet:true}))
+  yield
   const ebikeOverload=add(scooter({subtype:'ebike',violation:'ebike_overload',jacket:0x5b6c7a,pants:0x2d3340,hairStyle:'short',overload:true,noHelmet:true}))
+  yield
   const ebikeOverloadHelm=add(scooter({subtype:'ebike',violation:'ebike_overload',jacket:0x5b6c7a,pants:0x2d3340,helmet:0xf0f0ea,hairStyle:'short',overload:true,noHelmet:false}))
+  yield
   const ebikeModFull=add(scooter({subtype:'ebike',violation:'illegal_mod',jacket:0x202733,pants:0x1b1e24,helmet:0x222831,illegalMod:true,noHelmet:false}))
+  yield
   const ebikeModNoHelm=add(scooter({subtype:'ebike',violation:'illegal_mod',jacket:0x202733,pants:0x1b1e24,hairStyle:'short',illegalMod:true,noHelmet:true}))
+  yield
   const ebikeModOverloadHelm=add(scooter({subtype:'ebike',violation:'ebike_overload',jacket:0x202733,pants:0x1b1e24,helmet:0x222831,illegalMod:true,overload:true,noHelmet:false}))
+  yield
   const ebikeModOverloadNoHelm=add(scooter({subtype:'ebike',violation:'ebike_overload',jacket:0x202733,pants:0x1b1e24,hairStyle:'short',illegalMod:true,overload:true,noHelmet:true}))
 
+  yield
   const ebikeFarHelm=add(scooter({subtype:'ebike',violation:'none',jacket:0x465460,pants:0x2d3340,helmet:0xf0f0ea,noHelmet:false,far:true}))
+  yield
   const ebikeFarHelmBox=add(scooter({subtype:'ebike',violation:'none',jacket:0xd98a2b,pants:0x252a30,helmet:0xe6b235,box:0x29343b,noHelmet:false,far:true}))
+  yield
   const ebikeFarNoHelm=add(scooter({subtype:'ebike',violation:'no_helmet',jacket:0x728795,pants:0x2a2c30,hairStyle:'short',noHelmet:true,far:true}))
+  yield
   const ebikeFarOverload=add(scooter({subtype:'ebike',violation:'ebike_overload',jacket:0x5b6c7a,pants:0x2d3340,hairStyle:'short',overload:true,noHelmet:true,far:true}))
+  yield
   const ebikeFarOverloadHelm=add(scooter({subtype:'ebike',violation:'ebike_overload',jacket:0x5b6c7a,pants:0x2d3340,helmet:0xf0f0ea,hairStyle:'short',overload:true,noHelmet:false,far:true}))
+  yield
   const ebikeModFarFull=add(scooter({subtype:'ebike',violation:'illegal_mod',jacket:0x202733,pants:0x1b1e24,helmet:0x222831,illegalMod:true,noHelmet:false,far:true}))
+  yield
   const ebikeModFarNoHelm=add(scooter({subtype:'ebike',violation:'illegal_mod',jacket:0x202733,pants:0x1b1e24,hairStyle:'short',illegalMod:true,noHelmet:true,far:true}))
+  yield
   const ebikeModFarOverloadHelm=add(scooter({subtype:'ebike',violation:'ebike_overload',jacket:0x202733,pants:0x1b1e24,helmet:0x222831,illegalMod:true,overload:true,noHelmet:false,far:true}))
+  yield
   const ebikeModFarOverloadNoHelm=add(scooter({subtype:'ebike',violation:'ebike_overload',jacket:0x202733,pants:0x1b1e24,hairStyle:'short',illegalMod:true,overload:true,noHelmet:true,far:true}))
 
+  yield
   const bikeSoloHelmA=add(scooter({subtype:'bicycle',violation:'none',jacket:0xe9e7e1,pants:0x2d3340,helmet:0xf0f0ea,hairStyle:'short',noHelmet:false}))
+  yield
   const bikeSoloHelmB=add(scooter({subtype:'bicycle',violation:'none',jacket:0x6f8fae,pants:0x2a2c30,helmet:0x4b7496,hairStyle:'pony',noHelmet:false}))
+  yield
   const bikeSoloNoHelmA=add(scooter({subtype:'bicycle',violation:'no_helmet',jacket:0xe9e7e1,pants:0x2d3340,hairStyle:'short',noHelmet:true}))
+  yield
   const bikeSoloNoHelmB=add(scooter({subtype:'bicycle',violation:'no_helmet',jacket:0x6f8fae,pants:0x2a2c30,hairStyle:'pony',noHelmet:true}))
+  yield
   const bikeDoubleHelm=add(scooter({subtype:'bicycle',violation:'bike_double',jacket:0xa5bfce,pants:0x2d3340,helmet:0xf0f0ea,hairStyle:'short',bikeDouble:true,noHelmet:false}))
+  yield
   const bikeDoubleNoHelm=add(scooter({subtype:'bicycle',violation:'bike_double',jacket:0xa5bfce,pants:0x2d3340,hairStyle:'short',bikeDouble:true,noHelmet:true}))
 
+  yield
   const bikeFarSoloHelm=add(scooter({subtype:'bicycle',violation:'none',jacket:0xe9e7e1,pants:0x2d3340,helmet:0xf0f0ea,hairStyle:'short',noHelmet:false,far:true}))
+  yield
   const bikeFarSoloNoHelm=add(scooter({subtype:'bicycle',violation:'no_helmet',jacket:0xe9e7e1,pants:0x2d3340,hairStyle:'short',noHelmet:true,far:true}))
+  yield
   const bikeFarDoubleHelm=add(scooter({subtype:'bicycle',violation:'bike_double',jacket:0xa5bfce,pants:0x2d3340,helmet:0xf0f0ea,hairStyle:'short',bikeDouble:true,noHelmet:false,far:true}))
+  yield
   const bikeFarDoubleNoHelm=add(scooter({subtype:'bicycle',violation:'bike_double',jacket:0xa5bfce,pants:0x2d3340,hairStyle:'short',bikeDouble:true,noHelmet:true,far:true}))
 
   Object.assign(far,{

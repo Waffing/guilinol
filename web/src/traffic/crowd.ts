@@ -1,3 +1,4 @@
+import {backgroundSlot} from '../after-entry'
 import {touchUi} from '../ui/input-mode'
 import {mainDetail} from '../look/mirror-layer'
 import {clampOutsideShizijieNoPedZone} from '../shizijie-zone.ts'
@@ -153,6 +154,7 @@ function createRoundedBackpack(paletteIdx: number): THREE.Mesh {
 /** One street passer-by model: rigged character with its age look (hair tint, height and girth, student backpack). The street crowd and 小香港 B1 both build theirs here. */
 export async function buildPasserby(look:ReturnType<typeof randomPasserby>,random:()=>number,warm?:(root:THREE.Object3D)=>Promise<void>):Promise<PasserbyTemplate>{
   const mod=await import('../walk/character')
+  await backgroundSlot()
   const model=await mod.previewCharacter(look)
   const hairMesh=model.scene.userData.creatorHair as THREE.Object3D|undefined
   model.scene.userData={}

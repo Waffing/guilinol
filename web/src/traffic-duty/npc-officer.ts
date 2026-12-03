@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import type {Avatar} from '../../../lib/avatar'
+import {backgroundSlot} from '../after-entry'
 import {OFFICER_UNIFORM_OUTFIT, type EquippedOutfit} from '../game/catalog'
 import {avatar as figureConfig} from '../look/avatar'
 import {mainDetail} from '../look/mirror-layer'
@@ -816,7 +817,7 @@ export function mountJiefangOfficer(
   let currentYaw = yaw
 
   if (!opts?.proceduralOnly && typeof fetch === 'function') {
-    void Promise.all([characterModel(OFFICER_AVATAR), loadSharedPlayerIdleClip()])
+    void backgroundSlot().then(() => Promise.all([characterModel(OFFICER_AVATAR), loadSharedPlayerIdleClip()]))
       .then(([loaded, idleClip]) => {
         if (disposed || !loaded?.scene) return
         const modelScene = loaded.scene

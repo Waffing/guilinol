@@ -1,4 +1,5 @@
 import {record} from '../telemetry'
+import {nextTask} from '../after-entry'
 import {breadcrumb,captureSignal} from '../sentry'
 import {recoverFromChunkError,showRefreshPill} from '../ui/update-check'
 import {saveMpSpot} from '../mp-spot'
@@ -571,7 +572,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(!event.repeat)smokeAction()
   },true)
   let smoking:ReturnType<typeof smokeVisual>|undefined,puffSeq=0,dropSeq=0
+  // Physics setup, styling and the rest of the walker are each long: one task apiece (IDOK-781).
+  await nextTask()
   let outfitController=styleCharacter(figure,avatarRig,profile)
+  await nextTask()
   const TRAFFIC_VOLUNTEER_OUTFIT:EquippedOutfit={
     top:'top_traffic_volunteer',
     bottom:'bottom_traffic_duty',
@@ -1640,17 +1644,35 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let firstPersonHidden=false
   scene.add(figure);figure.visible=false;figure.scale.setScalar(1)
   const soleOffset=footMetrics.soleOffset, footTmp=new THREE.Vector3()
-  const lmFloorCache=new WeakMap<THREE.Group,{grid:Map<string,number[]>;large:number[]}>()
-  const _va=new THREE.Vector3(), _vb=new THREE.Vector3(), _vc=new THREE.Vector3(), _im=new THREE.Matrix4(), _inst=new THREE.Matrix4()
-  function getLandmarkFloorGrid(root:THREE.Group){
-    let cache=lmFloorCache.get(root)
-    if(!cache){
+  type FloorGrid={grid:Map<string,number[]>;large:number[]}
+  const lmFloorCache=new WeakMap<THREE.Group,FloorGrid|Generator<void,FloorGrid>>()
+  // IDOK-781: a big landmark takes hundreds of ms to index, so the index grows in 4 ms slices, at most one per 8 ms.
+  // Until it is done the figure stands on the collision floor instead of the visual one.
+  const FLOOR_SLICE_MS=4
+  let floorSliceAt=-Infinity
+  const _va=new THREE.Vector3(), _vb=new THREE.Vector3(), _vc=new THREE.Vector3(), _inst=new THREE.Matrix4()
+  function getLandmarkFloorGrid(root:THREE.Group):FloorGrid|undefined{
+    let entry=lmFloorCache.get(root)
+    if(entry&&'grid' in entry)return entry
+    const start=performance.now()
+    if(start-floorSliceAt<FLOOR_SLICE_MS*2)return
+    if(!entry){entry=buildLandmarkFloorGrid(root);lmFloorCache.set(root,entry)}
+    let step=entry.next()
+    while(!step.done&&performance.now()-start<FLOOR_SLICE_MS)step=entry.next()
+    floorSliceAt=performance.now()
+    if(!step.done)return
+    lmFloorCache.set(root,step.value)
+    return step.value
+  }
+  function* buildLandmarkFloorGrid(root:THREE.Group):Generator<void,FloorGrid>{
       const grid=new Map<string,number[]>(), large:number[]=[]
       root.updateMatrixWorld(true)
       const target=root.getObjectByName('lod0')??root
-      const addMeshTris=(pos:THREE.BufferAttribute|THREE.InterleavedBufferAttribute,idx:THREE.TypedArray|undefined,mat:THREE.Matrix4)=>{
+      const instance=new THREE.Matrix4()
+      const addMeshTris=function*(pos:THREE.BufferAttribute|THREE.InterleavedBufferAttribute,idx:THREE.TypedArray|undefined,mat:THREE.Matrix4):Generator<void,void>{
         const triCount=idx?idx.length/3:pos.count/3
         for(let t=0;t<triCount;t++){
+          if((t&255)===255)yield
           const i0=idx?idx[t*3]:t*3, i1=idx?idx[t*3+1]:t*3+1, i2=idx?idx[t*3+2]:t*3+2
           _va.fromBufferAttribute(pos,i0).applyMatrix4(mat)
           _vb.fromBufferAttribute(pos,i1).applyMatrix4(mat)
@@ -1674,21 +1696,22 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           }
         }
       }
+      const meshes:THREE.Mesh[]=[]
       target.traverse(node=>{
         if(!(node instanceof THREE.Mesh))return
         let p:THREE.Object3D|null=node
         while(p&&p!==root){if(/^collision/i.test(p.name)||p.userData.skipCollision)return;p=p.parent}
         if(/^collision/i.test(node.name)||node.userData.skipCollision)return
-        const pos=node.geometry.getAttribute('position'); if(!pos)return
+        meshes.push(node)
+      })
+      for(const node of meshes){
+        const pos=node.geometry.getAttribute('position'); if(!pos)continue
         const idx=(node.geometry.userData.fullIndex as THREE.TypedArray|undefined)??node.geometry.index?.array
         if(node instanceof THREE.InstancedMesh){
-          for(let i=0;i<node.count;i++){node.getMatrixAt(i,_inst);_im.multiplyMatrices(node.matrixWorld,_inst);addMeshTris(pos,idx,_im)}
-        }else addMeshTris(pos,idx,node.matrixWorld)
-      })
-      cache={grid,large}
-      lmFloorCache.set(root,cache)
-    }
-    return cache
+          for(let i=0;i<node.count;i++){node.getMatrixAt(i,_inst);instance.multiplyMatrices(node.matrixWorld,_inst);yield* addMeshTris(pos,idx,instance);yield}
+        }else yield* addMeshTris(pos,idx,node.matrixWorld)
+      }
+      return {grid,large}
   }
   function sampleFloorTris(tris:number[],x:number,z:number,baseY:number,best:number){
     for(let i=0;i<tris.length;i+=9){
@@ -1713,7 +1736,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       const ex=entry.position[0]+cx*Math.cos(a)+cz*Math.sin(a)
       const ez=entry.position[2]-cx*Math.sin(a)+cz*Math.cos(a)
       if(Math.hypot(ex-x,ez-z)>r+2)continue
-      const {grid,large}=getLandmarkFloorGrid(root)
+      const floor=getLandmarkFloorGrid(root)
+      if(!floor)continue
+      const {grid,large}=floor
       const tris=grid.get(cellKey)
       if(tris)best=sampleFloorTris(tris,x,z,baseY,best)
       if(large.length)best=sampleFloorTris(large,x,z,baseY,best)
