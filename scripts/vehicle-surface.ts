@@ -68,7 +68,23 @@ function tileSurface(world,entry,tunnels){
   return {ground:visibleGround,road:new Triangles(roads),deck:new Triangles(Float32Array.from({length:triangles*9},(_,i)=>data.readInt16LE(deckStart+2*i)/100))}
 }
 
-export function vehicleSurface(world,m){
+// Per-layer readings at one point, the way the walking physics sees them:
+// `carSupportAt` (web/src/walk/support.ts) picks a deck or landmark, then a
+// road, then terrain. Used by the grounding audit (IDOK-842).
+export function vehicleLayers(world,m){
+  const {tileAt,landmarks}=surfaceSources(world,m)
+  return (x:number,z:number)=>{
+    const ox=Math.floor(x/256)*256,oz=Math.floor(z/256)*256,tile=tileAt(ox,oz)
+    const lx=x-ox,lz=z-oz,landmark:number[]=[]
+    for(const mesh of landmarks.get(ox+','+oz)??[])if(!mesh.bikeDeck)landmark.push(...mesh.triangles.hits(x,z))
+    const road=tile.road.hits(lx,lz)
+    // Tunnel and cut floors are road colliders too (station-tunnels.ts).
+    for(const t of nearbyTunnels(m.tunnels??[],x,z)){const floor=floorLevel(t,x,z);if(floor!==undefined)road.push(floor)}
+    return {terrain:tile.ground(lx,lz),road,deck:tile.deck.hits(lx,lz),landmark}
+  }
+}
+
+function surfaceSources(world,m){
   const chunks=new Map(m.chunks.map(e=>[e.x+','+e.z,e])),cache=new Map()
   const tunnels=m.tunnels??[],landmarks=new Map<string,any[]>()
   const roles=JSON.parse(fs.readFileSync('pipeline/seam-surfaces.json','utf8'))
@@ -100,14 +116,23 @@ export function vehicleSurface(world,m){
         }
     }
   }
+  function tileAt(ox:number,oz:number){
+    const key=ox+','+oz
+    if(!cache.has(key)){
+      if(!chunks.has(key))throw Error('No rendered chunk at '+[ox,oz])
+      if(cache.size>=48)cache.delete(cache.keys().next().value)
+      cache.set(key,tileSurface(world,chunks.get(key),nearbyTunnels(tunnels,ox+128,oz+128)))
+    }
+    return cache.get(key)
+  }
+  return {tileAt,landmarks,tunnels}
+}
+
+export function vehicleSurface(world,m){
+  const {tileAt,landmarks,tunnels}=surfaceSources(world,m)
   return (x,z,lane,diagnostic?:{hidden:boolean,deck?:number,missingFloor?:boolean,road?:number,terrain?:number})=>{
     const ox=Math.floor(x/256)*256,oz=Math.floor(z/256)*256,key=ox+','+oz
-    if(!cache.has(key)){
-      if(!chunks.has(key))throw Error('No rendered chunk at '+[x,z])
-      if(cache.size>=48)cache.delete(cache.keys().next().value)
-      cache.set(key,tileSurface(world,chunks.get(key),nearbyTunnels(tunnels,x,z)))
-    }
-    const tile=cache.get(key),lx=x-ox,lz=z-oz
+    const tile=tileAt(ox,oz),lx=x-ox,lz=z-oz
     const local=nearbyTunnels(tunnels,x,z)
     for(const t of local){
       if(t.way!==lane.way)continue

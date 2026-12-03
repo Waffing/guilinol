@@ -7,7 +7,7 @@ import {releaseSourceGeometry,trafficModelsSliced,trafficMaterial,loadCarMeshes,
 import {crowd,getCrowdThinningZones} from './crowd'
 import {getActiveDutyTraffic, getDutyTrafficExclusionZone} from './duty-traffic'
 import {riderPool} from './rider-pool'
-import {alignWheels} from './wheel-pose'
+import {alignWheels,withDrawnGround} from './wheel-pose'
 import {BIKE_PIVOT} from './knock'
 import type {Blocker} from './overtake'
 import {interactions} from './interactions'
@@ -19,7 +19,7 @@ import {manholeCovers} from './manhole-covers'
 import {bollards} from './bollards'
 import {busStops} from './bus-stops'
 import {busShelterClearanceState} from './bus-shelter-clearance'
-import {drawnGround} from './drawn-ground'
+import {drawnGround,type DrawnGroundAt} from './drawn-ground'
 import {streetSurfaceMat} from '../streets'
 import {LANDMARK_SIGNAL_GROUPS,signalHeads} from './signal-heads'
 import {touchUi} from '../ui/input-mode'
@@ -107,6 +107,9 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const slotAlignedY=new Float64Array(SLOTS).fill(NaN)
   const slotAlignedPitch=new Float32Array(SLOTS)
   const slotAlignedRoll=new Float32Array(SLOTS)
+  // IDOK-842: beyond the walking physics the wheels read the ground as drawn (`wheelGround` in wheel-pose.ts).
+  let drawnForWheels:DrawnGroundAt|undefined
+  const wheelGround=withDrawnGround(sampleGround,(x,z,near,roadOnly)=>drawnForWheels?.(x,z,near,roadOnly))
   const FAR=75**2 // IDOK-253: detailed car meshes only near the camera, light stand-ins beyond 75 m
   const show=(slot:number,variant:Variant,x:number,y:number,z:number,yaw:number,scale:number,down=false,pitch=0,roll=0,motor?:'car'|'scooter',skipWheelAlign=false,lean=0)=>{
     const lod=models.far[variant.geometry],geometry=lod!==undefined&&(x-camera.position.x)**2+(z-camera.position.z)**2>FAR?lod:variant.geometry
@@ -117,8 +120,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     if(transforms[offset]===x&&transforms[offset+1]===y&&transforms[offset+2]===z&&transforms[offset+3]===yaw&&transforms[offset+4]===scale&&transforms[offset+5]===Number(down)&&transforms[offset+6]===pitch&&transforms[offset+7]===roll+lean)return
     transforms[offset]=x;transforms[offset+1]=y;transforms[offset+2]=z;transforms[offset+3]=yaw;transforms[offset+4]=scale;transforms[offset+5]=Number(down);transforms[offset+6]=pitch;transforms[offset+7]=roll+lean
     pose.position.set(x,y+(down?.16:0),z);pose.rotation.set(down?-Math.PI/2:pitch,yaw,roll+lean,'YXZ');pose.scale.setScalar(Math.max(scale,.001))
-    if(motor&&sampleGround&&!skipWheelAlign){
-      alignWheels(pose,models.geometries[variant.geometry].userData.wheels,sampleGround,motor==='car',lean)
+    if(motor&&!skipWheelAlign){
+      alignWheels(pose,models.geometries[variant.geometry].userData.wheels,wheelGround,motor==='car',lean)
       slotAlignedY[slot]=pose.position.y
       slotAlignedPitch[slot]=pose.rotation.x
       slotAlignedRoll[slot]=pose.rotation.z
@@ -184,6 +187,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   // on the ground as drawn (tile ground mesh / street surface layer, `drawn-ground.ts`) where that is known, else on the collider.
   // One reader of the ground as drawn, shared by the posts and the bus stops.
   const drawn=drawnGround(scene,streetSurfaceMat)
+  drawnForWheels=drawn
   // IDOK-595: ground curbside parked cars onto the drawn carriageway / road collider and match slopes.
   const parked=parkedGrounding<Variant>((item,y,pitch,roll)=>show(item.slot,item.variant,item.x,y,item.z,item.yaw,1,false,pitch,roll),sampleGround,drawn,surfaceAt,()=>curbside.touch())
   if(verify)mesh.userData.parkedGround=parked.probe
