@@ -159,8 +159,16 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   const loadMarks = (file:string)=>{loadBuildingMarks(file).then(loaded=>{marks = loaded; redraw()}).catch(error=>{console.warn('map buildings',error); setTimeout(()=>loadMarks(file),15000)})}
   if(host.manifest.distantBuildings) loadMarks(host.manifest.distantBuildings.file)
 
+  // IDOK-811：坐公交时，箭头指车头方向（相机此时是车厢里的自由视角），地图上画这趟车的线路。
+  const ridingRoute = ()=>{const id = document.body.dataset.bus ? document.body.dataset.busRoute : undefined; return id ? busRoutes.find(route=>route.id===id) : undefined}
+  const travel = {x:NaN,z:NaN,angle:0}
   function heading() {
     const w = host.walker()
+    if(w?.active&&ridingRoute()) {
+      const p = w.position, dx = p.x-travel.x, dz = p.z-travel.z
+      if(!(Math.abs(dx)+Math.abs(dz)<.6)) {if(Number.isFinite(dx)) travel.angle = Math.atan2(dx,dz); travel.x = p.x; travel.z = p.z}
+      return travel.angle
+    }
     if(w?.active) return Math.atan2(-Math.sin(w.yaw),-Math.cos(w.yaw))
     const d = host.camera.getWorldDirection(new THREE.Vector3()); return Math.atan2(d.x,d.z)
   }
@@ -214,10 +222,12 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     if(mini&&!regional&&!edge&&(!built.contains(x0,z0)||!built.contains(x1,z1)))requestMap('overview-edge.bin')
     ;(regional??edge)?.paint(g,x0,z0,x1,z1,scale,style)
     // 选中公交站：画出停靠线路的全程；点了某一路就只画那一路。压在雾上，未探索的路段也看得见走向。
+    // 坐在车上：小地图和大地图都只画这趟车的线路。
+    const riding = ridingRoute()
     const paintBusLines = ()=>{
-      if(mini||!pin?.bus) return
+      if(!riding&&(mini||!pin?.bus)) return
       g.save(); g.setTransform(scale*dpr,0,0,scale*dpr,(w/2-cx*scale)*dpr,(h/2-cz*scale)*dpr); g.lineCap = g.lineJoin = 'round'
-      const shown = busLine&&pin.bus.routes.some(route=>route.id===busLine)?pin.bus.routes.filter(route=>route.id===busLine):pin.bus.routes
+      const shown = riding?[riding]:!pin?.bus?[]:busLine&&pin.bus.routes.some(route=>route.id===busLine)?pin.bus.routes.filter(route=>route.id===busLine):pin.bus.routes
       for(const route of shown) {g.strokeStyle = C.halo; g.lineWidth = px(6.5); g.stroke(busRoutePath(route))}
       for(const route of shown) {g.strokeStyle = C.bus; g.lineWidth = px(3.2); g.stroke(busRoutePath(route))}
       g.restore()
@@ -277,6 +287,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     const fishSize = mini?11:17
     // 公交站是公共设施，没走到也显示。缩小时只留圆点，拉近到街区层级才是车标和站名。
     const busSize = mini?10:scale<.2?5:scale<.45?11:15
+    const ridingStops = new Set(riding?.stops.map(stop=>stop.stopId))
     const busPins = busMapStops.map(b=>({b,x:sx(b.x),y:sz(b.z)})).filter(o=>o.x>-20&&o.y>-20&&o.x<w+20&&o.y<h+20)
     if(scale>=.2) for(const o of busPins) taken.push([o.x-busSize/2,o.y-busSize/2,o.x+busSize/2,o.y+busSize/2])
     for(const o of shopPins) taken.push([o.x-shopSize/2-2,o.y-shopSize/2-2,o.x+shopSize/2+2,o.y+shopSize/2+2])
@@ -301,7 +312,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       g.save(); g.translate(x,y); g.rotate(r.label.angle); g.lineWidth = 3; g.strokeStyle = C.roadHalo; g.strokeText(r.n,0,0)
       g.fillStyle = C.inkSoft; g.fillText(r.n,0,0); g.restore()
     }
-    for(const o of busPins) drawBusMark(g,o.x,o.y,busSize,C.bus,C.paperText,!mini&&pin?.bus?.id===o.b.id)
+    for(const o of busPins) drawBusMark(g,o.x,o.y,busSize,C.bus,C.paperText,ridingStops.has(o.b.id)||!mini&&pin?.bus?.id===o.b.id)
     for(const o of fishPins) {
       const s = fishSize
       g.save(); g.translate(o.x,o.y)
@@ -645,7 +656,10 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     function axis(value:number,min:number,max:number,pixels:number){const half=pixels/(2*view.scale)
       return half*2>=max-min?(min+max)/2:Math.min(max-half,Math.max(min+half,value))}
     view.x=axis(view.x,northwest.x,southeast.x,sheet.clientWidth);view.z=axis(view.z,northwest.z,southeast.z,sheet.clientHeight)}
+  // 坐车时打开大地图，画面跟着车走；一拖动或搜索就停。
+  let followMe = false
   function open() {
+    followMe = true
     sheet.querySelectorAll<HTMLElement>('.atlas-docks').forEach(el=>{el.hidden=getPlayMode()==='solo'})
     const start=performance.now()
     requestMap('overview.bin')
@@ -679,7 +693,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     }
     redraw()
   }
-  function focus(x:number,z:number,scale=Math.max(view.scale,1.1)){view.x = x; view.z = z; view.scale = scale; clampView()}
+  function focus(x:number,z:number,scale=Math.max(view.scale,1.1)){followMe = false; view.x = x; view.z = z; view.scale = scale; clampView()}
   input.oninput = ()=>{
     const q = input.value.trim()
     const hits:{name:string,sub:string,x:number,z:number,spot?:Spot,landmark?:MapLandmark,dock?:WaterDock,shop?:ShopTriggerDef,bus?:BusMapStop,line?:string}[] = q?[
@@ -708,10 +722,10 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   }
   input.onkeydown = event=>{if(event.key==='Enter') results.querySelector<HTMLElement>('li:not(.none)')?.click(); if(event.key==='Escape'){event.stopPropagation(); close()}}
   sheet.querySelector<HTMLButtonElement>('.atlas-close')!.onclick = close
-  sheet.querySelector<HTMLButtonElement>('.atlas-here')!.onclick = ()=>{const p = here(); focus(p.x,p.z,view.scale); redraw()}
+  sheet.querySelector<HTMLButtonElement>('.atlas-here')!.onclick = ()=>{const p = here(); focus(p.x,p.z,view.scale); followMe = true; redraw()}
   // Pan / zoom / tap
   const pointers = new Map<number,{x:number,y:number}>(); let moved = 0, pinch = 0
-  canvas.onpointerdown = e=>{safeSetPointerCapture(canvas,e.pointerId); pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); moved = 0
+  canvas.onpointerdown = e=>{followMe = false; safeSetPointerCapture(canvas,e.pointerId); pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); moved = 0
     if(pointers.size===2){const [a,b] = [...pointers.values()]; pinch = Math.hypot(a.x-b.x,a.y-b.y)}}
   canvas.onpointermove = e=>{const last = pointers.get(e.pointerId); if(!last) return
     if(pointers.size===1){view.x -= (e.clientX-last.x)/view.scale; view.z -= (e.clientY-last.y)/view.scale; moved += Math.abs(e.clientX-last.x)+Math.abs(e.clientY-last.y)}
@@ -737,7 +751,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       else setPin({x,z,name:atlas.roadAt(x,z,40)?.name ?? '这里'})
     }}
   canvas.onpointercancel = e=>{pointers.delete(e.pointerId); pinch = 0}
-  canvas.onwheel = e=>{e.preventDefault(); const r = canvas.getBoundingClientRect(), ox = e.clientX-r.left-r.width/2, oy = e.clientY-r.top-r.height/2
+  canvas.onwheel = e=>{e.preventDefault(); followMe = false; const r = canvas.getBoundingClientRect(), ox = e.clientX-r.left-r.width/2, oy = e.clientY-r.top-r.height/2
     const before = {x:view.x+ox/view.scale,z:view.z+oy/view.scale}; view.scale *= Math.exp(-e.deltaY*.0015); clampView()
     view.x = before.x-ox/view.scale; view.z = before.z-oy/view.scale; clampView(); redraw()}
   addEventListener('resize',redraw)
@@ -746,7 +760,8 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     if(e.code==='Escape'&&!sheet.hidden){close();return}
     if(e.code==='KeyM'&&!e.repeat){
       if(!sheet.hidden){close();return}
-      if(!isGlobalHotkeyBlocked(e.target)) open()
+      // 不拦默认行为的话，打开后搜索框拿到焦点，这一下的「m」会打进去
+      if(!isGlobalHotkeyBlocked(e.target)){e.preventDefault(); open()}
     }
   })
 
@@ -758,6 +773,6 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
 
   let clock = 0
   return {paint, contains:built.contains, extent:atlas.extent, roadAt:atlas.roadAt.bind(atlas), open, close, get active(){return !sheet.hidden}, get navTarget(){return navTarget}, setNavTarget:(next:typeof navTarget,notify=true)=>{navTarget=next;if(notify)ui.onNav?.(navTarget);drawMini(true);redraw()}, roadName:()=>lastRoad, search:(q:string)=>{input.value = q; input.oninput?.(new Event('input'))},
-    tick(dt:number){clock += dt; if(clock<.2) return; clock = 0; if(pin?.peer){const live = roster().players.find(p=>p.id===pin!.peer!.id); if(live){pin.x = live.x; pin.z = live.z}} if(document.body.dataset.photo!=='on') drawMini(); if(!sheet.hidden&&!pointers.size) redraw()}}
+    tick(dt:number){clock += dt; if(clock<.2) return; clock = 0; if(followMe&&!sheet.hidden&&ridingRoute()){const p = here(); view.x = p.x; view.z = p.z; clampView()} if(pin?.peer){const live = roster().players.find(p=>p.id===pin!.peer!.id); if(live){pin.x = live.x; pin.z = live.z}} if(document.body.dataset.photo!=='on') drawMini(); if(!sheet.hidden&&!pointers.size) redraw()}}
 }
 import {registerPageUI} from '../capture-page'
