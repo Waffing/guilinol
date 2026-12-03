@@ -272,6 +272,16 @@ def main():
                 passed = shape.covers(mouth) and shape.centroid.distance(mouth)<3 and 80<shape.area<140
             row.update(reference=ref,projectedAreaM2=round(shape.area,2),status='pass' if passed else 'fail')
             continue
+        if key == 'beiji_square':
+            shape = footprint(ROOT/'public'/spec['model'],entry)
+            # The mapped square occupies the middle of a live intersection.
+            # Paint belongs on the approaches, outside this open central area.
+            centre = Point(-440,-2768)
+            perimeter = centre.buffer(40).difference(centre.buffer(6))
+            passed = perimeter.covers(shape) and 70<shape.area<230
+            row.update(reference='way/687025326 and orthophoto',paintAreaM2=round(shape.area,2),
+                       status='pass' if passed else 'fail')
+            continue
         if key in ('shoufo_pagoda', 'chuanshan_gate', 'xiaodongjiang_bank'):
             model = ROOT/'public'/spec['model']
             if key == 'shoufo_pagoda':

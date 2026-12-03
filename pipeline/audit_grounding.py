@@ -167,6 +167,13 @@ def measurements(model, surface, sample_region=None, wall_corners=None):
     terrain = np.array([g for g, _ in samples])
     levels = np.array([np.nan if w is None else w for _, w in samples])
     support = terrain.copy()
+    if surface.name == 'beiji_square':
+        from seam_streets import Streets
+        streets = Streets(surface.surface)
+        for i,(x,_,z) in enumerate(pts):
+            paved,kinds = streets.at(surface.x+x,surface.z+z)
+            if kinds:
+                support[i] = max(support[i],paved-surface.y)
     if surface.name == 'zhongshan_road':
         from landmarks.yangqiao import deck_faces
         for face in deck_faces():
