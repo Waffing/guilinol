@@ -4,6 +4,7 @@ import {isRendererContextLost,warmShaders} from './shader-warmup'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js'
 import {nightLit} from './look/night'
+import {MAIN_DETAIL_LAYER} from './look/mirror-layer'
 import {airportLook} from './look/airport'
 import {sharedKtx2Loader} from './look/tiles'
 import {bindStreetSurface,streetSurfaceMat} from './streets'
@@ -498,6 +499,7 @@ export function landmarkStream(
       if(/^collision/i.test(node.name))node.visible=false
       if(!(node instanceof THREE.Mesh))return
       const original=node.material,kind=surfaces[original.name]
+      if(original.name==='culture_curtain_glass')node.layers.set(MAIN_DETAIL_LAYER)
       // These panes are single sheets seen from either side of the footbridge.
       if(original.name==='guilin_station_glass')original.forceSinglePass=true
       if(original===streetSurfaceMat)return
