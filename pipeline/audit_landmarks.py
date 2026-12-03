@@ -569,6 +569,7 @@ def main():
         window=None
         if key=='gunanmen':ref='way/521248472';window=(-.8,-12,12);row['component']='gate'
         if key=='central_square':ref='way/675177179';row['component']='gymnasium'
+        ref=spec.get('auditFootprint',ref)
         element=osm.get(ref) if isinstance(ref,str) else None
         if not element:continue
         tags=element.get('tags',{})
@@ -590,8 +591,12 @@ def main():
             grade=Grade(name,area(element).centroid)
             elevation=float(grade.samples.max()-grade.datum)+(7.5 if name in ('t1','t2') else 2.5)
         component_box=((-22,3,-3),(22,7,3)) if key=='zhuangyuan_gallery' else None
+        if 'auditFootprint' in spec:
+            elevation=None
         shape=footprint(ROOT/'public'/spec['model'],entry,window,elevation,component_box)
         row['measurement']='visible deck projection' if elevation is None else f'wall section at local y={elevation} m'
+        if 'auditFootprint' in spec:
+            row['measurement']='visible exterior projection including open courtyards'
         reference=area(element)
         if reference.is_empty:reference=LineString(points(element))
         if key in BRIDGES:
