@@ -7,6 +7,7 @@ import {streetFenceMat, streetFurnitureGeo, streetFurnitureMat, streetSurfaceMat
 import type {Tile} from './world'
 import {vehicleModel} from './walk/vehicle-model'
 import {look} from './look/config'
+import {addLamps, removeLamps, updateLampPools} from './look/lamp-pools'
 import {flags} from './debug'
 import {tunnelLiningMaterial,tunnelLightMaterial} from './station-tunnels'
 import {freezeStatic} from './static-freeze'
@@ -587,6 +588,7 @@ export class ChunkBatcher {
     if(input.streetSurface) shiftPositions(input.streetSurface,tile.x,tile.z)
     if(input.streetFence) shiftPositions(input.streetFence,tile.x,tile.z)
     for(const mats of [input.furnitureMatrices,input.parked])for(let i=0;i<mats.length;i+=16) { mats[i+12]+=tile.x; mats[i+14]+=tile.z }
+    addLamps(tile,input.furnitureMatrices)
     input.parked = filterExcludedParkedBikes(input.parked)
     this.items.set(tile,input)
     const key = bucketKey(tile)
@@ -625,6 +627,7 @@ export class ChunkBatcher {
   remove(tile:Tile) {
     if(this.items.get(tile)?.tunnelLining)this.tunnelDirty=true
     if(!this.items.delete(tile)) return
+    removeLamps(tile)
     const key = bucketKey(tile)
     const bucket = this.buckets.get(key)
     if(!bucket) return
@@ -659,6 +662,7 @@ export class ChunkBatcher {
   }
 
   update(focus:THREE.Vector3, camera:THREE.PerspectiveCamera, mirrorLevel=148, range?:{cullHorizon?:number; buildingFarLod?:number; streetRadius?:number}) {
+    updateLampPools(camera.position.x,camera.position.z)
     const cullHorizon = range?.cullHorizon ?? look.fogHorizonTo
     const buildingFarLod = range?.buildingFarLod ?? 280
     const streetRadius = range?.streetRadius ?? 300

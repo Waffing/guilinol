@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import {look} from './config'
 import {shareAtmosphere} from './atmosphere'
 import {atmo} from './time'
+import {lampUniforms} from './lamp-pools'
 
 // M3 夜景: everything here is emissive driven by atmo.uNight (0 day → 1 night), so the same
 // materials carry day and night; lights also show up in the water mirror for free.
@@ -27,34 +28,38 @@ totalEmissiveRadiance += (vPick > .55 ? uJade : uWarm) * uNight * .09 * (1. - sm
 
 
 // Phase 2 湿路面 (shared by street surfaces and landmark paving): rain darkens the ground; at night each
-// lamp pool (22 m grid, \`cell\`/\`f\`) mirrors as a long streak pointing at the camera, half of them tinted
-// by a neon colour. Needs vFogWorld, uRain, uNight, uLamp, uNeon[6] and \`flatG\` (1 on level ground).
-const LAMP_FIELD = `float lampDetail = (1. - smoothstep(18., 65., abs(cameraPosition.y - vFogWorld.y)))
+// lamp pool mirrors as a long streak pointing at the camera, half of them tinted by a neon colour.
+// Needs vFogWorld, uRain, uNight, uLamp, uNeon[6] and `flatG` (1 on level ground).
+// Pools sit under real lamp heads (lamp-pools.ts). Ground no lamp reaches keeps an even skyglow wash, and
+// beyond the detail range everything settles to the average so pools never shimmer from the air.
+const LAMP_PARS = 'uniform sampler2D uLampMap; uniform vec3 uLampRect;'
+const LAMP_FIELD = `vec4 lampTexel = texture2D(uLampMap, (vFogWorld.xz - uLampRect.xy) * uLampRect.z);
+  vec2 f = (lampTexel.rg * 255. - 128.) / 127. * .5;
+  float lampDetail = (1. - smoothstep(18., 65., abs(cameraPosition.y - vFogWorld.y)))
     * (1. - smoothstep(55., 150., distance(cameraPosition, vFogWorld)));
-  float pool = mix(.184, 1. - smoothstep(.06, .4, length(f)), lampDetail);`
+  float pool = mix(.184, .14 + .72 * lampTexel.b, lampDetail);`
 
 const WET_GLSL = `if (uRain > .01) {
     diffuseColor.rgb *= mix(1., ${look.streets.wetDarken.toFixed(2)}, uRain);
     vec2 vd = normalize(vFogWorld.xz - cameraPosition.xz + 1e-4);
     float along = dot(f, vd), across = dot(f, vec2(-vd.y, vd.x));
     float near = 1. - smoothstep(60., 260., length(vFogWorld.xz - cameraPosition.xz));
-    float streak = exp(-across * across / .0011) * smoothstep(-.48, -.12, along) * (1. - smoothstep(-.02, .06, along));
-    float cellHash = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+    float streak = exp(-across * across / .0011) * smoothstep(-.48, -.12, along) * (1. - smoothstep(-.02, .06, along)) * smoothstep(.02, .3, lampTexel.b);
+    float cellHash = lampTexel.a;
     vec3 tint = cellHash > .5 ? uNeon[int(min(5., floor(fract(cellHash * 9.7) * 6.)))] : uLamp;
-    totalEmissiveRadiance += uRain * uNight * flatG * (tint * streak * 1.2 * near * lampDetail + mix(uLamp, tint, lampDetail) * .01);
+    totalEmissiveRadiance += uRain * uNight * flatG * (tint * streak * 1.2 * near * lampDetail + uLamp * .01);
   }`
 
-// Street surfaces: pools of sodium light every ~22 m plus a faint wash; lamp heads (the .32×.42 boxes
+// Street surfaces: pools of sodium light under each street lamp plus a faint wash; lamp heads (the .32×.42 boxes
 // in the street furniture batch) glow.
 export function nightStreets(surface:THREE.Material, furniture:THREE.Material) {
   surface.onBeforeCompile = (shader:Shader)=>{
     shareAtmosphere(shader); shader.uniforms.uLamp = {value:c(look.roadLight)}
-    shader.uniforms.uNeon = {value:look.buildings.neon.map(c)}
+    shader.uniforms.uNeon = {value:look.buildings.neon.map(c)}; Object.assign(shader.uniforms,lampUniforms)
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>',`#include <common>
-uniform float uNight; uniform vec3 uLamp; uniform float uRain; uniform vec3 uNeon[6];`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+${LAMP_PARS} uniform float uNight; uniform vec3 uLamp; uniform float uRain; uniform vec3 uNeon[6];`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
 #ifdef USE_FOG
-{ vec2 cell = floor(vFogWorld.xz / 22.), f = vFogWorld.xz / 22. - cell - .5;
-  vec2 bridgeDelta=vFogWorld.xz-vec2(-1598.667,-184.880);
+{ vec2 bridgeDelta=vFogWorld.xz-vec2(-1598.667,-184.880);
   float station=dot(bridgeDelta,vec2(.96815,.25038));
   if(vSurface<.5 && station>65. && station<71. && abs(dot(bridgeDelta,vec2(-.25038,.96815)))<7.4)
     diffuseColor.rgb=vec3(.37,.095,.075);
@@ -73,7 +78,7 @@ uniform float uNight; uniform vec3 uLamp; uniform float uRain; uniform vec3 uNeo
   }
 #endif`)
   }
-  surface.customProgramCacheKey = ()=>'guilinol-street-night-5'
+  surface.customProgramCacheKey = ()=>'guilinol-street-night-6'
   furniture.onBeforeCompile = (shader:Shader)=>{
     shareAtmosphere(shader); shader.uniforms.uLamp = {value:c(look.roadLight)}
     shader.vertexShader = shader.vertexShader.replace('#include <common>',`#include <common>
@@ -179,12 +184,11 @@ export {atmo}
 function landmarkNight(material:THREE.Material) {
   material.onBeforeCompile = (shader:Shader)=>{
     shareAtmosphere(shader)
-    Object.assign(shader.uniforms,{uLamp:{value:c(look.roadLight)},uNeon:{value:look.buildings.neon.map(c)},uWarm:{value:c(look.buildings.windowWarm)}})
+    Object.assign(shader.uniforms,lampUniforms,{uLamp:{value:c(look.roadLight)},uNeon:{value:look.buildings.neon.map(c)},uWarm:{value:c(look.buildings.windowWarm)}})
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>',`#include <common>
-uniform float uNight; uniform vec3 uLamp; uniform float uRain; uniform vec3 uNeon[6]; uniform vec3 uWarm;`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+${LAMP_PARS} uniform float uNight; uniform vec3 uLamp; uniform float uRain; uniform vec3 uNeon[6]; uniform vec3 uWarm;`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
 #ifdef USE_FOG
-{ vec2 cell = floor(vFogWorld.xz / 22.), f = vFogWorld.xz / 22. - cell - .5;
-  vec3 gn = normalize(cross(dFdx(vFogWorld), dFdy(vFogWorld)));
+{ vec3 gn = normalize(cross(dFdx(vFogWorld), dFdy(vFogWorld)));
   float flatG = smoothstep(.75, .95, abs(gn.y));
   ${LAMP_FIELD}
   totalEmissiveRadiance += uLamp * uNight * (.045 + .36 * pool) * flatG * (1. - .35 * uRain);
@@ -198,5 +202,5 @@ uniform float uNight; uniform vec3 uLamp; uniform float uRain; uniform vec3 uNeo
   } }
 #endif`)
   }
-  material.customProgramCacheKey = ()=>'guilinol-landmark-night-3'
+  material.customProgramCacheKey = ()=>'guilinol-landmark-night-4'
 }
