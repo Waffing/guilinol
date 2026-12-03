@@ -2,6 +2,7 @@
 // 与飞行摇杆分开——它只转姿态，不改位移；松手后自动补到最近的整圈，把动作做完整。
 // 纯函数，不依赖 three，方便单测。
 
+/** 正方向与飞行摇杆一致：roll>0 向右滚，pitch>0 机头向下（前空翻）。 */
 export interface Acro { roll:number; pitch:number }
 export const ACRO_CENTER:Acro = {roll:0,pitch:0}
 
@@ -17,17 +18,17 @@ export interface AcroState {
 
 const TURN = Math.PI * 2
 const RATE = 4.6        // rad/s，约 0.73 圈/秒，按住一圈半秒左右
-const SETTLE = 7        // 补圈/回正的追赶速度
+const SETTLE = 7        // 补圈/回正收尾时的追赶速度
+const SETTLE_RATE = 5.5 // rad/s，补圈限速：只比跟手略快，不会一松手就甩过去
+const SLIP = .35        // rad（约 20°），离上一个整圈不到这么多就退回去，拇指带偏的另一轴不会多翻一圈
 
 const clamp1 = (value:number) => Number.isFinite(value) ? Math.max(-1,Math.min(1,value)) : 0
 
-/** 松手后补到最近的整圈：转过一点就补完这圈，而不是半途弹回去。 */
+/** 松手后补到整圈：转过 SLIP 就补完这圈，没到就退回上一个整圈。 */
 function settleTarget(angle:number):number {
-  if (Math.abs(angle) < .04) return 0
-  const turns = angle / TURN
-  const nearest = Math.round(turns)
-  if (Math.abs(turns - nearest) < 1e-4) return angle
-  return Math.sign(angle) * (Math.floor(Math.abs(turns)) + 1) * TURN
+  const size = Math.abs(angle)
+  const done = Math.floor(size / TURN)
+  return Math.sign(angle) * (size - done * TURN < SLIP ? done : done + 1) * TURN
 }
 
 function stepAxis(angle:number, target:number, input:number, dt:number):{angle:number,target:number} {
@@ -40,7 +41,8 @@ function stepAxis(angle:number, target:number, input:number, dt:number):{angle:n
   // 刚松手那一帧：目标还等于当前角度，锁一个整圈；之后只追这个目标，不再重锁。
   let goal = target
   if (Math.abs(target - angle) < 1e-6) goal = settleTarget(angle)
-  let next = angle + (goal - angle) * Math.min(1,SETTLE * dt)
+  const move = (goal - angle) * Math.min(1,SETTLE * dt)
+  let next = angle + Math.max(-SETTLE_RATE * dt,Math.min(SETTLE_RATE * dt,move))
   if (Math.abs(goal - next) < .001) next = goal
   return {angle:next, target:goal}
 }
@@ -57,10 +59,12 @@ export function stepAcro(state:AcroState, dt:number, input:Acro):void {
     state.acroRollTarget = state.acroPitchTarget = 0
     return
   }
-  const roll = stepAxis(state.acroRoll,state.acroRollTarget,input.roll,step)
+  // 降落途中不再接杆，只把手上这圈补完。
+  const stick = state.phase === 'landing' ? ACRO_CENTER : input
+  const roll = stepAxis(state.acroRoll,state.acroRollTarget,stick.roll,step)
   state.acroRoll = roll.angle
   state.acroRollTarget = roll.target
-  const pitch = stepAxis(state.acroPitch,state.acroPitchTarget,input.pitch,step)
+  const pitch = stepAxis(state.acroPitch,state.acroPitchTarget,stick.pitch,step)
   state.acroPitch = pitch.angle
   state.acroPitchTarget = pitch.target
 }

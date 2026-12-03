@@ -219,8 +219,8 @@
 .rc .rc-stick::before{content:"";position:absolute;inset:26%;border-radius:50%;border:1px solid var(--ui-line)}
 .rc .rc-stick i{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;
   background:var(--ui-paper);box-shadow:inset 0 0 0 3px var(--ui-paper),inset 0 0 0 4px var(--ui-jade-500);transition:transform .05s linear}
-/* 特技翻滚摇杆：居中、朱色区分，配一个「翻滚」标签。 */
-.rc .rc-stick.rc-acro{width:88px;height:88px;border-color:color-mix(in srgb,var(--ui-seal) 55%,var(--ui-line-strong));
+/* 特技翻滚摇杆：靠在右摇杆内侧、朱色区分，正中留给快门；竖屏两侧放不下才居中。 */
+.rc .rc-stick.rc-acro{width:88px;height:88px;margin:0 16px 0 auto;align-self:center;border-color:color-mix(in srgb,var(--ui-seal) 55%,var(--ui-line-strong));
   background:
     linear-gradient(var(--ui-seal),var(--ui-seal)) 50% 5px/1.5px 6px no-repeat,
     linear-gradient(var(--ui-seal),var(--ui-seal)) 50% calc(100% - 5px)/1.5px 6px no-repeat,
@@ -228,8 +228,8 @@
     linear-gradient(var(--ui-seal),var(--ui-seal)) calc(100% - 5px) 50%/6px 1.5px no-repeat,
     color-mix(in srgb,var(--ui-surface) 58%,transparent)}
 .rc .rc-stick.rc-acro i{box-shadow:inset 0 0 0 3px var(--ui-paper),inset 0 0 0 4px var(--ui-seal)}
-.rc .rc-acro-label{position:absolute;left:0;right:0;bottom:-14px;text-align:center;font-size:10px;letter-spacing:.1em;
-  color:var(--ui-seal);text-shadow:0 1px 3px var(--ui-surface)}
+.rc .rc-acro-label{position:absolute;left:50%;top:-17px;transform:translateX(-50%);padding:1px 7px;border-radius:var(--ui-r-xs);font-size:10px;line-height:14px;
+  letter-spacing:.1em;white-space:nowrap;color:var(--ui-paper);background:var(--ui-seal);pointer-events:none}
 
 /* ---------- 空中导航：墨青匾 + 雷达 + 目标距离 ---------- */
 .rc .rc-nav{position:absolute;left:calc(14px + env(safe-area-inset-left));top:calc(144px + env(safe-area-inset-top));
@@ -322,6 +322,7 @@
   .rc .rc-actions button{padding:5px 10px;font-size:11px}
   .rc .rc-readout{bottom:calc(104px + env(safe-area-inset-bottom));font-size:10.5px}
   .rc .rc-stick{width:92px;height:92px}
+  .rc .rc-stick.rc-acro{width:78px;height:78px}
   .rc .rc-sticks{bottom:calc(46px + env(safe-area-inset-bottom));padding:0 14px}
   .rc.rc-pro .rc-sticks{bottom:calc(74px + env(safe-area-inset-bottom))}
   .rc.rc-simple .rc-sticks{bottom:calc(28px + env(safe-area-inset-bottom));padding:0 18px}
@@ -350,6 +351,7 @@
   .rc .rc-horizon{width:min(50vw,220px)}
   .rc.rc-pro .rc-sticks{bottom:calc(120px + env(safe-area-inset-bottom))}
   .rc .rc-stick{width:96px;height:96px}
+  .rc .rc-stick.rc-acro{width:80px;height:80px;margin:0}
 }
 /* 无人机没在遥控时：场景里的小提示 */
 .drone-hint{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);

@@ -246,7 +246,7 @@ try {
 
   // 6) touch stick banks the aircraft
   const stick = await page.evaluate(() => {
-    const pad = document.querySelectorAll('.rc .rc-stick')[1]
+    const pad = document.querySelector('.rc .rc-stick[data-side="right"]')
     const rect = pad.getBoundingClientRect()
     return {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, w: rect.width}
   })

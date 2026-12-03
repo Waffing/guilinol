@@ -9,7 +9,7 @@ import {DRONE_IDS, drone, type DroneId} from './specs'
 import {buildDroneAsync, disposeDrone, spinProps, type DroneMesh} from './models'
 import {createFlight, cancelReturn, landNow, lensPose, liftOff, requestHome, stepFlight, telemetry, type Flight, type Sticks} from './flight'
 import {PilotInput, type DroneAction} from './input'
-import {stepAcro, acroDegrees, ACRO_CENTER, type Acro} from './acro'
+import {stepAcro, ACRO_CENTER, type Acro} from './acro'
 import {createRc, type RcView} from './rc-ui'
 import {createNav, type NavMark, type NavTarget, type NavView} from './radar'
 import {createRoute, type RouteView} from './route'
@@ -823,6 +823,7 @@ export function droneMode(host:Host, deps:{
     // IDOK-589: 上一趟下机时如果摇杆没回中（手指滑出垫子、pointercancel 丢了），
     // 或者 W 还按着，这些残留会让新起的飞机「自己往某个方向飞」。进遥控一律先归零。
     input.reset()
+    acroInput = {...ACRO_CENTER}
     near.front = near.back = near.left = near.right = Infinity
     obstacle = 0
     wasBlocked = false
@@ -899,6 +900,7 @@ export function droneMode(host:Host, deps:{
     endCarry()
     input.enabled = false
     input.detach()
+    acroInput = {...ACRO_CENTER}
     if (recording) { void stopRecord() }
     rc?.root.remove()
     rc = null
@@ -1641,7 +1643,8 @@ export function droneMode(host:Host, deps:{
     flight.gimbal += THREE.MathUtils.clamp(gimbalTarget - flight.gimbal,-18 * dt,18 * dt)
     mesh.root.position.copy(flight.pos)
     // 特技翻滚：在机体自身坐标系里先俯仰再横滚，最后叠加偏航（YXZ 顺序）。
-    mesh.root.rotation.set(flight.acroPitch,flight.yaw,flight.acroRoll,'YXZ')
+    // three 里 +z 是左滚、+x 是抬头，所以都取反，推右就右滚、推前就低头。
+    mesh.root.rotation.set(-flight.acroPitch,flight.yaw,-flight.acroRoll,'YXZ')
     const throttle = flight.phase === 'landed' ? .06 : .5 + Math.min(.5,Math.hypot(flight.vel.x,flight.vel.y,flight.vel.z) / Math.max(1,flight.spec.speed))
     spinProps(mesh,dt,throttle)
     mesh.gimbal.rotation.x = THREE.MathUtils.degToRad(flight.gimbal) * .35
@@ -1669,7 +1672,7 @@ export function droneMode(host:Host, deps:{
       // IDOK-526: the 傻瓜式 remote is the only one steered by the mouse/finger — add its look offset.
       const simple = flight.spec.rc === 'simple'
       // 特技翻滚：第一视角相机跟着机体一起转，桶滚时地平线会翻过来（真机 FPV 就是这么看的）。
-      host.camera.rotation.set(lens.pitch + flight.acroPitch + (simple ? lookPitch : 0),lens.yaw + (simple ? lookYaw : 0),flight.acroRoll,'YXZ')
+      host.camera.rotation.set(lens.pitch - flight.acroPitch + (simple ? lookPitch : 0),lens.yaw + (simple ? lookYaw : 0),-flight.acroRoll,'YXZ')
       host.camera.updateMatrixWorld()
       // IDOK-613: 附近可挂载物跟着飞机走，人/车进入 28 m 就出现在面板里。
       if (performance.now() >= mountScanAt) {

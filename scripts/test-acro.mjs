@@ -57,3 +57,29 @@ test('acroDegrees 归一化到 [-180,180)', () => {
   assert.equal(acroDegrees(-Math.PI/2),-90)
   assert.equal(acroDegrees(Math.PI*3),-180)
 })
+
+test('松手补圈限速：不会一帧甩过去', () => {
+  const s = state()
+  hold(s,.2,{roll:1,pitch:0})
+  for (let i = 0; i < 60; i++) {
+    const before = s.acroRoll
+    stepAcro(s,.05,ACRO_CENTER)
+    assert.ok(Math.abs(s.acroRoll - before) <= 5.5 * .05 + 1e-9, `step=${s.acroRoll - before}`)
+  }
+  assert.ok(Math.abs(s.acroRoll - Math.PI*2) < .01, `roll=${s.acroRoll}`)
+})
+
+test('横滚时带偏的一点俯仰退回去，不会多翻一个筋斗', () => {
+  const s = state()
+  hold(s,.8,{roll:1,pitch:.06})
+  hold(s,3,ACRO_CENTER)
+  assert.ok(Math.abs(s.acroPitch) < .01, `pitch=${s.acroPitch}`)
+  assert.ok(Math.abs(s.acroRoll - Math.PI*2) < .01, `roll=${s.acroRoll}`)
+})
+
+test('降落途中不接杆，只补完当前这圈', () => {
+  const s = {...state(),phase:'landing'}
+  hold(s,1,{roll:1,pitch:1})
+  assert.equal(s.acroRoll,0)
+  assert.equal(s.acroPitch,0)
+})
