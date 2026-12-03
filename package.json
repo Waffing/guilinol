@@ -39,6 +39,7 @@
     "audit:seams": "uv run --locked python pipeline/audit_seams.py",
     "audit:storefronts": "node --import tsx scripts/city-upgrade/ground-storefronts.ts --check",
     "test:underpass": "node --import tsx --test scripts/test-minzu-underpass.mjs",
+    "test:portal-streets": "node --import tsx --test scripts/test-portal-streets.mjs",
     "test:marking-seams": "node --import tsx --test scripts/test-marking-seams.mjs",
     "test:merge-gap": "node --import tsx --test scripts/test-merge-gap.mjs",
     "test:tree-thinning": "node --import tsx --test scripts/test-tree-thinning.mjs",

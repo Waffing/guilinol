@@ -29,7 +29,7 @@ import {urbanGround} from './look/urban-ground'
 import {chunkWater, farWater} from './look/water'
 import type {TileBatchInput} from './batch'
 import type {Peaks} from './peaks'
-import {cutStairwellStreets,getRegisteredShizijieUnderground,groundStairwellsReady,joinPortalRoads,tunnelGeometry,type GroundCutout,type ShizijieUnderpass,type Tunnel} from './tunnels'
+import {cutPortalStreets,cutStairwellStreets,getRegisteredShizijieUnderground,groundStairwellsReady,joinPortalRoads,tunnelGeometry,type GroundCutout,type ShizijieUnderpass,type Tunnel} from './tunnels'
 import {gradeRenminShoulder,gradeWangchengShoulder,isRenminTile,isWangchengTerrainTile,repairBridgeDeck,setBridgeRepairKeepouts} from './ground-repair'
 import {freezeStatic} from './static-freeze'
 
@@ -551,6 +551,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   if(paths[7]?.length)paths[7]=await plantedBeds(tile,paths[7],signal)
   const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,widened.stubs.size?tile.roadbeds?.filter(index=>!widened.stubs.has(index)):tile.roadbeds,[tile.x,tile.z],deckLine,deck)
   if(tunnels)joinPortalRoads(tile,tunnels,[streets.road,streets.sidewalk,...(streets.surface?[streets.surface.getAttribute('position').array as Float32Array]:[])])
+  if(tunnels)cutPortalStreets(tile,tunnels,streets)
   await groundStairwellsReady
   cutStairwellStreets(tile,streets)
   signal.throwIfAborted()

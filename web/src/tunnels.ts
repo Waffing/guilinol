@@ -364,6 +364,33 @@ export function carve(poly:Point[],cuts:Plane[][]){
   }
   return changed?pieces:null
 }
+/** Trim the surface street where it runs on past a Wuling portal. The terrain is open there and the street would
+ * otherwise climb the old hillside as a shelf across the lane, up to 1.2 m over the tunnel floor (IDOK-855). */
+export function cutPortalStreets(tile:Tile,tunnels:Tunnel[],streets:{road:Float32Array,sidewalk:Float32Array,surface:THREE.BufferGeometry|null}){
+  const cuts:Plane[][]=[]
+  for(const tunnel of tunnels){
+    if(tunnel.way!==237985762)continue
+    const axes=frame(tunnel),width=tunnel.halfWidth+12
+    for(const [index,[x,,z]] of tunnel.portals.entries()){
+      if(x<tile.x-48||x>tile.x+304||z<tile.z-48||z>tile.z+304)continue
+      const inward=(p:Point)=>{const s=axes.station(p[0]+tile.x,p[2]+tile.z);return index?tunnel.length-s:s}
+      const side=(p:Point)=>axes.lateral(p[0]+tile.x,p[2]+tile.z)
+      cuts.push([inward,p=>tunnel.approach-inward(p),p=>width-side(p),p=>width+side(p)])
+    }
+  }
+  if(!cuts.length)return
+  const trim=(source:Float32Array)=>{
+    const out:number[]=[]
+    for(let at=0;at<source.length;at+=9){
+      const triangle=[0,3,6].map(k=>Array.from(source.subarray(at+k,at+k+3)) as Point)
+      for(const piece of carve(triangle,cuts)??[triangle])fan(piece,out)
+    }
+    return Float32Array.from(out)
+  }
+  streets.road=trim(streets.road)
+  streets.sidewalk=trim(streets.sidewalk)
+  if(streets.surface)streets.surface=carvePaving(streets.surface,cuts)
+}
 /** Open the street surface and walk soups over landmark stairwells (ground-stairwells.ts). */
 export function cutStairwellStreets(tile:Tile,streets:{road:Float32Array,sidewalk:Float32Array,surface:THREE.BufferGeometry|null}){
   wells?.cutStreets(tile,streets)
