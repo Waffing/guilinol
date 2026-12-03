@@ -204,7 +204,7 @@ try {
   }))
   console.log('rc', JSON.stringify(rcUp))
   assert.equal(rcUp.pro, true, 'every airframe now uses the professional controller')
-  assert.equal(rcUp.sticks, 2, 'two touch sticks')
+  assert.equal(rcUp.sticks, 3, 'two flight sticks plus the centre acro/flip stick')
   assert.equal(rcUp.dockHidden, true, 'dock yields to the RC overlay')
 
   // 4) takeoff climbs into the flying phase — stepped, because software rendering here can drop to

@@ -9,6 +9,7 @@ import {DRONE_IDS, drone, type DroneId} from './specs'
 import {buildDroneAsync, disposeDrone, spinProps, type DroneMesh} from './models'
 import {createFlight, cancelReturn, landNow, lensPose, liftOff, requestHome, stepFlight, telemetry, type Flight, type Sticks} from './flight'
 import {PilotInput, type DroneAction} from './input'
+import {stepAcro, acroDegrees, ACRO_CENTER, type Acro} from './acro'
 import {createRc, type RcView} from './rc-ui'
 import {createNav, type NavMark, type NavTarget, type NavView} from './radar'
 import {createRoute, type RouteView} from './route'
@@ -188,6 +189,8 @@ export function droneMode(host:Host, deps:{
   let recording:{rec:Recording; started:number}|null = null
   let hint:HTMLElement|null = null
   const lens = {pos:new THREE.Vector3(),yaw:0,pitch:0}
+  /** 特技翻滚摇杆（遥控画面中间那根）的当前杆量。 */
+  let acroInput:Acro = {...ACRO_CENTER}
 
   // --- Hangar (机库): pick an aircraft, it lands a few metres ahead.
   const mask = document.createElement('div')
@@ -855,6 +858,8 @@ export function droneMode(host:Host, deps:{
         if (flight) gimbalTarget = flight.gimbal
       },
       sticks:patch => input.setTouch(patch),
+      // 特技翻滚摇杆：只改姿态输入，不碰位移。
+      acro:patch => { acroInput = {...acroInput,...patch} },
       mount:id => requestMount(id),
       unmount:() => unmount(),
       fish:() => toggleAirFish(),
@@ -1601,6 +1606,8 @@ export function droneMode(host:Host, deps:{
     else obstacle = 0
     if (flight.phase !== 'landed') stepFlightGuarded(Math.min(dt,.1),sticks,gnd)
     else stepFlight(flight,Math.min(dt,.1),{throttle:0,yaw:manual.yaw * .4,pitch:0,roll:0},gnd)
+    // 特技翻滚：由独立摇杆驱动的连续机体姿态；落地/起飞阶段由 stepAcro 自己回正。
+    stepAcro(flight,dt,acroInput)
     // IDOK-529: 电量跟着飞行走，仓库卡片才看得见每台飞机还剩多少。
     setBattery(flight.spec.id,flight.battery,false)
     // IDOK-530: 撞击按力度扣完整度，扣到阈值以下才报废；进水/淋雨走累计值。
@@ -1633,7 +1640,8 @@ export function droneMode(host:Host, deps:{
     // IDOK-530: 云台追着目标角度走，滑块和 Q/E 不再瞬间跳到位。
     flight.gimbal += THREE.MathUtils.clamp(gimbalTarget - flight.gimbal,-18 * dt,18 * dt)
     mesh.root.position.copy(flight.pos)
-    mesh.root.rotation.y = flight.yaw
+    // 特技翻滚：在机体自身坐标系里先俯仰再横滚，最后叠加偏航（YXZ 顺序）。
+    mesh.root.rotation.set(flight.acroPitch,flight.yaw,flight.acroRoll,'YXZ')
     const throttle = flight.phase === 'landed' ? .06 : .5 + Math.min(.5,Math.hypot(flight.vel.x,flight.vel.y,flight.vel.z) / Math.max(1,flight.spec.speed))
     spinProps(mesh,dt,throttle)
     mesh.gimbal.rotation.x = THREE.MathUtils.degToRad(flight.gimbal) * .35
@@ -1660,7 +1668,8 @@ export function droneMode(host:Host, deps:{
       host.camera.position.copy(lens.pos)
       // IDOK-526: the 傻瓜式 remote is the only one steered by the mouse/finger — add its look offset.
       const simple = flight.spec.rc === 'simple'
-      host.camera.rotation.set(lens.pitch + (simple ? lookPitch : 0),lens.yaw + (simple ? lookYaw : 0),0,'YXZ')
+      // 特技翻滚：第一视角相机跟着机体一起转，桶滚时地平线会翻过来（真机 FPV 就是这么看的）。
+      host.camera.rotation.set(lens.pitch + flight.acroPitch + (simple ? lookPitch : 0),lens.yaw + (simple ? lookYaw : 0),flight.acroRoll,'YXZ')
       host.camera.updateMatrixWorld()
       // IDOK-613: 附近可挂载物跟着飞机走，人/车进入 28 m 就出现在面板里。
       if (performance.now() >= mountScanAt) {

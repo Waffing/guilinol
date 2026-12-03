@@ -29,6 +29,11 @@ export interface Flight {
   bankVel:number
   tilt:number
   tiltVel:number
+  /** 特技翻滚：机体绕自身前后 / 左右轴的连续角（弧度）。翻滚摇杆驱动，松手补到整圈。 */
+  acroRoll:number
+  acroPitch:number
+  acroRollTarget:number
+  acroPitchTarget:number
   /** Metres above the ground under the aircraft; fed in by the rig each frame. */
   agl:number
   maxAgl:number
@@ -77,6 +82,7 @@ export function createFlight(spec:DroneSpec, at:THREE.Vector3, yaw = 0):Flight {
     spec, pos:at.clone(), vel:new THREE.Vector3(), home:at.clone(), yaw,
     gimbal:-12, battery:100, phase:'landed', load:0, signal:1, lostFor:0, elapsed:0, agl:0, maxAgl:0, landing:0,
     bank:0, bankVel:0, tilt:0, tiltVel:0,
+    acroRoll:0, acroPitch:0, acroRollTarget:0, acroPitchTarget:0,
   }
 }
 

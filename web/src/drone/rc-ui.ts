@@ -1,6 +1,7 @@
 import type {DroneSpec} from './specs'
 import type {Sticks} from './flight'
 import type {Telemetry} from './flight'
+import {ACRO_CENTER, type Acro} from './acro'
 import {safeSetPointerCapture} from '../lib/dom-guards'
 
 // IDOK-215/IDOK-256: two remote controllers. Mini 5 Pro gets the 傻瓜式 layout (big pads, four buttons);
@@ -42,6 +43,8 @@ export interface RcHandlers {
   /** IDOK-658: 松开滑块，立刻把角度锁在当前值，停止一切继续调节。 */
   gimbalEnd():void
   sticks(patch:Partial<Sticks>):void
+  /** 特技翻滚摇杆（中间第三根）：roll/pitch ∈ [-1,1]，松手归零。 */
+  acro(patch:Acro):void
   /** IDOK-613: 点「附近可挂载」里的一项。 */
   mount(id:string):void
   unmount():void
@@ -390,9 +393,10 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
   }
 
   // --- Touch sticks: drag inside the ring, release springs back to centre.
+  //     中间那根 data-side="acro" 是特技翻滚摇杆：只翻姿态，不改位移。
   for (const pad of Array.from(root.querySelectorAll<HTMLElement>('.rc-stick'))) {
     const knob = pad.querySelector<HTMLElement>('i')!
-    const side = pad.dataset.side as 'left' | 'right'
+    const side = pad.dataset.side as 'left' | 'right' | 'acro'
     let active = false
     const apply = (event:PointerEvent) => {
       const rect = pad.getBoundingClientRect()
@@ -402,7 +406,8 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
       const length = Math.hypot(dx,dy)
       if (length > 1) { dx /= length; dy /= length }
       knob.style.transform = `translate(${dx * radius}px,${dy * radius}px)`
-      handlers.sticks(side === 'left'
+      if (side === 'acro') handlers.acro({roll:round(dx),pitch:round(-dy)})
+      else handlers.sticks(side === 'left'
         ? {yaw:round(dx),throttle:round(-dy)}
         : {roll:round(dx),pitch:round(-dy)})
     }
@@ -417,7 +422,8 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
       if (!active) return
       active = false
       knob.style.transform = 'translate(0,0)'
-      handlers.sticks(side === 'left' ? {yaw:0,throttle:0} : {roll:0,pitch:0})
+      if (side === 'acro') handlers.acro({...ACRO_CENTER})
+      else handlers.sticks(side === 'left' ? {yaw:0,throttle:0} : {roll:0,pitch:0})
     }
     pad.addEventListener('pointerup',release)
     pad.addEventListener('pointercancel',release)
@@ -633,7 +639,7 @@ function proMarkup(spec:DroneSpec) {
       </div>
       <button class="rc-takeoff" data-act="takeoff">起飞</button>
     </div>
-    <div class="rc-sticks"><div class="rc-stick" data-side="left"><i></i></div><div class="rc-stick" data-side="right"><i></i></div></div>`
+    <div class="rc-sticks"><div class="rc-stick" data-side="left"><i></i></div><div class="rc-stick rc-acro" data-side="acro" aria-label="特技翻滚摇杆"><i></i><span class="rc-acro-label">翻滚</span></div><div class="rc-stick" data-side="right"><i></i></div></div>`
 }
 
 function simpleMarkup(spec:DroneSpec) {
