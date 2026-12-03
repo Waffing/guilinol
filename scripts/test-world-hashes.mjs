@@ -59,24 +59,36 @@ test('requests use the manifest hashes and fall back to the plain name only on 4
   assert.equal((await fetchWorld('5_5.glc')).status,503);assert.equal(seen.length,1)
 })
 
-test('service worker: same hash needs no network, a new hash empties the old world, 404 reaches the page',async()=>{
-  const origin='https://x.test',store=new Map(),handlers={},net=[]
+test('successive workers share unchanged tiles, discard changed and removed tiles, and pass through 404',async()=>{
+  const origin='https://x.test',store=new Map(),net=[]
   const cache={match:async key=>store.get(key.url??key)?.clone(),put:async(key,r)=>{store.set(key.url??key,r)},
     delete:async key=>store.delete(key.url??key),keys:async()=>[...store.keys()].filter(k=>k.startsWith('http')).map(url=>({url}))}
   let reply
-  const self={location:{origin},addEventListener:(type,run)=>{handlers[type]=run},clients:{},registration:{}}
-  const manifest=n=>{const r=new Response(JSON.stringify({version:4,chunks:[],n}),{headers:{'content-type':'application/json'}});Object.defineProperty(r,'type',{value:'basic'});const c=r.clone.bind(r);r.clone=()=>{const x=c();Object.defineProperty(x,'type',{value:'basic'});return x};return r}
-  vm.runInNewContext(readFileSync(new URL('../web/sw.js',import.meta.url),'utf8'),{self,caches:{open:async()=>cache,keys:async()=>[],match:async()=>undefined},
-    fetch:async r=>{net.push(new URL(r.url).pathname);return reply()},Response,Request,Headers,URL,Blob,DecompressionStream,TextDecoder,DataView,Uint8Array,setTimeout,console})
-  const ask=path=>new Promise((ok,no)=>handlers.fetch({request:new Request(origin+path),respondWith:p=>Promise.resolve(p).then(ok,no),waitUntil(){}}))
+  const slots=['aaaaaaaa','b5544b97','cccccccc']
+  const manifest=n=>{const chunks=(n===1?['1_2','3_59','4_5']:['1_2','3_59']).map(id=>({file:id+'.glc'}))
+    const tileHashes=Buffer.from((n===1?slots:['dddddddd',slots[1]]).join(''),'hex').toString('base64')
+    const r=new Response(JSON.stringify({version:4,chunks,tileHashes,n}),{headers:{'content-type':'application/json'}});Object.defineProperty(r,'type',{value:'basic'});const c=r.clone.bind(r);r.clone=()=>{const x=c();Object.defineProperty(x,'type',{value:'basic'});return x};return r}
+  const caches={open:async name=>{assert.equal(name,'glol-world-v1');return cache},keys:async()=>[],match:async()=>undefined}
+  function worker(hash){
+    const handlers={},self={location:{origin},addEventListener:(type,run)=>{handlers[type]=run},clients:{},registration:{}}
+    const source=readFileSync(new URL('../web/sw.js',import.meta.url),'utf8').replace("/*__WORLD_MANIFEST__*/''",JSON.stringify(hash))
+    vm.runInNewContext(source,{self,caches,atob,fetch:async request=>{net.push(new URL(request.url).pathname);return reply()},Response,Request,Headers,URL,Blob,DecompressionStream,TextDecoder,DataView,Uint8Array,setTimeout,console})
+    return path=>new Promise((ok,no)=>handlers.fetch({request:new Request(origin+path),respondWith:p=>Promise.resolve(p).then(ok,no),waitUntil(){}}))
+  }
+  let ask=worker('11111111')
   reply=()=>manifest(1)
   assert.equal((await (await ask('/world/manifest.11111111.json')).json()).n,1)
   store.set(origin+'/world/1_2.aaaaaaaa.glc',new Response('old'))
+  store.set(origin+'/world/3_59.b5544b97.glc',new Response('visited'))
+  store.set(origin+'/world/4_5.cccccccc.glc',new Response('removed'))
   assert.equal((await (await ask('/world/manifest.11111111.json')).json()).n,1);assert.equal(net.length,1)
   assert.ok(store.has(origin+'/world/1_2.aaaaaaaa.glc'))
   reply=()=>manifest(2)
+  ask=worker('22222222')
   assert.equal((await (await ask('/world/manifest.22222222.json')).json()).n,2)
   assert.ok(!store.has(origin+'/world/1_2.aaaaaaaa.glc'));assert.ok(store.has(origin+'/world/manifest.json'))
+  assert.ok(!store.has(origin+'/world/4_5.cccccccc.glc'))
+  assert.equal(await (await ask('/world/3_59.b5544b97.glc')).text(),'visited');assert.equal(net.length,2)
   reply=()=>new Response('',{status:404})
   assert.equal((await ask('/world/manifest.33333333.json')).status,404)
   assert.equal(store.get(origin+'/world/manifest.json').headers.get('x-world-hash'),'22222222')

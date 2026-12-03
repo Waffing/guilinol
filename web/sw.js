@@ -251,22 +251,44 @@ async function storeWorld(cache, key, response, expectedGen) {
   await store(cache, key, response)
 }
 
-/** 清掉与 manifest 成套生成的全部世界二进制、分片与地标（包括 peaks-far.bin / overview* / opening.bin / city-upgrade，避免偏移错位）。 */
-async function dropWorldSet(cache) {
+function currentWorldHashes(bytes) {
+  const hashes = new Map()
+  if (!bytes) return hashes
+  try {
+    const manifest = JSON.parse(new TextDecoder().decode(bytes))
+    for (const [file, hash] of Object.entries(manifest.hashes || {})) hashes.set(file, hash)
+    const packed = atob(manifest.tileHashes || '')
+    if (packed.length === manifest.chunks.length * 4) manifest.chunks.forEach(({file}, index) => {
+      let hash = ''
+      for (let offset = 0; offset < 4; offset++) hash += packed.charCodeAt(4 * index + offset).toString(16).padStart(2, '0')
+      hashes.set(file, hash)
+      hashes.set(file.replace(/\.glc$/, '.trees'), hash)
+    })
+  } catch { /* Legacy manifests may not carry hash metadata. */ }
+  return hashes
+}
+
+async function dropWorldSet(cache, bytes) {
+  const hashes = currentWorldHashes(bytes)
   const keys = await cache.keys()
   await Promise.all(keys.map((request) => {
     const path = new URL(request.url).pathname
+    const named = /^\/world\/((?:[^/]+\/)*)([^/.]+)\.([a-f0-9]{8})(\..+)$/.exec(path)
+    if (named) {
+      const [, folder, stem, hash, suffix] = named
+      if ((hashes.get(folder + stem + suffix) ?? hashes.get(folder)) === hash) return
+    }
     return (path === '/world/manifest.json' || path === WORLD_STALE) ? undefined : cache.delete(request)
   }))
 }
 
-async function purgeWorldGeneration(cache) {
+async function purgeWorldGeneration(cache, bytes) {
   const nextGen = ++worldGen
   revalidated.clear()
   abortWarmWorld()
   const run = (async () => {
     await store(cache, WORLD_STALE, new Response('1'))
-    await dropWorldSet(cache).catch(() => {})
+    await dropWorldSet(cache, bytes).catch(() => {})
     if (nextGen === worldGen) await cache.delete(WORLD_STALE).catch(() => {})
   })()
   const current = (purgePromise || Promise.resolve()).then(() => run, () => run)
@@ -367,10 +389,8 @@ async function fromNetwork(event, request, cache, key, trim) {
 async function manifestNetworkFirst(event, request, key) {
   const cache = await openWorld()
   if (bypass(request) || !cache) return fromNetwork(event, request, cache, key, false)
-  if (await lookup(cache, WORLD_STALE)) {
-    await purgeWorldGeneration(cache)
-  }
   const cached = await lookup(cache, key)
+  if (await lookup(cache, WORLD_STALE)) await purgeWorldGeneration(cache, await cached?.clone().arrayBuffer())
   if (!cached) return fromNetwork(event, request, cache, key, false)
 
   const headers = new Headers(request.headers)
@@ -417,25 +437,28 @@ async function manifestNetworkFirst(event, request, key) {
   if (outcome.state !== 'fresh') return cached
 
   if (outcome.changed) {
-    await purgeWorldGeneration(cache)
+    await purgeWorldGeneration(cache, outcome.bytes)
   }
   await store(cache, key, buildManifestResponse(outcome.bytes, outcome.source))
   return buildManifestResponse(outcome.bytes, outcome.source)
 }
 
 /** 页面按内容哈希点名的 manifest（IDOK-520）：一律存在 /world/manifest.json 名下并记下哈希。哈希一致就是同一份，不用联网；
- *  不一致说明换了世界包，清掉旧的整套再存。取不到时把结果原样交回，页面会退回不带哈希的名字（走 manifestNetworkFirst）。 */
+ *  换包时只保留新清单证明内容未变的世界文件。取不到时页面可退回不带哈希的名字。 */
 async function hashedManifest(request, hash) {
   const cache = await openWorld()
   if (!cache || bypass(request)) return fetch(request)
-  if (await lookup(cache, WORLD_STALE)) await purgeWorldGeneration(cache)
+  const stale = await lookup(cache, WORLD_STALE)
   const key = self.location.origin + MANIFEST_KEY
   const cached = await lookup(cache, key)
-  if (cached && cached.headers.get(WORLD_HASH_HEADER) === hash) return cached
+  if (cached && cached.headers.get(WORLD_HASH_HEADER) === hash) {
+    if (stale) await purgeWorldGeneration(cache, await cached.clone().arrayBuffer())
+    return cached
+  }
   const live = await fetch(request)
   if (!(await validWorldResponse(live, MANIFEST_KEY))) return live
   const bytes = await live.arrayBuffer()
-  if (cached) await purgeWorldGeneration(cache)
+  if (cached || stale) await purgeWorldGeneration(cache, bytes)
   await store(cache, key, buildManifestResponse(bytes, live, hash))
   return buildManifestResponse(bytes, live, hash)
 }
