@@ -6,4 +6,8 @@
 
 洞口外部按[洞口节点](https://www.openstreetmap.org/node/776085121)定位。[桂林日报建筑史](https://epaper.guilinlife.com/glrbh5/glrb/20250218/Articel08001NR.htm)记载早期两级平台和沿等高线扩展的正面，[中国网络电视台](https://gx.travel.cntv.cn/20120613/114025.shtml)记录后来的分层使用。模型仅取两份资料共同支持的室外上下层、观景平台和通行开口。平台宽度及踏步数为近似，朝向依当地坡向。景区山门与洞口分处游览路径的不同位置，缺少前者基址依据。
 
-[入口牌坊游记实拍](https://www.boanson.net/601/bj2011nanningtrip3.htm)记录了牌坊形制，[游园记录](https://you.ctrip.com/sight/guilin28/70368412.html)将山门与灯笼石道、洞口区分开。资料缺少能与卫星图匹配的路口或带坐标的机位。
+## 景区室外牌坊缺口（待导览图或现场定位）
+
+游记仅把牌坊描述为“景区入口处范围内的牌坊”，原图已失效，无法核对形制或以照片匹配路口。其他游园记录虽区分了山门、灯笼石道和洞口，仍无法判断牌坊靠售票处、停车场还是芦笛路口。[入口牌坊游记](https://www.boanson.net/601/bj2011nanningtrip3.htm) · [游园记录](https://you.ctrip.com/sight/guilin28/70368412.html)
+
+复核时，OSM 景区范围内缺少对应节点和建筑面，Nominatim、百度和高德均未提供可用坐标。Esri z19 影像不足以辨认牌坊，z20 无数据。本次暂缓建模与落位。

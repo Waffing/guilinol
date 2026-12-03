@@ -8,4 +8,8 @@
 
 [西门实拍](https://www.guilinholiday.com/photo-p8559-yushan-park)与[正面照片](https://www.phb123.com/bk/jingdian/20764.html)可见浅色柱廊、三角山花和开放的中央入口。入口取 [OSM node/6337568217](https://www.openstreetmap.org/node/6337568217)，柱廊长向顺中山北路，柱径和门额高度为估计。
 
-[五福塔正面组照](https://dp.pconline.com.cn/photo/list_2384048.html)可辨五层楼阁、红色塔身与金色塔刹。[游览记录](https://www.8264.com/youji/5743785.html)将塔定位到南园。塔基与寺殿间的距离、方位仍待有坐标的导览图或现场定位确认。
+## 五福塔缺口（待导览图或现场定位）
+
+组照可辨红色塔身、金色塔刹和五层楼阁。塔内有平安钟，可登塔。游记所述路线从韶音洞南口出发，经有雕像的小广场，穿过题有“墙矮风无阻 / 门圆月不孤”的月洞门到塔，再登阶前往九重天、南薰亭。续篇写到九重天附近另有一座四层石塔。[五福塔组照](https://dp.pconline.com.cn/photo/list_2384048.html) · [南园游览记录](https://www.8264.com/youji/5743785.html) · [月洞门至五福塔](https://blog.sina.com.cn/s/blog_49bcd3210102z0dk.html) · [九重天附近的四层石塔](https://blog.sina.com.cn/s/blog_49bcd3210102z0dl.html)
+
+路线提示塔可能位于虞山西南麓、韶音洞南口附近，约在虞帝庙以北或东北。方位置信度低至中等，沿途没有可量算的距离。复核时，OSM 公园范围内缺少建筑轮廓和塔的标点，Nominatim、百度和高德均未提供可用坐标。Esri 影像最高到 z19，无法辨认塔顶。本次暂缓建模与落位。
