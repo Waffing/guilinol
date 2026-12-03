@@ -29,6 +29,7 @@ import {
   isFiniteVec3,
   isPositiveFinite,
   isRapierOomError,
+  isRapierTrapError,
   isRapierWorldLockedError,
   safeWorldStep,
   type TrimeshData,
@@ -213,6 +214,17 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     reportRapierError(error,{subsystem:'rapier-world-locked',context})
     for(const fn of lockedListeners){
       try{fn(context,error)}catch(err){console.warn('[physics] onWorldLocked listener failed',err)}
+    }
+  }
+
+  /** Runs per-frame code that queries physics: a trap locks the World (saved spot, one reload, pill) instead of killing the render loop. */
+  function guardTrap<T>(context:string,run:()=>T,fallback:T):T{
+    try{
+      return run()
+    }catch(error){
+      if(!isRapierTrapError(error))throw error
+      markWorldLocked(context,error)
+      return fallback
     }
   }
 
@@ -1253,6 +1265,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   return {
     world,body,capsule,controller,kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
     fixedSoloLanding,get locked(){return worldLocked},
+    guardTrap,
     getCachedBodyPose(){return {x:lastValidBodyPose.x,y:lastValidBodyPose.y,z:lastValidBodyPose.z}},
     syncCachedBodyPose(pos:{x:number;y:number;z:number}){
       if(isFiniteVec3(pos.x,pos.y,pos.z)){lastValidBodyPose.x=pos.x;lastValidBodyPose.y=pos.y;lastValidBodyPose.z=pos.z}

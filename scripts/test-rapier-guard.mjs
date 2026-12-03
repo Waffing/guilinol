@@ -25,6 +25,7 @@ import {
   isFiniteVec3,
   isPositiveFinite,
   isRapierOomError,
+  isRapierTrapError,
   isRapierWorldLockedError,
   safeWorldStep,
   sanitizeTrimesh,
@@ -546,4 +547,145 @@ test('locked createPhysics world makes zero WASM world/body calls across all hot
     timeout: 30_000,
   })
   assert.ok(out.includes('LOCKED_ZERO_WASM_OK'), `unexpected subprocess output: ${out}`)
+})
+
+test('isRapierTrapError: real wasm traps and locked borrows only, never look-alike errors', () => {
+  assert.equal(isRapierTrapError(new WebAssembly.RuntimeError('unreachable')), true)
+  assert.equal(isRapierTrapError(new Error('recursive use of an object detected which would lead to unsafe aliasing in rust')), true)
+  assert.equal(isRapierTrapError(new TypeError("Cannot read properties of undefined (reading 'x')")), false)
+  // Matched by isRapierOomError, but may come from any code in the tick.
+  assert.equal(isRapierTrapError(new RangeError('Array buffer allocation failed: out of memory')), false)
+  assert.equal(isRapierTrapError(new Error('unreachable')), false)
+  assert.equal(isRapierTrapError('out of memory'), false)
+})
+
+test('FRONTEND-Y: a trap locks the World instead of escaping the frame, anything else is rethrown', () => {
+  const script = `
+    import assert from 'node:assert/strict'
+    import { unlinkSync } from 'node:fs'
+    import { pathToFileURL } from 'node:url'
+    import { build } from 'esbuild'
+
+    const outFile = 'node_modules/.idok716-rapier-' + process.pid + '.mjs'
+    try {
+      await build({
+        entryPoints: ['web/src/walk/physics.ts'], outfile: outFile, bundle: true, format: 'esm', platform: 'node',
+        external: ['@dimforge/rapier3d-compat', 'three'],
+        plugins: [{ name: 'stubs', setup(b) {
+          b.onResolve({ filter: new RegExp('^\\.\\./(world|telemetry|sentry)$') }, args => ({ path: args.path, namespace: 'stub' }))
+          b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: {
+            '../world': 'export async function fetchAsset() { return new Int16Array(64).buffer }',
+            '../telemetry': 'export function fault() {}',
+            '../sentry': 'export function captureError(e, c) { globalThis.reports.push([e, c]) } export function captureSignal(m) { globalThis.signals.push(m) } export function breadcrumb() {}',
+          }[args.path] }))
+        } }],
+      })
+      globalThis.reports = []
+      globalThis.signals = []
+      globalThis.location ??= { hostname: 'localhost', search: '', href: 'http://localhost/' }
+      const THREE = await import('three')
+      const { createPhysics } = await import(pathToFileURL(outFile).href)
+      const tile = (x, z) => ({ x, z, file: x + '_' + z })
+      const mk = async () => {
+        const tiles = [tile(0, 0), tile(256, 0)]
+        const stream = {
+          radius: 1024, tileRevision: 0, loaded: new Map(), collisionLandmarks: new Map(), forest: { loaded: new Map() },
+          grid: { near: () => tiles },
+        }
+        const manifest = { extent: [0, 0, 512, 256], overview: { step: 256, heights: { file: 'o.bin', size: [3, 2] } }, chunks: tiles, landmarks: [] }
+        const sim = await createPhysics(manifest, stream, { colliders: [], peaks: [], modelPeaks: [] })
+        return { sim, stream, tiles }
+      }
+      const trap = () => { throw new WebAssembly.RuntimeError('unreachable') }
+
+      // 1. computeColliderMovement traps inside the frame: the three.js-style loop (callback first, reschedule after) survives.
+      {
+        const { sim } = await mk()
+        let pill = 0, frames = 0
+        sim.onWorldLocked(() => { pill++ })
+        sim.controller.computeColliderMovement = trap
+        const tick = () => sim.guardTrap('walk:tick', () => { if (!sim.locked) sim.controller.computeColliderMovement(sim.capsule, { x: 0, y: 0, z: 0 }) }, undefined)
+        let scheduled = true
+        while (scheduled && frames < 5) { scheduled = false; tick(); frames++; scheduled = true }
+        assert.equal(frames, 5)
+        assert.equal(sim.locked, true)
+        assert.equal(pill, 1)
+        assert.equal(reports.length, 1)
+        assert.equal(reports[0][1].subsystem, 'rapier-world-locked')
+        assert.equal(reports[0][1].context, 'walk:tick')
+      }
+      // 2. Anything else is rethrown untouched and does not lock.
+      {
+        const { sim } = await mk()
+        const boom = new TypeError('boom')
+        assert.throws(() => sim.guardTrap('walk:tick', () => { throw boom }, undefined), e => e === boom)
+        assert.throws(() => sim.guardTrap('walk:tick', () => { throw new RangeError('out of memory') }, undefined), RangeError)
+        assert.equal(sim.locked, false)
+      }
+      // 3. Entry points outside tick() (duty boundary pull-back): first trap locks, later calls make no WASM call at all.
+      {
+        const { sim } = await mk()
+        const guarded = (context, run, fallback) => sim.locked ? fallback : sim.guardTrap(context, run, fallback)
+        let calls = 0, frames = 0
+        sim.body.translation = () => { calls++; trap() }
+        for (let i = 0; i < 5; i++) { guarded('walk:clampPosition', () => { sim.body.translation() }, undefined); frames++ }
+        assert.equal(frames, 5)
+        assert.equal(sim.locked, true)
+        assert.equal(calls, 1)
+      }
+      // 4. A step that locks the World mid-callback returns false: callers stop there (resumeAt lift/land, clampPosition, carry).
+      for (const failAt of ['settle:lift', 'settle:land']) {
+        const { sim } = await mk()
+        const step = sim.world.step.bind(sim.world)
+        let calls = 0, safe = 'unchanged'
+        sim.world.step = (...args) => { if (stepCtx === failAt) throw new Error('recursive use of an object detected which would lead to unsafe aliasing in rust'); return step(...args) }
+        let stepCtx = ''
+        const safeStep = ctx => { stepCtx = ctx; return sim.safeStep(ctx) }
+        const move = sim.controller.computeColliderMovement.bind(sim.controller)
+        sim.controller.computeColliderMovement = (...args) => { calls++; return move(...args) }
+        // Same order as walk.resumeAt.
+        const ok = (() => {
+          if (!safeStep('settle:lift') && sim.locked) return false
+          sim.controller.computeColliderMovement(sim.capsule, { x: 0, y: -0.35, z: 0 })
+          if (!safeStep('settle:land') && sim.locked) return false
+          safe = 'set'
+          return true
+        })()
+        assert.equal(ok, false, failAt)
+        assert.equal(sim.locked, true, failAt)
+        assert.equal(safe, 'unchanged', failAt)
+        assert.equal(calls, failAt === 'settle:lift' ? 0 : 1, failAt)
+      }
+      // 5. sync() locks the World through its own step: the caller checks before writing the body (clampPosition, resumeAt, heli exit).
+      {
+        const { sim } = await mk()
+        sim.world.step = () => { throw new Error('recursive use of an object detected which would lead to unsafe aliasing in rust') }
+        let writes = 0
+        const set = sim.body.setTranslation.bind(sim.body)
+        sim.body.setTranslation = (...args) => { writes++; return set(...args) }
+        const ok = (() => {
+          sim.sync(100, 100)
+          if (sim.locked) return false
+          sim.body.setTranslation({ x: 100, y: 10, z: 100 }, true)
+          return true
+        })()
+        assert.equal(sim.locked, true, 'sync must have locked the World through its step')
+        assert.equal(ok, false)
+        assert.equal(writes, 0)
+      }
+      console.log('IDOK716_OK')
+    } finally {
+      try { unlinkSync(outFile) } catch {}
+    }
+  `
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 60_000 })
+  assert.ok(out.includes('IDOK716_OK'), `unexpected subprocess output: ${out}`)
+
+  // The walk tick and every per-frame query outside it go through the guard.
+  const walkSrc = readFileSync(new URL('../web/src/walk/index.ts', import.meta.url), 'utf8')
+  assert.ok(walkSrc.includes("function tick(dt:number){sim.guardTrap('walk:tick',()=>tickWalk(dt),undefined)}"))
+  for (const ctx of ['walk:supportAt', 'walk:carSupportAt', 'walk:blockedAt', 'walk:waterSight']) assert.ok(walkSrc.includes(`sim.guardTrap('${ctx}'`), ctx)
+  for (const ctx of ['walk:clampPosition', 'walk:resumeAt', 'walk:persistSpot', 'walk:knockdown', 'walk:face', 'walk:obstacle', 'walk:coveredWater', 'drone:carry', 'heli:pose', 'heli:end']) assert.ok(walkSrc.includes(`guarded('${ctx}'`), ctx)
+  for (const stop of ['      sim.sync(target.x,target.z)\n      // sync() may itself lock', '      sim.sync(x,z)\n      if(sim.locked)return false', "sim.sync(point.x,point.z);if(sim.locked)return;place(", "if(!sim.safeStep('settle:lift')&&sim.locked)return false", "if(!sim.safeStep('settle:land')&&sim.locked)return false", "if(!sim.safeStep('clampPosition')&&sim.locked)return", "if(!sim.safeStep('drone:carry')&&sim.locked)return"]) assert.ok(walkSrc.includes(stop), stop)
+  assert.ok(walkSrc.includes('function guarded<T>(context:string,run:()=>T,fallback:T):T{return sim.locked?fallback:sim.guardTrap(context,run,fallback)}'))
 })

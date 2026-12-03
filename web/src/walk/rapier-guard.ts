@@ -173,6 +173,16 @@ export function isRapierOomError(error: unknown): boolean {
   return false
 }
 
+/**
+ * Errors that mean the physics World can no longer be used this session (IDOK-716 / FRONTEND-Y): a real wasm trap or a
+ * locked borrow. Deliberately narrower than isRapierOomError, whose message match would also swallow unrelated errors
+ * (`out of memory` from a typed array, ...) when it guards code that is not purely physics.
+ */
+export function isRapierTrapError(error: unknown): boolean {
+  if (typeof WebAssembly !== 'undefined' && error instanceof WebAssembly.RuntimeError) return true
+  return isRapierWorldLockedError(error)
+}
+
 // Capture Rapier's WebAssembly.Memory during R.init() without patching rapier source code.
 let capturedWasmMemory: WebAssembly.Memory | null = null
 let probeWrapDepth = 0

@@ -1364,6 +1364,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         prev = { x: pt.x, z: pt.z }
         if (!walker) return false
         if (pt.footY !== undefined && walker.resumeAt(pt.x, pt.footY, pt.z, pt.yaw, pt.pitch)) return true
+        // Locked World: the lock handler already saved the spot and reloads or shows the pill; a fresh landing would touch Rapier again.
+        if (walker.physicsLocked) return false
         walker.hold(false)
         walker.showFigure(true)
         return walker.enter(pt.x, pt.z, pt.yaw, `${tag}-exit`, false)
