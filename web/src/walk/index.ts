@@ -3771,7 +3771,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
       else{
         const preColVx=vx,preColVz=vz
-        let tripColNx=0,tripColNz=0,hasTripCollider=false
+        let tripColNx=0,tripColNz=0,hasTripCollider=false,tripNonRail=false
         for(let at=0;at<sim.controller.numComputedCollisions();at++){
           const contact=sim.controller.computedCollision(at)
           if(!contact||contact.normal1.y>=Math.cos(cfg.slope))continue
@@ -3781,7 +3781,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           const coll=contact.collider
           const cKind=coll?sim.kinds.get(coll.handle):undefined
           const isObstacleCollider=!!coll&&(cKind==='rail'||(cKind==='building'&&sim.sources.has(coll.handle)))
-          if(isObstacleCollider&&dot<0){tripColNx+=ux;tripColNz+=uz;hasTripCollider=true}
+          if(isObstacleCollider&&dot<0){tripColNx+=ux;tripColNz+=uz;hasTripCollider=true;if(cKind!=='rail')tripNonRail=true}
           if(dot<0){
             const stepInto=stepDx*ux+stepDz*uz, moveInto=move.x*ux+move.z*uz
             if(moveInto>stepInto*.5){vx-=dot*ux;vz-=dot*uz}
@@ -3840,6 +3840,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
               normalX:nx,
               normalZ:nz,
               blocked:true,
+              // IDOK-849：护栏单独用更严的门槛，贴着护栏跑、斜着蹭上去都不摔。
+              railing:obstacleHit.blocked?/护栏|栏杆|rail/i.test(obstacleHit.label):!tripNonRail,
               yaw:figure.rotation.y,
             })
             if(trip){

@@ -245,8 +245,9 @@ export interface KnockdownController {
 
 const DEFAULT_MASH_REQUIRED = 5
 const DEFAULT_MASH_WINDOW_SEC = 2.4
-const DEFAULT_STUN_SEC = 1.7
-const DEFAULT_RISE_SEC = 1.35
+// IDOK-849：起身太慢，缓气 1.7→0.9 秒、站起拍灰 1.35→0.95 秒。
+const DEFAULT_STUN_SEC = 0.9
+const DEFAULT_RISE_SEC = 0.95
 const BREATH_MIN_SEC = 0.95
 const BREATH_MAX_SEC = 1.75
 const BREATH_FADE_SEC = 0.38
@@ -1798,14 +1799,17 @@ export function triggerBikeSlipKnockdown(opts: BikeSlipKnockdownOptions = {}): K
 }
 
 export const OBSTACLE_TRIP_THRESHOLDS = {
-  /** 仅接近满速冲刺（run=9 m/s）才触发；IDOK-622 前 5.2 m/s 让跑步随手碰墙就摔。 */
-  minSpeedMs: 7.6,
-  /** 沿障碍法线方向的正向冲击分速度下限（IDOK-622 由 4.2 提高）。 */
-  minApproachMs: 6.8,
-  /** 只认近乎正面撞上：cos(angle) >= 0.8（静态柱子/停放车辆 >= 0.85），斜擦墙角、护栏一律滑开。 */
-  minApproachRatio: 0.8,
-  minStaticRatio: 0.85,
+  /** 仅接近满速冲刺（run=9 m/s）才触发；IDOK-622 前 5.2 m/s 让跑步随手碰墙就摔，IDOK-849 再由 7.6 提高。 */
+  minSpeedMs: 8.2,
+  /** 沿障碍法线方向的正向冲击分速度下限（IDOK-622 由 4.2 提高到 6.8，IDOK-849 再到 7.6）。 */
+  minApproachMs: 7.6,
+  /** 只认近乎正面撞上：cos(angle) >= 0.88（静态柱子/停放车辆 >= 0.9），斜擦墙角一律滑开。 */
+  minApproachRatio: 0.88,
+  minStaticRatio: 0.9,
   minStaticPushM: 0.018,
+  /** IDOK-849 护栏：齐腰高、常贴着跑，只有满速几乎垂直（±15°）冲上去才摔。 */
+  railingMinApproachMs: 8.5,
+  railingMinRatio: 0.96,
 } as const
 
 export interface ObstacleTripInput {
@@ -1817,6 +1821,8 @@ export interface ObstacleTripInput {
   pushZ?: number
   blocked?: boolean
   blockedByStatic?: boolean
+  /** 撞的是护栏 / 栏杆（kind 'rail' 碰撞体或标签含「护栏」的障碍体）。 */
+  railing?: boolean
   yaw?: number
 }
 
@@ -1850,10 +1856,14 @@ export function evaluateObstacleTripImpact(input: ObstacleTripInput): ObstacleTr
 
   const approachSpd = -(vx * nx + vz * nz)
   const ratio = approachSpd / speed
-  const minRatio = input.blockedByStatic
-    ? OBSTACLE_TRIP_THRESHOLDS.minStaticRatio
-    : OBSTACLE_TRIP_THRESHOLDS.minApproachRatio
-  if (hasNormalOrPush && (approachSpd < OBSTACLE_TRIP_THRESHOLDS.minApproachMs || ratio < minRatio)) {
+  const minRatio = input.railing
+    ? OBSTACLE_TRIP_THRESHOLDS.railingMinRatio
+    : input.blockedByStatic
+      ? OBSTACLE_TRIP_THRESHOLDS.minStaticRatio
+      : OBSTACLE_TRIP_THRESHOLDS.minApproachRatio
+  const minApproach = input.railing ? OBSTACLE_TRIP_THRESHOLDS.railingMinApproachMs : OBSTACLE_TRIP_THRESHOLDS.minApproachMs
+  if (input.railing && !hasNormalOrPush) return null
+  if (hasNormalOrPush && (approachSpd < minApproach || ratio < minRatio)) {
     return null
   }
 

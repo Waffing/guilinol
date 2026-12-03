@@ -984,6 +984,13 @@ test('obstacle_trip thresholds reject walking & wall grazing while triggering on
   assert(headOn.severity >= 0.75, `expected strong trip severity, got ${headOn.severity}`)
   assert.deepEqual(headOn.dir, {x: 0, z: 1})
 
+  // IDOK-849: 8 m/s run and ~30 deg bumps no longer trip; railings only trip on a dead-on full sprint.
+  assert.equal(kdMod.evaluateObstacleTripImpact({vx: 0, vz: -8.0, normalX: 0, normalZ: 1, blocked: true}), null, '8 m/s head-on must stay upright')
+  assert.equal(kdMod.evaluateObstacleTripImpact({vx: 4.5, vz: -7.8, normalX: 0, normalZ: 1, blocked: true}), null, '9 m/s at 30 deg must slide')
+  assert.equal(kdMod.evaluateObstacleTripImpact({vx: 3.1, vz: -8.45, normalX: 0, normalZ: 1, blocked: true, railing: true}), null, 'railing at 20 deg must slide')
+  assert.equal(kdMod.evaluateObstacleTripImpact({vx: 0, vz: -8.3, normalX: 0, normalZ: 1, blocked: true, railing: true}), null, 'railing below full sprint must stay upright')
+  assert.ok(kdMod.evaluateObstacleTripImpact({vx: 0, vz: -9.0, normalX: 0, normalZ: 1, blocked: true, railing: true}), 'dead-on full sprint into railing still trips')
+
   // Small lateral tap against static bollard/parked car (< 1.8cm push or grazing angle) must stay safe
   assert.equal(
     kdMod.evaluateObstacleTripImpact({vx: 0, vz: -8.5, pushX: 0, pushZ: 0.01, blockedByStatic: true}),
