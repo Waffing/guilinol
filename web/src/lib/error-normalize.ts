@@ -232,3 +232,28 @@ export function isTransportTypeError(event: SentryEventLike): boolean {
   const hit = values.find((value) => value.type === 'TypeError')
   return !!hit && TRANSPORT_MESSAGE_RE.test(`${hit.value ?? ''} ${event.message ?? ''}`)
 }
+
+// 壳浏览器注入脚本：UC 浏览器的 ucbrowser_script.js 会把自己的 TypeError 冒泡成页面错误，
+// 栈里全是它自己的帧（IDOK-792 C）。只按「栈文件名」判定，绝不按消息内容判定。
+export const INJECTED_BROWSER_SCRIPT_RE = /(?:^|[^\w])ucbrowser_script(?:[._-][A-Za-z0-9]+)?\.js/i
+
+/**
+ * 本站打包产物的帧：与 hasOwnOriginFrame 用同一套判据（origin 可能不存在——CDN 域名与 location.origin
+ * 不同，或 vite base 用了相对路径），所以除了 origin 还要认 /assets/ 与 ./web/ 这类路径（IDOK-794 #4）。
+ */
+const OWN_ASSET_FRAME_RE = /\/(?:assets|web)\/[^\s)]*\.js/
+
+export function isInjectedBrowserScriptError(reason: unknown, origin = ''): boolean {
+  if (!(reason instanceof Error)) return false
+  const stack = reason.stack ?? ''
+  if (!INJECTED_BROWSER_SCRIPT_RE.test(stack)) return false
+  // 只要栈里出现本站的帧（origin 或本站产物路径），就可能牵涉我们的代码，一律不过滤
+  if (origin && stack.includes(origin)) return false
+  if (OWN_ASSET_FRAME_RE.test(stack)) return false
+  return true
+}
+
+/** 只拿到文件名/URL 时（非 Error 的抛法）用它判断是不是壳浏览器注入的脚本。 */
+export function isInjectedBrowserScriptFile(file: string | undefined | null): boolean {
+  return typeof file === 'string' && INJECTED_BROWSER_SCRIPT_RE.test(file)
+}

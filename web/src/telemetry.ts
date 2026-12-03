@@ -2,7 +2,7 @@ import {getIdentity} from './lib/identity'
 import {getPlayMode} from './game/play-mode'
 import {compactFaultFrames, isUserScriptThrow} from './lib/error-normalize'
 import {sessionMetrics, visitor, vitals} from './session-metrics'
-import {describeRejectionReason, installExpectedAbortGuard, isCrossOriginScriptError, isExpectedAbort, isThirdPartyWebViewError, sendTelemetryPayload} from './lib/error-normalize'
+import {describeRejectionReason, installExpectedAbortGuard, isCrossOriginScriptError, isInjectedBrowserScriptError, isInjectedBrowserScriptFile, isExpectedAbort, isThirdPartyWebViewError, sendTelemetryPayload} from './lib/error-normalize'
 import type {WebGLRenderer} from 'three'
 import {breadcrumb, captureSignal, setSentryState} from './sentry'
 import {isRendererContextLost} from './shader-warmup'
@@ -32,6 +32,10 @@ function faultDetail(reason:unknown):Fields {
 }
 export function fault(errorKind:string,filename='',line=0,reason?:unknown) {
   if(!enabled||isUserScriptThrow(reason)||isThirdPartyWebViewError(reason))return
+  // 壳浏览器注入脚本（如 UC 的 ucbrowser_script.js）冒泡上来的错误不记遥测（IDOK-792 C）
+  if(isInjectedBrowserScriptError(reason,typeof location!=='undefined'?location.origin:''))return
+  // 非 Error 的抛法拿不到栈，只能看文件名（IDOK-794 #7）
+  if(isInjectedBrowserScriptFile(filename))return
   let signatureSource=''
   if(!filename && reason!==undefined){
     const info=describeRejectionReason(reason)

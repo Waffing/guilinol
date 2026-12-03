@@ -946,13 +946,23 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
     titleTransition?.signal.throwIfAborted()
     const primary = !initial||fresh||mpEnabled() ? plazaSpawn : gate
+    // IDOK-792 A3：main 把候选点循环收进了 lib/solo-landing.ts，这里就地记下失败的那几次，
+    // 让「全失败」时仍能看出是哪个落点、什么原因。
+    const landingFailures: {spot:string; reason:string}[] = []
     if(await trySoloLandings(primary,plazaSpawn,gate,async (cand,reason)=>{
       titleTransition?.signal.throwIfAborted()
-      return walkTo(cand.x,cand.z,cand.yaw,reason)
+      const ok=await walkTo(cand.x,cand.z,cand.yaw,reason)
+      // IDOK-792 A3：main 把候选点循环收进了 lib/solo-landing.ts，这里就地记下失败的那几次，
+      // 让「全失败」时仍能看出是哪个落点、什么原因。
+      if(!ok)landingFailures.push({spot:reason,reason:walker?.lastEnterFailure?.()??''})
+      return ok
     }))return
     titleTransition?.signal.throwIfAborted()
     const cause=walker?.lastEnterFailure?.()
     if(cause==='collision-load-timeout')throw Error('附近街区或建筑加载超时，请检查网络后重试')
+    // 审查结论（IDOK-794）：这里不做 findUnstuck() 兜底 —— 它要求 walker.active，而候选点全失败时
+    // 基本都还没 active，调用恒返回 null，只是把 throw 往后拖；真正的第 4 候选点另行设计。
+    breadcrumb('soloSpawnExhausted',{candidates:landingFailures.map(f=>f.spot),reasons:landingFailures.map(f=>f.reason).join(','),cause:cause??''})
     throw Error('安全落点的街区不可用，请刷新重试')
   }
   function takeFlight() {
