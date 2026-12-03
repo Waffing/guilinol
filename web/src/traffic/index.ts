@@ -7,7 +7,7 @@ import {releaseSourceGeometry,trafficModelsSliced,trafficMaterial,loadCarMeshes,
 import {crowd,getCrowdThinningZones} from './crowd'
 import {getActiveDutyTraffic, getDutyTrafficExclusionZone} from './duty-traffic'
 import {riderPool} from './rider-pool'
-import {alignWheels,oneBatch,withDrawnGround} from './wheel-pose'
+import {alignWheels,withDrawnGround} from './wheel-pose'
 import {BIKE_PIVOT} from './knock'
 import type {Blocker} from './overtake'
 import {interactions} from './interactions'
@@ -19,7 +19,7 @@ import {manholeCovers} from './manhole-covers'
 import {bollards} from './bollards'
 import {busStops} from './bus-stops'
 import {busShelterClearanceState} from './bus-shelter-clearance'
-import {drawnGround,type DrawnGroundAt} from './drawn-ground'
+import {BUCKET_PER_CALL,BUCKET_WRITES_PER_CALL,drawnGround,type DrawnGroundAt} from './drawn-ground'
 import {streetSurfaceMat} from '../streets'
 import {LANDMARK_SIGNAL_GROUPS,signalHeads} from './signal-heads'
 import {touchUi} from '../ui/input-mode'
@@ -112,12 +112,12 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   let drawnForWheels:DrawnGroundAt|undefined
   // Verify only: time spent aligning wheels and drawn reads, per traffic update (`alignMs`, `drawnReads`);
   // `noDrawnWheels` turns the drawn reading off for a before/after comparison.
-  // At most one batch of bucketing per update (`oneBatch`); tiles already in buckets are read as usual.
+  // All wheels of an update share one call's bucketing budget; tiles already in buckets are read as usual.
   let alignSpent=0,drawnCalls=0,alignIndex=0
-  const drawnBatch=oneBatch((x,z,near,roadOnly,share)=>drawnForWheels?.(x,z,near,roadOnly,share))
+  const wheelBudget={triangles:BUCKET_PER_CALL,writes:BUCKET_WRITES_PER_CALL}
   const wheelGround=withDrawnGround(sampleGround,(x,z,near,roadOnly)=>{
     if(verify){if(mesh.userData.noDrawnWheels)return null;drawnCalls++}
-    return drawnBatch.read(x,z,near,roadOnly)
+    return drawnForWheels?.(x,z,near,roadOnly,wheelBudget)
   })
   const FAR=75**2 // IDOK-253: detailed car meshes only near the camera, light stand-ins beyond 75 m
   const show=(slot:number,variant:Variant,x:number,y:number,z:number,yaw:number,scale:number,down=false,pitch=0,roll=0,motor?:'car'|'scooter',skipWheelAlign=false,lean=0,bakedFloor=false)=>{
@@ -327,7 +327,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     walking=people.select(sim.actors)
     ridden=riders.select(sim.actors)
     riddenSlots.clear();thrown.clear()
-    drawnBatch.next()
+    wheelBudget.triangles=BUCKET_PER_CALL;wheelBudget.writes=BUCKET_WRITES_PER_CALL
     if(verify){
       const slot=alignIndex++%256
       ;(mesh.userData.alignMs??=[])[slot]=alignSpent;(mesh.userData.drawnReads??=[])[slot]=drawnCalls

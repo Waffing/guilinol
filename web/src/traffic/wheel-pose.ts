@@ -57,19 +57,3 @@ export function withDrawnGround(sampleGround:Ground|undefined,drawn:DrawnAt):Gro
     return undefined
   }
 }
-
-/**
- * Bounds what the wheels of one traffic update spend on putting street triangles into buckets: after the first read that
- * is still waiting, the rest of the update passes `share` 0, which reads tiles that are ready and buckets nothing.
- */
-export function oneBatch(drawn:(x:number,z:number,near:number,roadOnly:boolean|undefined,share:number)=>number|null|undefined){
-  let share=1
-  return {
-    next(){share=1},
-    read:((x,z,near,roadOnly)=>{
-      const found=drawn(x,z,near,roadOnly,share)
-      if(found===undefined)share=0
-      return found
-    }) as DrawnAt,
-  }
-}

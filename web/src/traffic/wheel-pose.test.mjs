@@ -1,8 +1,9 @@
 // IDOK-842: beyond the walking physics, traffic wheels stand on the ground as drawn, on their own layer.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {Object3D} from 'three'
-import {alignWheels, oneBatch, withDrawnGround} from './wheel-pose.ts'
+import * as THREE from 'three'
+import {BUCKET_PER_CALL, BUCKET_WRITES_PER_CALL, drawnGround} from './drawn-ground.ts'
+import {alignWheels, withDrawnGround} from './wheel-pose.ts'
 
 const wheels = [{x: -.8, y: 0, z: 1.34}, {x: .8, y: 0, z: 1.34}, {x: -.8, y: 0, z: -1.31}, {x: .8, y: 0, z: -1.31}]
 const REACH = .6
@@ -14,7 +15,7 @@ const reader = (streets, ground = () => null, sidewalks = () => []) => (x, z, ne
   const g = ground(x, z)
   return !roadOnly && g !== null && Math.abs(g - near) <= REACH ? g : null
 }
-const pose = y => {const p = new Object3D(); p.position.set(0, y, 0); p.rotation.set(0, 0, 0, 'YXZ'); return p}
+const pose = y => {const p = new THREE.Object3D(); p.position.set(0, y, 0); p.rotation.set(0, 0, 0, 'YXZ'); return p}
 
 test('the physics wins where it reads something', () => {
   assert.equal(withDrawnGround(() => 3, reader(() => [10]))(0, 0, 10, true), 3)
@@ -65,13 +66,48 @@ test('a tile not read yet leaves the pose alone, nothing drawn near keeps the ba
   assert.equal(p.position.y, 10)
 })
 
-test('one waiting tile stops further bucketing in the update, not the reading of ready tiles', () => {
-  const shares = []
-  const batch = oneBatch((x, z, near, roadOnly, share) => {shares.push(share); return x < 0 ? undefined : 10})
-  assert.equal(batch.read(-1, 0, 10), undefined)
-  assert.equal(batch.read(1, 0, 10), 10)
-  assert.equal(batch.read(-1, 0, 10), undefined)
-  batch.next()
-  batch.read(-1, 0, 10)
-  assert.deepEqual(shares, [1, 0, 0, 1])
+// The real reader over tiles of small road triangles at 10 m, all in one 8 m cell.
+const scene = tiles => {
+  const world = new THREE.Scene(), street = new THREE.MeshBasicMaterial()
+  for (const {x, triangles} of tiles) {
+    const plane = new THREE.PlaneGeometry(256, 256, 8, 8).rotateX(-Math.PI / 2).translate(128, 0, 128)
+    const group = new THREE.Group(); group.position.set(x, 0, 0)
+    group.add(new THREE.Mesh(plane, new THREE.MeshStandardMaterial({map: new THREE.Texture()}))); world.add(group)
+    if (!triangles) continue
+    const p = new Float32Array(triangles * 9)
+    for (let t = 0; t < triangles; t++) p.set([x + 129, 10, 129, x + 129, 10, 135, x + 135, 10, 129], t * 9)
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(p, 3)); geometry.setAttribute('aSurface', new THREE.BufferAttribute(new Uint8Array(triangles * 3), 1))
+    const slice = {tile: {x, z: 0}, vertexStart: 0, count: triangles * 3, indices: null}
+    const layer = new THREE.Mesh(geometry, street); layer.userData.tileSlices = () => [slice]; world.add(layer)
+  }
+  return drawnGround(world, street)
+}
+const budget = () => ({triangles: BUCKET_PER_CALL, writes: BUCKET_WRITES_PER_CALL})
+
+test('two small cold tiles share one budget: 3,000 triangles take two updates', () => {
+  const read = scene([{x: 0, triangles: 1500}, {x: 256, triangles: 1500}]), first = budget()
+  assert.equal(read(130, 130, 10, true, first), 10)
+  assert.equal(read(386, 130, 10, true, first), undefined)
+  assert.equal(first.triangles, 0)
+  const second = budget()
+  assert.equal(read(386, 130, 10, true, second), 10)
+  assert.equal(second.triangles, 2 * BUCKET_PER_CALL - 3000)
+})
+
+test('missing tiles spend nothing, a cold tile after them is still taken in', () => {
+  const read = scene([{x: 0, triangles: 0}, {x: 256, triangles: 1500}]), left = budget()
+  assert.equal(read(130, 130, 10, true, left), undefined)
+  assert.equal(read(900, 130, 10, true, left), undefined)
+  assert.equal(left.triangles, BUCKET_PER_CALL)
+  assert.equal(read(386, 130, 10, true, left), 10)
+})
+
+test('with no budget left a ready tile is read, a cold one is not touched', () => {
+  const read = scene([{x: 0, triangles: 1500}, {x: 256, triangles: 1500}])
+  assert.equal(read(130, 130, 10, true, budget()), 10)
+  const none = {triangles: 0, writes: 0}
+  assert.equal(read(130, 130, 10, true, none), 10)
+  assert.equal(read(386, 130, 10, true, none), undefined)
+  assert.deepEqual(none, {triangles: 0, writes: 0})
 })
