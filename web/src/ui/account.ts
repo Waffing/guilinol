@@ -2,6 +2,7 @@ import {record} from '../telemetry'
 import {safeShowModal} from '../lib/dom-guards'
 import {socialIcon} from './social-icon'
 import './account.css'
+import {setIdentity} from '../lib/identity'
 
 // 账号：登录 / 注册（填写 → 邮箱验证 → 完成）/ 忘记密码 / 我的账号。
 // Playing requires an account (IDOK-99): the title screen asks for a login before the city boots, see requireUser().
@@ -116,6 +117,8 @@ export function currentUser():User|null{return user}
 export function isCurrentUserAdmin():boolean{return isAdminUser(user)}
 const setUser=(value:User|null)=>{
   user=value
+  // 遥测/Sentry 共用身份（IDOK-835）：登出即清空，不留残余。
+  setIdentity(value?{uid:String(value.uid),nickname:value.nickname}:null)
   if(typeof document!=='undefined'&&document.body){
     if(isAdminUser(value))document.body.dataset.userRole='admin'
     else delete document.body.dataset.userRole

@@ -86,6 +86,21 @@ test('server telemetry validate accepts errorKind=script alongside existing kind
   assert.equal(ok, true)
 })
 
+test('server telemetry validate accepts the ua context field and rejects control characters', () => {
+  const ok = validate({
+    sid: randomUUID(),
+    context: { device: 'mobile', ua: 'Mozilla/5.0 (Linux; Android 14; V2536A) AppleWebKit/537.36 Chrome/138 Mobile Safari/537.36' },
+    rows: [{ kind: 'window', fps: 55.5 }],
+  })
+  assert.equal(ok, true)
+  const bad = validate({
+    sid: randomUUID(),
+    context: { device: 'mobile', ua: 'Mozilla/5.0\u0000evil' },
+    rows: [{ kind: 'window', fps: 55.5 }],
+  })
+  assert.equal(bad, false)
+})
+
 test('installExpectedAbortGuard runs before downstream Sentry/MXANA listeners at AT_TARGET and aligns regex', () => {
   const target = new EventTarget()
   installExpectedAbortGuard(target)
@@ -120,4 +135,41 @@ test('FRONTEND-D: isThirdPartyWebViewError filters injected window.android.unLoa
   assert.equal(THIRD_PARTY_WEBVIEW_ERROR_RE.test('android.unLoad is not a function'), true)
   assert.equal(isThirdPartyWebViewError(new TypeError("Cannot read properties of undefined (reading 'preloadWalk')")), false)
   assert.equal(isThirdPartyWebViewError(new Error('normal failure')), false)
+})
+
+test('IDOK-835: server accepts uid/nick/device_fp in context so signed-in batches are not dropped', () => {
+  const ok = validate({
+    sid: randomUUID(),
+    context: { device: 'desktop', uid: '48213', nick: '冯同学', device_fp: 'fp_1a2b3c' },
+    rows: [{ kind: 'window', fps: 55.5 }],
+  })
+  assert.equal(ok, true)
+  // 只有身份、没有其它上下文也必须通过（登录后第一批往往就是这样）
+  const idOnly = validate({
+    sid: randomUUID(),
+    context: { uid: '48213', nick: '冯同学', device_fp: 'fp_1a2b3c' },
+    rows: [{ kind: 'funnel', step: 'landmarkReady', ms: 1000 }],
+  })
+  assert.equal(idOnly, true)
+})
+
+test('IDOK-835: server rejects malformed identity values and identity-shaped event fields', () => {
+  const cases = [
+    { uid: '48213; drop table' },
+    { nick: 'a\u0000b' },
+    { device_fp: 'fp with space!' },
+  ]
+  for (const identity of cases) {
+    assert.equal(validate({
+      sid: randomUUID(),
+      context: { device: 'desktop', ...identity },
+      rows: [{ kind: 'window', fps: 55.5 }],
+    }), false, JSON.stringify(identity))
+  }
+  // 身份只允许出现在 context 里，不能混进事件行
+  assert.equal(validate({
+    sid: randomUUID(),
+    context: { device: 'desktop' },
+    rows: [{ kind: 'window', fps: 55.5, uid: '48213' }],
+  }), false)
 })

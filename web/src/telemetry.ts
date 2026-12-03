@@ -1,3 +1,4 @@
+import {getIdentity} from './lib/identity'
 import {getPlayMode} from './game/play-mode'
 import {compactFaultFrames, isUserScriptThrow} from './lib/error-normalize'
 import {sessionMetrics, visitor, vitals} from './session-metrics'
@@ -13,7 +14,9 @@ const enabled = typeof crypto.randomUUID==='function' && Math.random() < Number(
 const sid = enabled ? crypto.randomUUID() : ''
 type Fields = Record<string, string | number>
 const context: Fields = {}
-const queue: Fields[] = []
+// 每行带上记录当时的身份快照：登录/切换账号/登出时不会把队列里旧账号的事件算到新账号头上（IDOK-835）。
+type IdentitySnapshot = {uid?: string; nick?: string; fp?: string}
+const queue: {event: Fields; id: IdentitySnapshot}[] = []
 const percentile = (sorted: number[], p: number) => sorted[Math.max(0, Math.ceil(sorted.length * p) - 1)] ?? 0
 type State = {mode:string;x:number;z:number;chunks:number}
 let currentState:(()=>State)|undefined
@@ -45,7 +48,11 @@ export function record(kind: string, fields: Fields) {
   if (!enabled || queue.length>=512)return
   const s=currentState?.()
   const grid=s?Math.floor(s.x/250)+','+Math.floor(s.z/250):''
-  queue.push({kind,mode:s?.mode??'menu',grid,...fields})
+  const identity = getIdentity()
+  queue.push({
+    event: {kind,mode:s?.mode??'menu',grid,...fields},
+    id: {uid:identity?.uid, nick:identity?.nickname, fp:identity?.fp},
+  })
   // 同一条遥测也留一份给 Sentry 当 breadcrumb：出错时能看到当时的动作序列
   breadcrumb(kind, s ? {...fields, mode:s.mode, grid} : fields)
 }
@@ -59,24 +66,41 @@ const LOADING_FUNNEL_STEPS = new Set(['manifestReady', 'landmarkReady', 'firstCh
 const isLoadingFunnel = (event: Fields) =>
   event.kind === 'funnel' && typeof event.step === 'string' && LOADING_FUNNEL_STEPS.has(event.step)
 
+// 身份会随登录/登出变化。只把该行记录时的身份写进它自己的请求，不再用「发送时」的身份
+// 覆盖整批（IDOK-835）。
+function identityContext(id: IdentitySnapshot): Fields {
+  const out: Fields = {}
+  if (id.uid) out.uid = id.uid
+  if (id.nick) out.nick = id.nick
+  if (id.fp) out.device_fp = id.fp
+  return out
+}
+const identityKey = (id: IdentitySnapshot) => `${id.uid ?? ''}\u0000${id.nick ?? ''}\u0000${id.fp ?? ''}`
+
 function flush() {
   // 灰度兼容：新增进城阶段 funnel（manifestReady/landmarkReady/firstChunk）独立分批上报，
   // 避免前端先于旧版后端灰度时 rows.every(...) 拒收整批而丢失 playable / vitals / session。
+  // 身份不同的行也分开成批：同一批只能有一份 context，否则会跨账号串数据。
   for (const loadingBatch of [false, true]) {
     while (true) {
       const indices: number[] = []
       const rows: Fields[] = []
-      let blob = new Blob()
+      let blob: Blob | null = null
+      let batchIdentity: string | null = null
       for (let i = 0; i < queue.length; i++) {
-        const event = queue[i]
-        if (isLoadingFunnel(event) !== loadingBatch) continue
-        const next = new Blob([JSON.stringify({sid, context, rows:[...rows, event]})], {type:'application/json'})
+        const line = queue[i]
+        if (isLoadingFunnel(line.event) !== loadingBatch) continue
+        const key = identityKey(line.id)
+        if (batchIdentity === null) batchIdentity = key
+        else if (key !== batchIdentity) continue
+        const payload = {...context, ...identityContext(line.id)}
+        const next = new Blob([JSON.stringify({sid, context: payload, rows:[...rows, line.event]})], {type:'application/json'})
         if (next.size > 3900) break
         indices.push(i)
-        rows.push(event)
+        rows.push(line.event)
         blob = next
       }
-      if (!rows.length || !sendTelemetryPayload('/api/t', blob)) break
+      if (!rows.length || !blob || !sendTelemetryPayload('/api/t', blob)) break
       for (let k = indices.length - 1; k >= 0; k--) queue.splice(indices[k], 1)
     }
   }
@@ -124,7 +148,8 @@ if (enabled) {
   Object.assign(context,{device:/Mobile|Android/i.test(ua)?'mobile':'desktop',os:/Android|iPhone|iPad|Windows|Mac OS X|Linux/i.exec(ua)?.[0]??'other',
     browser:/Edg|Firefox|Chrome|Safari/.exec(ua.replace(/.*(Edg\/)/,'$1'))?.[0]??'other',
     cores:nav.hardwareConcurrency,memory:nav.deviceMemory,width:screen.width,height:screen.height,dpr:devicePixelRatio,
-    effectiveType:nav.connection?.effectiveType,rtt:nav.connection?.rtt,downlink:Number.isFinite(nav.connection?.downlink)?nav.connection?.downlink:undefined,quality:'default'})
+    effectiveType:nav.connection?.effectiveType,rtt:nav.connection?.rtt,downlink:Number.isFinite(nav.connection?.downlink)?nav.connection?.downlink:undefined,quality:'default',
+    ua:ua.slice(0,180)})
   const compiledSha = typeof __BUILD_SHA__ === 'string' && __BUILD_SHA__ ? __BUILD_SHA__.slice(0, 64) : ''
   if (compiledSha) context.build = compiledSha
   else void fetch('/version.json').then(r=>r.json()).then(v=>{context.build=String(v.sha).slice(0,64)}).catch(()=>{})
