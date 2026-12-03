@@ -249,9 +249,22 @@ try {
     probeMat.onBeforeCompile(probe, null)
     const fs = probe.fragmentShader
     const count = (s, ch) => s.split(ch).length - 1
-    const names = ['gTopF', 'gTopA', 'gTopB', 'gBotF', 'gBotA', 'gBotB', 'gTopStitch', 'gTopDetail', 'gTopGlint', 'gTopPanel', 'gBotStitch', 'gBotDetail', 'gBotGlint', 'gBotPanel']
-    check('v7 cloth shader key + uniforms wired', probeMat.customProgramCacheKey() === 'creator-cloth-v7' &&
-      names.every(n => probe.uniforms[n] && fs.includes(n)), probeMat.customProgramCacheKey())
+    // IDOK-846: construction vectors are compile-time constants (Windows fxc took 15-27 s per program with them as
+    // uniforms); the program key carries them, colours stay uniforms.
+    const consts = ['gTopF', 'gTopA', 'gTopB', 'gBotF', 'gBotA', 'gBotB']
+    const names = ['gTopStitch', 'gTopDetail', 'gTopGlint', 'gTopPanel', 'gBotStitch', 'gBotDetail', 'gBotGlint', 'gBotPanel']
+    check('v8 cloth shader key + uniforms wired', probeMat.customProgramCacheKey() === 'creator-cloth-v8|' + inkMod.craftSignature(probeMat.userData.clothing) &&
+      names.every(n => probe.uniforms[n] && fs.includes(n)) && consts.every(n => !probe.uniforms[n] && fs.includes(`const vec4 ${n} = vec4(`)),
+      probeMat.customProgramCacheKey())
+    {
+      const u = probeMat.userData.clothing, base = new THREE.Color('#556677')
+      inkMod.setTopCraftUniforms(u, undefined, base)
+      const version = probeMat.version
+      inkMod.setTopCraftUniforms(u, undefined, base)
+      check('unchanged construction keeps the program', probeMat.version === version, String(probeMat.version))
+      inkMod.setTopCraftUniforms(u, {fabric: 'denim', neck: 'shirt', placket: 'buttons', pocket: 'flaps', shoulder: 'yokeSeam', cuff: 'none', stripes: 'none', layer: 'none', motif: 'none', stitch: '#c9a25a', detail: '~0.8', glint: '#c9a25a', panel: '~0.9'}, base)
+      check('changed construction asks for a new program', probeMat.version > version && probeMat.customProgramCacheKey().includes('5.0000'), probeMat.customProgramCacheKey())
+    }
     check('v7 GLSL assembles (balanced, single top-level fwidth, volunteer hook string kept)',
       count(fs, '{') === count(fs, '}') && count(fs, '(') === count(fs, ')') && count(fs, 'fwidth(') === 1 &&
       fs.includes('vec3 keyDir =') && fs.includes('float gwAA = max(length(fwidth(rest)), 1e-4);') &&
@@ -641,7 +654,7 @@ try {
       assert(u.gTopF.value.x === 0 && u.gBotF.value.x === 0, 'cover hero keeps the v6 look (no craft)')
       wardrobe.applyEquipped({...base, top: 'top_traffic_volunteer', bottom: 'bottom_traffic_duty'})
       assert(u.gTopF.value.x === 0 && u.gBotF.value.x === 0, 'volunteer / duty keep the r10 overlay (no craft)')
-      check(body + ' cover + volunteer stay craft-free, volunteer key chains v7', mat.customProgramCacheKey() === 'creator-cloth-v7-volunteer-r10', mat.customProgramCacheKey())
+      check(body + ' cover + volunteer stay craft-free, volunteer key chains v8', mat.customProgramCacheKey() === 'creator-cloth-v8|' + inkMod.craftSignature(u) + '-volunteer-r10', mat.customProgramCacheKey())
       const outline = model.scene.getObjectByName('creator-body-outline')
       const olShader = {uniforms: {}, vertexShader: THREE.ShaderLib.basic.vertexShader, fragmentShader: THREE.ShaderLib.basic.fragmentShader}
       outline.material.onBeforeCompile(olShader, null)
@@ -676,7 +689,7 @@ try {
       probeMat.onBeforeCompile(probe, null)
       check(body + ' R4a details light like the body (street key light, uNight dimming, detail weave zones)',
         probe.fragmentShader.includes('mix(1.0, 0.38, uNight)') && probe.fragmentShader.includes('zone > 3.5') &&
-        probe.vertexShader.includes('attribute float clothZone') && probeMat.customProgramCacheKey() === 'creator-cloth-v7')
+        probe.vertexShader.includes('attribute float clothZone') && probeMat.customProgramCacheKey().startsWith('creator-cloth-v8|'))
       // drawn glb vertices above the hips, bucketed for the rest clearance (tangent plane of the nearest body vertex)
       wardrobe.applyEquipped(plainLook)
       const cell = .02, grid = new Map()

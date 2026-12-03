@@ -115,7 +115,7 @@ export function createClouds(seed = 20241201): CloudField {
     side: THREE.FrontSide, toneMapped: false, blending: THREE.NormalBlending, // billboard 永远朝相机，无需双面
     vertexShader: `
       attribute vec3 iOffset; attribute vec2 iScale; attribute float iShade; attribute float iPhase;
-      uniform float uTime, uField; uniform vec2 uWind;
+      uniform float uTime, uField, uCover; uniform vec2 uWind; uniform vec3 uSun;
       varying vec2 vUv; varying float vShade, vAlpha, vLit, vDepth;
       void main(){
         vUv = uv;

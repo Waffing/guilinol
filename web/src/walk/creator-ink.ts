@@ -70,6 +70,7 @@ function craftTone(out: T.Color, spec: string, base: T.Color) {
 export function setTopCraftUniforms(u: CreatorClothUniforms, craft: TopCraft | undefined, base: T.Color) {
   if (!craft) {
     u.gTopF.value.set(0, 0, 0, 0)
+    syncCraftProgram(u)
     return
   }
   const [id, scale, amp] = FABRIC[craft.fabric]
@@ -80,12 +81,14 @@ export function setTopCraftUniforms(u: CreatorClothUniforms, craft: TopCraft | u
   craftTone(u.gTopDetail.value, craft.detail, base)
   craftTone(u.gTopGlint.value, craft.glint, base)
   craftTone(u.gTopPanel.value, craft.panel, base)
+  syncCraftProgram(u)
 }
 
 /** Bottom counterpart of `setTopCraftUniforms` (the leg silhouette itself is `legCutScale` in outfits.ts). */
 export function setBottomCraftUniforms(u: CreatorClothUniforms, craft: BottomCraft | undefined, base: T.Color) {
   if (!craft) {
     u.gBotF.value.set(0, 0, 0, 0)
+    syncCraftProgram(u)
     return
   }
   const [id, scale, amp] = FABRIC[craft.fabric]
@@ -96,6 +99,32 @@ export function setBottomCraftUniforms(u: CreatorClothUniforms, craft: BottomCra
   craftTone(u.gBotDetail.value, craft.detail, base)
   craftTone(u.gBotGlint.value, craft.glint, base)
   craftTone(u.gBotPanel.value, craft.panel, base)
+  syncCraftProgram(u)
+}
+
+/*
+ * IDOK-846: the six construction vectors pick which fabric / collar / pocket / hem branches run. As uniforms they kept
+ * every branch alive, and on Windows (ANGLE -> D3D11 fxc) one cloth program took 15-28 s to compile, 8 variants on the
+ * way into the game: the browser froze. They are now compile-time constants of each program (fxc drops the dead
+ * branches: ~1 s), so the program cache key carries them and a changed garment asks for a new program.
+ */
+const CRAFT_KEYS = ['gTopF', 'gTopA', 'gTopB', 'gBotF', 'gBotA', 'gBotB'] as const
+const CRAFT_UNIFORMS = 'uniform vec4 gTopF, gTopA, gTopB, gBotF, gBotA, gBotB;'
+const craftOwners = new WeakMap<CreatorClothUniforms, {material: T.Material; compiled: string}>()
+const glslFloat = (value: number) => (Number.isFinite(value) ? value : 0).toFixed(4)
+/** Rounded so float noise never splits a program; 4 decimals is far below anything the shader can show. */
+export function craftSignature(u: CreatorClothUniforms) {
+  return CRAFT_KEYS.map(key => u[key].value.toArray().map(glslFloat).join(',')).join(';')
+}
+function craftConstants(u: CreatorClothUniforms) {
+  return CRAFT_KEYS.map(key => `const vec4 ${key} = vec4(${u[key].value.toArray().map(glslFloat).join(', ')});`).join('\n')
+}
+/** Recompile only when the garment construction really changed (colours stay uniforms and update for free). */
+function syncCraftProgram(u: CreatorClothUniforms) {
+  const owner = craftOwners.get(u)
+  if (!owner || owner.compiled === craftSignature(u)) return
+  owner.compiled = craftSignature(u)
+  owner.material.needsUpdate = true
 }
 
 /*
@@ -1066,8 +1095,11 @@ const GW_DETAILS = `
  */
 export function streetShading(material: T.MeshStandardMaterial, garment = false, hair = false) {
   const clothing = makeClothing()
-  if (garment) material.userData.clothing = clothing
-  material.customProgramCacheKey = () => (garment ? 'creator-cloth-v7' : hair ? 'creator-hair-v2' : 'creator-solid-v2')
+  if (garment) {
+    material.userData.clothing = clothing
+    craftOwners.set(clothing, {material, compiled: craftSignature(clothing)})
+  }
+  material.customProgramCacheKey = () => (garment ? 'creator-cloth-v8|' + craftSignature(clothing) : hair ? 'creator-hair-v2' : 'creator-solid-v2')
   // Facet normals keep coincident garment/skin layers identical (smooth normals z-fight). Hard bands on
   // facets read as a patchwork, so the key light is a soft ramp instead.
   material.flatShading = true
@@ -1075,6 +1107,7 @@ export function streetShading(material: T.MeshStandardMaterial, garment = false,
     T.Material.prototype.onBeforeCompile.call(material, shader, renderer)
     if (garment) {
       Object.assign(shader.uniforms, clothing)
+      for (const key of CRAFT_KEYS) delete shader.uniforms[key]
       // A zone is a per-face ID. Interpolating it can turn e.g. 1 into 0.99999994
       // between vertices and make fragments switch between cloth and skin.
       shader.vertexShader =
@@ -1084,7 +1117,7 @@ export function streetShading(material: T.MeshStandardMaterial, garment = false,
           .replace('#include <defaultnormal_vertex>', '#include <defaultnormal_vertex>\nvSmoothN = transformedNormal;')
       shader.fragmentShader =
         'flat in float zone; varying vec3 rest; varying vec3 vSmoothN; uniform float sleeve, shortHem, sandal, schoolTop, pattern, legStripe; uniform vec3 skinTone, schoolBlue, patA, patB;\n' +
-        GW_HELPERS +
+        GW_HELPERS.replace(CRAFT_UNIFORMS, craftConstants(clothing)) +
         shader.fragmentShader.replace(
           '#include <color_fragment>',
           `#include <color_fragment>
