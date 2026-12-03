@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
+import {createWebGLRestoreWatchdog} from '../web/src/lib/webgl-recovery.ts'
 import {createWebGLContextGuard,invalidateShaderWarmup,isRendererContextLost,landingWarmBudget,shouldWarmLanding,warmShaders} from '../web/src/shader-warmup.ts'
 
 test('manual touch landing need not wait for synchronous shader compilation',()=>{
@@ -104,7 +105,7 @@ test('createWebGLContextGuard pauses and resumes opening and main loops without 
   }
   const guard=createWebGLContextGuard(renderer,{
     onLost(){lostCount++},
-    onRestored(){restoredCount++},
+    onRestored(hasLoop){assert.equal(hasLoop,restoredCount===0);restoredCount++},
   })
   const openingLoop=()=>{}
   const mainLoop=()=>{}
@@ -137,6 +138,25 @@ test('createWebGLContextGuard pauses and resumes opening and main loops without 
   assert.equal(currentLoop,null)
   assert.equal(guard.lostCount,2)
   assert.equal(guard.restoredCount,2)
+  guard.dispose()
+})
+
+test('stopping the restored opening loop before its first frame cancels the watchdog', context=>{
+  context.mock.timers.enable({apis:['setTimeout']})
+  const canvas=new EventTarget()
+  const watchdog=createWebGLRestoreWatchdog({getQuality:()=>'low',getDpr:()=>1,
+    reload:()=>assert.fail('unexpected reload'),onManualFallback:()=>assert.fail('unexpected timeout')})
+  const guard=createWebGLContextGuard({domElement:canvas,getContext:()=>({isContextLost:()=>false}),setAnimationLoop(){}},{
+    onLost:()=>watchdog.onLost(),onRestored:hasLoop=>assert.equal(hasLoop,true),
+    onLoopStopped:()=>watchdog.onRestored(),
+  })
+  guard.setLoop(()=>assert.fail('opening must not draw again'))
+  canvas.dispatchEvent(new Event('webglcontextlost',{cancelable:true}))
+  canvas.dispatchEvent(new Event('webglcontextrestored'))
+  assert.equal(watchdog.waiting,true)
+  guard.setLoop(null)
+  context.mock.timers.tick(9000)
+  assert.equal(watchdog.lastReport?.action,'restored')
   guard.dispose()
 })
 

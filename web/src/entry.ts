@@ -23,6 +23,7 @@ import {assertModuleExports,isChunkLoadError,loadPageChunk} from './lib/chunk-re
 import {mountMpGate} from './ui/mp-gate'
 import {ENGINE_SHARE,LOAD_PHASES,onPhaseProgress,onPhaseStep,phaseProgress} from './loading-phase'
 import {recoverFromChunkError,watchForUpdates} from './ui/update-check'
+import {isWebGLUnavailable} from './ui/gl-lost'
 import {registerPrecache} from './precache'
 
 // Page entry. A plain visit lands on the title screen (ui/home.ts) and the 3D city (main.ts, three.js + world data)
@@ -134,6 +135,8 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
     if(loader){
       const chunkMsg = isChunkLoadError(error)
         ? '页面已更新或模块加载失败，请点击重试刷新'
+        : isWebGLUnavailable(error)
+        ? '浏览器暂时无法使用显卡（WebGL）。请重试；仍不行就完全关闭浏览器再打开'
         : error instanceof Error && error.message.includes('街区')
           ? error.message
           : '网络或场景资源不可用，请重试'

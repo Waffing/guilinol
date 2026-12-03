@@ -1,0 +1,12 @@
+/* IDOK-783: the picture is gone for good — a modal card in the top layer, so photo mode, veils and open panels cannot cover it. */
+.gl-lost{box-sizing:border-box;width:min(340px,calc(100vw - 32px));max-height:calc(100dvh - 24px);margin:auto;padding:22px 22px 20px;overflow:auto;
+  border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-lg);background:var(--ui-surface);color:var(--ui-text);
+  font:500 var(--ui-fs-sm)/1.7 var(--ui-serif);letter-spacing:var(--ui-track);text-align:center}
+.gl-lost::backdrop{background:var(--ui-scrim)}
+.gl-lost h2{margin:0 0 6px;font:700 var(--ui-fs-lg)/1.4 var(--ui-serif)}
+.gl-lost p{margin:0 0 16px}
+.gl-lost button{width:100%;min-height:44px;border:0;border-radius:var(--ui-r-xs);background:var(--ui-paper);color:var(--ui-ink);
+  font:600 15px/1 var(--ui-serif);letter-spacing:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.gl-lost button:hover{background:var(--ui-paper-hi)}
+.gl-lost button:active{transform:scale(var(--ui-press))}
+.gl-lost button:focus-visible{outline:2px solid var(--ui-focus);outline-offset:2px}

@@ -11,7 +11,8 @@
 .update-pill:hover b{background:var(--ui-paper-hi)}
 .update-pill:active{transform:translate(-50%,0) scale(var(--ui-press))}
 .update-pill:focus-visible{outline:2px solid var(--ui-focus);outline-offset:2px}
-body[data-photo=on] .update-pill{display:none}
+/* Alerts (lost picture, physics fault) stay visible in photo mode. */
+body[data-photo=on] .update-pill:not([role=alert]){display:none}
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:430px){
   .update-pill{bottom:calc(50px + env(safe-area-inset-bottom));height:var(--ui-h);font-size:13px;gap:8px}
   .update-pill i{width:24px;height:24px;font-size:12px}.update-pill b{height:30px;padding:0 12px}

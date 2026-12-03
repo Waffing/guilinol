@@ -55,6 +55,7 @@ import {entrySnapshot,finishEntry,previousEntry,traceMark} from './entry-trace'
 import {isWeakNetwork} from './lib/network'
 import {warmWorldPrecache} from './precache'
 import {recoverFromChunkError} from './ui/update-check'
+import {hideGraphicsLost, showGraphicsLost} from './ui/gl-lost'
 import {loadTiles} from './look/tiles'
 import {
   getCityUpgradeStats,
@@ -230,7 +231,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let onResizeReady:(()=>void)|undefined
   let notifyToast:((text:string,ms?:number)=>void)|undefined
   let contextLostBanner: HTMLDivElement | null = null
-  const showContextLostBanner = (message = '画面上下文已中断，正在恢复…') => {
+  const showContextLostBanner = (message = '画面中断了，正在恢复…') => {
     if (contextLostBanner) {
       const span = contextLostBanner.querySelector('span')
       if (span) span.textContent = message
@@ -251,6 +252,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const hideContextLostBanner = () => {
     contextLostBanner?.remove()
     contextLostBanner = null
+    hideGraphicsLost()
   }
   const faultAllowed = import.meta.env.DEV || params.has('verify')
   const restoreTimeoutParam = faultAllowed ? Number(params.get('restoreTimeoutMs')) : NaN
@@ -266,10 +268,17 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     getQuality: () => readQuality(),
     getDpr: () => readDpr(),
     onDowngrade: (losses) => downgradeForContextLoss?.(losses) ?? false,
-    onBeforeReload: () => saveStateBeforeReload?.(),
+    onBeforeReload: () => {
+      showContextLostBanner('画面未能恢复，正在重新载入…')
+      saveStateBeforeReload?.()
+    },
     reload: () => location.reload(),
     onManualFallback: () => {
-      showContextLostBanner('画面未能自动恢复，请点击刷新')
+      hideContextLostBanner()
+      showGraphicsLost(() => {
+        saveStateBeforeReload?.()
+        location.reload()
+      })
     },
     onReport(report: WebGLRecoveryReport) {
       // IDOK-781: a loss during the entry carries the entry's phase marks and its longest main-thread stalls.
@@ -283,25 +292,33 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   document.addEventListener('visibilitychange', () => {
     webglWatchdog.setVisible(document.visibilityState !== 'hidden')
   })
+  let awaitingRestoredFrame = false
+  function confirmRestoredFrame() {
+    if (!awaitingRestoredFrame || glGuard.lost) return
+    awaitingRestoredFrame = false
+    webglWatchdog.onRestored()
+    hideContextLostBanner()
+    notifyToast?.('画面已恢复', 2400)
+  }
   const glGuard = createWebGLContextGuard(renderer, {
+    onLoopStopped: confirmRestoredFrame,
     onLost() {
+      awaitingRestoredFrame = false
       walkProgramsReady = false
       showContextLostBanner()
       webglWatchdog.onLost()
       console.warn('[webgl] context lost; rendering paused until restored')
     },
-    onRestored() {
+    onRestored(hasLoop) {
       walkProgramsReady = false
-      hideContextLostBanner()
       onResizeReady?.()
       invalidateSunShadows()
       renderer.shadowMap.needsUpdate = true
       resetWaterMirror()
       openingStream?.batches.restore()
       previous = 0
-      webglWatchdog.onRestored()
-      notifyToast?.('画面已恢复', 2400)
-      console.info('[webgl] context restored; rendering resumed')
+      awaitingRestoredFrame = true
+      if (!hasLoop) confirmRestoredFrame()
     },
   })
   const warmPrograms=async(root:THREE.Object3D,budget?:WarmBudget)=>{
@@ -548,6 +565,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         renderer.info.reset()
         try{
           drawMain()
+          confirmRestoredFrame()
           rendered=true
         }catch(error){
           if(glGuard.lost||isRendererContextLost(renderer)){
@@ -1456,6 +1474,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       redrawGfx(){if(!post)throw Error('Graphics pipeline not ready');draw()},
       webglHealth(){return {lost:glGuard.lost||isRendererContextLost(renderer),lostCount:glGuard.lostCount,restoredCount:glGuard.restoredCount,hasPost:Boolean(post),frame,waitingRestore:webglWatchdog.waiting,quality:gfx.quality,dpr:currentDpr}},
       injectWebGLContextLoss:(restoreDelayMs=800)=>triggerWebGLContextLoss(restoreDelayMs),
+      showRecoveryTestVeil:()=>{veil('正在落地',{delayMs:0})},
       restoreWebGLContext:()=>restoreWebGLContext(),
       lastWebGLRecoveryReport:()=>webglWatchdog.lastReport,
     }:{}),
@@ -1519,7 +1538,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   function draw(){
     if(glGuard.lost||isRendererContextLost(renderer))return
     try{
-      if(xxg.render()||szj.render())return
+      if(xxg.render()||szj.render()){confirmRestoredFrame();return}
       renderer.info.reset()
       base.update(camera,heli.phase==='cruise')
       const metrics=stream.metrics
@@ -1534,6 +1553,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       renderMirror(renderer,scene,camera,mirror,ground||(!cinema&&clock.weather==='clear'),ground)
       cullLandmarks?.pass(false)
       drawMain()
+      confirmRestoredFrame()
     }catch(error){
       if(glGuard.lost||isRendererContextLost(renderer)){
         try{renderer.setRenderTarget(null)}catch{/**/}
@@ -1637,9 +1657,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     geoTick()
     // Resizing clears the canvas, so a resized frame still renders while paused.
     const resized=viewport.sync()
-    if(getPlayMode()==='solo'&&!walker?.active){if(cityBus.active)cityBus.abort();return}
+    if(getPlayMode()==='solo'&&!walker?.active){if(cityBus.active)cityBus.abort();if(awaitingRestoredFrame)draw();return}
     // 牌局面板盖住整座城时不画城，GPU 留给 3D 牌桌。
-    if((paused||tour?.map?.active||document.body.dataset.cardsOpen==='1')&&frame>2){previous=0;if(!resized)return}
+    if((paused||tour?.map?.active||document.body.dataset.cardsOpen==='1')&&frame>2){
+      previous=0
+      if(!resized){if(awaitingRestoredFrame)draw();return}
+    }
     const elapsed = previous?now-previous:0;previous=now
     gfx.frame(elapsed)
     leaveIndoorIfMoved()

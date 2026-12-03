@@ -250,7 +250,12 @@ export function veil(label:string,opts:{delayMs?:number;onCancel?:()=>void;desti
   const slowTimers=[window.setTimeout(()=>{if(isWeakNetwork())markSlow()},SLOW_WEAK_MS),window.setTimeout(markSlow,SLOW_ANY_MS)]
   const timeout=setTimeout(()=>{markSlow();button.hidden=!opts.onCancel},15000)
   button.onclick=()=>{button.disabled=true;opts.onCancel?.()}
-  const guard=(event:Event)=>{if(!(event.target instanceof Node&&button.contains(event.target)))event.stopImmediatePropagation()}
+  const guard=(event:Event)=>{
+    const target=event.target
+    if(target instanceof Node&&button.contains(target))return
+    if(target instanceof Element&&target.closest('.gl-lost,.update-pill[role="alert"]'))return
+    event.stopImmediatePropagation()
+  }
   const events=['keydown','pointerdown','wheel','touchstart','click']
   events.forEach(type=>window.addEventListener(type,guard,true))
   return {
