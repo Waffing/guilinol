@@ -240,6 +240,21 @@ def main():
             if peak:entry={'position':peak['center'],'rotation':0}
         if not entry:
             row['status']='missing-instance';continue
+        if 'sideDeckWays' in spec:
+            shape = footprint(ROOT/'public'/spec['model'], entry)
+            errors = []
+            for way, offset in spec['sideDeckWays']:
+                line = LineString(points(osm[f'way/{way}']))
+                # Compare each outside edge with the independently mapped carriageway.
+                for fraction in (.25, .5, .75):
+                    station = fraction*line.length
+                    center = np.array(line.interpolate(station).coords[0])
+                    tangent = np.array(line.interpolate(station+1).coords[0])-center
+                    normal = np.array([-tangent[1], tangent[0]]) / np.linalg.norm(tangent)
+                    errors.append(shape.boundary.distance(Point(center+offset*normal)))
+            row.update(reference=spec['sideDeckWays'], edgeErrorM=[round(e,2) for e in errors],
+                       status='pass' if not shape.is_empty and max(errors)<=1 else 'fail')
+            continue
         if key in ('yudi_temple','yushan_gate','yushan_bridge'):
             model = ROOT/'public'/spec['model']
             if key == 'yushan_bridge':

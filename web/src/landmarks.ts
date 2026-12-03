@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import {isRendererContextLost,warmShaders} from './shader-warmup'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js'
+import {batchRiverBridgePaving} from './river-bridge-paving'
 import {nightLit} from './look/night'
 import {MAIN_DETAIL_LAYER} from './look/mirror-layer'
 import {airportLook} from './look/airport'
@@ -527,6 +528,7 @@ export function landmarkStream(
         if(!litApplied.has(material)){litApplied.add(material);if(!airportLook(material))nightLit(material)}
       }
     })
+    if(entry.id==='jingpingshan_bridge'||entry.id==='longmen_bridge'||entry.id==='lijiang_bridge')batchRiverBridgePaving(group,retired)
     // Release replaced paving/sidewalk textures & materials immediately instead of holding them until unload.
     const live=new Set<THREE.BufferGeometry|THREE.Material|THREE.Texture>()
     group.traverse(node=>{

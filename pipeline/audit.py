@@ -497,6 +497,16 @@ def run_audit(world_dir: Path, root: Path) -> dict:
     # 2. 路面不平 (unevenRoad) & road list for 路面缺口
     # =========================================================================
     landmarks_cfg = json.loads((root / 'pipeline/landmarks.json').read_text())
+    # Sample the shipped top faces of the specific replacement carriageway.
+    # An unrelated service road underneath keeps its terrain-based profile.
+    graded_roads = {}
+    for entry in landmarks_cfg:
+        ways = entry.get('regradedRoadWays', ())
+        if ways and entry['id'] in landmarks:
+            faces = landmarks[entry['id']]['road_tops']
+            index = STRtree([Polygon(tri[:, ::2]) for tri in faces])
+            for way, lane_width in ways.items():
+                graded_roads[int(way)] = (index, faces, lane_width)
     replaced_ways = set()
     landmark_polygons = []
     for entry in landmarks_cfg:
@@ -636,6 +646,15 @@ def run_audit(world_dir: Path, root: Path) -> dict:
             approach_widths[section['way']].append((footprint, 2 * section['halfWidth']))
 
     def road_surface_y(x: float, z: float, is_bridge: bool, way_id: int) -> float:
+        if way_id in graded_roads:
+            index, faces, _ = graded_roads[way_id]
+            hits = index.query(Point(x, z), predicate='intersects')
+            if len(hits):
+                triangles = faces[hits]
+                anchor = triangles[:, 0]
+                normal = np.cross(triangles[:, 1] - anchor, triangles[:, 2] - anchor)
+                delta = (x - anchor[:, 0]) * normal[:, 0] + (z - anchor[:, 2]) * normal[:, 2]
+                return float(np.max(anchor[:, 1] - delta / normal[:, 1]))
         station_level = station_surface(way_id,x,z)
         if station_level is not None:
             return station_level
@@ -688,6 +707,10 @@ def run_audit(world_dir: Path, root: Path) -> dict:
             if t_len > 1e-4 and not is_bridge:
                 width = next((w for footprint, w in approach_widths.get(way_id, ())
                               if footprint.covers(pt)), default_width)
+                if way_id in graded_roads:
+                    index, _, carriageway_width = graded_roads[way_id]
+                    if len(index.query(pt, predicate='intersects')):
+                        width = carriageway_width
                 half_span = max(1.0, 0.45 * width)
                 nx_d, nz_d = -tz_d / t_len, tx_d / t_len
                 lx, lz = pt.x - nx_d * half_span, pt.y - nz_d * half_span
@@ -967,7 +990,7 @@ def run_audit(world_dir: Path, root: Path) -> dict:
                 continue
             bp = bline.interpolate(into_bridge_dist)
             by = lm_walk_y_at(bp.x, bp.y) if f'way/{wid}' in replaced_ways else deck_y_at(bp.x, bp.y, tol=0.45)
-            if wid in SPAN_WAYS:
+            if wid in SPAN_WAYS or wid in graded_roads:
                 by = road_surface_y(bp.x, bp.y, True, wid)
             if by is None:
                 continue

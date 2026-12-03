@@ -1,4 +1,7 @@
 [
+  {"id":"jingpingshan_bridge","regradedRoadWays":{"69224258":9,"223275254":9,"343934579":9,"223275256":9,"69224253":9,"264626074":9},"positionFloat":true,"sideDeckWays":[[69224258,21.4],[223275254,21.4]],"name":"净瓶山大桥","anchor":[110.30798735775537,25.237702534049596],"rotation":0,"model":"landmarks/jingpingshan_bridge.glb","collision":"mesh"},
+  {"id":"lijiang_bridge","sideDeckWays":[[264940337,17.8],[264940338,17.8]],"name":"漓江桥","anchor":[110.29429758289604,25.26271745618319],"rotation":0,"model":"landmarks/lijiang_bridge.glb","collision":"mesh"},
+  {"id":"longmen_bridge","positionFloat":true,"sideDeckWays":[[474001446,10.8],[474001447,10.8]],"name":"龙门大桥","anchor":[110.34035403880884,25.21890968943875],"rotation":0,"model":"landmarks/longmen_bridge.glb","collision":"mesh"},
   {"id":"ludi_entrance","name":"芦笛岩洞口平台","anchor":[110.2647407,25.3089517],"rotation":-40.0,"model":"landmarks/ludi_entrance.glb","collision":"mesh","treeClearingsMeters":[[[-4.45,-10.26],[10.87,2.6],[4.45,10.26],[-10.87,-2.6]]]},
   {"id":"yushan_gate","name":"虞山公园西门","anchor":[110.2956012,25.3025751],"rotation":76.0,"model":"landmarks/yushan_gate.glb","collision":"mesh","treeClearingsMeters":[[[-6.06,7.76],[-1.7,-9.7],[6.06,-7.76],[1.7,9.7]]]},
   {"id":"yushan_bridge","name":"虞山桥桥墩","anchor":[110.301650625,25.3011275],"rotation":0.0,"model":"landmarks/yushan_bridge.glb","collision":"mesh"},

@@ -94,6 +94,7 @@ def load_landmark_meshes(root: Path, manifest: dict):
             edges = {child: parent for parent, child, _ in sc.graph.to_edgelist()}
             coll_tris, vis_tris = [], []
             coll_normals, vis_normals = [], []
+            road_faces = []
             rail_faces = []
             visual_rails = []
             for node in sc.graph.nodes_geometry:
@@ -120,10 +121,15 @@ def load_landmark_meshes(root: Path, manifest: dict):
                     coll_normals.append(norms)
                     rail_faces.append(np.full(len(tris), rail, dtype=bool))
                 else:
+                    # Shared-paving road decks can replace several OSM ways,
+                    # including approaches whose OSM tags still describe land.
+                    if getattr(getattr(g.visual, 'material', None), 'name', '') == 'shoulder':
+                        road_faces.extend(tris[norms[:, 1] > .8])
                     vis_tris.append(tris)
                     vis_normals.append(norms)
                     visual_rails.append(np.full(len(tris), getattr(getattr(g.visual, 'material', None), 'name', '') == 'yangqiao_rail', dtype=bool))
             out[lm['id']] = {
+                'road_tops': np.asarray(road_faces).reshape(-1, 3, 3),
                 'rail_faces': np.concatenate(rail_faces) if rail_faces else np.zeros(0, dtype=bool),
                 'visual_rails': np.concatenate(visual_rails) if visual_rails else np.zeros(0, dtype=bool),
                 'entry': lm,
