@@ -24,4 +24,4 @@ def build(level):
 
 
 if __name__ == '__main__':
-    export('flying_tigers_transport',dict(skin=(138,140,132),cowling=(108,109,100),tyre=(49,48,46)),build,vertex_colors=True)
+    export('flying_tigers_transport',dict(skin=(138,140,132),cowling=(108,109,100),tyre=(49,48,46)),build,vertex_colors=True,include_normals=True)
