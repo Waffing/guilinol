@@ -332,6 +332,11 @@ def build(bbox, output, palette, workers=4):
     grade_station(terrain, original, surface, left, top, carriageway_mask, sidewalk_mask, road_ctrl)
     from dudu_grade import grade as grade_dudu
     grade_dudu(terrain, original, surface, left, top)
+    west_station_level = None
+    if any(entry['id']=='guilin_west_station' and bounds.covers(Point(east,south))
+           for east,south,entry in layout.entries) and raster_bounds.covers(box(-3840,-8704,-3584,-8192)):
+        from west_station_grade import grade as grade_west_station
+        west_station_level = grade_west_station(terrain, original, wet, left, top, GRID, road_ctrl)
     ground_mesh_at = build_ground_mesh_lookup(original, surface, left, top, width, depth)
     if play_region:
         from road_tunnels import corridor_underpasses
@@ -358,6 +363,8 @@ def build(bbox, output, palette, workers=4):
     peak_lm_names = {'fubo': '伏波山', 'diecai': '明月峰', 'duxiu': '独秀峰'}
     peak_surface = PeakSurface(output, peaks, left, top, CHUNK)
     def lm_elevation(x, z, entry):
+        if entry['id']=='guilin_west_station' and west_station_level is not None:
+            return round(ground_mesh_at(x,z),2)
         if entry['id'] == 'shoufo_pagoda':
             return round(peak_surface.height(x, z, ground_mesh_at(x, z)), 2)
         if entry['id']=='fubo' and '伏波山' in peak_centers:
@@ -646,6 +653,9 @@ def build(bbox, output, palette, workers=4):
         bake_platforms(output, manifest, play_region.geometry)
     from service_streets import bake_walks
     bake_walks(output, manifest, palette, [layout.exclude, *layout.school_grounds, *layers['water']])
+    if west_station_level is not None:
+        from west_station_grade import pave as pave_west_station
+        pave_west_station(output, manifest, palette)
     if any(entry['id'] == 'lingui_civic' for entry in landmarks):
         from lingui_civic_paving import bake_plaza
         bake_plaza(output, manifest, palette, strict=False)

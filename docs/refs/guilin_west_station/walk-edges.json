@@ -1,0 +1,38 @@
+[
+  {
+    "way": 1011384553,
+    "side": -1,
+    "width": 2,
+    "samples": 177,
+    "uncovered": 0,
+    "maxStep": 0.0015,
+    "maxExcessAboveGround": 0.0021
+  },
+  {
+    "way": 1011384553,
+    "side": 1,
+    "width": 2,
+    "samples": 177,
+    "uncovered": 0,
+    "maxStep": 0.1956,
+    "maxExcessAboveGround": -0.0
+  },
+  {
+    "way": 1011384554,
+    "side": -1,
+    "width": 2,
+    "samples": 179,
+    "uncovered": 0,
+    "maxStep": 0.1944,
+    "maxExcessAboveGround": 0.0867
+  },
+  {
+    "way": 1011384554,
+    "side": 1,
+    "width": 2,
+    "samples": 179,
+    "uncovered": 0,
+    "maxStep": 0.0013,
+    "maxExcessAboveGround": 0.0603
+  }
+]
