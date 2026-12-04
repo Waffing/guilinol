@@ -1,4 +1,5 @@
 import {createTrack,seatPoint,seatPose,type VehiclePose} from './carpool/seats'
+import {ride} from './carpool/state'
 import {createCorrection} from './net-correction'
 import {createSyncClock,createPoseBuffer,TICK_MS} from './net-smooth'
 import {remoteSeat} from './helicopter/remote-seat'
@@ -92,6 +93,8 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
   const tracks=new Map<string,ReturnType<typeof createTrack>>(),poses=new Map<string,VehiclePose>(),crews=new Map<string,VehiclePose>()
   const kindOf=(p:Player)=>p.vk||(p.bike&&p.bike!=='heli'?(p.bike==='bicycle'?'bicycle':'bike'):'')
   const point={x:0,y:0,z:0}
+  // 我在开的共乘车：车由自己的步行系统画，车上的乘客坐在这辆车上（IDOK-905）
+  const ownCraft:VehiclePose={x:0,y:0,z:0,yaw:0,pitch:0,lean:0,speed:0}
   function push(p:Player){
     if(!kindOf(p)){tracks.delete(p.id);poses.delete(p.id);return}
     let track=tracks.get(p.id);if(!track)tracks.set(p.id,track=createTrack())
@@ -173,6 +176,8 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
     const alpha=1-Math.exp(-20*dt)
     let bars=0
     const now=performance.now()
+    const mine=ride(),ownVh=mine&&mine.seat===0?mine.vehicle.id:''
+    if(ownVh)Object.assign(ownCraft,{x:local.bx,y:local.y+(local.vo??0),z:local.bz,yaw:local.byaw,pitch:0,lean:local.vl??0,speed:local.v})
     for(const [id,view] of visible){const player=records.get(id)!,pos=view.root.position
       // 有 tick 的人在时间轴上取值：位置由「这个包代表哪一刻」决定，与何时到达无关，
       // 所以网络抖动不会变成画面抖动。没有 tick 的旧服务端退回指数平滑。
@@ -201,8 +206,8 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       else if(onBus){pos.copy(busSeatPos);view.root.quaternion.copy(busSeatQuat)}
       else if(view.wasSeated)view.root.rotation.set(0,player.yaw,0)
       view.wasSeated=seated||onBus
-      const kind=seated||onBus?'':kindOf(player),seat=player.vs??0,craft=kind?(player.vh&&crews.get(player.vh))||poses.get(id):undefined
-      // 驾驶员画车；没有驾驶员的车由座位号最小的乘客画
+      const kind=seated||onBus?'':kindOf(player),seat=player.vs??0,craft=kind?(player.vh&&player.vh===ownVh?ownCraft:(player.vh&&crews.get(player.vh))||poses.get(id)):undefined
+      // 驾驶员画车；没有驾驶员的车由座位号最小的乘客画。我在开这辆车时谁都不画（IDOK-905：否则会多出一辆跟车的车）
       const draws=!!craft&&(craft===poses.get(id))
       view.bike.visible=draws
       if(draws){
