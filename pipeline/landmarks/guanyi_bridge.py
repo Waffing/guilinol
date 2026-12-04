@@ -108,36 +108,80 @@ def bridge_nameplate(model):
 
 
 def deck_gaps(model):
-    """Close the holes between the world carriageway decks and up to the promenades (IDOK-906).
+    """Close every hole between the world carriageway decks and the promenades (IDOK-906).
 
-    The two one-way decks leave an open median slit and an open strip before the north promenade;
-    the walker's support probe fell through to the lake. Fill only uncovered cells with the shared
-    road surface. The median fill hangs on a thin centre web that bears on the lakebed.
+    The two one-way decks leave an open median slit, an open strip before the north promenade and,
+    on the banks, open wedges where the decks diverge; walkers fell through and the ground showed
+    through. Uncovered cells get the shared road surface at deck height. Over water the median fill
+    hangs on a thin centre web down to the lakebed; on the banks each cell is a closed block that
+    stands on the ground, so nothing floats and no terrain shows between deck and promenade.
     """
-    _, stations, lateral, covered = deck_survey()
+    _, stations, lateral, covered, _ = deck_survey()
     step = lateral[1] - lateral[0]
     web = []
+
+    def top(x, z):
+        # Flush with the promenade paving: the deck mid-span, the promenade ramp at the banks.
+        return .14
+
+    def base(x, z):
+        return surface.ground(x, z) - approach_height(x, z) - .05
+
     for i in range(len(stations) - 1):
         x0, x1 = stations[i], stations[i + 1]
-        # West of the shoreline the decks sit on land; the narrow median slit there is left to the world.
-        if x0 < -43 or x1 > 50:
+        if x0 < -55 or x1 > 53:
             continue
         open_ = ~(covered[i] & covered[i + 1])
         open_ &= np.abs(lateral) < 12.9
         runs = np.flatnonzero(np.diff(np.r_[0, open_.astype(int), 0])).reshape(-1, 2)
+        x1 += .02
         for a, b in runs:
             z0, z1 = lateral[a] - step / 2 - .1, lateral[b - 1] + step / 2 + .1
             z0, z1 = max(z0, -13.05), min(z1, 13.05)
             if z1 - z0 < .3:
                 continue
-            verts = [(x0, -.02, z0), (x1 + .02, -.02, z0), (x1 + .02, -.02, z1), (x0, -.02, z1)]
-            model.mesh(verts, [[0, 2, 1], [0, 3, 2]], 'road', True)
-            if abs(z0 + z1) < 4 and z1 - z0 < 3:
-                web.append((x0, x1 + .02, (z0 + z1) / 2))
+            corners = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
+            upper = [(x, top(x, z), z) for x, z in corners]
+            model.mesh(upper, [[0, 2, 1], [0, 3, 2]], 'road', True)
+            wet = surface.water((x0 + x1) / 2, (z0 + z1) / 2) is not None
+            if wet:
+                if abs(z0 + z1) < 4 and z1 - z0 < 3:
+                    web.append((x0, x1, (z0 + z1) / 2))
+                continue
+            lower = [(x, min(base(x, z), y - .05), z) for (x, z), (_, y, _) in zip(corners, upper)]
+            verts = upper + lower
+            sides = [[0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]]
+            model.mesh(verts, sides, 'curb')
     for x0, x1, zc in web:
-        bottom = [surface.ground(x, zc) - approach_height(x, zc) - .05 for x in (x0, x1)]
-        verts = [(x0, -.02, zc), (x1, -.02, zc), (x1, bottom[1], zc), (x0, bottom[0], zc)]
+        verts = [(x0, top(x0, zc), zc), (x1, top(x1, zc), zc), (x1, base(x1, zc), zc), (x0, base(x0, zc), zc)]
         model.mesh(verts, [[0, 1, 2], [0, 2, 3]], 'granite')
+
+
+def deck_aprons(model, reach=3.0):
+    """Run the world deck ends down onto the land road (IDOK-906).
+
+    The GL04 decks stop 0.1-0.3 m above the approach roads, which reads as a dark lip across the
+    carriageway. A short road-surface wedge beyond each end takes the step out.
+    """
+    _, stations, lateral, covered, height = deck_survey()
+    step = lateral[1] - lateral[0]
+    for j, z in enumerate(lateral):
+        hits = np.flatnonzero(covered[:, j])
+        if not len(hits):
+            continue
+        for index, sign in ((hits[0], -1), (hits[-1], 1)):
+            if index in (0, len(stations) - 1):
+                continue
+            x_end = stations[index]
+            x_far = x_end + sign * reach
+            y_end = height[index, j] - .01
+            z0, z1 = z - step / 2 - .01, z + step / 2 + .01
+            pts = []
+            for x, y in ((x_end - sign * .3, y_end), (x_far, None)):
+                for zz in (z0, z1):
+                    yy = y if y is not None else surface.ground(x, zz) + .01
+                    pts.append((x, yy - approach_height(x, zz), zz))
+            model.mesh(pts, [[0, 1, 3], [0, 3, 2]] if sign < 0 else [[0, 3, 1], [0, 2, 3]], 'road', True)
 
 
 def bridge(model):
@@ -147,6 +191,7 @@ def bridge(model):
         for side_x in (-1, 1):
             monument(model, side_x * 50, side_z * 17.3)
     deck_gaps(model)
+    deck_aprons(model)
     bridge_nameplate(model)
 
 
@@ -157,8 +202,9 @@ surface = landmark_surface('guanyi_bridge')
 def deck_survey():
     """Sample the GL04 carriageway decks (w/259011247, w/259011248) on a bridge-local grid.
 
-    Returns (profile, stations, lateral, covered): profile is the mean deck height per 1 m station,
-    covered[i, j] says whether a deck triangle lies under (stations[i], lateral[j]).
+    Returns (profile, stations, lateral, covered, height): profile is the mean deck height per 1 m
+    station, covered[i, j] says whether a deck triangle lies under (stations[i], lateral[j]) and
+    height[i, j] is its top (NaN where uncovered).
     """
     ls, surf = surface, surface.surface
     tris = []
@@ -208,23 +254,28 @@ def deck_survey():
     profile = np.interp(stations, stations[good], mean[good])
     # Light smoothing so tessellation steps in the deck don't show up in the promenade.
     profile = np.convolve(np.pad(profile, 2, mode='edge'), np.ones(5) / 5, mode='valid')
-    return profile, stations, lateral, covered
+    return profile, stations, lateral, covered, height
+
+
+def deck_at(x):
+    profile, stations, *_ = deck_survey()
+    return float(np.interp(x, stations, profile))
 
 
 def approach_height(x,z):
-    """Promenades and the deck gap fill ride on the world carriageway deck (IDOK-906)."""
+    """Promenade frame: its paving top (local 0.16) sits flush with the world carriageway deck (IDOK-906)."""
     if x < -55 or x > 53:
         return surface.ground(x,z)-.16
-    profile, stations, _, _ = deck_survey()
-    deck = float(np.interp(x, stations, profile))
-    # The deck ends float a little above the banks; ease the promenades down onto the land.
-    if x < -47:
-        blend = (x + 55) / 8
+    deck = deck_at(x) - .16
+    # The deck ends stand a little above the banks; only the last 4 m of promenade ease onto the land.
+    if x < -51:
+        blend = (x + 55) / 4
         return (surface.ground(-55, z) - .16) * (1 - blend) + deck * blend
-    if x > 45:
-        blend = (53 - x) / 8
+    if x > 49:
+        blend = (53 - x) / 4
         return (surface.ground(53, z) - .16) * (1 - blend) + deck * blend
     return deck
+
 
 if __name__ == '__main__':
     generate(
