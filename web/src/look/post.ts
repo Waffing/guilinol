@@ -49,7 +49,24 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
   const scenePass=new DisplayScenePass(scene,camera)
   const decode=new EffectPass(camera,decodeScene(new THREE.Uniform(true))), decodeInGrade=new THREE.Uniform(false)
   const saturation=new HueSaturationEffect(), contrast=new BrightnessContrastEffect()
-  const grade=new EffectPass(camera,decodeScene(decodeInGrade),saturation,contrast), aa=new EffectPass(camera,new SMAAEffect({preset:SMAAPreset.LOW}))
+  const speedMps=new THREE.Uniform(-1)
+  const film=new Effect('StreetFilm',`uniform float speedMps;
+    void mainImage(const in vec4 color,const in vec2 uv,out vec4 result){
+      result=color;
+      if(speedMps<0.)return;
+      vec2 centered=uv*2.-1.;
+      float edge=smoothstep(.32,1.65,dot(centered,centered));
+      float grain=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))+fract(time*7.3)))-.5;
+      result.rgb*=1.-.09*edge+.023*grain;
+      float strength=smoothstep(4.,22.,speedMps);
+      if(strength>0. && edge>0.){
+        float angle=atan(centered.y,centered.x);
+        float stripe=smoothstep(.92,1.,sin(angle*78.+sin(angle*19.)));
+        float pulse=smoothstep(-.6,.8,sin(length(centered)*22.-time*12.+sin(angle*19.)));
+        result.rgb+=vec3(.027*stripe*pulse*edge*strength);
+      }
+    }`,{blendFunction:BlendFunction.SRC,uniforms:new Map([['speedMps',speedMps]])})
+  const grade=new EffectPass(camera,decodeScene(decodeInGrade),saturation,contrast,film), aa=new EffectPass(camera,new SMAAEffect({preset:SMAAPreset.LOW}))
   for(const pass of [scenePass,decode,ao,glow,grade,aa])composer.addPass(pass)
   type High=ReturnType<typeof import('./gfx-high').highEffects>
   // Guard gfx-high pass attachment against WebGL context loss (IDOK-784):
@@ -97,12 +114,13 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
     renderer.toneMapping=direct()?nativeTone[state.direct?'neutral':options.toneMapping]:nativeTone[options.toneMapping]
     try{compile()}finally{renderer.toneMapping=previous}
   })
-  return {render(focus:THREE.Vector3,cabin=false){
+  return {render(focus:THREE.Vector3,cabin=false,movementSpeed=0){
     if(isRendererContextLost(renderer))return 0
     const canvas=renderer.domElement
     if(canvas.width!==width||canvas.height!==height){width=canvas.width;height=canvas.height;const ratio=renderer.getPixelRatio();composer.setSize(width/ratio,height/ratio,false)}
     if(config!==state.config||Math.abs(hour-env.hour)>.01||!Number.isFinite(hour)){config=state.config;hour=env.hour;options=sample(config,hour)}
     const quality=state.quality
+    speedMps.value=quality==='low'?-1:Math.abs(movementSpeed)
     if(direct()){
       shadows(quality,options.shadow,focus)
       renderer.toneMapping=nativeTone[state.direct?'neutral':options.toneMapping]
