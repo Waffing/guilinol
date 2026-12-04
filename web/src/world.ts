@@ -35,7 +35,7 @@ import {freezeStatic} from './static-freeze'
 
 interface Asset {file:string; bytes:number}
 import {refinePlatformTerrain,type RefinedTerrainFace} from './platform-access'
-export interface Tile extends Asset {buildingColliderRings?:Record<number,Building[2]>; platformAccess?:RefinedTerrainFace[]; x:number; z:number; stationPaving?:StationPavingStyle; roadbeds?:number[]}
+export interface Tile extends Asset {railGallery?:{shell:[number,number,number][];terrain:RefinedTerrainFace[]}; buildingColliderRings?:Record<number,Building[2]>; platformAccess?:RefinedTerrainFace[]; x:number; z:number; stationPaving?:StationPavingStyle; roadbeds?:number[]}
 export function physicalBuildingRings(tile:Tile, rendered:Building[]):Building[]{
   const rings=!tile.buildingColliderRings?rendered:rendered.map((building,i)=>{
     const loops=tile.buildingColliderRings?.[i]
@@ -572,6 +572,15 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   for(const [index,cm] of railCuts)heights.setY(index,cm/100)
   if(railCuts.length){geometry.computeVertexNormals();geometry.computeBoundingSphere()}
   if(tile.platformAccess?.length)refinePlatformTerrain(geometry,tile.platformAccess)
+  let gallery:THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>|undefined
+  if(tile.railGallery){
+    refinePlatformTerrain(geometry,tile.railGallery.terrain)
+    const shell=new THREE.BufferGeometry()
+    shell.setAttribute('position',new THREE.Float32BufferAttribute(tile.railGallery.shell.flat(),3))
+    shell.computeVertexNormals()
+    gallery=new THREE.Mesh(shell,new THREE.MeshStandardMaterial({color:0x989898,side:THREE.DoubleSide}))
+    group.add(gallery)
+  }
   const groundMesh = new THREE.Mesh(geometry,material)
   group.add(groundMesh)
   const tunnel=(tunnels?.length||groundCutouts?.length||underpass||getRegisteredShizijieUnderground())
@@ -627,8 +636,9 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   }
   const surfaceAt = buildSurfaceLookup(tile, paths)
   return {
-    group,groundMesh,terrain,underlay,water,rings:physicalBuildingRings(tile,activeRings),deck:activeDeck,thin:activeThin,streets,batch,tunnel,surfaceAt,cityUpgradeRaw,railCutVertices:new Set(railCuts.map(([index])=>index)),
+    group,groundMesh,gallery,terrain,underlay,water,rings:physicalBuildingRings(tile,activeRings),deck:activeDeck,thin:activeThin,streets,batch,tunnel,surfaceAt,cityUpgradeRaw,railCutVertices:new Set(railCuts.map(([index])=>index)),
     dispose(){
+      if(gallery){gallery.geometry.dispose();gallery.material.dispose()}
       if(tunnel){
         for(const mesh of Object.values(tunnel))if(mesh){
           mesh.geometry.dispose()

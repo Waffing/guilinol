@@ -225,6 +225,13 @@ def run(world, faces):
                 )
             cache[i] = parallel
         high = max(vertices, key=lambda v: v[3])
+        if role == "rail-gallery":
+            # Every overlapping face must be entirely above the live envelope.
+            # Keep the same test on outside/portal chords touching the roof.
+            gap = min(v[3] for v in vertices)
+            if gap < 7.5:
+                add(sec, "A", i, row, 7.5-gap, role, high[:2])
+            continue
         if role == "deck":
             footprint = geometry(vertices)
             if min(v[3] for v in vertices) > 0 and any(

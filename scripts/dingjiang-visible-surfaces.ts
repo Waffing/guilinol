@@ -10,6 +10,7 @@ import { stationRoofDepth } from '../web/src/station-tunnels'
 import vesselBounds from '../pipeline/vessel-bounds.json'
 import streetRules from '../pipeline/streets.json'
 import { bridgeGeometry } from '../web/src/look/bridge'
+import { BED_LEFT, BED_RIGHT, RAIL_STEEL } from '../web/src/railways'
 import { streetGeometry } from '../web/src/street-worker'
 import { joinPortalRoads, tunnelGeometry, floorLevel, type Tunnel } from '../web/src/tunnels'
 
@@ -95,18 +96,28 @@ export function tileFaces(world: string, tile: any, tunnels: Tunnel[], visit: (p
     cube.dispose()
   }
   for (let t = 0; t < street.positions.length; t += 9) {
+    const kind = street.kinds[t / 3]
+    const railTop = kind === RAIL_STEEL || (kind >= BED_LEFT && kind <= BED_RIGHT)
+    let role = 'paving-' + kind
+    if (includeRailBed && (kind === 7 || kind === 8)) role = 'rail-bed'
+    if (includeRailBed && railTop) role = 'rail-top'
     visit(
       [0, 3, 6].map((off) => [
         tile.x + street.positions[t + off],
         street.positions[t + off + 1],
         tile.z + street.positions[t + off + 2],
       ]),
-      includeRailBed && (street.kinds[t / 3] === 7 || street.kinds[t / 3] === 8) ? 'rail-bed' : 'paving-' + street.kinds[t / 3],
+      role,
     )
   }
   for (const [k, y] of railCuts) positions.setY(k, y / 100)
   const originalGround = includeRailBed || trackAudit ? g.clone() : undefined
   if(tile.platformAccess?.length)refinePlatformTerrain(g,tile.platformAccess)
+  if(tile.railGallery){
+    refinePlatformTerrain(g,tile.railGallery.terrain)
+    const vertices=tile.railGallery.shell as Vertex[]
+    for(let i=0;i<vertices.length;i+=3)visit(vertices.slice(i,i+3).map(([x,y,z])=>[x+tile.x,y,z+tile.z]),'rail-gallery')
+  }
   const tunnel = tunnelGeometry(tile, g, tunnels,paths[18])
   function mesh(geometry: THREE.BufferGeometry, role: string, owner?: number, indexCount?: number) {
     const p = geometry.getAttribute('position'),
@@ -445,7 +456,7 @@ export function visibleSurfaces(world: string, ids: Set<number>, closure: Set<nu
         // A roof is overhead for the lower road only. Its exposed upper
         // face must still be tested against any pavement carried above it.
         if ((roof || jointRoof) && lowest >= s.t.clearance - .001) continue
-        if (role === 'rail-bed') {
+        if (role === 'rail-bed' || role === 'rail-top') {
           if (lowest < (report.minimumRailBedClearanceM ?? Infinity)) report.lowestRailFace = points
           report.minimumRailBedClearanceM = Math.min(report.minimumRailBedClearanceM ?? Infinity, lowest)
           if (lowest < s.t.clearance - 1e-5) report.railBedIntrusions++
