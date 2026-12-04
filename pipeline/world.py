@@ -661,6 +661,8 @@ def build(bbox, output, palette, workers=4):
         report = bake_railways(output,manifest)
         from station_roads import bake as bake_station_roads
         bridge_traffic = bake_station_roads(output,manifest,{road.way:road.width for road in roads if road.source=='paired'})
+        from railway_parking import filter_world as clear_railway_parking
+        print('Parking removed from the railway clearance:', clear_railway_parking(output,manifest))
         (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
         from check_dingjiang_rail_clearance import checked_road_pairs
         verified = checked_road_pairs(output)
