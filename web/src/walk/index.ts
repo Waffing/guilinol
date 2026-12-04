@@ -2281,7 +2281,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           const rc=document.body.dataset.drone==='rc',body=rc?sim.body.translation():null
           const poseY=body?body.y-cfg.height/2:figure.position.y+combat.drop,craft=rides?.car??rides?.bike??rides?.boat
           return {x:body?.x??figure.position.x,y:poseY,z:body?.z??figure.position.z,
-          passenger:document.body.dataset.helicopter?true:undefined,bus:document.body.dataset.bus?(document.body.dataset.busRoute||'?'):undefined,foot:!rides?.bike&&!rides?.car&&!rides?.boat&&(!isPassengerRiding()||!!document.body.dataset.taxiRide),yaw:figure.rotation.y,v:rc?0:poseSpeed(),gr:Number(grounded),
+          passenger:document.body.dataset.helicopter?true:undefined,bus:document.body.dataset.bus?(document.body.dataset.busRoute||'?'):undefined,bu:document.body.dataset.bus?document.body.dataset.busSeat:undefined,foot:!rides?.bike&&!rides?.car&&!rides?.boat&&(!isPassengerRiding()||!!document.body.dataset.taxiRide),yaw:figure.rotation.y,v:rc?0:poseSpeed(),gr:Number(grounded),
           sc:cigarette.wire,sb:Math.round(cigarette.length*1800),sp:puffSeq,br:brandIndex(cigarette.brand),sd:dropSeq,ss:cigarette.strength,sr:cigarette.remaining,
           bike:rides?.bike?(rides.rideKind==='bicycle'?'bicycle':'bike'):'',bx:craft?.position.x??0,bz:craft?.position.z??0,byaw:rides?.heading??0,
           ...vehiclePose(poseY),...(document.body.dataset.carpool?{rd:1}:{}),cr:Number(crouching),...(crashSession||knockdown.isDown?{kd:1}:{})}},()=>{const base=currentAvatar()??profile;return {...base,outfit:{...getGameState().wardrobe.equipped}}},camera,currentActivity,combat.receive,(rawX,rawY,rawZ,code)=>{

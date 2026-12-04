@@ -328,6 +328,7 @@ const views: View[] = [
   { key: 'security', label: '安全中心', icon: '⊘', domain: 'biz', group: '用户与社区' },
   { key: 'audit', label: '操作记录', icon: '☰', domain: 'biz', group: '用户与社区' },
   { key: 'npc', label: '路人与车流', icon: '⇄', domain: 'biz', group: '内容与玩法' },
+  { key: 'bus', label: '公交运营', icon: '⊟', domain: 'biz', group: '内容与玩法' },
   { key: 'smoke', label: '香烟', icon: '▥', domain: 'biz', group: '内容与玩法' },
   { key: 'gfx', label: '光影', icon: '☀', domain: 'biz', group: '内容与玩法' },
   // 运维侧：基础设施、联机引擎、网络探针、性能分布与故障排查
@@ -422,6 +423,94 @@ function card(title: Child, body: Child | Child[], opts: { actions?: Child | Chi
 /* 每个数据块按「页面地址 + 第几块」缓存上次结果：切换页面、筛选、返回时先立刻画出上次的内容，
    再在后台刷新，数据没变就不重画——不再每次都闪一遍骨架屏。写操作后 staleAll() 让所有块下次重新取。 */
 const slotCache = new Map<string, { at: number; data: unknown; json: string }>()
+
+/* ───────────── 公交实时运营（IDOK-853：车队在联机服务端运算） ───────────── */
+const BUS_STATE: Record<string, { text: string; tone: string }> = {
+  cruising: { text: '行驶', tone: 'run' },
+  approaching: { text: '进站', tone: 'run' },
+  dwelling: { text: '停站', tone: 'stop' },
+  signal_wait: { text: '等灯', tone: 'light' },
+  traffic_wait: { text: '跟车', tone: 'queue' },
+  player_wait: { text: '让人', tone: 'hold' },
+}
+function busLate(sec: number) {
+  const a = Math.abs(sec)
+  if (a < 60) return { text: '准点', tone: 'ok' }
+  const m = Math.round(a / 60)
+  return sec > 0 ? { text: `晚 ${m} 分`, tone: a > 300 ? 'bad' : 'warn' } : { text: `早 ${m} 分`, tone: a > 300 ? 'bad' : 'warn' }
+}
+function paintBusOps(state: any, open: Set<string>) {
+  const lines: any[] = state?.lines ?? []
+  const buses = lines.flatMap((line) => line.buses)
+  const count = (pred: (bus: any) => boolean) => buses.filter(pred).length
+  const onTime = buses.length ? Math.round((count((bus) => Math.abs(bus.lateSec) <= 120) / buses.length) * 100) : 0
+  const riders = buses.reduce((n, bus) => n + (bus.riders ?? 0), 0)
+  const stats = state?.stats ?? {}
+  const tile = (label: string, value: Child, hint?: string, tone = '') =>
+    h('div', { class: `adm-bus-tile ${tone}` }, h('span', { class: 'adm-bus-tile-label' }, label), h('b', null, value), hint && h('small', null, hint))
+  const summary = h('div', { class: 'adm-bus-tiles' },
+    tile('运营车辆', String(buses.length), `${lines.length} 条线路`),
+    tile('行驶中', String(count((bus) => bus.motion === 'cruising' || bus.motion === 'approaching'))),
+    tile('停站上下客', String(count((bus) => bus.motion === 'dwelling'))),
+    tile('等红灯', String(count((bus) => bus.motion === 'signal_wait'))),
+    tile('跟车 / 让人', String(count((bus) => bus.motion === 'traffic_wait' || bus.motion === 'player_wait'))),
+    tile('车上乘客', String(riders), `在线 ${state?.players ?? 0} 人`),
+    tile('准点率', `${onTime}%`, '误差 ≤2 分钟', onTime >= 90 ? 'is-good' : onTime >= 70 ? 'is-warn' : 'is-bad'),
+    tile('强制放行', String((stats.ghosts ?? 0) + (stats.watchdog ?? 0)), `复位 ${stats.resyncs ?? 0} · 推进 ${state?.timing?.tickMs ?? '-'} ms`, (stats.watchdog ?? 0) > 0 ? 'is-warn' : ''))
+
+  const legend = h('div', { class: 'adm-bus-legend', 'aria-hidden': 'true' },
+    ...['run', 'stop', 'light', 'queue', 'hold'].map((tone) =>
+      h('span', null, h('i', { class: `adm-bus-dot adm-bus-dot--${tone}` }), Object.values(BUS_STATE).find((x) => x.tone === tone)!.text)),
+    h('span', null, h('i', { class: 'adm-bus-dot adm-bus-dot--run has-riders' }), '有乘客'))
+
+  const cards = lines.map((line) => {
+    const total = Math.max(1, line.lengthM)
+    const slow = line.buses.filter((bus: any) => bus.waitSec > 45 || Math.abs(bus.lateSec) > 300).length
+    const strip = h('div', { class: 'adm-bus-strip', role: 'img', 'aria-label': `${line.code} 车辆分布` },
+      h('div', { class: 'adm-bus-rail' }),
+      ...line.stops.map((stop: any) => h('i', { class: 'adm-bus-stop', style: `left:${(stop.s / total) * 100}%`, title: stop.name })),
+      ...line.buses.map((bus: any) => {
+        const st = BUS_STATE[bus.motion] ?? BUS_STATE.cruising
+        const where = bus.stop ? `停靠 ${bus.stop}` : `开往 ${bus.next}`
+        return h('span', {
+          class: `adm-bus-dot adm-bus-dot--${st.tone}${bus.riders ? ' has-riders' : ''}`,
+          style: `left:${(bus.s / total) * 100}%`,
+          title: `${line.code} ${bus.slot + 1} 号车 · ${st.text} · ${where} · ${Math.round(bus.v * 3.6)} km/h · ${busLate(bus.lateSec).text}${bus.riders ? ` · 乘客 ${bus.riders}` : ''}`,
+        })
+      }))
+    const first = line.stops[0]?.name ?? '', mid = line.stops[Math.floor(line.stops.length / 2)]?.name ?? ''
+    const table = h('table', { class: 'adm-table adm-bus-table' },
+      h('thead', null, h('tr', null, h('th', null, '车'), h('th', null, '状态'), h('th', null, '位置'), h('th', { class: 'num' }, '车速'), h('th', null, '准点'), h('th', { class: 'num' }, '乘客'))),
+      h('tbody', null, ...line.buses.map((bus: any) => {
+        const st = BUS_STATE[bus.motion] ?? BUS_STATE.cruising
+        const late = busLate(bus.lateSec)
+        return h('tr', null,
+          h('td', null, `${bus.slot + 1} 号`),
+          h('td', null, h('span', { class: `adm-bus-pill adm-bus-pill--${st.tone}` }, st.text), bus.waitSec > 45 ? h('small', { class: 'adm-bus-stuck' }, ` 原地 ${bus.waitSec} s`) : null),
+          h('td', null, bus.stop ? `停靠 ${bus.stop}` : `开往 ${bus.next}`),
+          h('td', { class: 'num' }, `${Math.round(bus.v * 3.6)} km/h`),
+          h('td', null, h('span', { class: `adm-bus-late adm-bus-late--${late.tone}` }, late.text)),
+          h('td', { class: 'num' }, bus.passengers?.length ? bus.passengers.map((p: any) => p.name).join('、') : bus.riders ? String(bus.riders) : '—'))
+      })))
+    const details = h('details', { class: 'adm-bus-more' }, h('summary', null, `车辆明细（${line.buses.length}）`), table) as HTMLDetailsElement
+    details.open = open.has(line.id)
+    details.addEventListener('toggle', () => { if (details.open) open.add(line.id); else open.delete(line.id) })
+    return h('section', { class: `adm-card adm-bus-line adm-bus-line--${line.accent === 'ochre' ? 'ochre' : 'jade'}` },
+      h('header', { class: 'adm-bus-head' },
+        h('span', { class: 'adm-bus-code' }, line.code.replace(/路$/, ''), h('small', null, '路')),
+        h('div', { class: 'adm-bus-name' }, h('b', null, line.name), h('span', { class: 'adm-sub' }, `${line.busCount} 辆 · 约 ${Math.round(line.headwaySec / 60)} 分钟一班 · 全程 ${(line.lengthM / 1000).toFixed(1)} km · ${line.stops.length} 站`)),
+        slow ? h('span', { class: 'adm-bus-flag' }, `${slow} 辆异常`) : null),
+      strip,
+      h('div', { class: 'adm-bus-ends', 'aria-hidden': 'true' }, h('span', null, first), h('span', null, mid), h('span', null, first)),
+      details)
+  })
+  return h('div', { class: 'adm-stack' },
+    summary,
+    legend,
+    h('div', { class: 'adm-bus-grid' }, ...cards),
+    h('p', { class: 'adm-sub adm-bus-note' },
+      '车队由联机服务端统一运算：时刻表、站点停靠、红绿灯与前方同向公交；玩家挡在车头时最多停 6 秒，上下车与车门口有人时多停最多 15 秒。「强制放行」= 被挡超过上限后直接开走的次数。'))
+}
 
 /* ───────────── 封禁总账（记录号）：申诉详情与安全中心共用 ───────────── */
 type BanRecord = {
@@ -1864,6 +1953,32 @@ const pages: Record<string, (view: View) => void> = {
       }
       slot.replaceChildren(form)
     }).catch(error=>slot.replaceChildren(errorState(error,()=>render())))
+  },
+  bus() {
+    const stamp = h('span', { class: 'adm-sub adm-live-stamp' })
+    paintTop(views.find((v) => v.key === 'bus')!, [h('span', { class: 'adm-live-dot', 'aria-hidden': 'true' }), stamp])
+    const slot = h('div', { class: 'adm-stack' }, skeleton(6))
+    main.append(slot)
+    const mine = generation
+    const open = new Set<string>()
+    let last = ''
+    const load = (first: boolean) =>
+      api<any>('admin/bus').then((state) => {
+        if (mine !== generation) return
+        stamp.textContent = `每 3 秒自动刷新 · ${when(new Date())}`
+        const json = JSON.stringify(state)
+        if (json === last) return
+        last = json
+        slot.replaceChildren(paintBusOps(state, open))
+        labelTables(slot)
+      }).catch((error) => {
+        if (mine !== generation) return
+        if (error instanceof ApiError && [401, 403].includes(error.status)) return denied(error.status)
+        if (first) slot.replaceChildren(errorState(error, () => load(true)))
+        else stamp.textContent = `自动刷新失败：${error.message}`
+      })
+    load(true)
+    refreshTimer = window.setInterval(() => document.visibilityState === 'visible' && load(false), 3000)
   },
   npc() {
     paintTop(views.find(view=>view.key==='npc')!)

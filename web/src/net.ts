@@ -232,6 +232,8 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
           case 'ride':receiveRide(msg);break
           case 'ride_ack':window.dispatchEvent(new CustomEvent('glol:ride-ack',{detail:msg}));break
           case 'cards':window.dispatchEvent(new CustomEvent('glol:cards-net',{detail:msg}));break
+          // IDOK-853：服务端运算的公交车队近况（bus/authority.ts 接收）
+          case 'bus':window.dispatchEvent(new CustomEvent('glol:bus-net',{detail:msg}));break
           case 'avatar':peers.avatar(msg.id,msg.avatar);break
         }
       }

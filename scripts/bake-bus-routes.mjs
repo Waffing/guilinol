@@ -31,6 +31,8 @@ const FLEET_BUDGET = 64
 const MAX_PER_KM = 4
 const MIN_BUSES = 3
 const MAX_HEADWAY_SEC = 1200
+/** IDOK-853: Rock wants the wait cut to a third, so every line runs three times the sized fleet (the road cap above is for the base fleet). */
+const FREQUENCY_FACTOR = 3
 
 /** 前门相对车辆中心的纵向偏移（m），用于让前门精准停靠站牌前。 */
 const FRONT_DOOR_LONGITUDINAL_M = 3.55
@@ -466,7 +468,7 @@ function sizeFleet(routes) {
     headway *= 1.05
   }
   for (const r of routes) {
-    r.busCount = count(r)
+    r.busCount = count(r) * FREQUENCY_FACTOR
     r.headwaySec = Math.round(r.totalLength / SCHEDULE_SPEED_MS / r.busCount)
   }
   const [x, z] = worst[0].split(',').map(v => v * 100)

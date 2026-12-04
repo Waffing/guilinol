@@ -4,7 +4,7 @@ import type * as THREE from 'three'
 export type BusRouteId = string
 export type BusAccent = 'jade' | 'ochre'
 
-export type BusSeatId = 'L1' | 'L2' | 'L3' | 'R1' | 'R2' | 'R3'
+export type BusSeatId = 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'R1' | 'R2' | 'R3' | 'R5' | 'B1' | 'B2' | 'B3' | 'B4' | 'B5'
 
 export interface BusSeatSpec {
   readonly id: BusSeatId
@@ -30,6 +30,14 @@ export type BusSeatAnchorName =
   | 'seat_R1'
   | 'seat_R2'
   | 'seat_R3'
+  | 'seat_L4'
+  | 'seat_L5'
+  | 'seat_R5'
+  | 'seat_B1'
+  | 'seat_B2'
+  | 'seat_B3'
+  | 'seat_B4'
+  | 'seat_B5'
 
 export type BusAnchorName =
   | BusSeatAnchorName
@@ -85,6 +93,15 @@ export const BUS_SEATS: readonly BusSeatSpec[] = [
     windowYawBias: 0.1,
     windowPitchBias: 0.08,
   },
+  // IDOK-853：车里其余的座位也能坐（多人同车时随机分座）。左侧中后座、轮罩后两侧座、最后一排五连座。
+  { id: 'L4', label: '左窗中后座', side: -1, anchor: 'seat_L4', localX: 0.82, localY: 0.86, localZ: -0.95, windowYawBias: 0.9 },
+  { id: 'R5', label: '右窗末座', side: 1, anchor: 'seat_R5', localX: -0.82, localY: 1.06, localZ: -3.35, windowYawBias: -1.0 },
+  { id: 'L5', label: '左窗末座', side: -1, anchor: 'seat_L5', localX: 0.82, localY: 1.06, localZ: -3.35, windowYawBias: 1.0 },
+  { id: 'B1', label: '后排右窗', side: 1, anchor: 'seat_B1', localX: -0.88, localY: 1.18, localZ: -4.66, windowYawBias: -0.5 },
+  { id: 'B2', label: '后排右座', side: 1, anchor: 'seat_B2', localX: -0.44, localY: 1.18, localZ: -4.66, windowYawBias: 0 },
+  { id: 'B3', label: '后排中座', side: 1, anchor: 'seat_B3', localX: 0, localY: 1.18, localZ: -4.66, windowYawBias: 0 },
+  { id: 'B4', label: '后排左座', side: -1, anchor: 'seat_B4', localX: 0.44, localY: 1.18, localZ: -4.66, windowYawBias: 0 },
+  { id: 'B5', label: '后排左窗', side: -1, anchor: 'seat_B5', localX: 0.88, localY: 1.18, localZ: -4.66, windowYawBias: 0.5 },
 ] as const
 
 export const DEFAULT_BUS_SEAT_ID: BusSeatId = 'R2'

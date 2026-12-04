@@ -1,5 +1,6 @@
 import {createTrack,seatPoint,seatPose,type VehiclePose} from './carpool/seats'
 import {remoteSeat} from './helicopter/remote-seat'
+import {forgetRemoteRider,noteRemoteRider,resolveSeat} from './bus/seats'
 import {ensureAvatarRig,type AvatarRig} from './walk/avatar-rig'
 import {createLocomotionAnimator,createRemoteLocomotionFeed,type LocomotionAnimator} from './walk/locomotion-anim'
 import {Fighter} from './combat/state'
@@ -19,8 +20,11 @@ import {avatar as figure} from './look/avatar'
 import {touchUi} from './ui/input-mode'
 import {registerNameplate,removeNameplate} from './look/nameplates'
 
-export interface Pose {foot?:boolean;x:number;y:number;z:number;yaw:number;v:number;gr:number;bike:string;bx:number;bz:number;byaw:number;sc:number;sb:number;sp:number;br:number;sd?:number;ss?:number;sr?:number;passenger?:boolean;bus?:string;vk?:string;vp?:number;vl?:number;vo?:number;vh?:string;vs?:number;vid?:string;kd?:number;cr?:number;rd?:number}
+export interface Pose {foot?:boolean;x:number;y:number;z:number;yaw:number;v:number;gr:number;bike:string;bx:number;bz:number;byaw:number;sc:number;sb:number;sp:number;br:number;sd?:number;ss?:number;sr?:number;passenger?:boolean;bus?:string;vk?:string;vp?:number;vl?:number;vo?:number;vh?:string;vs?:number;vid?:string;kd?:number;cr?:number;rd?:number;bu?:string}
 export interface Player extends Pose {hp?:number;dn?:number;helper?:string;progress?:number;remaining?:number;em?:number;es?:number;expires?:number;id:string;uid?:number;jt?:number;name:string;avatar:Avatar}
+
+const busSeatPos=new THREE.Vector3(), busSeatQuat=new THREE.Quaternion()
+function busSeatOf(bu:string):[number,number]{const [bus,seat]=bu.split('.');return [Number(bus),Number(seat)]}
 
 // 名牌只在「面前」显示（IDOK-222）：40 m 内、在视野里，34 m 起淡出；远近都保持约 22 px 高（贴脸时最小 0.14 m），不会缩成一粒点也不会糊满屏。
 const NAME_H=.3, NAME_Y=2.12, NAME_NEAR=34, NAME_FAR=40, NAME_PX=22, NAME_MIN=.14
@@ -134,11 +138,14 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
     for(const [id,view] of visible){const player=records.get(id)!,pos=view.root.position
       pos.x+=(player.x-pos.x)*alpha;pos.y+=(player.y-pos.y)*alpha;pos.z+=(player.z-pos.z)*alpha
       const angle=player.yaw-view.root.rotation.y;view.root.rotation.y+=Math.atan2(Math.sin(angle),Math.cos(angle))*alpha
+      // IDOK-853：坐公交的人画在他报的那辆车、那个座位上（不再按车速在车厢里「跑步」）
+      const onBus=!!player.bu&&player.bu.endsWith('.s')&&resolveSeat(...busSeatOf(player.bu),busSeatPos,busSeatQuat)
       const seated=!!remoteSeat.uid&&player.uid===remoteSeat.uid
       if(seated){pos.set(remoteSeat.x,remoteSeat.y,remoteSeat.z);view.root.quaternion.copy(remoteSeat.orientation)}
+      else if(onBus){pos.copy(busSeatPos);view.root.quaternion.copy(busSeatQuat)}
       else if(view.wasSeated)view.root.rotation.set(0,player.yaw,0)
-      view.wasSeated=seated
-      const kind=seated?'':kindOf(player),seat=player.vs??0,craft=kind?(player.vh&&crews.get(player.vh))||poses.get(id):undefined
+      view.wasSeated=seated||onBus
+      const kind=seated||onBus?'':kindOf(player),seat=player.vs??0,craft=kind?(player.vh&&crews.get(player.vh))||poses.get(id):undefined
       // 驾驶员画车；没有驾驶员的车由座位号最小的乘客画
       const draws=!!craft&&(craft===poses.get(id))
       view.bike.visible=draws
@@ -154,7 +161,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
         if(boat)pos.set(craft.x,craft.y-(player.vo??0),craft.z)
         else{seatPoint(kind,seat,craft,point);pos.set(point.x,point.y,point.z)}
         view.root.rotation.set(boat?0:craft.pitch*.45,craft.yaw,craft.lean*.9)
-      }else if(!seated&&!view.wasSeated){
+      }else if(!seated&&!onBus&&!view.wasSeated){
         // 摔倒：绕脚往后躺平，起身时收回
         view.fall+=((player.kd?1:0)-view.fall)*(1-Math.exp(-9*dt))
         view.root.rotation.x=view.fall*Math.PI/2;view.root.rotation.z=0
@@ -179,7 +186,8 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
         if(eligible&&player.em&&view.played!==player.es){view.emote.play(player.em,Math.max(0,emoteSpan(player.em)-((player.expires??0)-performance.now())/1000));view.played=player.es??0}
         if(!eligible||!player.em){view.emote.stop();view.played=-1}
       }
-      const name=seated?'sit':kind||player.kd?'idle':!player.gr?'jump':player.cr?(player.v>.12?'crouchWalk':'crouchIdle'):player.v>3?'run':player.v>.12?'walk':'idle'
+      // 公交上下车途中：车在开，v 是车速，按走路画
+      const name=seated||onBus?'sit':player.bu?'walk':kind||player.kd?'idle':!player.gr?'jump':player.cr?(player.v>.12?'crouchWalk':'crouchIdle'):player.v>3?'run':player.v>.12?'walk':'idle'
       const clip=clips.find(item=>item.name===figure.clips[name])??clips.find(item=>item.name===figure.clips.idle)
       if(clip&&view.mixer){const action=view.mixer.clipAction(clip)
         if(!view.action||!view.action.isRunning()||!view.action.enabled){
@@ -190,7 +198,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
         }
         view.mixer.update(dt)}
       // Procedural run/jump: vy and touchdown come from the smoothed root height and gr. No protocol change.
-      view.locoFeed?.(dt,pos.y,player.y,!!player.gr,player.v,view.root.rotation.y,!seated&&!kind&&!player.kd&&!player.cr&&player.foot!==false&&!!view.mixer&&away<70)
+      view.locoFeed?.(dt,pos.y,player.y,!!player.gr,player.v,view.root.rotation.y,!seated&&!onBus&&!player.bu&&!kind&&!player.kd&&!player.cr&&player.foot!==false&&!!view.mixer&&away<70)
       view.emote?.tick(dt,player.v>.12)
       if(enableSmoke&&view.mixer){
         if(player.sc&&!view.kit)view.kit=smokeVisual(scene,view.root)
@@ -223,7 +231,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       if(view.over)view.over.hidden=true
     }
   }
-  function remove(id:string){tracks.delete(id);poses.delete(id);hide(id);fighters.delete(id);records.delete(id);nextSort=0}
+  function remove(id:string){tracks.delete(id);poses.delete(id);hide(id);fighters.delete(id);records.delete(id);forgetRemoteRider(id);nextSort=0}
   function clear(){for(const id of records.keys())remove(id)}
   function combat(p:CombatPacket){const fighter=fighters.get(p.id),record=records.get(p.id)
     if(!fighter||!record)return
@@ -231,7 +239,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
   }
   function helping(id:string,target:string,progress=0){const f=fighters.get(id);if(f){f.helping=target;f.assistProgress=progress}}
   function reveal(id:string){const f=fighters.get(id);if(f)f.hpShownUntil=performance.now()+config.overheadBarHideSeconds*1000}
-  return {tick,clear,remove,combat,helping,reveal,list:()=>[...records.values()],add(player:Player){remove(player.id);const f=new Fighter();fighters.set(player.id,f);f.receive(player as CombatPacket,performance.now());records.set(player.id,{...player,expires:performance.now()+emoteSpan(player.em??0)*1000});push(records.get(player.id)!)},
+  return {tick,clear,remove,combat,helping,reveal,list:()=>[...records.values()],add(player:Player){remove(player.id);const f=new Fighter();fighters.set(player.id,f);f.receive(player as CombatPacket,performance.now());records.set(player.id,{...player,expires:performance.now()+emoteSpan(player.em??0)*1000});push(records.get(player.id)!);noteRemoteRider(player.id,player.bu)},
     emote(id:string,em:number,es:number){const p=records.get(id);if(!p||es<=(p.es??0))return
       Object.assign(p,{em,es,expires:performance.now()+emoteSpan(em)*1000})},
     reconcile(player:Player){const f=fighters.get(player.id);f?.receive(player as CombatPacket,performance.now())},
@@ -242,7 +250,8 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
         view?.kit?.drop(view.smoke.view().length)
       }
       // 这些字段只在需要时才发，缺了就是没有
-      Object.assign(player,{vk:'',vp:0,vl:0,vo:0,vh:undefined,vs:undefined,vid:undefined,kd:0},pose)
+      noteRemoteRider(id,pose.bu)
+      Object.assign(player,{vk:'',vp:0,vl:0,vo:0,vh:undefined,vs:undefined,vid:undefined,kd:0,bu:undefined},pose)
       push(player)},
     /** 共乘载具当前位姿（乘客镜头用）。 */
     vehicle:(vh:string)=>crews.get(vh),

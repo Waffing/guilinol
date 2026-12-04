@@ -1054,3 +1054,52 @@ a.adm-kpi:hover{border-color:var(--ui-jade-500);box-shadow:var(--ui-shadow-1);tr
   .adm-sec-window .adm-btn{flex:1 1 100%;min-height:38px}
   .adm-rec-shots{gap:4px}
 }
+
+/* IDOK-853 公交实时运营 */
+.adm-bus-tiles{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
+@media (max-width:1280px){.adm-bus-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (max-width:560px){.adm-bus-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.adm-bus-tile{display:grid;gap:2px;padding:12px 14px;background:var(--ui-paper-hi);border:1px solid var(--ui-paper-line);border-radius:var(--ui-r-md)}
+.adm-bus-tile-label{font-size:12px;color:var(--ui-ink-soft);letter-spacing:.08em}
+.adm-bus-tile b{font-family:var(--ui-serif);font-size:24px;font-weight:600;color:var(--ui-ink);font-variant-numeric:tabular-nums}
+.adm-bus-tile small{font-size:11.5px;color:var(--ui-ink-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-bus-tile.is-good b{color:var(--ui-jade-700)}
+.adm-bus-tile.is-warn b{color:#a8741c}
+.adm-bus-tile.is-bad b{color:var(--ui-bad)}
+.adm-bus-legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--ui-ink-soft)}
+.adm-bus-legend span{display:inline-flex;align-items:center;gap:6px}
+.adm-bus-legend .adm-bus-dot{position:static;transform:none}
+.adm-bus-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:12px;align-items:start}
+@media (max-width:520px){.adm-bus-grid{grid-template-columns:1fr}}
+.adm-bus-line{padding:14px 16px 10px;display:grid;gap:10px;align-content:start;--bus-accent:var(--ui-jade-500)}
+.adm-bus-line--ochre{--bus-accent:#b5832e}
+.adm-bus-head{display:flex;align-items:center;gap:12px;min-width:0}
+.adm-bus-code{flex:none;display:inline-flex;align-items:baseline;justify-content:center;min-width:48px;height:34px;padding:0 8px;border-radius:7px;background:var(--bus-accent);color:#fffdf6;font-family:var(--ui-serif);font-weight:700;font-size:19px;line-height:34px}
+.adm-bus-code small{font-size:11px;font-weight:500;margin-left:1px;opacity:.9}
+.adm-bus-name{display:grid;min-width:0}
+.adm-bus-name b{font-weight:600;color:var(--ui-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-bus-flag{margin-left:auto;flex:none;padding:2px 8px;border-radius:var(--ui-r-pill);background:var(--ui-seal-wash);color:var(--ui-seal);font-size:12px}
+.adm-bus-strip{position:relative;height:26px;margin:2px 6px 0}
+.adm-bus-rail{position:absolute;left:0;right:0;top:12px;height:3px;border-radius:2px;background:color-mix(in srgb,var(--bus-accent) 28%,var(--ui-paper-2))}
+.adm-bus-stop{position:absolute;top:9px;width:1px;height:9px;background:color-mix(in srgb,var(--bus-accent) 55%,transparent)}
+.adm-bus-dot{position:absolute;top:13.5px;width:11px;height:11px;border-radius:50%;transform:translate(-50%,-50%);background:var(--ui-jade-500);border:2px solid var(--ui-paper-hi);box-shadow:0 0 0 1px rgba(40,50,45,.18);display:inline-block}
+.adm-bus-dot--run{background:var(--ui-jade-500)}
+.adm-bus-dot--stop{background:#4f7fae}
+.adm-bus-dot--light{background:#d0a23c}
+.adm-bus-dot--queue{background:#9aa39c}
+.adm-bus-dot--hold{background:var(--ui-seal)}
+.adm-bus-dot.has-riders{box-shadow:0 0 0 1px rgba(40,50,45,.18),0 0 0 4px color-mix(in srgb,var(--ui-seal) 30%,transparent)}
+.adm-bus-ends{display:flex;justify-content:space-between;font-size:11px;color:var(--ui-ink-soft);margin:-4px 2px 0}
+.adm-bus-ends span{max-width:33%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-bus-more summary{cursor:pointer;font-size:12.5px;color:var(--ui-jade-700);padding:4px 0}
+.adm-bus-table{margin-top:6px;font-size:12.5px}
+.adm-bus-pill{display:inline-block;padding:1px 7px;border-radius:var(--ui-r-pill);font-size:12px;background:var(--ui-paper-2);color:var(--ui-ink)}
+.adm-bus-pill--run{background:color-mix(in srgb,var(--ui-jade-500) 16%,transparent);color:var(--ui-jade-700)}
+.adm-bus-pill--stop{background:rgba(79,127,174,.14);color:#35618c}
+.adm-bus-pill--light{background:rgba(208,162,60,.16);color:#8a6418}
+.adm-bus-pill--hold{background:var(--ui-seal-wash);color:var(--ui-seal)}
+.adm-bus-stuck{color:var(--ui-bad)}
+.adm-bus-late--ok{color:var(--ui-jade-700)}
+.adm-bus-late--warn{color:#a8741c}
+.adm-bus-late--bad{color:var(--ui-bad)}
+.adm-bus-note{line-height:1.6}

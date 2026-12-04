@@ -13,21 +13,24 @@
 import * as THREE from 'three'
 import { worldNow } from '../global-time.ts'
 import { getPlayMode } from '../game/play-mode.ts'
+import { avatar as avatarSpec } from '../look/avatar.ts'
 import { hits } from '../input/keymap.ts'
 import { isStrictMobileDevice } from '../render-config.ts'
 import { busStops } from '../traffic/bus-stops.ts'
-import { citySignalColor } from '../traffic/signals.ts'
+import { citySignalClock } from '../traffic/signals.ts'
 import { isGlobalHotkeyBlocked } from '../walk/input-guard.ts'
 import { createBusAnnouncer } from './announcer.ts'
 import { placeBusCabinCamera } from './cabin-camera.ts'
+import { createBusAuthority } from './authority.ts'
 import {
   clearBusSolids,
   dropBusSolid,
-  isBusJunctionExitBlocked,
   probeAheadTrafficDistance,
   setExemptBusCollision,
   syncBusSolid,
 } from './collision.ts'
+import { coastTo, createFollowState, followAuthority, type FollowState } from './follow.ts'
+import { occupiedSeats, pickSeat, setSeatResolver } from './seats.ts'
 import {
   createBusGroundPose,
   updateBusGrounding,
@@ -43,7 +46,6 @@ import {
   createRouteFleet,
   currentOrNextStop,
   estimateStopEtaSec,
-  stepRouteFleet,
   type BusAgentState,
   type BusScheduleEnv,
 } from './schedule.ts'
@@ -86,6 +88,9 @@ export interface CityBusOptions {
 }
 
 export interface BusUnit {
+  /** 全城车队里的序号（与 lib/bus-fleet.mjs、服务端广播一致）。 */
+  readonly index: number
+  readonly follow: FollowState
   readonly agent: BusAgentState
   readonly route: BakedBusRoute
   /** Built (or taken back from the pool) on first use and returned when the bus goes out of sight. */
@@ -111,6 +116,10 @@ const PLATFORM_DETECT_RADIUS = 26
 const BOARD_DOOR_RADIUS = 6.8
 const BOARD_STOP_RADIUS = 9.5
 const BOARDING_DUR_SEC = 1.65
+/** 坐姿人物原点（脚底）在坐垫上表面以下多少。 */
+const SEAT_HIP_DROP = 0.52
+/** 坐姿动画的骨盆在人物原点后方约 0.33 m：原点往座位前方挪这么多，骨盆才落在坐垫中间略靠后（IDOK-853 实测）。 */
+const SEAT_ROOT_FORWARD = 0.26
 const ALIGHTING_DUR_SEC = 1.45
 
 function easeSmooth(t: number): number {
@@ -123,7 +132,7 @@ function seatById(id: BusSeatId): BusSeatSpec {
 }
 
 export function createCityBusSystem(options: CityBusOptions) {
-  const { scene, camera, walker, sampleGround, surfaceAt, walkTo, verify = false } = options
+  const { scene, camera, walker, sampleGround, walkTo, verify = false } = options
   const busGroup = new THREE.Group()
   busGroup.name = 'guilin-city-buses'
   scene.add(busGroup)
@@ -166,6 +175,8 @@ export function createCityBusSystem(options: CityBusOptions) {
     fleets.set(route.id, fleet)
     for (const agent of fleet) {
       const unit: BusUnit = {
+        index: units.length,
+        follow: createFollowState(),
         agent,
         route,
         get model() {
@@ -180,6 +191,33 @@ export function createCityBusSystem(options: CityBusOptions) {
       units.push(unit)
       unitByBusId.set(agent.id, unit)
     }
+  }
+
+  // IDOK-853：车队的权威状态（联机 = 服务端，离线 = 本机同一份模拟）
+  const authority = createBusAuthority(DATASET, startEpochSec)
+  if (authority.local.buses.length !== units.length) console.warn('bus fleet size mismatch', authority.local.buses.length, units.length)
+
+  // 别人坐在哪辆车哪个座位：画在座位上（net-players 通过 seats.ts 查询）
+  setSeatResolver((busIndex, seatIndex, position, quaternion) => {
+    const unit = units[busIndex]
+    const seat = BUS_SEATS[seatIndex]
+    if (!unit || !seat || !unit.visible) return false
+    const anchor = unit.model.anchor(seat.anchor)
+    seatPoint(anchor, position)
+    anchor.getWorldQuaternion(quaternion).multiply(_seatFlipQuat)
+    return true
+  })
+
+  /** 坐在这个座位上时人物原点（脚底）的世界坐标。 */
+  const _seatFwd = new THREE.Vector3()
+  const _seatQ = new THREE.Quaternion()
+  function seatPoint(anchor: THREE.Object3D, out: THREE.Vector3): THREE.Vector3 {
+    anchor.getWorldPosition(out)
+    _seatFwd.set(0, 0, 1).applyQuaternion(anchor.getWorldQuaternion(_seatQ))
+    out.x += _seatFwd.x * SEAT_ROOT_FORWARD
+    out.z += _seatFwd.z * SEAT_ROOT_FORWARD
+    out.y -= SEAT_HIP_DROP
+    return out
   }
 
   // Tour-mode fallback bus-stop shelters/signs (when traffic() is not running).
@@ -262,7 +300,9 @@ export function createCityBusSystem(options: CityBusOptions) {
   const _actorQuat = new THREE.Quaternion()
   const _seatQuat = new THREE.Quaternion()
   const _frontDoorWorld = new THREE.Vector3()
-  const _seatFlipQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0)
+  // IDOK-853：人物模型的「正前方」与座位锚点相反（直升机座位同样转 π，见 helicopter/seat-frame.ts）；
+  // 以前转 0°，乘客背对车头、屁股悬在坐垫前沿外，看起来像站在过道里
+  const _seatFlipQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI + avatarSpec.yaw)
 
   const _visualState: BusVisualState = {
     dt: 0,
@@ -326,10 +366,34 @@ export function createCityBusSystem(options: CityBusOptions) {
     if (next === 'idle') {
       delete document.body.dataset.bus
       delete document.body.dataset.busRoute
+      delete document.body.dataset.busSeat
     } else {
       document.body.dataset.bus = next
       // IDOK-771：联机位置包带上线路号，服务端按这条线路核实乘车位移（不再被当成无票直升机乘客拉回上车点）
       if (activeUnit) document.body.dataset.busRoute = activeUnit.route.id
+      syncSeatTag()
+    }
+  }
+
+  /** IDOK-853：位置包里的 bu = 车序号.座位号.阶段，服务端据此让车等人上下车，旁人据此把我画在座位上。 */
+  function syncSeatTag() {
+    if (!activeUnit || phase === 'idle') return
+    const seat = Math.max(0, BUS_SEATS.findIndex(s => s.id === activeSeatId))
+    document.body.dataset.busSeat = `${activeUnit.index}.${seat}.${phase === 'boarding' ? 'b' : phase === 'alighting' ? 'a' : 's'}`
+  }
+
+  /** 两个人挑到同一个座位：后坐下的人换到别的空座。 */
+  let seatSince = 0
+  let seatCheck = 0
+  function resolveSeatConflict(dt: number) {
+    if (!activeUnit || phase === 'idle' || (seatCheck -= dt) > 0) return
+    seatCheck = 0.5
+    const mine = BUS_SEATS.findIndex(s => s.id === activeSeatId)
+    const other = occupiedSeats(activeUnit.index).get(mine)
+    if (other !== undefined && other <= seatSince) {
+      activeSeatId = BUS_SEATS[pickSeat(activeUnit.index, Math.random, mine)].id
+      seatSince = performance.now()
+      syncSeatTag()
     }
   }
 
@@ -404,7 +468,9 @@ export function createCityBusSystem(options: CityBusOptions) {
     agent.playerAboard = true
     agent.bellRung = false
     activeUnit = unit
-    activeSeatId = DEFAULT_BUS_SEAT_ID
+    // IDOK-853：在空座里随机挑（多人同车不再全挤在同一个默认座位）
+    activeSeatId = BUS_SEATS[pickSeat(unit.index)].id ?? DEFAULT_BUS_SEAT_ID
+    seatSince = performance.now()
     firstPerson = true
     unit.fareFlash = 1.0
     fareNotice = freeTourMode ? '漫游免票 · 刷卡成功' : `刷卡 ¥${BUS_FARE_YUAN} · 余额 ¥${fareRes.balanceAfter}`
@@ -430,8 +496,16 @@ export function createCityBusSystem(options: CityBusOptions) {
   function cycleSeat(delta: -1 | 1): boolean {
     if (phase !== 'seated' || !activeUnit) return false
     const idx = BUS_SEATS.findIndex(s => s.id === activeSeatId)
-    const nextIdx = (idx + delta + BUS_SEATS.length) % BUS_SEATS.length
+    // 跳过别人坐着的座位
+    const taken = occupiedSeats(activeUnit.index)
+    let nextIdx = idx
+    for (let k = 1; k <= BUS_SEATS.length; k++) {
+      const cand = (idx + delta * k + BUS_SEATS.length * k) % BUS_SEATS.length
+      if (!taken.has(cand)) { nextIdx = cand; break }
+    }
     activeSeatId = BUS_SEATS[nextIdx].id
+    seatSince = performance.now()
+    syncSeatTag()
     walker()?.heli.resetView?.(0, 0.34)
     return true
   }
@@ -440,6 +514,8 @@ export function createCityBusSystem(options: CityBusOptions) {
     if (phase !== 'seated' || !activeUnit) return false
     if (!BUS_SEATS.some(s => s.id === seatId)) return false
     activeSeatId = seatId
+    seatSince = performance.now()
+    syncSeatTag()
     walker()?.heli.resetView?.(0, 0.34)
     return true
   }
@@ -590,34 +666,45 @@ export function createCityBusSystem(options: CityBusOptions) {
   }
   window.addEventListener('keydown', onKeyDown, true)
 
-  const scheduleEnv: BusScheduleEnv = {
-    surfaceAt,
-    groundAt: sampleGround && ((x, z, hintY) => sampleGround(x, z, hintY ?? 153)),
-    signalColor(node, laneId) {
-      if (getPlayMode() === 'tour') return null
-      return citySignalColor(node, laneId)
-    },
-    aheadObstacleDistance(busId, pose, bus) {
-      return probeAheadTrafficDistance(busId, pose, bus)
-    },
-    isJunctionExitBlocked(busId, polyline, nodeS) {
-      return isBusJunctionExitBlocked(busId, polyline, nodeS)
-    },
-  }
-
-  let wakeX = 0
-  let wakeZ = 0
-  scheduleEnv.isNearPlayer = bus => {
-    if (activeUnit?.agent === bus) return true
-    const dSq = (bus.pose.x - wakeX) ** 2 + (bus.pose.z - wakeZ) ** 2
-    if (bus.coasting === false) return dSq <= SLEEP_DIST_SQ
-    if (dSq > WAKE_DIST_SQ) return false
-    // 时刻表位置上正好压着一辆正在模拟的车：先不醒，等错开。
+  /** IDOK-853：推进权威车队（离线时本机跑；联机时只收服务端的），再让每辆画出来的车跟上去。 */
+  const _localPlayers: { x: number; z: number }[] = []
+  let lastFleetMs = performance.now()
+  const _probeAhead = (agent: BusAgentState) => probeAheadTrafficDistance(agent.id, agent.pose, agent)
+  function stepFleet(epochSec: number, focusX: number, focusZ: number, player: Walker | undefined) {
+    // 车队按真实时间走，不用封顶 0.1 s 的帧时长：低帧率时画出来的车也要赶得上停站
+    const realMs = performance.now()
+    const dt = Math.min(2, Math.max(0, (realMs - lastFleetMs) / 1000))
+    lastFleetMs = realMs
+    const nowMs = worldNow()
+    const online = authority.online
+    // 联机时红绿灯时钟对齐全服时间：服务端的车按这个钟停红灯，本机看到的灯也必须是同一个颜色
+    if (online && !verify && getPlayMode() !== 'tour') citySignalClock.now = epochSec
+    _localPlayers.length = 0
+    if (!online && phase === 'idle' && player?.active) _localPlayers.push({ x: player.position.x, z: player.position.z })
+    const activeIndex = activeUnit ? activeUnit.index : -1
+    authority.step(dt, epochSec, {
+      signalTime: citySignalClock.now,
+      players: _localPlayers,
+      // 正在上下车 / 站在开着的前门旁：车多等一会儿（服务端同样按乘客位置包里的阶段等人）
+      hold: bus => (bus.index === activeIndex && (phase === 'boarding' || phase === 'alighting')) || boardCandidate?.unit.index === bus.index,
+      riders: bus => (bus.index === activeIndex ? 1 : 0),
+      watched: bus => Math.abs(bus.x - focusX) < 700 && Math.abs(bus.z - focusZ) < 700,
+    })
+    const ahead = getPlayMode() === 'tour' ? undefined : _probeAhead
     for (let i = 0; i < units.length; i++) {
-      const other = units[i].agent
-      if (other !== bus && other.coasting === false && Math.hypot(other.pose.x - bus.pose.x, other.pose.z - bus.pose.z) < 16) return false
+      const u = units[i]
+      const agent = u.agent
+      const a = authority.get(u.index)
+      const isActive = u === activeUnit
+      const dSq = (agent.pose.x - focusX) ** 2 + (agent.pose.z - focusZ) ** 2
+      const awake = isActive || dSq <= (agent.coasting ? WAKE_DIST_SQ : SLEEP_DIST_SQ)
+      if (!a || !awake) {
+        const sNow = authority.sAt(u.index, nowMs)
+        coastTo(agent, sNow, a?.next ?? agent.polyline.nextStopIndex(sNow, 0.5))
+        continue
+      }
+      followAuthority(agent, a, dt, nowMs, u.follow, ahead)
     }
-    return true
   }
 
   function stepModelsAndAudio(dt: number, focusX: number, focusZ: number) {
@@ -903,8 +990,7 @@ export function createCityBusSystem(options: CityBusOptions) {
       const f = Math.min(1, rideClock / BOARDING_DUR_SEC)
       model.anchor('door_front_entry').getWorldPosition(_entryPos)
       model.anchor('door_front_inside').getWorldPosition(_insidePos)
-      seatAnchor.getWorldPosition(_seatPos)
-      _seatPos.y -= 0.52
+      seatPoint(seatAnchor, _seatPos)
 
       if (f < 0.35) {
         _actorPos.lerpVectors(_fromPos, _entryPos, easeSmooth(f / 0.35))
@@ -921,15 +1007,13 @@ export function createCityBusSystem(options: CityBusOptions) {
         setPhase('seated')
       }
     } else if (phase === 'seated') {
-      seatAnchor.getWorldPosition(_seatPos)
-      _seatPos.y -= 0.52
+      seatPoint(seatAnchor, _seatPos)
       _actorPos.copy(_seatPos)
       hideAvatar = firstPerson
       player.heli.pose(_actorPos, agent.pose.yaw, 'sit', dt, hideAvatar, _actorQuat)
     } else if (phase === 'alighting') {
       const f = Math.min(1, rideClock / ALIGHTING_DUR_SEC)
-      seatAnchor.getWorldPosition(_seatPos)
-      _seatPos.y -= 0.52
+      seatPoint(seatAnchor, _seatPos)
       model.anchor('door_rear_inside').getWorldPosition(_rearInPos)
       model.anchor('door_rear_exit').getWorldPosition(_exitPos)
       const groundY = sampleGround?.(_exitPos.x, _exitPos.z, _exitPos.y) ?? _exitPos.y
@@ -1047,13 +1131,8 @@ export function createCityBusSystem(options: CityBusOptions) {
         ? player.position.z
         : camera.position.z
 
-    wakeX = focusX
-    wakeZ = focusZ
-
-    // Step the fleets (only buses near the player are simulated)
-    for (const fleet of fleets.values()) {
-      stepRouteFleet(fleet, safeDt, epochSec, scheduleEnv)
-    }
+    stepFleet(epochSec, focusX, focusZ, player)
+    resolveSeatConflict(safeDt)
 
     syncTourStops(safeDt, focusX, focusZ)
     stepModelsAndAudio(safeDt, focusX, focusZ)
@@ -1063,6 +1142,8 @@ export function createCityBusSystem(options: CityBusOptions) {
 
   function dispose() {
     window.removeEventListener('keydown', onKeyDown, true)
+    authority.dispose()
+    setSeatResolver(null)
     restoreCamNear()
     clearBusSolids()
     announcer.dispose()
@@ -1075,6 +1156,20 @@ export function createCityBusSystem(options: CityBusOptions) {
     delete document.body.dataset.busRoute
   }
 
+  /** verify 用：把本机权威车队里的这辆车直接摆到某站（停站开门，或站前 leadM 米驶来）；联机时服务端说了算，不生效。 */
+  function forceAuthority(unit: BusUnit, stopIndex: number, leadM: number) {
+    const lb = authority.local.buses[unit.index]
+    const stop = unit.route.stops[stopIndex]
+    if (!lb || !stop) return
+    if (leadM <= 0.1) {
+      Object.assign(lb, { s: stop.s, v: 0, mode: 'dwell', stop: stopIndex, next: stopIndex, doorPhase: 'open', door: 1, dwellLeft: 14, holdUsed: 0 })
+    } else {
+      Object.assign(lb, { s: unit.agent.polyline.wrap(stop.s - leadM), v: Math.min(unit.route.cruiseSpeedMs, Math.sqrt(2 * 1.4 * leadM)), mode: 'run', stop: -1, next: stopIndex, doorPhase: 'closed', door: 0, ghostM: 0, waitSec: 0 })
+    }
+    authority.local.moveTo(lb, lb.s)
+    unit.agent.coasting = true
+  }
+
   // --- Verification & debug probe (verify / DEV only) ---
   function getProbe() {
     return {
@@ -1082,6 +1177,8 @@ export function createCityBusSystem(options: CityBusOptions) {
         return {
           phase,
           activeBusId: activeUnit?.agent.id ?? null,
+          authority: authority.online ? 'server' : 'local',
+          seatTag: document.body.dataset.busSeat ?? null,
           routeCode: activeUnit?.route.code ?? null,
           seatId: activeSeatId,
           firstPerson,
@@ -1153,6 +1250,8 @@ export function createCityBusSystem(options: CityBusOptions) {
         }
         bus.detour = undefined
         bus.polyline.sample(bus.s, bus.pose)
+        const summoned = unitByBusId.get(bus.id)
+        if (summoned) forceAuthority(summoned, stopIndex, leadM)
         return { busId: bus.id, stop: stop.name, x: bus.pose.x, z: bus.pose.z }
       },
       /** Teleport player to the safe curbside boarding spot of `(routeId, stopIndex)` facing the bus right-side doors. */
@@ -1196,9 +1295,18 @@ export function createCityBusSystem(options: CityBusOptions) {
         }
         bus.detour = undefined
         bus.polyline.sample(bus.s, bus.pose)
+        forceAuthority(activeUnit, stopIndex, leadM)
         if (rideLastNextStop === stopIndex && leadM > 60) rideLastNextStop = -1
         if (rideLastArriveStop === stopIndex && leadM > 60) rideLastArriveStop = -1
         return true
+      },
+      /** 当前座位的世界坐标与车头朝向（verify 截图摆机位用）。 */
+      activeSeat() {
+        if (!activeUnit) return null
+        const spec = seatById(activeSeatId)
+        const p = new THREE.Vector3()
+        activeUnit.model.anchor(spec.anchor).getWorldPosition(p)
+        return { seatId: activeSeatId, side: spec.side, x: p.x, y: p.y, z: p.z, yaw: activeUnit.agent.pose.yaw }
       },
       board: () => attemptBoard(),
       ringBell: () => triggerBellOrAlight(),

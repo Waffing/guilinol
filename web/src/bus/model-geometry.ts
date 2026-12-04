@@ -1041,6 +1041,8 @@ function buildDetail(K: DetailKits): void {
 
   // ---- 乘客座椅 ----
   for (const s of BUS_SEATS) {
+    // 最后一排五连座单独搭（没有护板、扶手）
+    if (s.id.startsWith('B')) continue
     const raised = s.localY > 0.95
     const row1 = s.id === 'R1' || s.id === 'L1'
     buildSeat(K, s.localX, s.localY, s.localZ, raised ? PLAT_Y : FLOOR, {
@@ -1051,9 +1053,6 @@ function buildDetail(K: DetailKits): void {
       bracket: !raised,
     })
   }
-  buildSeat(K, 0.82, 0.86, -0.95, FLOOR, { guard: true, handle: true, leg: true, bracket: true })
-  buildSeat(K, -0.82, 1.06, -3.35, PLAT_Y, { guard: true, handle: true })
-  buildSeat(K, 0.82, 1.06, -3.35, PLAT_Y, { guard: true, handle: true })
   for (const x of [-0.88, -0.44, 0, 0.44, 0.88]) buildSeat(K, x, 1.18, -4.66, 0.74, {})
   // R3/L3（骑在后轮罩上）与后排侧座的座下基座
   for (const sx of [-1, 1]) {
