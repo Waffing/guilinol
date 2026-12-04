@@ -10,6 +10,7 @@ import {fingerprint,deviceSummary} from './fingerprint'
 import {bindTravel,prepareTravel,rejectTravel,travelTarget,type TravelReply} from './mp-travel'
 import {fault} from './telemetry'
 import {WS_MALFORMED_CLOSE_CODE,parseWsFrame} from './lib/ws-frame'
+import {poseChannel} from './pose-channel'
 
 import {bindRide,clearRide,isPassenger,receiveRide} from './carpool/state'
 import type {CaptureClientContext, CheatCapturePacket} from './cheat-capture'
@@ -28,6 +29,26 @@ export function requestRoster(on:boolean){subCount=Math.max(0,subCount+(on?1:-1)
 
 export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,getAvatar:()=>Avatar,camera:Camera,getActivity?:()=>ActivityReport,onCombat?:(p:CombatPacket,self:string)=>void,onSetback?:(x:number,y:number,z:number,code?:string)=>void,getCaptureContext?:()=>CaptureClientContext,getMobility?:()=>MobilityState,onMountRejected?:(reason:string)=>void,restoreHeight?:(x:number,y:number,z:number,valid:()=>boolean)=>Promise<number>) {
   const peers=players(scene,clips,camera)
+  // 位置快照的二进制通道。Worker 解不出来（老浏览器、Worker 被禁用、解包异常）
+  // 就永久降级回 JSON，不能让一次失败把整局联机打掉。
+  // guiling.pose.json=1 可用于线上临时排查。
+  let poseBinary=typeof Worker!=='undefined'&&localStorage.getItem('guiling.pose.json')!=='1'
+  let channel:ReturnType<typeof poseChannel>|undefined
+  function closeChannel(){channel?.close();channel=undefined}
+  function ensureChannel(ws:WebSocket){
+    if(!poseBinary)return undefined
+    if(channel)return channel
+    try{
+      ws.binaryType='arraybuffer'
+      const worker=new Worker(new URL('./pose.worker.ts',import.meta.url),{type:'module'})
+      channel=poseChannel(worker,(id,pose)=>{if(socket===ws)peers.move(id,pose)},()=>{
+        // Worker 挂了：永久降级，重连时不再声明 pose1
+        poseBinary=false;closeChannel()
+        try{ws.close(4002,'pose worker unavailable')}catch{}
+      })
+      return channel
+    }catch{poseBinary=false;return undefined}
+  }
   let travelReply:((reply:TravelReply)=>void)|undefined
   let arrival:'restore'|'travel'|'resume'='restore'
   let landingPaused=false,rejoinTimer=0
@@ -114,10 +135,18 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
       const previous=socket
       if(previous){previous.onopen=previous.onmessage=previous.onclose=previous.onerror=null;try{previous.close(1000,'replace')}catch{}}
       const ws=new WebSocket(endpoint);socket=ws;welcomed=false
+      // 必须在 onmessage 之前就把 binaryType 设成 arraybuffer，否则收到的
+      // 二进制帧会是 Blob，永远进不了 ArrayBuffer 分支——而 channel 又只在
+      // 那个分支里才会被创建，形成死锁：不设类型收不到 ArrayBuffer，
+      // 收不到就不建 channel。这里提前建好。
+      if(poseBinary)ensureChannel(ws)
       let badFrames=0
-      ws.onopen=()=>{badFrames=0;if(version===generation){const initial=getActivity?.();lastActKey=initial?`${initial.act}|${initial.detail??''}`:'';const mob=getMobility?.();lastMobKey=mob?`${mob.mode}|${mob.id??''}`:'';send({t:'join',ticket,fp:fingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1'],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival,...(arrival==='restore'?{}:getPose())})}}
+      ws.onopen=()=>{badFrames=0;if(version===generation){const initial=getActivity?.();lastActKey=initial?`${initial.act}|${initial.detail??''}`:'';const mob=getMobility?.();lastMobKey=mob?`${mob.mode}|${mob.id??''}`:'';send({t:'join',ticket,fp:fingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1',...(poseBinary?'pose1':'')],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival,...(arrival==='restore'?{}:getPose())})}}
       ws.onmessage=async event=>{
         if(version!==generation)return
+        // 二进制位置快照：首字节 0x51 是魔数，和 JSON 的 '{'(0x7B) 不撞。
+        // 解码放在 Worker 里，主线程只收解析好的结构。
+        if(event.data instanceof ArrayBuffer){(channel??ensureChannel(ws))?.push(event.data);return}
         const parsed=parseWsFrame(event.data)
         if(!parsed.ok){
           badFrames++
@@ -255,7 +284,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         else retry()}
     }catch{if(version===generation)retry()}
   }
-  function stop(){clearRide('left');generation++;clearTimeout(timer);travelReply?.({ok:false});socket?.close(1000,'stop');socket=undefined;peers.clear();update('offline')}
+  function stop(){closeChannel();clearRide('left');generation++;clearTimeout(timer);travelReply?.({ok:false});socket?.close(1000,'stop');socket=undefined;peers.clear();update('offline')}
   function avatarChanged(){if(state==='online')send({t:'avatar',avatar:getAvatar()})}
   let welcomed=false
   function syncMobility(pose:Pose){

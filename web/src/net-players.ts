@@ -1,4 +1,6 @@
 import {createTrack,seatPoint,seatPose,type VehiclePose} from './carpool/seats'
+import {createCorrection} from './net-correction'
+import {createSyncClock,createPoseBuffer,TICK_MS} from './net-smooth'
 import {remoteSeat} from './helicopter/remote-seat'
 import {forgetRemoteRider,noteRemoteRider,resolveSeat} from './bus/seats'
 import {ensureAvatarRig,type AvatarRig} from './walk/avatar-rig'
@@ -20,7 +22,7 @@ import {avatar as figure} from './look/avatar'
 import {touchUi} from './ui/input-mode'
 import {registerNameplate,removeNameplate} from './look/nameplates'
 
-export interface Pose {foot?:boolean;x:number;y:number;z:number;yaw:number;v:number;gr:number;bike:string;bx:number;bz:number;byaw:number;sc:number;sb:number;sp:number;br:number;sd?:number;ss?:number;sr?:number;passenger?:boolean;bus?:string;vk?:string;vp?:number;vl?:number;vo?:number;vh?:string;vs?:number;vid?:string;kd?:number;cr?:number;rd?:number;bu?:string}
+export interface Pose {foot?:boolean;x:number;y:number;z:number;yaw:number;v:number;gr:number;bike:string;bx:number;bz:number;byaw:number;sc:number;sb:number;sp:number;br:number;sd?:number;ss?:number;sr?:number;passenger?:boolean;bus?:string;vk?:string;vp?:number;vl?:number;vo?:number;vh?:string;vs?:number;vid?:string;kd?:number;cr?:number;rd?:number;bu?:string;k?:number}
 export interface Player extends Pose {hp?:number;dn?:number;helper?:string;progress?:number;remaining?:number;em?:number;es?:number;expires?:number;id:string;uid?:number;jt?:number;name:string;avatar:Avatar}
 
 const busSeatPos=new THREE.Vector3(), busSeatQuat=new THREE.Quaternion()
@@ -63,14 +65,30 @@ function visual(player:Player) {
   registerNameplate(name)
   root.position.set(player.x,player.y,player.z); root.add(name); bike.visible=false
   root.rotation.order='YXZ'
-  return {root,name,bike,craft:'',phase:0,fall:0,rig:undefined as AvatarRig|undefined,posed:false,wasSeated:false,over:undefined as HTMLElement|undefined,played:-1,emote:undefined as ReturnType<typeof emotePlayback>|undefined,smoke:new RemoteSmoke(),kit:undefined as ReturnType<typeof smokeVisual>|undefined,mixer:undefined as THREE.AnimationMixer|undefined,action:undefined as THREE.AnimationAction|undefined,key:'',loco:undefined as LocomotionAnimator|undefined,locoFeed:undefined as ReturnType<typeof createRemoteLocomotionFeed>|undefined}
+  return {root,name,bike,craft:'',phase:0,fall:0,rig:undefined as AvatarRig|undefined,posed:false,sampled:false,wasSeated:false,over:undefined as HTMLElement|undefined,played:-1,emote:undefined as ReturnType<typeof emotePlayback>|undefined,smoke:new RemoteSmoke(),kit:undefined as ReturnType<typeof smokeVisual>|undefined,mixer:undefined as THREE.AnimationMixer|undefined,action:undefined as THREE.AnimationAction|undefined,key:'',loco:undefined as LocomotionAnimator|undefined,locoFeed:undefined as ReturnType<typeof createRemoteLocomotionFeed>|undefined}
 }
 
 export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THREE.Camera) {
   const records=new Map<string,Player>(), visible=new Map<string,Visual>(), templates=new Map<string,Template>()
   const fighters=new Map<string,Fighter>(),screen=new THREE.Vector3()
   const limit=touchUi()?12:30
+  // 全场共用一个时钟 + 每人一份位置缓冲：所有人都在同一刻被绘制。
+  // 每人各算一套播放头会让 A 画在 tick 100、B 画在 tick 102，相对位置就差了
+  // 100ms——这正是「不同步」的根因，不是延迟问题。
+  const clock=createSyncClock()
+  const buffers=new Map<string,ReturnType<typeof createPoseBuffer>>()
+  // 每个角色的残差校正量：插值结果与实际渲染位置之差的衰减余量。
+  const corrections=new Map<string,ReturnType<typeof createCorrection>>()
+  const smoothPoint={x:0,y:0,z:0,yaw:0,v:0,bx:0,bz:0,byaw:0,vo:0,riding:false}
+  // 残差校正的输出缓冲：apply 会写它，再拷到 pos，避免直接把 pos 传进去被内部读改写。
+  const out={x:0,y:0,z:0,yaw:0}
+  function poseBuffer(id:string){
+    let buffer=buffers.get(id)
+    if(!buffer)buffers.set(id,buffer=createPoseBuffer())
+    return buffer
+  }
   // 载具位姿按人算一份（IDOK-839）：驾驶员是车的位置，乘客直接用同一辆车的。
+  // 载具位姿来自上面那份缓冲的同一次采样，所以车和人不可能落在不同时间线上。
   const tracks=new Map<string,ReturnType<typeof createTrack>>(),poses=new Map<string,VehiclePose>(),crews=new Map<string,VehiclePose>()
   const kindOf=(p:Player)=>p.vk||(p.bike&&p.bike!=='heli'?(p.bike==='bicycle'?'bicycle':'bike'):'')
   const point={x:0,y:0,z:0}
@@ -79,13 +97,20 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
     let track=tracks.get(p.id);if(!track)tracks.set(p.id,track=createTrack())
     track.push(performance.now(),{x:p.bx,y:p.y+(p.vo??0),z:p.bz,yaw:p.byaw})
   }
-  function syncVehicles(dt:number){
+  function syncVehicles(dt:number,anyTick:number|undefined,drawTicks:Map<string,number>){
     const now=performance.now();crews.clear()
     for(const [id,track] of tracks){
       const p=records.get(id);if(!p)continue
       let v=poses.get(id);const fresh=!v;if(!v)poses.set(id,v={x:p.bx,y:p.y,z:p.bz,yaw:p.byaw,pitch:0,lean:0,speed:0})
       const {x,y,z}=v
-      if(!track.sample(now,v))continue
+      // 载具位姿优先取这个人的同一次采样：车和人用的是同一个播放头，
+      // 不可能落在不同时间线上。兜底路径换算到同一条时间轴，避免两条轴的延迟差。
+      const buffer=buffers.get(id)
+      const drawTick=drawTicks.get(id)??anyTick
+      const sample=buffer&&drawTick!==undefined?buffer.at(drawTick,smoothPoint):null
+      if(sample){v.x=sample.bx;v.y=sample.y+(sample.vo??0);v.z=sample.bz;v.yaw=sample.byaw}
+      // 兜底时把 drawTick 换算成载具轨道自己的时间轴（毫秒），人车仍在同一刻
+      else if(!track.sample(drawTick!==undefined?drawTick*TICK_MS:now,v))continue
       const run=Math.hypot(v.x-x,v.z-z),ahead=-Math.sin(v.yaw)*(v.x-x)-Math.cos(v.yaw)*(v.z-z),k=1-Math.exp(-6*dt)
       // 坡度没有上报，从自己走过的高差推
       if(!fresh&&run>.01&&run<5)v.pitch+=(THREE.MathUtils.clamp(Math.atan2((v.y-y)*Math.sign(ahead||1),run),-.4,.4)-v.pitch)*k
@@ -128,7 +153,20 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       for(const id of visible.keys())if(!nearest.has(id))hide(id)
       for(const id of nearest)if(!visible.has(id))show(records.get(id)!)
     }
-    syncVehicles(dt)
+    // 时钟只提供「服务端此刻」，每个角色自己推进播放头：近处 20Hz 与外圈 5Hz
+    // 需要的延迟不同，共用一个播放头会让慢流永远来不及拿到下一个样本，
+    // 只能在最后一格上硬外推——那就是外圈玩家的频闪。
+    const frameTime=performance.now()
+    const estimate=clock.estimate(frameTime)
+    const jitterTicks=clock.jitterTicks()
+    const drawTicks=new Map<string,number>()
+    for(const [id,buffer] of buffers){
+      const t=buffer.advance(frameTime,estimate,jitterTicks)
+      if(t!==undefined)drawTicks.set(id,t)
+    }
+    // 载具同步需要一个参考时刻；没有载具时无用，取第一个可用的即可。
+    const anyTick=drawTicks.size?drawTicks.values().next().value:undefined
+    syncVehicles(dt,anyTick,drawTicks)
     camera.updateWorldMatrix(true,false)
     frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
     const enabled=emotesEnabled()
@@ -136,8 +174,26 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
     let bars=0
     const now=performance.now()
     for(const [id,view] of visible){const player=records.get(id)!,pos=view.root.position
-      pos.x+=(player.x-pos.x)*alpha;pos.y+=(player.y-pos.y)*alpha;pos.z+=(player.z-pos.z)*alpha
-      const angle=player.yaw-view.root.rotation.y;view.root.rotation.y+=Math.atan2(Math.sin(angle),Math.cos(angle))*alpha
+      // 有 tick 的人在时间轴上取值：位置由「这个包代表哪一刻」决定，与何时到达无关，
+      // 所以网络抖动不会变成画面抖动。没有 tick 的旧服务端退回指数平滑。
+      // 每个人用自己那条流的播放头取值：位置由「这个包代表哪一刻」决定，
+      // 与何时到达无关，所以网络抖动不会变成画面抖动。
+      const buffer=buffers.get(id)
+      const ownTick=drawTicks.get(id)
+      const sampled=buffer&&ownTick!==undefined?buffer.at(ownTick,smoothPoint):null
+      if(sampled){
+        // 残差校正：断流恢复、传送这类情况插值结果会和画面当前位置差一截，
+        // 直接钉过去就是跳。apply 内部判断这是抖动还是传送，再把结果写回。
+        let correction=corrections.get(id)
+        if(!correction)corrections.set(id,correction=createCorrection())
+        out.x=sampled.x;out.y=sampled.y;out.z=sampled.z;out.yaw=sampled.yaw
+        correction.apply(dt,sampled,out)
+        pos.set(out.x,out.y,out.z)
+        view.root.rotation.y=out.yaw
+      }else{
+        pos.x+=(player.x-pos.x)*alpha;pos.y+=(player.y-pos.y)*alpha;pos.z+=(player.z-pos.z)*alpha
+        const angle=player.yaw-view.root.rotation.y;view.root.rotation.y+=Math.atan2(Math.sin(angle),Math.cos(angle))*alpha
+      }
       // IDOK-853：坐公交的人画在他报的那辆车、那个座位上（不再按车速在车厢里「跑步」）
       const onBus=!!player.bu&&player.bu.endsWith('.s')&&resolveSeat(...busSeatOf(player.bu),busSeatPos,busSeatQuat)
       const seated=!!remoteSeat.uid&&player.uid===remoteSeat.uid
@@ -187,7 +243,10 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
         if(!eligible||!player.em){view.emote.stop();view.played=-1}
       }
       // 公交上下车途中：车在开，v 是车速，按走路画
-      const name=seated||onBus?'sit':player.bu?'walk':kind||player.kd?'idle':!player.gr?'jump':player.cr?(player.v>.12?'crouchWalk':'crouchIdle'):player.v>3?'run':player.v>.12?'walk':'idle'
+      // 用插值后的速度驱动动作选择与步频：位置已经平滑了，腿若还按原始 v
+      // 走会看得出抖，等于白平滑。
+      const speed=sampled?sampled.v:player.v
+      const name=seated||onBus?'sit':player.bu?'walk':kind||player.kd?'idle':!player.gr?'jump':player.cr?(speed>.12?'crouchWalk':'crouchIdle'):speed>3?'run':speed>.12?'walk':'idle'
       const clip=clips.find(item=>item.name===figure.clips[name])??clips.find(item=>item.name===figure.clips.idle)
       if(clip&&view.mixer){const action=view.mixer.clipAction(clip)
         if(!view.action||!view.action.isRunning()||!view.action.enabled){
@@ -198,8 +257,8 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
         }
         view.mixer.update(dt)}
       // Procedural run/jump: vy and touchdown come from the smoothed root height and gr. No protocol change.
-      view.locoFeed?.(dt,pos.y,player.y,!!player.gr,player.v,view.root.rotation.y,!seated&&!onBus&&!player.bu&&!kind&&!player.kd&&!player.cr&&player.foot!==false&&!!view.mixer&&away<70)
-      view.emote?.tick(dt,player.v>.12)
+      view.locoFeed?.(dt,pos.y,player.y,!!player.gr,speed,view.root.rotation.y,!seated&&!onBus&&!player.bu&&!kind&&!player.kd&&!player.cr&&player.foot!==false&&!!view.mixer&&away<70)
+      view.emote?.tick(dt,speed>.12)
       if(enableSmoke&&view.mixer){
         if(player.sc&&!view.kit)view.kit=smokeVisual(scene,view.root)
         if(view.kit){view.smoke.update(player.sc,player.sb,player.sp,player.br,dt,player.ss,player.sr);view.kit.tick(dt,view.smoke.view())}
@@ -231,7 +290,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       if(view.over)view.over.hidden=true
     }
   }
-  function remove(id:string){tracks.delete(id);poses.delete(id);hide(id);fighters.delete(id);records.delete(id);forgetRemoteRider(id);nextSort=0}
+  function remove(id:string){corrections.delete(id);tracks.delete(id);poses.delete(id);buffers.delete(id);hide(id);fighters.delete(id);records.delete(id);forgetRemoteRider(id);nextSort=0}
   function clear(){for(const id of records.keys())remove(id)}
   function combat(p:CombatPacket){const fighter=fighters.get(p.id),record=records.get(p.id)
     if(!fighter||!record)return
@@ -239,12 +298,33 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
   }
   function helping(id:string,target:string,progress=0){const f=fighters.get(id);if(f){f.helping=target;f.assistProgress=progress}}
   function reveal(id:string){const f=fighters.get(id);if(f)f.hpShownUntil=performance.now()+config.overheadBarHideSeconds*1000}
-  return {tick,clear,remove,combat,helping,reveal,list:()=>[...records.values()],add(player:Player){remove(player.id);const f=new Fighter();fighters.set(player.id,f);f.receive(player as CombatPacket,performance.now());records.set(player.id,{...player,expires:performance.now()+emoteSpan(player.em??0)*1000});push(records.get(player.id)!);noteRemoteRider(player.id,player.bu)},
+  return {tick,clear,remove,combat,helping,reveal,list:()=>[...records.values()],add(player:Player){remove(player.id);const f=new Fighter();fighters.set(player.id,f);f.receive(player as CombatPacket,performance.now());records.set(player.id,{...player,expires:performance.now()+emoteSpan(player.em??0)*1000});push(records.get(player.id)!);noteRemoteRider(player.id,player.bu)
+      // 入场快照同时作为时间轴的第一帧：新进视野的人从第一帧起就有历史，
+      // 否则会先用一阵「不知道哪一刻」的位置，表现为入场瞬间的抖动。
+      if(typeof player.k==='number'){
+        clock.receive(player.k,performance.now())
+        poseBuffer(player.id).receive(player.k,{x:player.x,y:player.y,z:player.z,yaw:player.yaw,v:player.v,bx:player.bx,bz:player.bz,byaw:player.byaw,vo:player.vo,riding:!!kindOf(player)},performance.now())
+      }},
     emote(id:string,em:number,es:number){const p=records.get(id);if(!p||es<=(p.es??0))return
       Object.assign(p,{em,es,expires:performance.now()+emoteSpan(em)*1000})},
     reconcile(player:Player){const f=fighters.get(player.id);f?.receive(player as CombatPacket,performance.now())},
     move(id:string,pose:Pose){const player=records.get(id);if(!player)return
-      if(Math.hypot(pose.x-player.x,pose.z-player.z)>25)visible.get(id)?.root.position.set(pose.x,pose.y,pose.z)
+      // 传送/复活/上下载具会让位置突然跳很远。时间轴只会把它当成一个普通包，
+      // 于是新位置闪一帧又被拉回旧位置、再高速滑过去——正是「频闪+瞬移」。
+      // 超过 25m 视为不连续：清掉这条缓冲，让新包成为起点。
+      if(Math.hypot(pose.x-player.x,pose.z-player.z)>25){
+        visible.get(id)?.root.position.set(pose.x,pose.y,pose.z)
+        buffers.get(id)?.clear();poses.delete(id)
+      }
+      // 带 tick 的包进共享时间轴（远端移动的主路径）
+      if(typeof pose.k==='number'){
+        clock.receive(pose.k,performance.now())
+        poseBuffer(id).receive(pose.k,{
+          x:pose.x,y:pose.y,z:pose.z,yaw:pose.yaw,v:pose.v,
+          bx:pose.bx,bz:pose.bz,byaw:pose.byaw,vo:pose.vo,
+          riding:!!kindOf(pose as unknown as Player),
+        },performance.now())
+      }
       if(player.sd!==undefined && pose.sd!==undefined && player.sd!==pose.sd){
         const view=visible.get(id)
         view?.kit?.drop(view.smoke.view().length)
