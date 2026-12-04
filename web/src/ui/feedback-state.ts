@@ -1,8 +1,7 @@
-import { APPEAL, photosOptional, placeOptional, stripAppealTemplate, validAppealUid, type FeedbackView } from '../../../lib/feedback-contract'
+import { APPEAL, FEEDBACK_MAX_X, FEEDBACK_MAX_Z, photosOptional, placeOptional, stripAppealTemplate, validAppealUid, type FeedbackView } from '../../../lib/feedback-contract'
 import { ll2xz, xz2ll } from '../../../lib/projection'
 
-export const FEEDBACK_MAX_X = 3072
-export const FEEDBACK_MAX_Z = 3328
+export { FEEDBACK_MAX_X, FEEDBACK_MAX_Z }
 export const SUPPLEMENT_MAX_CHARS = 1000
 const BAN_RECORD_ID_RE = /^[A-Za-z0-9_-]{6,64}$/
 

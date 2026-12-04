@@ -92,6 +92,13 @@ export type FeedbackView = Point & {
   build: string
   diagnostic?: PickDiagnostic
 }
+// IDOK-886: feedback used to be limited to the original downtown box (|x|≤3072, |z|≤3328). The playable
+// region has since grown to roughly x −26.8 km…+12.8 km, z ±10 km, so anything past 翠竹路 was rejected with
+// “视角不在反馈范围内”. This envelope covers the whole Guilin world with headroom; it is a sanity bound, not the
+// playable region (that one ships in the world manifest and the server does not load it).
+export const FEEDBACK_MAX_X = 32768
+export const FEEDBACK_MAX_Z = 16384
+
 export function validView(value: unknown, area: 'feedback' | 'saved' = 'feedback'): value is FeedbackView {
   const keys = (obj: unknown, list: string): obj is Record<string, unknown> =>
     !!obj &&
@@ -104,7 +111,7 @@ export function validView(value: unknown, area: 'feedback' | 'saved' = 'feedback
     if (
       typeof obj.x !== 'number' || !Number.isFinite(obj.x) ||
       typeof obj.z !== 'number' || !Number.isFinite(obj.z) ||
-      (area === 'feedback' && (Math.abs(obj.x)>3072 || Math.abs(obj.z)>3328)) ||
+      (area === 'feedback' && (Math.abs(obj.x)>FEEDBACK_MAX_X || Math.abs(obj.z)>FEEDBACK_MAX_Z)) ||
       !range(obj.y, -500, 6000) ||
       !range(obj.lat, -90, 90) ||
       !range(obj.lon, -180, 180)

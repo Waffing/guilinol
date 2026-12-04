@@ -1,6 +1,6 @@
 import { type Env, Problem, equal, hash, invalid, limited, now, sessionAccount, sessionHash, unauthorized } from './auth'
 import { ll2xz } from './projection'
-import { APPEAL, BUG, TERMINAL_STATUSES, appealEdges, edges, extractBanRecordId, hasPlace, kinds, labels, photosOptional, stripAppealTemplate, validAppealUid, views, validView } from './feedback-contract'
+import { APPEAL, BUG, FEEDBACK_MAX_X, FEEDBACK_MAX_Z, TERMINAL_STATUSES, appealEdges, edges, extractBanRecordId, hasPlace, kinds, labels, photosOptional, stripAppealTemplate, validAppealUid, views, validView } from './feedback-contract'
 import { adminList, adminMergeUsers, adminSetEmail, adminSetPassword, adminUserDetail, audit, setBan, setRole } from './admin'
 import {flushMail} from './feedback-mail'
 
@@ -174,8 +174,8 @@ export async function feedback(request: Request, env: Env, path: string) {
       kindStr = String(data.kind),
       bodyStr = text(data.body ?? '', 2000) ?? ''
     if (
-      Math.abs(point.x) > 3072.000001 ||
-      Math.abs(point.z) > 3328.000001 ||
+      Math.abs(point.x) > FEEDBACK_MAX_X + 0.000001 ||
+      Math.abs(point.z) > FEEDBACK_MAX_Z + 0.000001 ||
       !kinds.includes(kindStr) ||
       !(photosOptional(kindStr) && data.view == null) && !validView(data.view)
     )
