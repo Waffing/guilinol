@@ -12,6 +12,8 @@ const ADDED:Landmark[]=[
     collision:'mesh',lods:['lod0','lod1'],sphere:[2,15.435,6.95,130.438],bytes:74960},
   {id:'zhongshan_north',name:'桂林市中山中学（城北校区）',file:'landmarks/zhongshan_north.glb',position:[1284.41,161.51,-6315.987],rotation:0,
     collision:'mesh',lods:['lod0','lod1','lod2'],sphere:[0.053,6.737,-1.448,166.503],bytes:1615960},
+  {id:'wulidian_market',name:'五里店果蔬批发市场',file:'landmarks/wulidian_market.glb',position:[2647.334,150,3483.081],rotation:0,
+    collision:'mesh',lods:['lod0','lod1'],sphere:[-14.4,7.275,9.05,372.099],bytes:137176},
 ]
 
 export function addLandmarks(manifest:{landmarks?:Landmark[]}){

@@ -53,7 +53,7 @@ def visible_triangles(model):
     return np.frombuffer(data,'<f4').reshape(-1,3,3)
 
 
-def footprint(model, entry, window=None, elevation=None, component_box=None, roof=None):
+def footprint(model, entry, window=None, elevation=None, component_box=None, roof=None, inside=None):
     triangles = visible_triangles(model)
     if roof is not None:
         triangles=triangles[(abs(triangles[:,:,1]-roof)<.06).all(axis=1)]
@@ -70,6 +70,10 @@ def footprint(model, entry, window=None, elevation=None, component_box=None, roo
     angle = math.radians(entry['rotation'])
     cosine,sine = math.cos(angle),math.sin(angle)
     flat[:] = flat @ np.array([[cosine,-sine],[sine,cosine]]) + np.array(entry['position'])[::2]
+    if inside is not None:
+        import shapely
+        centers=triangles[:,:,::2].mean(axis=1)
+        triangles=triangles[shapely.contains_xy(inside,centers[:,0],centers[:,1])]
     if elevation is not None:return floor_slice(triangles,elevation)
     faces = triangle_polygons(flat)
     import shapely
@@ -435,6 +439,16 @@ def main():
             inside=shape.intersection(ring).area/shape.area if shape.area else 0
             row.update(reference=spec['auditWithin'],measurement='land-use containment',contained=round(inside,3),
                        status='pass' if inside>=.98 else 'fail');continue
+        if 'auditOutlines' in spec:
+            # Neighbouring halls on a slope: slice each outline at its own height above the local ground and only
+            # count the triangles that stand inside it, so touching halls are not merged into one shape.
+            model=ROOT/'public'/spec['model'];components=[]
+            for source,elevation in spec['auditOutlines'].items():
+                reference=area(osm[source]) if source in osm else overture[source]
+                shape=footprint(model,entry,elevation=elevation,inside=reference.buffer(1))
+                parts=list(getattr(shape,'geoms',[shape]))
+                components.append(component_result('wall',source,union_all([p for p in parts if p.intersects(reference)]) if parts else shape,reference))
+            row.update(components=components,status='pass' if components and all(item['status']=='pass' for item in components) else 'fail');continue
         if 'auditBuildings' in spec:
             model=ROOT/'public'/spec['model'];components=[]
             for source,roof in spec['auditBuildings'].items():
