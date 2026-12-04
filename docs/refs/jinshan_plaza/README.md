@@ -1,0 +1,1 @@
+[金山广场](https://www.openstreetmap.org/way/1023360328)在金水路边；`highway=pedestrian,area=yes` 是步行面边界。仅用世界包现有街道材质补足未铺装部分，不扩大到道路、建筑。广场内有[未命名雕塑点](https://www.openstreetmap.org/node/9460664366)，不能从这个点推定外形；邻近有金山市场，不能把市场当作博物馆。

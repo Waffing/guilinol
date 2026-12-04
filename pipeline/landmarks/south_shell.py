@@ -24,7 +24,7 @@ def box(center, size):
     return mesh
 
 
-def export(name, palette, build, *, vertex_colors=False):
+def export(name, palette, build, *, vertex_colors=False, include_normals=None):
     scene = trimesh.Scene()
     for level in range(3):
         group = f'lod{level}'
@@ -53,4 +53,4 @@ def export(name, palette, build, *, vertex_colors=False):
             scene.add_geometry(mesh, node_name=f'{group}_{slot}', parent_node_name=group)
         if level == 0:
             scene.add_geometry(trimesh.util.concatenate(collision), node_name='collision')
-    scene.export(Path(sys.argv[1]) / f'{name}.glb')
+    scene.export(Path(sys.argv[1]) / f'{name}.glb', include_normals=include_normals)
