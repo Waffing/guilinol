@@ -1,6 +1,9 @@
 import type {createPhysics} from './physics'
 import {walkConfig as cfg} from './config'
 
+/** IDOK-883: how far above or below a traffic lane's height a road is still taken before the ground under the lane (m). */
+export const TRAFFIC_ROAD_REACH=2.5
+
 export function playerSupport(sim:Awaited<ReturnType<typeof createPhysics>>){
   function supportAt(x:number,z:number,refY:number){
     const deck=sim.surface(x,z,'deck',refY+.35,1.4)
@@ -25,11 +28,45 @@ export function playerSupport(sim:Awaited<ReturnType<typeof createPhysics>>){
     const bridgeHit=validDeck&&validLm?(validLm.y>validDeck.y?validLm:validDeck):(validDeck??validLm)
     return bridgeHit??sim.surface(x,z,'road',refY+.55,1.8)??sim.surface(x,z,'road')??sim.surface(x,z,'ground')??sim.surface(x,z,'sidewalk')
   }
+  /**
+   * IDOK-883: support under a moving traffic car (its centre and wheels). As `carSupportAt` (deck or landmark, then a
+   * road within the ray), except where no road lies within the ray:
+   * - a road within `TRAFFIC_ROAD_REACH` above or below is taken first (a lane baked under its own road); with roads
+   *   both above and below in that band the layer cannot be told, and the highest is taken, as `carSupportAt` did;
+   * - then terrain within the ray, and only then the highest road anywhere (which can be a tunnel floor far below).
+   * Where nothing is loaded (a phone's far cars, beyond the physics) it casts 5 rays, one fewer than `carSupportAt`:
+   * the unbounded road and ground casts come first and the bounded ones only run when they can differ.
+   * Traffic cars only: the player's car keeps `carSupportAt`/`carTreadAt`, street furniture the shared sampler.
+   */
+  function trafficSupportAt(x:number,z:number,refY:number){
+    const deck=sim.surface(x,z,'deck',refY+.55,1.8)
+    const validDeck=deck&&deck.y<=refY+.55?deck:null
+    const lm=sim.surface(x,z,'landmark',refY+.55,1.8)
+    const validLm=lm&&lm.y<=refY+.55&&lm.slope<=cfg.slope?lm:null
+    const bridgeHit=validDeck&&validLm?(validLm.y>validDeck.y?validLm:validDeck):(validDeck??validLm)
+    if(bridgeHit)return bridgeHit
+    const top=refY+.55,bottom=refY-1.25,road=sim.surface(x,z,'road')
+    if(road){
+      if(road.y<=top&&road.y>=bottom)return road
+      if(road.y>top){
+        const inRay=sim.surface(x,z,'road',top,1.8)
+        if(inRay)return inRay
+        const close=road.y<=refY+TRAFFIC_ROAD_REACH?road:sim.surface(x,z,'road',refY+TRAFFIC_ROAD_REACH,2*TRAFFIC_ROAD_REACH)
+        if(close)return close
+      }else if(road.y>=refY-TRAFFIC_ROAD_REACH)return road
+    }
+    const ground=sim.surface(x,z,'ground')
+    if(ground){
+      if(ground.y<=top&&ground.y>=bottom)return ground
+      if(ground.y>top){const inRay=sim.surface(x,z,'ground',top,1.8);if(inRay)return inRay}
+    }
+    return road??ground??sim.surface(x,z,'sidewalk')
+  }
   // The player's car also drives on pavements, squares and slabs, so the highest one within a kerb's
   // reach wins over the carriageway or terrain under it. Traffic keeps carSupportAt.
   function carTreadAt(x:number,z:number,refY:number){
     const base=carSupportAt(x,z,refY),walk=sim.surface(x,z,'sidewalk',refY+.55,1.8)
     return walk&&walk.slope<=cfg.slope&&(!base||walk.y>base.y)?walk:base
   }
-  return {supportAt,carSupportAt,carTreadAt}
+  return {supportAt,carSupportAt,carTreadAt,trafficSupportAt}
 }

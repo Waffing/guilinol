@@ -54,7 +54,8 @@ async function loadGraph(key:string,rules:typeof npcDefaults,surfaceAt?:Traffic[
   return {sim,approaches,graph,sample:{key,encodedBytes:timing?.encodedBodySize||bytes.byteLength,decodedBytes:decoded.byteLength,downloadMs:downloaded-start,parseAndIndexMs:performance.now()-downloaded}}
 }
 
-export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boolean,sampleGround?:Traffic['sampleGround'],warm?:(root:THREE.Object3D)=>Promise<void>,surfaceAt?:Traffic['surfaceAt']){
+/** `sampleGround` serves street furniture, parked cars and people; `vehicleGround` (IDOK-883) the moving cars' centres and wheels. */
+export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boolean,sampleGround?:Traffic['sampleGround'],warm?:(root:THREE.Object3D)=>Promise<void>,surfaceAt?:Traffic['surfaceAt'],vehicleGround:Traffic['sampleGround']=sampleGround){
   const cityFlowEnabled=typeof location==='undefined'||new URLSearchParams(location.search).get('cityflow')!=='0'
   const mobile=touchUi()
   const actorCap=cityFlowEnabled?(mobile?FLOW_MOBILE_ACTORS:FLOW_DESKTOP_ACTORS):(mobile?MOBILE_ACTORS:MAX_ACTORS)
@@ -119,7 +120,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   // `readDrawn` marks an alignment that reached the drawn ground.
   const stagger=staggeredWheels()
   let readDrawn=false,reused=0
-  const wheelGround=withDrawnGround(sampleGround,(x,z,near,roadOnly)=>{
+  const wheelGround=withDrawnGround(vehicleGround,(x,z,near,roadOnly)=>{
     readDrawn=true
     if(verify){if(mesh.userData.noDrawnWheels)return null;drawnCalls++}
     return drawnForWheels?.(x,z,near,roadOnly,wheelBudget)
@@ -134,7 +135,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     if(transforms[offset]===x&&transforms[offset+1]===y&&transforms[offset+2]===z&&transforms[offset+3]===yaw&&transforms[offset+4]===scale&&transforms[offset+5]===Number(down)&&transforms[offset+6]===pitch&&transforms[offset+7]===roll+lean&&!stagger.easing(owner))return
     transforms[offset]=x;transforms[offset+1]=y;transforms[offset+2]=z;transforms[offset+3]=yaw;transforms[offset+4]=scale;transforms[offset+5]=Number(down);transforms[offset+6]=pitch;transforms[offset+7]=roll+lean
     pose.position.set(x,y+(down?.16:0),z);pose.rotation.set(down?-Math.PI/2:pitch,yaw,roll+lean,'YXZ');pose.scale.setScalar(Math.max(scale,.001))
-    const ground=bakedFloor?sampleGround:wheelGround
+    const ground=bakedFloor?vehicleGround:wheelGround
     if(motor&&ground&&!skipWheelAlign){
       const alignStart=verify?performance.now():0
       readDrawn=false
@@ -290,7 +291,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       if(cells.has(key))void loadGraph(key,rules,surfaceAt,actorCap,cityFlowEnabled?{...flowOptions,initialHour:env.hour,initialWeather:env.weather}:flowOptions).then(({sim:next,approaches,graph,sample})=>{
         if(key!==target)return
         if(verify){mesh.userData.loads.push(sample);if(mesh.userData.loads.length>64)mesh.userData.loads.shift()}
-        next.sampleGround=sampleGround
+        next.sampleGround=vehicleGround
         next.surfaceAt=surfaceAt
         if(sim)next.inherit(sim);sim=next;heads?.setApproaches(approaches)
         // A failure here must not take the street traffic with it.
