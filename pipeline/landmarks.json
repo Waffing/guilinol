@@ -1,4 +1,5 @@
 [
+  {"id":"diecai_courts","name":"叠彩滨江体育公园球场","anchor":[110.3192,25.3252],"rotation":0,"model":"landmarks/diecai_courts.glb","replacePitches":["way/1490917029","way/1490917030","way/1490917031","way/1490917032"],"collision":"mesh","auditWithin":"way/1005519861"},
   {"id":"flying_tigers_museum","name":"美国飞虎队桂林纪念馆","anchor":[110.1556913833,25.217571575],"model":"landmarks/flying_tigers_museum.glb","replace":["way/718414490","relation/20062693","16947cd9-3aab-45b8-9065-8d64b508409a","7a21ccd0-da42-4040-9be8-617e9dec9ced"],"auditBuildings":{"way/718414490":null},"auditFloorElevation":3,"collision":"mesh"},
   {"id":"flying_tigers_transport","name":"飞虎队遗址公园·露天运输机","anchor":[110.157077,25.216974],"model":"landmarks/flying_tigers_transport.glb","replace":["way/1461957136","fe942262-1b2d-45a3-9c9d-67bea4dc7420"],"collision":"mesh","auditWithin":"relation/21132201"},
   {"id":"bailong_footbridge","name":"南溪山公园·白龙桥","anchor":[110.2806298,25.2518754],"model":"landmarks/bailong_footbridge.glb","replace":["way/691475900"],"collision":"mesh","auditWithin":"way/188582498"},

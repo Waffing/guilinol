@@ -34,7 +34,7 @@ def overlay(base, output):
             if remove_station(output/name, seed) != 1:
                 raise ValueError(f'Missing source {seed} in {name}')
         tiles[name]['bytes'] = (output/name).stat().st_size
-    for key in ('flying_tigers_museum', 'flying_tigers_transport'):
+    for key in ('flying_tigers_museum', 'flying_tigers_transport', 'diecai_courts'):
         spec = specs[key]
         east,south = ll2xz(*reversed(spec['anchor']))
         model = root/'public'/spec['model']
