@@ -1,26 +1,16 @@
-"""Guanyi Bridge stone promenades, four neoclassical corner monuments (IMG_1362),
-and west Xifeng Rd split median island + gantry direction signage (IMG_1361).
+"""Guanyi Bridge stone promenades and four neoclassical corner monuments (IMG_1362).
+
+The carriageways are the world's GL04 decks (w/259011247, w/259011248); the promenades ride on
+their sampled profile and the gaps between them are filled here (IDOK-906). The west Xifeng Rd
+gore is paved by the world, so no island model sits in the lanes.
 """
+from functools import cache
+import gzip
 import math
+import struct
 import numpy as np
-import trimesh
-from PIL import Image, ImageDraw, ImageFont
 from xiaoyao_tower import generate
 from c_kit import landmark_surface
-
-
-def _cjk_font(size):
-    for path in (
-        'NotoSansCJK-Regular.ttc',
-        '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
-        '/System/Library/Fonts/STHeiti Medium.ttc',
-        '/System/Library/Fonts/Hiragino Sans GB.ttc',
-    ):
-        try:
-            return ImageFont.truetype(path, size)
-        except OSError:
-            continue
-    return ImageFont.load_default()
 
 
 def monument(model, station, lateral):
@@ -108,85 +98,46 @@ def promenade(model, side):
         model.box(station, 5.4, side * 15.55, 0.33, 0.14, 0.62, 'lamp')
 
 
-def sign_letters(model, text, width, height, font_px=22):
-    if not model.detail:
-        return
-    font = _cjk_font(font_px)
-    w_px = max(64, round(width * 44))
-    h_px = max(24, round(height * 44))
-    image = Image.new('1', (w_px, h_px))
-    draw = ImageDraw.Draw(image)
-    draw.text((w_px // 2, h_px // 2), text, font=font, anchor='mm', fill=1)
-    sx, sy = width / w_px, height / h_px
-    for row, pixels in enumerate(np.asarray(image)):
-        for left, right in np.flatnonzero(np.diff(np.r_[False, pixels, False])).reshape(-1, 2):
-            z0, z1 = (left - w_px / 2) * sx, (right - w_px / 2) * sx
-            top = height / 2 - row * sy
-            model.mesh([(-0.09, top, z0), (-0.09, top, z1), (-0.09, top - sy, z1), (-0.09, top - sy, z0)], [[0, 1, 2], [0, 2, 3]], 'white')
-
-
-def west_split_island(model):
-    # IMG_1361: Camera is at local (-75.0, -16.96) looking NE (30.7 deg -> local +x, +z along split approach!)
-    # Split island between Xifeng Rd carriageways w/259011245 & w/259011246 runs from (-72.2, -16.2) to (-53.5, -7.2)
-    yaw = math.atan2(9.0, 18.7)  # ~ +25.7 deg in local x-z plane
-    cx, cz = -62.8, -11.7
-    model.pose = (cx, 0, cz, -yaw)
-
-    # Boat-prow granite kerb median island + soil bed
-    island_len = 20.5
-    for idx, (sx, hw) in enumerate(((-9.4, 0.9), (-6.0, 1.65), (0.0, 2.05), (6.5, 1.85), (9.6, 1.15))):
-        seg_l = 3.6 if idx in (0, 4) else 5.8
-        model.box(sx, -.08, 0, seg_l, .40, hw * 2, 'curb', True)
-        model.box(sx, 0.32, 0, seg_l - 0.32, 0.42, hw * 2 - 0.36, 'green')
-
-    # Rounded clipped shrubs inside the median island (IMG_1361 foreground!)
-    sphere = trimesh.creation.icosphere(subdivisions=1 if model.detail else 0)
-    for sx, sr, sh in ((-7.2, 1.15, 0.95), (-3.6, 1.65, 1.35), (1.2, 1.50, 1.20), (5.6, 1.45, 1.15)):
-        crown = sphere.vertices * [sr * 1.25, sh, sr] + [sx, 0.82, 0]
-        crown[:,1] = np.maximum(crown[:,1],.65)
-        model.mesh(crown, sphere.faces, 'leaf')
-
-    # White traffic guardrail along the left carriageway edge (IMG_1361 left!)
-    for gx in np.arange(-9.0, 8.5, 2.2):
-        model.box(gx, -0.2, -2.55, 0.08, 1.08, 0.08, 'white')
-    model.box(-0.2, 0.78, -2.55, 18.0, 0.07, 0.06, 'white')
-    model.box(-0.2, 0.32, -2.55, 18.0, 0.06, 0.05, 'white')
-
-    # Front nose blue round regulatory signs ('直行/非机动车' pole at prow of island, IMG_1361 left foreground)
-    model.beam([-9.6, -0.2, -0.35], [-9.6, 3.85, -0.35], 0.07, 'granite', 6)
-    for sy in (1.95, 2.68):
-        model.box(-9.68, sy, -0.35, 0.08, 0.54, 0.54, 'clock')
-        model.box(-9.66, sy - 0.03, -0.35, 0.06, 0.60, 0.60, 'white')
-
-    # Overhead aluminum gantry mast + large municipal blue direction board ('解放西路 / 乐群路 / 三多路', IMG_1361!)
-    model.beam([-3.2, -0.18, 0.85], [-3.2, 5.55, 0.85], 0.14, 'granite', 8, True)
-    model.beam([-3.2, 5.30, 0.85], [-3.2, 5.30, -4.6], 0.09, 'granite', 6)
-    # Large blue road direction board centered above right branch approach, facing incoming (-x)
-    bx, by, bz = -1.6, 3.65, 2.15
-    model.beam([-3.2,5.28,.85],[bx,5.05,bz],.09,'granite')
-    model.box(bx + 0.02, by - 0.05, bz, 0.08, 1.66, 3.16, 'white')
-    model.box(bx-.022, by, bz, 0.144, 1.56, 3.06, 'clock')
-    model.pose = (
-        cx + bx * math.cos(-yaw) - bz * math.sin(-yaw),
-        by + 1.08,
-        cz + bx * math.sin(-yaw) + bz * math.cos(-yaw),
-        -yaw,
-    )
-    sign_letters(model, '↑ 解放西路', 2.6, 0.44, 20)
-    model.pose = (
-        cx + bx * math.cos(-yaw) - bz * math.sin(-yaw),
-        by + 0.48,
-        cz + bx * math.sin(-yaw) + bz * math.cos(-yaw),
-        -yaw,
-    )
-    sign_letters(model, '乐群路 ← → 三多路', 2.8, 0.40, 18)
-
-    # Vertical blue '观漪桥' bridge nameplate on right approach kerb (z > island, IMG_1361 center-right!)
-    model.pose = (-55.5, 0, -3.8, -yaw)
-    model.beam([0, -.08, 0], [0, 3.55, 0], 0.07, 'granite', 6)
+def bridge_nameplate(model):
+    # Vertical blue '观漪桥' nameplate at the west head of the south promenade, facing west.
+    model.pose = (-53.2, 0, 13.7, 0)
+    model.beam([0, -.08, 0], [0, 3.55, 0], 0.07, 'granite', 6, True)
     model.box(-0.06, 1.85, 0, 0.08, 1.38, 0.58, 'white')
     model.box(-0.08, 1.90, 0, 0.10, 1.28, 0.50, 'clock')
     model.pose = (0, 0, 0, 0)
+
+
+def deck_gaps(model):
+    """Close the holes between the world carriageway decks and up to the promenades (IDOK-906).
+
+    The two one-way decks leave an open median slit and an open strip before the north promenade;
+    the walker's support probe fell through to the lake. Fill only uncovered cells with the shared
+    road surface. The median fill hangs on a thin centre web that bears on the lakebed.
+    """
+    _, stations, lateral, covered = deck_survey()
+    step = lateral[1] - lateral[0]
+    web = []
+    for i in range(len(stations) - 1):
+        x0, x1 = stations[i], stations[i + 1]
+        # West of the shoreline the decks sit on land; the narrow median slit there is left to the world.
+        if x0 < -43 or x1 > 50:
+            continue
+        open_ = ~(covered[i] & covered[i + 1])
+        open_ &= np.abs(lateral) < 12.9
+        runs = np.flatnonzero(np.diff(np.r_[0, open_.astype(int), 0])).reshape(-1, 2)
+        for a, b in runs:
+            z0, z1 = lateral[a] - step / 2 - .1, lateral[b - 1] + step / 2 + .1
+            z0, z1 = max(z0, -13.05), min(z1, 13.05)
+            if z1 - z0 < .3:
+                continue
+            verts = [(x0, -.02, z0), (x1 + .02, -.02, z0), (x1 + .02, -.02, z1), (x0, -.02, z1)]
+            model.mesh(verts, [[0, 2, 1], [0, 3, 2]], 'road', True)
+            if abs(z0 + z1) < 4 and z1 - z0 < 3:
+                web.append((x0, x1 + .02, (z0 + z1) / 2))
+    for x0, x1, zc in web:
+        bottom = [surface.ground(x, zc) - approach_height(x, zc) - .05 for x in (x0, x1)]
+        verts = [(x0, -.02, zc), (x1, -.02, zc), (x1, bottom[1], zc), (x0, bottom[0], zc)]
+        model.mesh(verts, [[0, 1, 2], [0, 2, 3]], 'granite')
 
 
 def bridge(model):
@@ -195,16 +146,85 @@ def bridge(model):
         promenade(model, side_z)
         for side_x in (-1, 1):
             monument(model, side_x * 50, side_z * 17.3)
-    model.ground_offset = lambda x,z: surface.ground(x,z) - approach_height(x,z)
-    west_split_island(model)
+    deck_gaps(model)
+    bridge_nameplate(model)
 
 
 surface = landmark_surface('guanyi_bridge')
+
+
+@cache
+def deck_survey():
+    """Sample the GL04 carriageway decks (w/259011247, w/259011248) on a bridge-local grid.
+
+    Returns (profile, stations, lateral, covered): profile is the mean deck height per 1 m station,
+    covered[i, j] says whether a deck triangle lies under (stations[i], lateral[j]).
+    """
+    ls, surf = surface, surface.surface
+    tris = []
+    size = surf.size
+    for col in range(math.floor((ls.x - 90) / size), math.floor((ls.x + 90) / size) + 1):
+        for row in range(math.floor((ls.z - 90) / size), math.floor((ls.z + 90) / size) + 1):
+            origin = (col * size, row * size)
+            if origin not in surf.files:
+                continue
+            data = gzip.decompress((surf.directory / surf.files[origin]).read_bytes())
+            magic, vertices, indices, collision, image, deck_count = struct.unpack_from('<4s5I', data)
+            if magic != b'GL04' or not deck_count:
+                continue
+            n = size // surf.grid + 1
+            offset = 24 + 4 * n * n + 9 * vertices + 4 * indices + collision + image
+            raw = np.frombuffer(data, '<i2', deck_count * 9, offset).reshape(-1, 3, 3).astype(float) / 100.0
+            dx, dz = raw[:, :, 0] + origin[0] - ls.x, raw[:, :, 2] + origin[1] - ls.z
+            local = np.stack([ls.cos * dx - ls.sin * dz, raw[:, :, 1] - ls.y, ls.sin * dx + ls.cos * dz], axis=2)
+            keep = (np.abs(local[:, :, 0]).min(axis=1) < 70) & (np.abs(local[:, :, 2]).min(axis=1) < 16)
+            tris.append(local[keep])
+    if not tris or not sum(len(t) for t in tris):
+        raise RuntimeError('guanyi_bridge: no GL04 deck triangles near the bridge; build the world first')
+    tris = np.concatenate(tris)
+    stations = np.arange(-60.0, 59.0, 1.0)
+    lateral = np.arange(-14.0, 14.01, .25)
+    gx, gz = np.meshgrid(stations, lateral, indexing='ij')
+    px, pz = gx.ravel(), gz.ravel()
+    height = np.full(px.shape, np.nan)
+    a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
+    det = (b[:, 2] - c[:, 2]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 2] - c[:, 2])
+    usable = np.abs(det) > 1e-9
+    a, b, c, det = a[usable], b[usable], c[usable], det[usable]
+    for start in range(0, len(px), 2048):
+        qx, qz = px[start:start + 2048, None], pz[start:start + 2048, None]
+        l1 = ((b[:, 2] - c[:, 2]) * (qx - c[:, 0]) + (c[:, 0] - b[:, 0]) * (qz - c[:, 2])) / det
+        l2 = ((c[:, 2] - a[:, 2]) * (qx - c[:, 0]) + (a[:, 0] - c[:, 0]) * (qz - c[:, 2])) / det
+        l3 = 1 - l1 - l2
+        inside = (l1 >= -1e-6) & (l2 >= -1e-6) & (l3 >= -1e-6)
+        y = np.where(inside, l1 * a[:, 1] + l2 * b[:, 1] + l3 * c[:, 1], -np.inf).max(axis=1)
+        height[start:start + 2048] = np.where(inside.any(axis=1), y, np.nan)
+    height = height.reshape(gx.shape)
+    covered = ~np.isnan(height)
+    near = np.where(np.abs(gz) <= 11, height, np.nan)
+    count = (~np.isnan(near)).sum(axis=1)
+    mean = np.where(count > 0, np.nansum(near, axis=1) / np.maximum(count, 1), np.nan)
+    good = count > 0
+    profile = np.interp(stations, stations[good], mean[good])
+    # Light smoothing so tessellation steps in the deck don't show up in the promenade.
+    profile = np.convolve(np.pad(profile, 2, mode='edge'), np.ones(5) / 5, mode='valid')
+    return profile, stations, lateral, covered
+
+
 def approach_height(x,z):
+    """Promenades and the deck gap fill ride on the world carriageway deck (IDOK-906)."""
     if x < -55 or x > 53:
         return surface.ground(x,z)-.16
-    return np.interp(x,[-55,-30,0,30,53],
-                     [surface.ground(-55,z)-.16,6,7.35,8.5,surface.ground(53,z)-.16])
+    profile, stations, _, _ = deck_survey()
+    deck = float(np.interp(x, stations, profile))
+    # The deck ends float a little above the banks; ease the promenades down onto the land.
+    if x < -47:
+        blend = (x + 55) / 8
+        return (surface.ground(-55, z) - .16) * (1 - blend) + deck * blend
+    if x > 45:
+        blend = (53 - x) / 8
+        return (surface.ground(53, z) - .16) * (1 - blend) + deck * blend
+    return deck
 
 if __name__ == '__main__':
     generate(
