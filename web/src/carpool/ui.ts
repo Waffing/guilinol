@@ -25,11 +25,13 @@ export function createSeatUi(actions:SeatActions){
   tap(lock,()=>actions.lock(!locked));tap(leave,()=>actions.leave());tap(prompt,()=>actions.board())
 
   function update(state:RideState|null,myId:string){
-    // 一个人骑车 / 开车也显示：看得到空座和锁车开关
     const sig=state?JSON.stringify([state.seat,state.vehicle.id,state.vehicle.locked,state.vehicle.seats]):''
     if(sig===shown)return
-    shown=sig;panel.hidden=!state
-    if(!state)return
+    shown=sig
+    // 一个人开车时没有要看的：车上有别人了才出座位牌
+    const alone=!!state&&state.seat===0&&state.vehicle.seats.filter(Boolean).length<2
+    panel.hidden=!state||alone
+    if(!state||alone)return
     const {vehicle:v,seat}=state,driving=seat===0,taken=v.seats.filter(Boolean).length
     panel.dataset.mode=v.mode
     title.textContent=v.mode==='car'?'汽车':'电动车';count.textContent=`${taken}/${v.seats.length}`

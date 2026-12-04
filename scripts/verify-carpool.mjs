@@ -65,7 +65,7 @@ async function verify(){
   const d=await bot(1000001,2.5,0),e=await bot(1000002,4.5,0);await delay(500)
   // 座位牌 / 上车键不能压住别的可点控件
   async function overlaps(label){
-    for(const [width,height] of mobile?[[844,390],[390,844]]:[[1000,640],[1000,560],[1440,900]]){
+    for(const [width,height] of mobile?[[844,390],[390,844],[932,430]]:[[1000,640],[1000,560],[789,687],[1280,720],[1440,900]]){
       await page.setViewportSize({width,height});await delay(1500)
       const hit=await page.evaluate(()=>{
         const shown=n=>{const r=n.getBoundingClientRect(),c=getComputedStyle(n);return r.width>0&&r.height>0&&c.visibility!=='hidden'&&+c.opacity>.05&&!n.closest('[hidden]')}
@@ -104,6 +104,7 @@ async function verify(){
   // 超过占座时限仍是驾驶员，说明服务端确认了接手
   await delay(13000);assert.equal(e.last('ride').v.seats[0]?.name,'alice');assert.equal(await page.evaluate(()=>window.viewer.walk.vehicle),'car');console.log('took the wheel')
   await overlaps('driver')
+  await page.waitForTimeout(1500);await page.screenshot({path:'captures/carpool/driver.png',timeout:180000})
   await page.keyboard.press('KeyF');await until(()=>window.viewer.walk.vehicle==='foot')
   for(let i=0;i<1200&&e.last('ride').v.seats[0];i++)await delay(50)
   assert.equal(e.last('ride').v.seats[0],null);e.send({t:'ride',op:'leave'});await delay(500);assert(e.last('ride').park);console.log('left, crew kept the car')

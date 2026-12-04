@@ -15,7 +15,7 @@ export const RAIL_STEEL=11,BED_LEFT=12,BED_RIGHT=244
 const ballast=new Color(style.ballast),steel=new Color(style.steel),panel=new Color(style.panel)
 const pole=new Color(style.pole),wire=new Color(style.wire),fence=new Color(style.fence)
 const sleeper=new Color(style.sleeper),warning=new Color(style.warning),concrete=new Color(look.bridgeSide)
-const BRIDGE=1,TUNNEL=2,ELECTRIC=4,FENCE=8,LEVEL=16,RESERVED=32,PAINTED=64
+const BRIDGE=1,TUNNEL=2,ELECTRIC=4,FENCE=8,LEVEL=16,RESERVED=32,PAINTED=64,GALLERY=128
 
 export function railwayGeometry(sections:RailSection[],signs:CrossingSign[],ground:(x:number,z:number)=>number,
   roadLevel:(x:number,z:number,fallback:number)=>number,face:RailFace,box:Box,levelFace:(a:Vector3,b:Vector3,c:Vector3,color:Color,h:number,painted:boolean)=>void, inspectSlope?:(a:Vector3,b:Vector3,c:Vector3)=>void, panels:CrossingPanel[]=[], sleeperBox:Box=box){
@@ -61,7 +61,7 @@ export function railwayGeometry(sections:RailSection[],signs:CrossingSign[],grou
       const mid=at(.5,offset,h)
       box(mid.x,mid.y,mid.z,len,size,depth,yaw,color,Math.atan2((by-ay)/100,len))
     }
-    if(flags&TUNNEL){
+    if((flags&TUNNEL) && !(flags&GALLERY)){
       for(const [bit,t] of [[1,0],[2,1]]){
         if(!(ends&bit))continue
         for(const side of [-1,1]){
@@ -93,7 +93,7 @@ export function railwayGeometry(sections:RailSection[],signs:CrossingSign[],grou
         if(flags&BRIDGE){
           strip(side*bed,side*2.05,-.22,-.48,ballast)
           strip(side*2.05,side*2.05,-.48,-1.2,concrete)
-        }else{
+        }else if(!(flags&GALLERY)){
           ballastSide(side,bed)
         }
       }
@@ -112,7 +112,7 @@ export function railwayGeometry(sections:RailSection[],signs:CrossingSign[],grou
       if(!(flags&LEVEL))strip(outer,outer,.009,-.095,steel,kind)
     }
     if(flags&ELECTRIC && !(flags&LEVEL))beam(0,6.1,.027,.027,wire)
-    if(flags&(RESERVED|LEVEL))continue
+    if(flags&(RESERVED|LEVEL|GALLERY))continue
     const start=chainage/100
     const postAt=Math.ceil(start/style.mastSpacing)*style.mastSpacing
     if(postAt<start+len && flags&(BRIDGE|ELECTRIC)){

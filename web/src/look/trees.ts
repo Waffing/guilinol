@@ -357,8 +357,12 @@ const PROXY_META:{group:0|1|2|3; midScale:Vec3; proxyTint:THREE.Color}[] = specs
   }
 })
 
+export function buildTreeProxyMeshes() {
+  return ARCHETYPE_SPECIES.map(idx => buildGeometry(specs[idx].mid, idx !== 3))
+}
+
 function makeSharedProxies() {
-  const mid = ARCHETYPE_SPECIES.map(idx => buildGeometry(specs[idx].mid, idx !== 3))
+  const mid = buildTreeProxyMeshes()
   return {mid, far:mid.map(mesh => treeCards(mesh, material)), material}
 }
 

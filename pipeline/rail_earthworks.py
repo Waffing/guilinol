@@ -94,6 +94,8 @@ def bake(world, manifest):
 
     from rail_terrain_cleanup import cut_high_terrain
     cut_high_terrain(world, manifest)
+    from rail_tunnel_fill import bake as bake_tunnel_fill
+    bake_tunnel_fill(world, manifest, surface)
     bake_crossing_panels(world, manifest)
     from platform_access import bake_access
     bake_access(world, manifest)

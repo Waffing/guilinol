@@ -1,6 +1,6 @@
 import {getPlayMode} from '../game/play-mode'
 import * as THREE from 'three'
-import { validView, type FeedbackView } from '../../../lib/feedback-contract'
+import { FEEDBACK_MAX_X, FEEDBACK_MAX_Z, validView, type FeedbackView } from '../../../lib/feedback-contract'
 import {nearestPlayable} from '../../../lib/play-region'
 import { xz2ll } from '../../../lib/projection'
 import type { Host } from './host'
@@ -82,7 +82,7 @@ export async function currentView(host: Host, area: 'feedback' | 'saved' = 'feed
     const [layer,owner]=sources.get(hit?.object)??['unknown','unknown']
     const vertex=hit?.face?.a
     view.diagnostic={static:describeHit(hit,layer,hit?.object.userData.sourceTile?.(vertex)?.file??hit?.object.userData.peakSource?.(vertex)?.name??owner),dynamic:dynamicPick(host.scene,ray)}
-    if (point && Math.abs(point.x) <= 3072 && Math.abs(point.z) <= 3328) {
+    if (point && Math.abs(point.x) <= FEEDBACK_MAX_X && Math.abs(point.z) <= FEEDBACK_MAX_Z) {
       view.target = { x: point.x, y: point.y, z: point.z, ...xz2ll(point.x, point.z), distance: hit.distance }
       view.landmark_id = ids.get(hit.object) ?? null
     }

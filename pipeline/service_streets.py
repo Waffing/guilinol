@@ -19,6 +19,11 @@ from common import OUT, load_osm
 from features import area, points, polygons
 
 
+# Tiled waterside viewing strip, southeast of Camel Hill (Esri ortho,
+# OSM peak 6316468647). Its western edge follows the existing pond.
+CAMEL_LOOKOUT = Polygon([(857.61,856.92),(864.35,859.60),(878.66,823.93),(871.91,821.52)])
+
+
 def width(tags, default=None):
     match = re.fullmatch(r'\s*(\d+(?:\.\d+)?)\s*(m|ft)?\s*', str(tags.get('width', '')))
     if match and float(match[1]) > 0:
@@ -196,7 +201,7 @@ def bake_walks(output, manifest, palette, exclusions=None):
     protected = STRtree([*(part for shape in exclusions for part in polygons(shape)), *occupied_walk_areas(elements)])
     lines = list(walk_lines(elements))
     print(f'Walk inputs: {len(lines)} ways, {sum(line.length for line, _ in lines)/1000:.3f} km')
-    lanes = STRtree([line.buffer(span/2, quad_segs=3) for line, span in lines])
+    lanes = STRtree([CAMEL_LOOKOUT, *(line.buffer(span/2, quad_segs=3) for line, span in lines)])
     return bake_footprints(output, manifest, palette, lanes, sidewalk=True, protected=protected)
 
 

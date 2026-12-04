@@ -762,6 +762,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const {base,peaks}=await guarded(scenery)
   endOpening()
   if(terrain){scene.add(base.mesh,peaks);stream.setTerrainLayer(base)}
+  let grassTick:ReturnType<typeof lawnGrass>|undefined
   checkpoint()
   stream.onPendingChange=streamIndicator(()=>stream.pending.size+(stream.updateLandmarks?.pendingCount()??0))
   function primeLanding(x:number, z:number,signal:AbortSignal){
@@ -1770,6 +1771,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     flagTick(elapsed/1000)
     screenTick()
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()
+    const showGrass=!anyIndoor && gfx.quality!=='low'
+    if(stats.readyMs && showGrass)grassTick??=lawnGrass(scene,manifest.chunks)
+    grassTick?.(walker?.active?walker.position:camera.position,now/1000,showGrass)
     if(!switching&&!anyIndoor){if(walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)safeWalkerTick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000);cityBus.tick(elapsed/1000);taxiRide.tick(elapsed/1000);carpool.tick(elapsed/1000)}
     cabinCruise=heli.first&&heli.phase==='cruise'
     if(frame===1) {
@@ -1906,3 +1910,4 @@ async function start(loader:FullLoader,creatorSpawn=false) {
 export const boot=start
 import {sessionMarkPass} from './session-mark-pass'
 import {registerPageUI} from './capture-page'
+import {lawnGrass} from './lawn-grass'
