@@ -7,7 +7,7 @@
 
 写文档和改文档的规则见仓库根目录 [`AGENTS.md`](../AGENTS.md)「文档规则」。新文档从 [`_template.md`](_template.md) 复制。**每个 `docs/` 下的 Markdown 文件和子目录都必须在本页登记**，`npm run docs:check` 会检查。
 
-状态说明：**现行**＝和代码一致、会持续维护；**草案**＝方案未定或未实现；**记录**＝一次性的调研、评审、验收材料，不再维护，只作参考。没有头部信息块的旧文档在下表中按实际情况标注，之后逐步补齐。
+状态说明：**现行**＝和代码一致、会持续维护；**草案**＝方案未定或未实现；**记录**＝一次性的调研、评审、验收材料，不再维护，只作参考。标「现行」的文档都带头部信息块，并在「最后核对」日期对照过代码。
 
 ## 总览与计划
 
@@ -34,8 +34,8 @@
 | 文档 | 内容 | 状态 |
 |---|---|---|
 | [landmark-pipeline.md](landmark-pipeline.md) | 地标和街道生成约定 | 现行 |
-| [landmarks.md](landmarks.md) | 地标精模清单 | 现行 |
-| [landmark-roadmap-open-world.md](landmark-roadmap-open-world.md) | 全域地标梳理与建模优先级 | 现行 |
+| [landmarks.md](landmarks.md) | 地标精模清单 | 记录 |
+| [landmark-roadmap-open-world.md](landmark-roadmap-open-world.md) | 全域地标梳理与建模优先级 | 记录 |
 | [landmark-alignment-56.md](landmark-alignment-56.md) | 地标成品几何与底图对齐 | 记录 |
 | [seams.md](seams.md) | 地标边界审计 | 记录 |
 | [dam-shorelines.md](dam-shorelines.md) | 坝区水岸验收 | 记录 |
@@ -48,14 +48,14 @@
 | [ronghu-orientation.md](ronghu-orientation.md) | 榕湖朝向复核 | 记录 |
 | [ronghu-angle-inventory.md](ronghu-angle-inventory.md) | 榕湖周边地标朝向数据表 | 记录 |
 | [helicopter-site.md](helicopter-site.md) | 直升机停机坪选址 | 记录 |
-| [reference.md](reference.md) | 实景参考 | 现行 |
+| [reference.md](reference.md) | 实景参考 | 记录 |
 | [refpack.md](refpack.md) | 建模前实景参考包规范 | 现行 |
 | [layout/](layout/) | 北站、桂林十七、中山北路等局部布局说明 | 现行 |
-| [refs/](refs/) | 各地标实景参考资料（每个子目录一个地标） | 现行 |
-| [schools/](schools/) | 学校参考图 | 现行 |
+| [refs/](refs/) | 各地标实景参考资料（每个子目录一个地标，管线 `pipeline/landmark-refs.json` 引用） | 记录 |
+| [schools/](schools/) | 学校参考图（[schools.md](schools.md) 配图） | 现行 |
 | [rail-sections/](rail-sections/) | 铁路分段数据与截图 | 记录 |
-| [shizijie/](shizijie/) | 十字街片区契约、布局、导视 | 现行 |
-| [xiaoxianggang/](xiaoxianggang/) | 小香港片区契约与计划 | 现行 |
+| [shizijie/](shizijie/) | 十字街片区契约、布局、导视（`reality-spec.md`、`idok-385-method.md` 为记录） | 现行 |
+| [xiaoxianggang/](xiaoxianggang/) | 小香港片区契约与计划（`plan.md`、`refs/` 为记录） | 现行 |
 | [yangqiao/](yangqiao/) | 阳桥片区资料与验收图 | 记录 |
 | [ronghu-ferry/](ronghu-ferry/) | 榕湖渡船控制截图 | 记录 |
 
@@ -63,7 +63,7 @@
 
 | 文档 | 内容 | 状态 |
 |---|---|---|
-| [commerce-shops-spec.md](commerce-shops-spec.md) | 商圈玩法技术契约：经济、存档 | 现行 |
+| [commerce-shops-spec.md](commerce-shops-spec.md) | 商圈玩法技术契约：经济、存档 | 记录 |
 | [mifen-gameplay-research.md](mifen-gameplay-research.md) | 米粉馆经营玩法与数值调研 | 记录 |
 | [character-creator.md](character-creator.md) | 角色创建（捏人） | 现行 |
 | [combat.md](combat.md) | 徒步拳击与救援 | 现行 |
@@ -78,7 +78,7 @@
 
 | 文档 | 内容 | 状态 |
 |---|---|---|
-| [aggregated-login.md](aggregated-login.md) | 聚合登录接入参考 | 现行 |
+| [aggregated-login.md](aggregated-login.md) | 聚合登录接入参考 | 记录 |
 | [cloud-save.md](cloud-save.md) | 登录存档同步 | 现行 |
 | [citizen.md](citizen.md) | 市民卡接口 | 现行 |
 | [chat.md](chat.md) | 游戏内聊天 | 现行 |

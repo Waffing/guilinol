@@ -1,4 +1,9 @@
-## 角色创建（捏人）设计 · IDOK-133
+# 角色创建（捏人）设计 · IDOK-133
+
+> 状态：现行
+> 负责范围：注册后捏人页（体型、样貌、发型、首套穿搭）的流程、界面、存档字段和路人复用
+> 代码入口：`web/src/ui/creator.ts`、`lib/avatar.ts`、`web/src/walk/character.ts`、`web/src/traffic/crowd.ts`
+> 最后核对：2026-12-04
 
 Rock 2026-11-22: the default look should be simple. After registering, players enter a page where they
 customise their character. Make the people look Chinese and dress them in what young people in China
@@ -33,9 +38,9 @@ actually wear today.
 Page steps (the tabs can be clicked in any order; the bottom primary button follows the step order):
 
 1. **体型**: 男 / 女. Switching re-picks the matching default hairstyle and outfit.
-2. **样貌**: skin tone (5), face shape (3: round / oval / square jaw), brows (3), eyes (3).
+2. **样貌**: skin tone (5), face shape (6, see §6), brows (4), eyes (4).
 3. **发型**: 6 hairstyles plus 4 hair colours.
-4. **穿搭**: the 6 starter outfits from above. These are free starter clothes. Shop items keep going
+4. **穿搭**: the starter outfits from above (12 since IDOK-229, see §6). These are free starter clothes. Shop items keep going
    through the existing wardrobe.
 5. **确认**: shows the nickname (from registration). The 「进入桂林」 button finishes.
 
@@ -71,7 +76,8 @@ Global actions: 「随机」 (a random combination; the button spins once like a
 ### 5. 数据与接口
 
 - `glol.avatar.v1`, saved in `player_saves` alongside the wardrobe:
-  `{v:1, body:'m'|'f', skin:0..4, face:0..2, brows:0..2, eyes:0..2, hair:'m_buzz'|..., hairColor:0..3, look:'basic'|..., createdAt}`.
+  `{v:1, body:'m'|'f', skin:0..4, face:0..5, brows:0..3, eyes:0..3, hair:'m_buzz'|..., hairColor:0..3, look:'basic'|..., outfit?, sculpt?, createdAt}`
+  (type and `sanitizeAvatar()` in `lib/avatar.ts`; `sculpt` is the IDOK-712 face-sculpt offset string, `lib/face-sculpt.ts`).
   A missing value means no character has been created yet, which triggers the first-time creation flow.
 - Starter outfits map to the existing `EquippedOutfit`. They are default-owned and free, and they
   don't interfere with the shop's ownership logic.
@@ -90,4 +96,4 @@ Global actions: 「随机」 (a random combination; the button spins once like a
 
 - 脸型 6 种：鹅蛋脸 / 圆脸 / 方下颌 / 瓜子脸 / 长脸 / 宽颧脸（`web/src/walk/character.ts` `faceShape`）；眉形 +剑眉，眼型 +圆眼。
 - 首套穿搭 12 套，新增卫衣工装、城市冲锋衣、牛仔外套、叠穿衬衫、针织开衫（女款配棕色百褶中裙）、运动套装。图案由服装着色器 `pattern` 画出（`creator-ink.ts`），不加 draw call。兜帽、领口这类小件放在 `starter-details.ts`。
-- 路人（`web/src/traffic/crowd.ts`）：近处路人使用与玩家相同的骨骼角色，外形从捏人选项中随机生成，并播放走路和站立动画，步频随速度变化。桌面端 70 m 内最多 14 人，移动端 45 m 内最多 6 人。更远的路人仍由 BatchedMesh 绘制，已去掉斗笠。
+- 路人（`web/src/traffic/crowd.ts`）：近处路人使用与玩家相同的骨骼角色，外形从捏人选项中随机生成，并播放走路和站立动画，步频随速度变化。骨骼路人上限桌面 28 人、移动端 12 人，优先镜头视锥内（桌面 76 m、移动端 52 m）和身边 12 m 内的人（`crowd.ts` `LIMIT` / `VISIBLE_RANGE`）。更远的路人仍由 BatchedMesh 绘制，已去掉斗笠。

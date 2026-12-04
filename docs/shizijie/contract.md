@@ -1,9 +1,14 @@
 # 十字街地下街 B1 · 路线 A 契约 v1（冻结）
 
+> 状态：现行
+> 负责范围：十字街 B1 室内场景的坐标系、楼梯口、触发与转场、预算、室内场景接口和布局 schema 契约
+> 代码入口：`web/src/shizijie/contract.ts`、`web/src/shizijie/frame.ts`、`pipeline/shizijie_underpass.py`
+> 最后核对：2026-12-04
+
 代码：`web/src/shizijie/contract.ts`（只有类型、常量和纯函数，three 只导入类型）。
 本文与代码字段一一对应。任何改动都要先改本文、递增 `SZJ_CONTRACT_VERSION`，并由组长发布。
 
-几何来源（只读，不改）：`/Users/pan-work/guilinol-xp-overnight/pipeline/shizijie_underpass.py`。
+几何来源（只读，不改）：`pipeline/shizijie_underpass.py`。
 
 路线 A 不挖地：
 - 地面只放入口罩，由 Hy2 的 look 负责，mesh 名沿用 `pipelineId`。
@@ -107,24 +112,16 @@
 
 ## 4. 时序与预算
 
-进入流程：
-1. 玩家越线。
-2. runtime 锁定输入。
-3. `openVeil`。
-4. 等 `veilFadeInMs`。
-5. `suspendWorld`。
-6. 室内相机放到 `stairEntryPose`，强制第一人称，俯角 `entryPitchDeg`。
-7. 渲染首帧。
-8. 调用 `veil.done()`，同时开始脚本下楼：从 `topIndoor` 到 `footIndoor`，水平匀速，视线高度由 `locomotion/stairs` 平滑。
-9. 交还控制。
+进入流程（当前实现，没有遮罩、没有脚本下楼）：
+1. 街上行人自己走下真楼梯，在底部平台越过 `frame.ts` 的 `SZJ_LANDING.enter` 线。
+2. 同一帧 `suspendWorld`，室内相机接手原姿态（位置、yaw、pitch、眼高、FOV）。
+3. 底部卷帘门随人靠近卷起。
 
 离开流程：
-1. 玩家自己走上楼梯，由 `locomotion/stairs` 平滑。
-2. 命中 `shouldExitStair`。
-3. `openVeil`。
-4. 等 `veilFadeInMs`。
-5. `resumeWorldAt(stairLanding)`。
-6. 调用 `veil.done()`。宿主的视角保持进来前的样子。
+1. 玩家往回穿过卷帘门，退到 `SZJ_LANDING.exit` 线。
+2. 同一帧 `resumeWorldAt`（原姿态 + `footY`），接着走真楼梯上去。
+
+`veil*`、`descent*` 字段和 `descentMs` 仍保留，只给 `scripts/verify-shizijie.mjs` 做离线几何校验。
 
 `SZJ_TIMING` 的字段：
 
@@ -159,7 +156,7 @@
 
 ## 5. 室内场景接口
 
-`SzjState` 有 7 个状态：`'unmounted' | 'idle' | 'entering' | 'descending' | 'inside' | 'exiting' | 'disposed'`。
+`SzjState` 有 6 个状态：`'unmounted' | 'idle' | 'entering' | 'inside' | 'exiting' | 'disposed'`。
 
 `SZJ_TRANSITIONS` 规定允许的迁移：
 
@@ -167,8 +164,7 @@
 |---|---|
 | unmounted | idle、disposed |
 | idle | entering、disposed |
-| entering | descending、idle（失败回退）、disposed |
-| descending | inside、disposed |
+| entering | inside、idle（失败回退）、disposed |
 | inside | exiting、disposed |
 | exiting | idle、inside（失败回退）、disposed |
 | disposed | 无 |
@@ -177,8 +173,9 @@
 
 `SzjHostContext` 由宿主提供，与小香港同构：
 - `renderer`、`worldCamera`。
-- `getWalker()`：步行时返回脚底位置和水平速度，非步行时返回 null。
-- `openVeil(destination)`、`suspendWorld()`、`resumeWorldAt(point)`。
+- `getWalker()`：步行时返回脚底位置、水平速度和镜头 yaw/pitch，非步行时返回 null。
+- `suspendWorld()`、`resumeWorldAt(point)`（point 含 `x`、`z`、`yaw`，可选 `footY`、`pitch`）。
+- 可选 `setWorldViewBlend(blend)`：楼梯井里按深度把街上镜头渐入第一人称。
 - `bodyFlag: 'szjActive'`：室内期间 runtime 设置 `document.body.dataset.szjActive = '1'`。
 
 `SzjIndoorMetrics` 的字段：
@@ -193,8 +190,8 @@
 - 状态与对象：`state`、`scene`、`camera`。
 - 生命周期：
   - `mount(ctx)`。
-  - `enter(stairId)`：idle → entering → descending → inside。
-  - `exit()`：inside → exiting → idle。
+  - `enter(stairId)`：idle → entering → inside（同帧），探针入口。
+  - `exit()`：inside → exiting → idle（同帧），探针出口。
   - `dispose()`。
 - 每帧调用：`step(dt)`。
 - 指标：`getMetrics()`。
@@ -208,10 +205,11 @@
 
 | 字段 | 值 |
 |---|---|
-| `eyeHeight` | `1.6` |
+| `eyeHeight` | `1.62` |
 | `radius` | `0.3` |
 | `walkSpeed` | `1.6` |
 | `runSpeed` | `3.2` |
+| `streetRunSpeed` | `9` |
 | `stairUpSpeedScale` | `0.75` |
 | `stairDownSpeedScale` | `0.85` |
 | `fovDeg` | `70` |

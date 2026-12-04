@@ -1,5 +1,10 @@
 # 全服统一时间（IDOK-502）
 
+> 状态：现行
+> 负责范围：游戏内时辰与天气的全服统一时钟：权威时间源、客户端校时、确定性映射、本地预览与兜底。
+> 代码入口：`lib/world-time.ts`、`web/src/global-time.ts`、`web/src/ui/sky.ts`、`web/src/look/time.ts`
+> 最后核对：2026-12-04
+
 游戏内时间（时辰 + 天气）是**全服统一**的：任何两台设备在同一时刻看到的桂林天色、昼夜光照、
 路灯与夜景灯箱、建筑亮窗、水面反射完全一致。这份文档写清权威时间从哪来、客户端怎么对齐、
 单机与离线怎么兜底、以及改这里会牵动什么。
@@ -12,7 +17,7 @@
 
 ## 权威时间源
 
-1. `GET /api/health` 的响应体带 `now`（epoch 毫秒，`functions/api/[[path]].ts`）。这是唯一的
+1. `GET /api/health` 的响应体带 `now`（epoch 毫秒，见 `functions/api/[[path]].ts` 的 `health` 分支）。这是唯一的
    时间授权，公开、只读，和 `ok` 一样不需要登录。
 2. 客户端（`web/src/global-time.ts`）在**首次进入、联机从非 online 跃迁到 online、回到前台、
    以及每 5 分钟**各取一次；用 `rtt/2` 补偿单程延迟，把服务端 epoch 记到 `performance.now()`
@@ -53,6 +58,7 @@ weather = spellWeather(floor((nowMs - EPOCH_MS) / 3h))   // 每 3 游戏小时�
 - **联机中只读**：`glol:mp-status` 进入 `connecting/online` 后面板降级为只读（按钮置灰），
   景点卡片的「换到此时」同样被拦下，避免有人把自己的天色调得和别人不一样。
 - **单人模式**（`IDOK-154`）：面板本来就隐藏，时间照样跟全服走。
+- **真实世界选项**：设置里的真实世界选项（桂林真实钟点、实时天气，`prefs.realWorld.realTime` / `realWeather`，默认关，`web/src/look/real-world.ts`）也属于本地预览，联机时自动锁定，不改全服时钟。
 - **截图 / 门禁的可复现性**：`?time=`、`?weather=`、`?flow=0` 依旧钉死画面；**裸 `?verify` 保持历史上的
   10:00 固定起点**，否则每张截图都会随当天实际钟点变化，几十个既有脚本就不可复现了。
   需要在 `?verify` 链接上验全服时钟时加 `?worldtime=1`（`verify-world-time.mjs` 就是这么做的）。

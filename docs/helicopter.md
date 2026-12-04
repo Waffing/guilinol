@@ -1,5 +1,10 @@
 # 观光直升机资产接口
 
+> 状态：现行
+> 负责范围：观光直升机 GLB 资产（三级 LOD、挂点、门与座位、旋翼）的约定与重建检查，以及联机观光的实乘验证入口。
+> 代码入口：`pipeline/helicopter_tour.py`、`pipeline/check_helicopter.py`、`web/src/helicopter/`、`public/models/`
+> 最后核对：2026-12-04
+
 ## 联机观光同步
 
 观光排队心跳走 HTTP，登机后机上位置上报沿用既有 WebSocket 节拍，服务端按已确认航班校验乘客身份与航线状态。修改路线、高程或航班时钟后，请在私有运维仓叠加环境中运行对应航迹烘焙与回归门禁。实乘检查：`npm run world:dev && npm run build && CHROMIUM=/usr/bin/chromium HELI_QUICK=1 HELI_RT_AUDIT=1 node scripts/heli-e2e.mjs`。

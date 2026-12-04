@@ -1,8 +1,13 @@
 # 小香港地下商业城实拍参考图库与材质对照清单
 
+> 状态：记录
+> 负责范围：小香港 20 张实拍参考图的来源清单，以及 4 组材质与实拍同角度对照图
+> 代码入口：`web/src/xiaoxianggang/look/`、`scripts/xiaoxianggang/shoot-xxg-refs.mjs`
+> 最后核对：2026-12-04
+
 > **位置**：`docs/xiaoxianggang/refs/`
-> **对应代码**：[web/src/xiaoxianggang/look/](file:///Users/pan-work/guilinol-xxg/web/src/xiaoxianggang/look)
-> **清单数据**：[manifest.json](file:///Users/pan-work/guilinol-xxg/docs/xiaoxianggang/refs/manifest.json)
+> **对应代码**：[web/src/xiaoxianggang/look/](../../../web/src/xiaoxianggang/look)
+> **清单数据**：[manifest.json](manifest.json)
 
 本目录归档 **20 张**经人工视觉逐图核验的小香港地下商业城及中心广场实拍照片（小红书 18 张 + 携程 2 张），并附 **4 组**直接由 `createXiaoxianggangMaterials()` 与 `applySignAtlasRect()` 在 Three.js WebGL 实景渲染的同角度材质对照图，用于约束地下商业城地砖、吊顶灯带、店铺招牌与波纹卷帘门的配色、字体与质感基准。
 
@@ -12,10 +17,10 @@
 
 | 组别 | 对照图 | 对标实拍原图 | 检验材质与图集槽位 | 一致性校核要点 |
 | :---: | :--- | :--- | :--- | :--- |
-| 01 | [compare-01-corridor-floor-ceiling.jpg](file:///Users/pan-work/guilinol-xxg/docs/xiaoxianggang/refs/compare-01-corridor-floor-ceiling.jpg) | [11-corridor-main-hallway-wide.jpg](file:///Users/pan-work/guilinol-xxg/docs/xiaoxianggang/refs/11-corridor-main-hallway-wide.jpg)<br>[12-corridor-terrazzo-yuyu-jiulin.jpg](file:///Users/pan-work/guilinol-xxg/docs/xiaoxianggang/refs/12-corridor-terrazzo-yuyu-jiulin.jpg) | `floorTerrazzo` / `floorRenovated`<br>`ceilingGrid` / `lightStripCool`<br>`safetyExit` | 水磨石骨料颗粒与 600mm 深灰分格缝、翻新浅米灰石纹地砖、`2×2` 方灯矩阵吊顶嵌灯、5200K 顶槽灯带与绿底 `安全出口 EXIT` 吊牌 |
-| 02 | [compare-02-storefront-signage-b181-yilian.jpg](file:///Users/pan-work/guilinol-xxg/docs/xiaoxianggang/refs/compare-02-storefront-signage-b181-yilian.jpg) | [15-shop-boutique-b181-queenshan.jpg](file:///Users/pan-work/guilinol-xxg/docs/xiaoxianggang/refs/15-shop-boutique-b181-queenshan.jpg)<br>[16-shop-stall-yilian-mid12.jpg](file:///Users/pan-work/guilinol-xxg/docs/xiaoxianggang/refs/16-shop-stall-yilian-mid12.jpg) | `wallBoutiquePink` / `storefrontGlass`<br>`lightStripWarm`<br>`boutiqueB181` / `stallYilianMid12` / `atriumTiaodiao` | `QUEEN .SHANSHAN.` + 右上 `B181` 门牌与柔粉灰框、3400K 暖白橱窗灯带、`依莲 yilian / 中区12号` 奶白背光招牌、微青透光橱窗玻璃 |
-| 03 | [compare-03-portal-sign-17-18.jpg](file:///Users/pan-work/guilinol-xxg/docs/xiaoxianggang/refs/compare-03-portal-sign-17-18.jpg) | [06-portal-18-market-sign-steps.jpg](file:///Users/pan-work/guilinol-xxg/docs/xiaoxianggang/refs/06-portal-18-market-sign-steps.jpg)<br>[07-portal-17-gold-sign-stairs.jpg](file:///Users/pan-work/guilinol-xxg/docs/xiaoxianggang/refs/07-portal-17-gold-sign-stairs.jpg) | `stairGranite` / `skylightGlass` / `globeLamp`<br>`portal18Navy` / `portal17Gold` | 18 号出入口海军蓝底白金字与 17 号金属金铜底朱红主字 `小香港商业城 Xiao Xiang Gang Commercial Market`、防滑花岗岩石阶、乳白球灯与天窗玻璃 |
-| 04 | [compare-04-vintage-alley-shutter.jpg](file:///Users/pan-work/guilinol-xxg/docs/xiaoxianggang/refs/compare-04-vintage-alley-shutter.jpg) | [20-alley-vintage-hk-street-sign.jpg](file:///Users/pan-work/guilinol-xxg/docs/xiaoxianggang/refs/20-alley-vintage-hk-street-sign.jpg)<br>[19-alley-retro-discount-racks.jpg](file:///Users/pan-work/guilinol-xxg/docs/xiaoxianggang/refs/19-alley-retro-discount-racks.jpg) | `rollerShutterSilver` / `rollerShutterCream`<br>`alleyHkStreet` / `discountTag19..49` / `boutiqueJiulin` | 宝蓝底白字 `小香港 · 港街 FASHION 韩国女装`、红黄 `¥19/¥29/¥39/¥49` 特价吊牌、银灰与米灰横向波纹卷帘门（法线起伏、锁孔、底胶条） |
+| 01 | [compare-01-corridor-floor-ceiling.jpg](compare-01-corridor-floor-ceiling.jpg) | [11-corridor-main-hallway-wide.jpg](11-corridor-main-hallway-wide.jpg)<br>[12-corridor-terrazzo-yuyu-jiulin.jpg](12-corridor-terrazzo-yuyu-jiulin.jpg) | `floorTerrazzo` / `floorRenovated`<br>`ceilingGrid` / `lightStripCool`<br>`safetyExit` | 水磨石骨料颗粒与 600mm 深灰分格缝、翻新浅米灰石纹地砖、`2×2` 方灯矩阵吊顶嵌灯、5200K 顶槽灯带与绿底 `安全出口 EXIT` 吊牌 |
+| 02 | [compare-02-storefront-signage-b181-yilian.jpg](compare-02-storefront-signage-b181-yilian.jpg) | [15-shop-boutique-b181-queenshan.jpg](15-shop-boutique-b181-queenshan.jpg)<br>[16-shop-stall-yilian-mid12.jpg](16-shop-stall-yilian-mid12.jpg) | `wallBoutiquePink` / `storefrontGlass`<br>`lightStripWarm`<br>`boutiqueB181` / `stallYilianMid12` / `atriumTiaodiao` | `QUEEN .SHANSHAN.` + 右上 `B181` 门牌与柔粉灰框、3400K 暖白橱窗灯带、`依莲 yilian / 中区12号` 奶白背光招牌、微青透光橱窗玻璃 |
+| 03 | [compare-03-portal-sign-17-18.jpg](compare-03-portal-sign-17-18.jpg) | [06-portal-18-market-sign-steps.jpg](06-portal-18-market-sign-steps.jpg)<br>[07-portal-17-gold-sign-stairs.jpg](07-portal-17-gold-sign-stairs.jpg) | `stairGranite` / `skylightGlass` / `globeLamp`<br>`portal18Navy` / `portal17Gold` | 18 号出入口海军蓝底白金字与 17 号金属金铜底朱红主字 `小香港商业城 Xiao Xiang Gang Commercial Market`、防滑花岗岩石阶、乳白球灯与天窗玻璃 |
+| 04 | [compare-04-vintage-alley-shutter.jpg](compare-04-vintage-alley-shutter.jpg) | [20-alley-vintage-hk-street-sign.jpg](20-alley-vintage-hk-street-sign.jpg)<br>[19-alley-retro-discount-racks.jpg](19-alley-retro-discount-racks.jpg) | `rollerShutterSilver` / `rollerShutterCream`<br>`alleyHkStreet` / `discountTag19..49` / `boutiqueJiulin` | 宝蓝底白字 `小香港 · 港街 FASHION 韩国女装`、红黄 `¥19/¥29/¥39/¥49` 特价吊牌、银灰与米灰横向波纹卷帘门（法线起伏、锁孔、底胶条） |
 
 ---
 

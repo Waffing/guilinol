@@ -1,5 +1,10 @@
 # 第二期计划：桂林街头（2026-11-21 Rock 确认，IDOK-106）
 
+> 状态：现行
+> 负责范围：第二期“桂林街头”开放城市玩法的方向、里程碑与运行时接口约定（游戏状态、车辆参数、路网、任务、存档）。
+> 代码入口：`web/src/game/`、`web/src/drive/vehicles.json`、`web/src/missions/`、`web/src/ui/hud-dev.ts`
+> 最后核对：2026-12-04
+
 第一期（`docs/plan.md`）做的是“风景观光向”的山水城市。Rock 11-21 的评价是“太偏游览，像原神桂林版”，第二期改成 **GTA 这一类的开放城市沙盒**，城市是主角，山水是天际线和地标背景。玩法是这个类型，但名字、界面、字体、音乐、剧情全部原创，不照搬任何现成游戏。
 
 ## 已定（Rock 11-21）
@@ -56,6 +61,7 @@ export function onState(fn:(s:Readonly<GameState>, changed:Set<keyof GameState>)
 export function emit(event:GameEvent): void   // 'mission:start' | 'mission:done' | 'fine' | 'crash' | ...
 ```
 
+- 上面是最初约定的 6 个基础字段；现行 `GameState` 在此之上增加了衣橱、车库、商店、拍照点等字段，以 `web/src/game/state.ts` 为准（`mode` 类型为 `PlayerMode`）。
 - HUD、手机菜单、小地图只通过 `onState` 读状态，不直接引用引擎对象。
 - codex 交付时附一个占位 HUD（`web/src/ui/hud-dev.ts`，纯文字），正式 HUD 由 sg claude 做。
 
@@ -73,7 +79,7 @@ export function emit(event:GameEvent): void   // 'mission:start' | 'mission:done
 
 ### 存档
 
-`localStorage['glol.save.v1']`：`{money, owned:[kind], spotsFound:[id], missionsDone:[id], updatedAt}`。登录用户的云同步留到 G5。
+`localStorage['glol.save.v1']`：`{money, owned:[kind], spotsFound:[id], missionsDone:[id], updatedAt}`。现行存档为 `schemaVersion: 2`，键名不变，另有经济、钓鱼、卡牌、成就等块，见 `web/src/game/save.ts`；登录用户云同步见 `web/src/game/cloud-session.ts`。
 
 ## 不做
 

@@ -1,6 +1,11 @@
 # IDOK-385 实景参考采集与真景对比方法手册（十字街 B1 复用版）
 
-本文基于 Multica `--profile idoknow` 拉取的 **IDOK-385**（及其子单 `IDOK-408`、`IDOK-409`、前置工具单 `IDOK-308`、十字街地面参照单 `IDOK-410`）与已验收本地参考仓 `/Users/pan-work/guilinol-sanduo-opt`（`feat/sanduo-pilot @ 5489b953`）整理，供 **Hy1（实景采集与 `reality-spec.md`）**、**Hy2（高质感灯箱牌面与材质图集）**、**Gemini / Carbon（氛围与运行时）** 及 **Neon（`--compare` 实景对比验收）** 直接复用。
+> 状态：记录
+> 负责范围：十字街 B1 实景参考采集（refpack）与真景-渲染对比验收的方法与当时的工单链
+> 代码入口：`pipeline/fetch_city_ref.py`、`pipeline/refpack-presets.json`、`scripts/verify-shizijie.mjs`
+> 最后核对：2026-12-04
+
+本文基于 Multica `--profile idoknow` 拉取的 **IDOK-385**（及其子单 `IDOK-408`、`IDOK-409`、前置工具单 `IDOK-308`、十字街地面参照单 `IDOK-410`）与已验收的协作者本机参考 worktree（`feat/sanduo-pilot @ 5489b953`，不入仓）整理，供 **Hy1（实景采集与 `reality-spec.md`）**、**Hy2（高质感灯箱牌面与材质图集）**、**Gemini / Carbon（氛围与运行时）** 及 **Neon（`--compare` 实景对比验收）** 直接复用。
 
 ---
 
@@ -8,16 +13,16 @@
 
 - **查询命令**（注意 Multica 工作区在 `idoknow` profile 下）：
   ```bash
-  /Users/macbook/.local/bin/multica --profile idoknow issue get IDOK-385 --output json
-  /Users/macbook/.local/bin/multica --profile idoknow issue children IDOK-385 --output json
-  /Users/macbook/.local/bin/multica --profile idoknow issue get IDOK-308 --output json
+  multica --profile idoknow issue get IDOK-385 --output json
+  multica --profile idoknow issue children IDOK-385 --output json
+  multica --profile idoknow issue get IDOK-308 --output json
   ```
 - **参考父单与子单**：
   - `IDOK-385`（`01a213d7-bcb1-7235-a5ee-8946d4ece48d`）：`[py / Neon+neon] 城市建设细节优化与全开放地图铺开（v1+ 样板过关，从中区向外正式开工）`
   - `IDOK-408`（`01a21425-163b-75ba-8b85-a1e535239954`）：城建 v1+ 引擎底座与 512m 分片接入 + 中区核心老城 R1
   - `IDOK-409`（`01a21425-5076-759d-9c40-66d29c6b5878`）：全城离线管线 + 64–96 款一店一色招牌库 + R2/R3 扩散生成
   - `IDOK-308`：多渠道自动化实景参考包（百度真北全景 + B 站 `videoshot` + Wikimedia + 本地 Overture）
-  - 本地已验收参考 worktree：`/Users/pan-work/guilinol-sanduo-opt`（分支 `feat/sanduo-pilot`，提交 `5489b953`）
+  - 本地已验收参考 worktree（协作者本机，不入仓；分支 `feat/sanduo-pilot`，提交 `5489b953`）
 
 ---
 
@@ -34,9 +39,9 @@
 
 复核命令：
 ```bash
-/Users/macbook/.local/bin/multica --profile idoknow issue children IDOK-413 --output json
-/Users/macbook/.local/bin/multica --profile idoknow issue get IDOK-415 --output json
-/Users/macbook/.local/bin/multica --profile idoknow issue get IDOK-416 --output json
+multica --profile idoknow issue children IDOK-413 --output json
+multica --profile idoknow issue get IDOK-415 --output json
+multica --profile idoknow issue get IDOK-416 --output json
 ```
 
 ---
@@ -46,10 +51,10 @@
 ### 3.1 采集工具与预设文件
 - 仓库标准入口：`npm run refpack -- ...`（对应 `package.json` 中的 `uv run --locked python pipeline/fetch_city_ref.py`）
 - 仓库脚本与预设：
-  - `/Users/pan-work/guilinol-xxg/pipeline/fetch_city_ref.py`
-  - `/Users/pan-work/guilinol-xxg/pipeline/refpack-presets.json`
-  - `/Users/pan-work/guilinol-xxg/docs/refpack.md`
-- 独立副本（无需仓库根 `raw/` 护栏时可参考其算法）：`/Users/pan-work/z-test/shizijie-ref-pack/fetch_city_ref.py`
+  - `pipeline/fetch_city_ref.py`
+  - `pipeline/refpack-presets.json`
+  - [`docs/refpack.md`](../refpack.md)
+- 独立副本（无需仓库根 `raw/` 护栏时可参考其算法）：协作者本机参考包目录里的 `fetch_city_ref.py`（不入仓）
 
 ### 3.2 四大核心渠道与适用边界
 1. **百度地图 POI + 百度全景（`z=4`, `4096×2048` 等距柱状投影）**
@@ -74,7 +79,7 @@
 ### 3.3 标准采集命令（可直接复现）
 ```bash
 # 1) 十字街默认预设（地面四向全景 + 指向校验 + B站 BV1GuW9zJEQT 抽帧 + Wikimedia）
-cd /Users/pan-work/guilinol-xxg
+# 在仓库根目录运行
 npm run refpack -- --preset shizijie --check-bearing way/253743030
 
 # 2) IDOK-385 三多路多锚点街景实测样式（百度墨卡托 dx,dy 米级偏移）
@@ -93,7 +98,7 @@ npm run refpack -- \
   --bvid <实拍BVID>
 
 # 4) 十字街 B1 真景 vs 渲染对比接触表与吊牌可读性验收（Neon 交付）
-node scripts/verify-shizijie.mjs --compare --out /Users/pan-work/z-test/shizijie-compare
+node scripts/verify-shizijie.mjs --compare --out <本地输出目录>
 ```
 
 ---
@@ -102,12 +107,12 @@ node scripts/verify-shizijie.mjs --compare --out /Users/pan-work/z-test/shizijie
 
 | 路径 | 归属/用途 | 目录结构与格式 |
 | --- | --- | --- |
-| `/Users/pan-work/guilinol-sanduo-opt/raw/refpack/sanduo-pilot/run-sku25t5h/` | IDOK-385 已验收样板参考包（只读） | `index.json`（含 `query`/`anchor_wgs84`/`channels.{baidu_poi,overture,osm,baidu,bearing,wikimedia,bilibili}`）、`*_N/E/S/W.jpg`、`*_4views_sheet.jpg`、`*_bearing.jpg`、`wikimedia/*`、`bilibili/*` |
-| `/Users/pan-work/guilinol-sanduo-opt/raw/refpack/sanduo-kuiguang-ref/run-223d591w/` | IDOK-385 补拍街景参考包（只读） | 同上 |
-| `/Users/pan-work/z-test/shizijie-ref-pack/` | 十字街既有地面参考包（只读） | `index.json`、`README.md`、`baidu_pano_views/`（中心/解放东/解放西四向全景）、`bilibili/BV1GuW9zJEQT_*`、`wikimedia/` |
-| `/Users/pan-work/z-test/shizijie-ref-pack/b1-real/` | **本轮 Stage 0（Hy1）地下通道内部实景包** | `>=20` 张地下通道内部实拍图（含 `>=5` 张天花板悬挂指示牌）+ `index.json`（每条含 `file`、`url`/`source_url`、`capture_date`、`license`、`tags`/`shows_ceiling_sign`、`viewpoint`） |
-| `/Users/pan-work/guilinol-xxg/docs/shizijie/reality-spec.md` | **本轮 Stage 0（Hy1）量化现实规格书** | 天花板吊牌挂高/尺寸/底色/字号、吊顶格栅、地砖/墙砖色值、灯具色温间距、商铺立面规格，逐项附 `b1-real/` 图片引用 |
-| `/Users/pan-work/z-test/shizijie-compare/` | **本轮 Stage 2（Neon）真景 vs 渲染对比输出** | `>=7` 张左右并排对比接触表（`compare-01-*.png` 等，左侧标注实景图来源、右侧实时 WebGL 渲染 + 机位/吊牌可读性指标）+ `report.json`（含 `compareSheets`、`signVisible`、`signReadable`、4 口动线与 48 NPC 预算） |
+| 参考 worktree 下 `raw/refpack/sanduo-pilot/run-sku25t5h/`（本机，不入仓） | IDOK-385 已验收样板参考包（只读） | `index.json`（含 `query`/`anchor_wgs84`/`channels.{baidu_poi,overture,osm,baidu,bearing,wikimedia,bilibili}`）、`*_N/E/S/W.jpg`、`*_4views_sheet.jpg`、`*_bearing.jpg`、`wikimedia/*`、`bilibili/*` |
+| 参考 worktree 下 `raw/refpack/sanduo-kuiguang-ref/run-223d591w/`（本机，不入仓） | IDOK-385 补拍街景参考包（只读） | 同上 |
+| 本机参考包 `shizijie-ref-pack/`（不入仓） | 十字街既有地面参考包（只读） | `index.json`、`README.md`、`baidu_pano_views/`（中心/解放东/解放西四向全景）、`bilibili/BV1GuW9zJEQT_*`、`wikimedia/` |
+| 本机参考包 `shizijie-ref-pack/b1-real/`（不入仓） | **本轮 Stage 0（Hy1）地下通道内部实景包** | `>=20` 张地下通道内部实拍图（含 `>=5` 张天花板悬挂指示牌）+ `index.json`（每条含 `file`、`url`/`source_url`、`capture_date`、`license`、`tags`/`shows_ceiling_sign`、`viewpoint`） |
+| [`docs/shizijie/reality-spec.md`](./reality-spec.md) | **本轮 Stage 0（Hy1）量化现实规格书** | 天花板吊牌挂高/尺寸/底色/字号、吊顶格栅、地砖/墙砖色值、灯具色温间距、商铺立面规格，逐项附 `b1-real/` 图片引用 |
+| `verify-shizijie.mjs --compare --out` 指定的本地目录（不入仓） | **本轮 Stage 2（Neon）真景 vs 渲染对比输出** | `>=7` 张左右并排对比接触表（`compare-01-*.png` 等，左侧标注实景图来源、右侧实时 WebGL 渲染 + 机位/吊牌可读性指标）+ `report.json`（含 `compareSheets`、`signVisible`、`signReadable`、4 口动线与 48 NPC 预算） |
 
 ---
 
@@ -119,4 +124,4 @@ node scripts/verify-shizijie.mjs --compare --out /Users/pan-work/z-test/shizijie
    - 地面/墙面/商铺门头借鉴 IDOK-385 的微旧化、拼接缝与顶部挑檐接触阴影，杜绝“贴纸感”。
 3. **纹理与 UV 规范**：涉及 PBR 数据贴图保持纯不透明 RGB（无 Alpha 预乘污染），确认正面朝向与 UV 手性避免反字/镜像；全进程十字街 GPU 纹理总额严格 `<= 8 MiB`。
 4. **实景-渲染并排盲审闭环**：效仿 IDOK-385 附件 `01_sanduo_north_compare.jpg`–`04_sanduo_aerial_compare.jpg`，每个核心地下机位均需输出「左实景 / 右渲染」对比接触表，人工/视觉 QA 逐张盲审修净后再收口。
-5. **版权红线（`docs/style.md` & `docs/refpack.md`）**：百度全景、B 站视频帧、720 云与非 `CC0` 网图**仅存放于本地忽略目录（`raw/refpack/` 或 `/Users/pan-work/z-test/`）供读比例、配色、字号与构造参考，严禁裁切作游戏贴图或提交入仓库**；所有正式入仓贴图 100% 程序化原创或经核验的 `CC0` 素材并登记在 manifest 中。
+5. **版权红线（`docs/style.md` & `docs/refpack.md`）**：百度全景、B 站视频帧、720 云与非 `CC0` 网图**仅存放于本地忽略目录（`raw/refpack/` 或仓库外的本机目录）供读比例、配色、字号与构造参考，严禁裁切作游戏贴图或提交入仓库**；所有正式入仓贴图 100% 程序化原创或经核验的 `CC0` 素材并登记在 manifest 中。

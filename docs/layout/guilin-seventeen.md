@@ -1,5 +1,10 @@
 # 桂林市第十七中学：布局核对与模型口径
 
+> 状态：现行
+> 负责范围：桂林市第十七中学校园布局核对与模型口径
+> 代码入口：`pipeline/landmarks/guilin_seventeen.py`、`web/src/guilin-seventeen.ts`、`web/src/landmark-additions.ts`
+> 最后核对：2026-12-04
+
 **定位**：[OSM 校园对象](https://www.openstreetmap.org/way/683286833)「桂林第十七中学」，铁西片区，北临铁西路，南临铁西中路，东邻铁西小学。公开商户信息写有「铁西中路第十七中学大门口」，与影像中南侧临街楼之间的门前空地一致，所以校门放在铁西中路一侧。
 
 **范围**：OSM 校界约 26,900 m²，南北约 234 m、东西约 130 m。

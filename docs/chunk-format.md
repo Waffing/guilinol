@@ -1,5 +1,10 @@
 # GL04 分块格式
 
+> 状态：现行
+> 负责范围：世界发布包的二进制/JSON 格式：manifest、GL04 分块、树木、PK02 山体、开场包、区域地图与远景建筑。
+> 代码入口：`pipeline/world.py`、`web/src/world.ts`、`web/src/peaks.ts`、`web/src/forest.ts`
+> 最后核对：2026-12-04
+
 静态入口 `world/manifest.json`，version = 4。`bbox` 为请求的南、西、北、东 WGS84 度数；`origin` 为纬经度。沿用 `pipeline/common.py`：原点 (25.280, 110.300)，x 东、z 南，y 为绝对高程，米。`extent` 是向外对齐到 256 m 的 `[minX,minZ,width,depth]`；块列表按 z、x 递增，条目含左上角世界坐标 `x,z`、相对 manifest 的 `file`、落盘 `bytes`。
 
 扩区发布包另有 `world/opening.bin`，供浏览器在完整清单到达前显示所选机位。56 字节文件头依次为 ASCII `GLF1`、4 个 float64 的 bbox、4 个 int32 的 extent，以及 1 个 uint32 的采样间距（米），数值均为小端。随后是按 z、x 顺序排列的 int16 分米高程，两端都包含边界样点，余下为烘焙地表 PNG。当前采样间距 64 m。已有扩区 world 可运行 `uv run --locked python pipeline/peak_sectors.py public/world` 补建此文件，再构建前端以生成对应的预加载链接。
@@ -30,7 +35,7 @@
 
 - 建筑项：`[baseDm,roofDm,rings,kind,floors,seed,anchor,rect,hip]`；轮廓 `[外环,洞环…]` 用块局部 x/z 厘米，不重复闭合点。kind 0 平顶、1 灰瓦、2 琉璃、3 预留地标。代表点所在块独占上盖：anchor 局部厘米，rect 为相对 anchor 的四角厘米。其他块两字段为空数组。`web/src/buildings.ts` 生成一个块网格，`aRoof` 与 `aKind` 是非归一化 uint8，`aFloor` 是相对楼层，`aFacade` 是环上水平累计米数。
 - 道路项 `[kind,外环,洞环…]`，环格式同建筑。kind 0 路面、1 人行道、2 车道线（几何细条）。按类别并集后裁块；端上细分，采样 8 m 地面三角形，抬高 3.5 cm，人行道再高 15 cm。灯位 `[x,z]`、岸段 `[ax,az,bx,bz,top,bottom]` 均用分米，平面为块局部，高程为绝对值。
-- `i_j.trees` 与 `i_j.glc` 同目录、独立 gzip。无头，解压后每棵 12 字节：`<HHhBBBBbb`（小端）；x/z 局部厘米、y 绝对分米、树种、百分比缩放、绕法线方位（整圈 256）、色相种子、法线 x/z ×127。法线 y 取正根。按 `pipeline/vegetation.json` 的 species 顺序；`web/src/look/trees.ts` 导出 `treeGeometry(id) → {near,far,material}`。600 / 1500 m 两级，在首屏之后独立流入；步行近身 40 m 挂树干，48 m 卸载。
+- `i_j.trees` 与 `i_j.glc` 同目录、独立 gzip。无头，解压后每棵 12 字节：`<HHhBBBBbb`（小端）；x/z 局部厘米、y 绝对分米、树种、百分比缩放、绕法线方位（整圈 256）、色相种子、法线 x/z ×127。法线 y 取正根。按 `pipeline/vegetation.json` 的 species 顺序；`web/src/look/trees.ts` 导出 `treeGeometry(id) → {near,mid,far,material}`。近、中、远三级（默认近景约 240 m、远景至 1500 m，随渲染范围档位缩放，见 `web/src/render-range.ts`），在首屏之后独立流入；步行近身 40 m 挂树干，48 m 卸载。
 
 ## 山体与高度查询
 

@@ -1,6 +1,13 @@
 # 游戏内聊天：接入和运维
 
+> 状态：现行
+> 负责范围：游戏内附近 / 世界聊天的 WS 消息、本地词库与外审、持久化、管理 API 和验收
+> 代码入口：`web/src/chat-store.ts`、`web/src/ui/chat.ts`、`server/mp-admin.mjs`、`deploy/postgres/015-chat.sql`
+> 最后核对：2026-12-04
+
 **默认以本地词库为主审核，不需要微信凭据。** 新库的 `unmoderated_policy=local_only`：无外审时，本地检查通过即可分发；后台显示 provider「未配置」。可显式切为 `pending`，将无外审的消息全部送人工复核。调用已启用 provider 失败或超时，两种策略都不放行。
+
+服务端聊天逻辑在 rt（`rt/` 不随本仓库分发，见 [PRIVATE_MODULES.md](../PRIVATE_MODULES.md)）；本仓库含客户端、后台代理和表结构。
 
 ## WS / 浏览器
 
@@ -19,7 +26,7 @@
 
 ## 审核与持久化
 
-部署迁移 `deploy/postgres/015-chat.sql`，已加入 `deploy-hk.sh`、readiness 和 selfhost fixture。单副本 rt 通过 `DATABASE_URL` 读写 PG。只在事务提交后广播。短暂写库异常时按顺序重试，`GET /health` 的 `chatBacklog` 包含正在处理和排队的请求。每连接最多 4 条、全进程最多 1024 条在途，再多返回 `rate`。队列是内存队列，不保证在 PG 与 rt 同时故障时保留尚未确认的输入；已持久化消息可以按 `uid,cid` 去重。禁止多副本直接共享这个进程内广播模型。
+部署迁移 `deploy/postgres/015-chat.sql`，已加入 readiness（`server/readiness.mjs`）和 selfhost fixture，生产迁移由私有部署流程执行。单副本 rt 通过 `DATABASE_URL` 读写 PG。只在事务提交后广播。短暂写库异常时按顺序重试，`GET /health` 的 `chatBacklog` 包含正在处理和排队的请求。每连接最多 4 条、全进程最多 1024 条在途，再多返回 `rate`。队列是内存队列，不保证在 PG 与 rt 同时故障时保留尚未确认的输入；已持久化消息可以按 `uid,cid` 去重。禁止多副本直接共享这个进程内广播模型。
 
 词库迁移 `016-chat-lexicon.sql` 后运行 `DATABASE_URL=… npm run chat:words:import`；部署脚本执行等价 SQL。保留 13 份固定版本的上游原文，仅从 12 类导入。网易前端词库不参与匹配；其余复核词归一化后至少 3 字，纯 ASCII 词至少 4 字符。项目覆盖文件 `third_party/sensitive-lexicon/overrides.json` 为歧义词指定跳过或复核并记录原因。升级时写一次 `chat.lexicon_policy` 审计，仅清理未被运营修改的旧种子；重导不覆盖人工改动或复活已删词条。
 
@@ -27,7 +34,7 @@
 
 校验 Unicode 码点长度、禁言及频率后，rt 用 Aho–Corasick 同时匹配本地词与地名。文本和词条均先做 NFKC、小写、繁转简（MIT `chinese-conv`），再去除空白、标点、符号、emoji、零宽字符。只有完全包含在 `allow` 地名中的命中才豁免，同一句其他片段仍受审。URL、QQ 号、带微信标识的账号进 review；独立违规词的 block 优先级更高。启动构建索引，后台变更后下条消息重建；外部导入最多 25 秒后在下一次匹配前刷新。确认违规计入窗口；pending 仅在人工拦截时计数。
 
-外审接口 `rt/chat-provider.mjs`：`{name,available(openid),check(text,openid)}`。首个实现调用微信 `wxa/msg_sec_check` v2，场景 2；缓存 access token，过期刷新；只认服务端签名 ticket 的 `wx_openid`，不认客户端报的 openid。网页登录目前不签发这个字段。`WX_APPID` 和 `WX_SECRET` 来自可选 k8s Secret `glol-env`，不要写进配置表。mock 用于离线测试，不提供生产环境变量来指定任意审核 URL。
+外审接口 `rt/chat-provider.mjs`：`{name,available(openid),check(text,openid)}`。首个实现调用微信 `wxa/msg_sec_check` v2，场景 2；缓存 access token，过期刷新；只认服务端签名 ticket 的 `wx_openid`，不认客户端报的 openid。网页登录目前不签发这个字段。`WX_APPID` 和 `WX_SECRET` 来自可选的服务端环境变量，不要写进配置表。mock 用于离线测试，不提供生产环境变量来指定任意审核 URL。
 
 | 情形 | 行为 |
 |---|---|
@@ -40,7 +47,7 @@
 
 ## 管理 API
 
-前缀 `/api/admin/chat/`，复用后台 session / admin 角色，写请求须带同源 Origin。rt 内部 `/admin/chat` 另验 `RT_ADMIN_TOKEN`，不向浏览器提供 token。成功读取返回 JSON；列表直接返回数组，`limit` 默认 50、上限 200，`offset` 默认 0。所有 POST 都要求 `reason`（1–200 字符）。
+前缀 `/api/admin/chat/`，复用后台 session / admin 角色，写请求须带同源 Origin。API 服务（`server/mp-admin.mjs`）把请求转给 rt 内部 `/admin/chat`，另带 `RT_ADMIN_TOKEN`（`X-Admin-Token`），不向浏览器提供 token。成功读取返回 JSON；列表直接返回数组，`limit` 默认 50、上限 200，`offset` 默认 0。所有 POST 都要求 `reason`（1–200 字符）。
 
 | 方法 / 路径 | 参数和结果 |
 |---|---|

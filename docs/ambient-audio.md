@@ -1,5 +1,10 @@
 # 网上桂林「环境声音」第一期设计说明（IDOK-447）
 
+> 状态：现行
+> 负责范围：程序合成的城市环境声（七个声层）、混音/掩蔽规则、偏好设置与响度验收。
+> 代码入口：`web/src/ambient/`、`web/src/city-audio.ts`、`web/src/mifen/audio/synth.ts`、`scripts/ambient-mix.mjs`
+> 最后核对：2026-12-04
+
 ## 架构与复用约束
 - **唯一共享 AudioContext**：全部环境声节点挂载在 `web/src/city-audio.ts` 管理的共享 `AudioContext`（`existingCityAudio()` / `resumeCityAudio()`），绝不新建 `new AudioContext()`。
 - **主音量与静音联动**：监听 `web/src/walk/ride-sound-pref.ts` 的 `glol:master-volume` 和 `glol:ride-sound`，以及 `web/src/ui/prefs.ts`（`glol.prefs.ambient`）的开关与独立音量。主静音、总音量为 0、环境声关闭或环境音量为 0 时，总线及全部声层输出归 0。

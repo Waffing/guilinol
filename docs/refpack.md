@@ -1,5 +1,10 @@
 # 建模前实景参考包
 
+> 状态：现行
+> 负责范围：建模前实景参考包（refpack）命令、数据通道与版权红线
+> 代码入口：`pipeline/fetch_city_ref.py`、`pipeline/refpack_cache.py`、`pipeline/refpack-presets.json`
+> 最后核对：2026-12-04
+
 在仓库根目录运行（项目的 `uv` 锁定环境，脚本只用标准库、Pillow、numpy）。Linux 拼中文标题需安装 Noto Sans CJK；macOS 则使用系统中文字体。
 
 ```sh

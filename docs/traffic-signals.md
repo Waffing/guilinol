@@ -1,5 +1,10 @@
 # 红绿灯：唯一真源
 
+> 状态：现行
+> 负责范围：红绿灯相位与时钟唯一真源，以及车流、灯头、路面设施的验证命令
+> 代码入口：`web/src/traffic/signals.ts`、`web/src/traffic/sim.ts`、`web/src/traffic-duty/traffic-signals-overlay.ts`
+> 最后核对：2026-12-04
+
 全城红绿灯只有一份相位算法和一只时钟，都在 `web/src/traffic/signals.ts`。车流、执勤区车流、灯头显示、玩法判定、验证探针都从这里读，任何模块不得再自己写周期取模或自己计时。
 
 ## 数据

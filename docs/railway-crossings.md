@@ -1,5 +1,10 @@
 # 可玩区路铁交点
 
+> 状态：现行
+> 负责范围：可玩区铁路与道路交点清单（由 `pipeline/railway_crossings.py` 生成，与同目录 `railway-crossings.json` 配套）
+> 代码入口：`pipeline/railway_crossings.py`、`pipeline/check_dingjiang_rail_clearance.py`、`docs/railway-crossings.json`
+> 最后核对：2026-12-04
+
 来源为 raw-expanded-20261124。每行对应一对 way 的一个相交分量。同一地点可能有多条股道或道路分段。JSON 保留双方标签。设计净空取中心线交点处的轨面、路面和梁底高程（铁路梁高 1.20 m，道路薄桥 0.60 m），单位 m。JSON 的 clearanceConflict 给出约束来源、允许高差和相反约束位置。terrain_proxy 表示下层路面尚缺独立高程证据。定江段 S2201 四座桥另按 0.25 m 或更密间距核查全宽净空，复核脚本为 `pipeline/check_dingjiang_rail_clearance.py --roads`。
 
 | 铁路 way | 道路 way | 纬度 | 经度 | 共享节点及版本 | type | 验收状态 | 设计净空 m | 证据 |

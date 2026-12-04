@@ -1,5 +1,10 @@
 # 桂林十字街地下商业街（B1）架构布局与参考考据说明
 
+> 状态：现行
+> 负责范围：十字街 B1 布局数据（走廊、28 间铺位、柱网、NPC 配额、出口）的内容与考据
+> 代码入口：`web/src/shizijie/layout/`、`web/src/shizijie/contract.ts`、`web/src/shizijie/look/palette.ts`
+> 最后核对：2026-12-04
+
 > 本文档对应 [shizijie-b1.layout.json](../../web/src/shizijie/layout/shizijie-b1.layout.json)、[layout/index.ts](../../web/src/shizijie/layout/index.ts) 与平面总图 [shizijie-b1-floorplan.png](../../web/src/shizijie/layout/shizijie-b1-floorplan.png)，严格遵循冻结契约 [contract.ts](../../web/src/shizijie/contract.ts)（`SZJ_CONTRACT_VERSION = 1`）与视觉图集 [look/palette.ts](../../web/src/shizijie/look/palette.ts)。
 
 ---
@@ -13,10 +18,10 @@
    - 边界与层高：`bounds = { minX: -68, maxX: 60, minZ: -61, maxZ: 60 }`；室内有效净高 `ceilingHeight = 3.15 m`（符合 `SZJ_LAYOUT_LIMITS` `[2.6, 6.0]`，对齐 `IDOK-324` 早期人防商业体减去风管与格栅灯箱后的实测净高）。
 
 2. **多源数据与实景参考对照**
-   - **OSM 真实地下通道网（15 条 `tunnel=yes, layer=-1` 路径）**：源自 `guilinol-xp-overnight/raw/osm-2026-11.json`（与 `pipeline/shizijie_underpass.py` 同源；注：`/Users/pan-work/z-test/shizijie-ref-pack/osm_overpass.json` 当时联网超时未写入路网，故严格以本地完整 `osm-2026-11.json` 为几何依据）。
+   - **OSM 真实地下通道网（15 条 `tunnel=yes, layer=-1` 路径）**：源自本地 `raw/osm-2026-11.json`（与 `pipeline/shizijie_underpass.py` 同源，不入仓；注：本机参考包里的 `osm_overpass.json` 当时联网超时未写入路网，故严格以本地完整 `osm-2026-11.json` 为几何依据）。
      - 中央核心闭环 `way/985734888`：22 边闭合椭圆环廊，周长 `141.82 m`，宽 `5.6 m`（跨度 `x ∈ [-23.23, 20.40]`，`z ∈ [-20.20, 24.74]`）。
      - 内部交叉主轴与四角联络廊：`ways/985734873..985734886`（贯穿环厅的西北—东南主轴、西南—东北斜轴与中庭交叉方形中心枢纽）。
-   - **实景参考包校准**：对照 `/Users/pan-work/z-test/shizijie-ref-pack/`（`baidu_pano_views` 十字街中心/解放东/解放西、`wikimedia` 南方大厦/微笑堂/王城商厦、`bilibili` `BV1GuW9zJEQT`）、补盲全景 `/Users/pan-work/guilinol-xxg/raw/refpack/shizijie-underpass-gaps/run-edf7pq6w`（`nw_nanfang`、`ne_zhengyang`、`se_wenhua`）及本轮 **地下通道内部专项包** `/Users/pan-work/z-test/shizijie-ref-pack/b1-real/index.json`（`33` 张 B1 内部实拍，含 `10` 张天花板导视吊牌/LED）与 [reality-spec.md](./reality-spec.md)，还原深灰金属网架斜坡透明玻璃雨棚、`600×600mm` 实心银灰铝扣板顶、双吊杆 `2.25–2.40m` 挂高灯箱、八角拼花水磨石及梯井 `20cm` 手机壳挂架；实测地面十字与地下十字呈 `~45°` 旋转错位，实景 `①–⑧号口` 对应归并至 `NW(⑦⑧)/NE(⑤⑥)/SE(③④)/SW(①②)` 4 座主梯井。
+   - **实景参考包校准**：对照本机参考包 `shizijie-ref-pack/`（不入仓；`baidu_pano_views` 十字街中心/解放东/解放西、`wikimedia` 南方大厦/微笑堂/王城商厦、`bilibili` `BV1GuW9zJEQT`）、补盲全景 `raw/refpack/shizijie-underpass-gaps/run-edf7pq6w`（不入仓；`nw_nanfang`、`ne_zhengyang`、`se_wenhua`）及本轮 **地下通道内部专项包** `shizijie-ref-pack/b1-real/index.json`（本机，不入仓；`33` 张 B1 内部实拍，含 `10` 张天花板导视吊牌/LED）与 [reality-spec.md](./reality-spec.md)，还原深灰金属网架斜坡透明玻璃雨棚、`600×600mm` 实心银灰铝扣板顶、双吊杆 `2.25–2.40m` 挂高灯箱、八角拼花水磨石及梯井 `20cm` 手机壳挂架；实测地面十字与地下十字呈 `~45°` 旋转错位，实景 `①–⑧号口` 对应归并至 `NW(⑦⑧)/NE(⑤⑥)/SE(③④)/SW(①②)` 4 座主梯井。
    - **合规声明**：全案 28 家铺位与 4 座出口牌匾均采用原创桂林风物名号，1:1 对齐 `web/src/shizijie/look/palette.ts` 的 `SZJ_SIGN_ATLAS_RECTS`，**零现实商业注册商标**。
 
 ---
@@ -38,7 +43,7 @@
 
 ## 三、28 间地下商业铺位、区位分布与 `lookKey` 映射
 
-共设 **28 间商铺/档口**（严格落在 `[24, 36]` 区间：`20` 间 `shop` + `8` 间 `stall`），覆盖 `contract.ts` 全部 **9 类业态**（`clothing`, `phone`, `snack`, `drink`, `accessory`, `shoes`, `beauty`, `toy`, `other`），分为三大空间组团：
+共设 **28 间商铺/档口**（严格落在 `[24, 36]` 区间：`19` 间 `shop` + `9` 间 `stall`），覆盖 `contract.ts` 全部 **9 类业态**（`clothing`, `phone`, `snack`, `drink`, `accessory`, `shoes`, `beauty`, `toy`, `other`），分为三大空间组团：
 
 - **外环 A–D 段（`B1-001` ~ `B1-016`，16 间）**：环绕 `corr-ring-985734888` 外缘布置，背实墙面环廊，避免堵塞四角主放射通道路口。
 - **内环四象限岛区 E 段（`B1-017` ~ `B1-024`，8 间）**：嵌入中庭十字交叉道分割出的 4 块内岛（西北、东北、东南、西南岛屿），还原老桂林十字街「中间设岛柜、环廊绕行」的密集市井格局。

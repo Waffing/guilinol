@@ -1,7 +1,12 @@
 # 桂林中心广场「小香港地下商业城」A 线开发计划、门禁与复盘对齐
 
+> 状态：记录
+> 负责范围：小香港 A 线 Stage 0→2 的排单、门禁、旧产物复用结论与 Stage 1 验收标准（当时的计划）
+> 代码入口：`web/src/xiaoxianggang/`、`scripts/xiaoxianggang/`
+> 最后核对：2026-12-04
+
 > **路线拍板**：路线 A（下沉入口触发 → `veil()` 淡出 → 切换独立 `indoorScene`，零挖城市地基、不碰 `world.ts` 与 `terrain`）
-> **Worktree 与分支**：`/Users/pan-work/guilinol-xxg` · 分支 `feat/xiaoxianggang-indoor`（已同步至最新 `origin/main` `d700104f`）
+> **Worktree 与分支**：协作者本机 worktree（不入仓）· 分支 `feat/xiaoxianggang-indoor`（已同步至最新 `origin/main` `d700104f`）
 > **Multica 父单**：[`IDOK-361`](https://multica.ai/idoknow/issues/IDOK-361)（`01a21259-f038-71b0-86b9-195f85ecdd54`）
 
 ---
@@ -13,7 +18,7 @@
 | 阶段 | Multica Barrier | 单号 | UUID | 当前状态 | 阻塞依赖 | 负责人与范围 |
 | :--- | :---: | :--- | :--- | :---: | :--- | :--- |
 | 父单（Epic） | — | **IDOK-361** | `01a21259-f038-71b0-86b9-195f85ecdd54` | `in_progress` | 统管 Stage 0→1→2 | Neon（建仓/排单/实景验收与门禁）+ 克劳德（契约与终审） |
-| Stage 0 | `stage=1` | **IDOK-362** | `01a2125a-813f-7c81-b28d-c2d7b6ec0f72` | `done` | 无（已结单，放行 Stage 1） | Hy2：中心广场地基体检与 20 张实拍图库（`/Users/pan-work/z-test/xiaoxianggang/README.md` + `refs/`） |
+| Stage 0 | `stage=1` | **IDOK-362** | `01a2125a-813f-7c81-b28d-c2d7b6ec0f72` | `done` | 无（已结单，放行 Stage 1） | Hy2：中心广场地基体检与 20 张实拍图库（本机调研笔记 + [`refs/`](refs/README.md)） |
 | Stage 1 | `stage=2` | **IDOK-363** | `01a2125a-8cc5-7a66-ab6a-9c6533f7943c` | `in_progress` | `blocked_by: IDOK-362` (`done`)；`blocks: IDOK-364` | 克劳德（`contract.md`/`contract.ts`）+ Carbon（`runtime/`、`index.ts` 灰盒骨架）+ Neon（`scripts/xiaoxianggang/` 验收） |
 | Stage 2 | `stage=3` | **IDOK-364** | `01a2125a-9699-7a56-bd7e-b7b4e1551f30` | `blocked` | **`blocked_by: IDOK-363`**（未 `done` 禁开工） | 主街布局、水磨石与嵌入式方灯材质、首批 3 家店（服装/小饰品/小吃）与限流人流 |
 
@@ -25,7 +30,7 @@
 
 ### 2.1 产物所在分支与实态
 1. **`IDOK-324`**（`[XP3.0-6 / py hy] 十字街「小香港」地下商业街实景考据与 B1 地下模型`，状态 `done`，0 关联 PR）：
-   - 产物仅存于本机未推送分支 `feat/xp-overnight`（worktree `/Users/pan-work/guilinol-xp-overnight`），**尚未合入 `origin/main`**（`origin/main` 的 `pipeline/landmarks/shizijie.py` 停留在 `8126179e`，无 `underground` 字段）。
+   - 产物仅存于本机未推送分支 `feat/xp-overnight`（协作者本机 worktree，不入仓），**尚未合入 `origin/main`**（`origin/main` 的 `pipeline/landmarks/shizijie.py` 停留在 `8126179e`，无 `underground` 字段）。
    - 该工作区含最新未提交态 `pipeline/landmarks/shizijie.py`、`public/landmarks/shizijie.glb`（941KB；已提交检查点 `6227c49d` 为 680KB）、`public/landmarks/shizijie.json`（`underground.originWorld = [-879.75, 151.3, -169.63]`、`floorY = -4.2`、`worldFloorY = 147.1`、4 处 `cutoutPolygon`）及 `docs/research/shizijie-underground.md`（16KB）。
 2. **`IDOK-301`**（`[Xpy本机占坑 · 排期#4] 开通十字街真实地下通道+取消中心路口斑马线`，状态 `backlog`，0 评论 / 0 PR）：
    - 仅在 `feat/xp-overnight`（`6227c49d`）落地部分 `web/src/tunnels.ts` 地形裁洞代码（`groundCutouts`），其描述引用的 `docs/xp-schedule/runbook-p3-duty2-and-p4-shizijie-underpass.md` 并不存在，**未合入 `origin/main`**。
@@ -54,9 +59,9 @@
 ## 4. Stage 1 实景验收标准与工具集
 
 ### 4.1 验收工具清单（`scripts/xiaoxianggang/`）
-- [`verify-xxg-indoor.mjs`](file:///Users/pan-work/guilinol-xxg/scripts/xiaoxianggang/verify-xxg-indoor.mjs)：Playwright 生产/开发预览端到端实景验收脚本，支持 `--url` / `--dist` / `--portal` / `--cycles` / `--out` / `--cdp` / `--dry-run`，所有截图落 `/tmp/xxg-stage1-verify`，`finally` 严格关闭 `browser` 与自启预览服务，默认端口 `4188`（绝不触碰 `4190`）。
-- [`stage-gate.mjs`](file:///Users/pan-work/guilinol-xxg/scripts/xiaoxianggang/stage-gate.mjs)：读取 [`multica-tickets.json`](file:///Users/pan-work/guilinol-xxg/scripts/xiaoxianggang/multica-tickets.json)，强制校验 Stage 0 → Stage 1 → Stage 2 解锁前置条件与 PR 回填动作，未满足前置 `done` 时直接拒绝推进。
-- [`xxg-scripts.test.mjs`](file:///Users/pan-work/guilinol-xxg/scripts/xiaoxianggang/xxg-scripts.test.mjs)：`node --test scripts/xiaoxianggang/*.test.mjs` 单元测试套件。
+- [`verify-xxg-indoor.mjs`](../../scripts/xiaoxianggang/verify-xxg-indoor.mjs)：Playwright 生产/开发预览端到端实景验收脚本，支持 `--url` / `--dist` / `--portal` / `--cycles` / `--out` / `--cdp` / `--dry-run`，所有截图落 `/tmp/xxg-stage1-verify`，`finally` 严格关闭 `browser` 与自启预览服务，默认端口 `4188`（绝不触碰 `4190`）。
+- [`stage-gate.mjs`](../../scripts/xiaoxianggang/stage-gate.mjs)：读取 [`multica-tickets.json`](../../scripts/xiaoxianggang/multica-tickets.json)，强制校验 Stage 0 → Stage 1 → Stage 2 解锁前置条件与 PR 回填动作，未满足前置 `done` 时直接拒绝推进。
+- [`xxg-scripts.test.mjs`](../../scripts/xiaoxianggang/xxg-scripts.test.mjs)：`node --test scripts/xiaoxianggang/*.test.mjs` 单元测试套件。
 
 ### 4.2 Stage 1 必过硬指标（全部接入 `evaluateXxgChecks`）
 1. **地面入口到达与标高健康**：到达指定下沉入口，实测地面标高与 `153.868m` 误差 `<= 0.35m`；

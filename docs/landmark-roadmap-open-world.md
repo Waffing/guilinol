@@ -1,6 +1,11 @@
 # 网上桂林 · 已开放全域地标梳理与精细化建模优先级清单（IDOK-567）
 
-> 梳理基准：当前完整发布世界（4,080 个 256 m 区块，总开放面积约 **267.4 km²**；东西向 `x ∈ [-26880, 12800]` 约 39.7 km，南北向 `z ∈ [-9984, 9984]` 约 20.0 km），对照 `pipeline/landmarks.json`（70 项）、`pipeline/region.json` 与 `atlas.bin` 实测路网/建筑足迹。
+> 状态：记录
+> 负责范围：IDOK-567 全域地标梳理、精模优先级与各项完成状态
+> 代码入口：`pipeline/landmarks.json`、`pipeline/region.json`、`web/src/landmark-additions.ts`
+> 最后核对：2026-12-04
+
+> 梳理基准：当前完整发布世界（4,080 个 256 m 区块，总开放面积约 **267.4 km²**；东西向 `x ∈ [-26880, 12800]` 约 39.7 km，南北向 `z ∈ [-9984, 9984]` 约 20.0 km），对照 `pipeline/landmarks.json`（梳理时 70 项，2026-12-04 为 112 项）、`pipeline/region.json` 与 `atlas.bin` 实测路网/建筑足迹。
 
 ## 完成状态（2026-12-04，IDOK-659 / IDOK-827）
 

@@ -1,3 +1,10 @@
+# 十字街东侧自行车道修补烘焙（IDOK-456）
+
+> 状态：现行
+> 负责范围：十字街东侧机动车道与自行车道之间缝隙的世界包修补烘焙及其验收命令
+> 代码入口：`pipeline/shizijie_underpass.py`、`scripts/check-shizijie-cycle-bake.py`、`scripts/verify-shizijie-cycle-ride.mjs`
+> 最后核对：2026-12-04
+
 ## East cycleway repair (IDOK-456)
 
 `npm run world` applies this repair after protected-tile restoration and roadbed generation. To update an already assembled world without raw OSM or changes to the underpass, run from the repository root:

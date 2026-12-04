@@ -1,5 +1,10 @@
 # 网上桂林性能遥测
 
+> 状态：现行
+> 负责范围：浏览器性能遥测的上报格式、隐私口径、服务端存储与管理员统计接口。
+> 代码入口：`web/src/telemetry.ts`、`web/src/session-metrics.ts`、`server/telemetry.mjs`、`server/admin-analytics.mjs`
+> 最后核对：2026-12-04
+
 浏览器向同源的 `POST /api/t` 发送 JSON。默认全量采样，构建时通过 `VITE_TELEMETRY_SAMPLE_RATE` 设为 0–1。会话标识是每次打开页面生成的 UUID。每 30 秒发送一次，切到后台或离开页面时补发。单批 UTF-8 正文上限 3900 B，服务端流式拒绝超过 4096 B 的请求。每个来源 IP 每分钟最多 90 批。成功返回 204，格式错误返回 400，跨域返回 403，超限返回 413 或 429。
 
 | 字段 | 含义和单位 |
@@ -52,7 +57,7 @@
 | session | 切后台和 pagehide 时的累计快照。total、visible 和 walkSeconds/driveSeconds/flySeconds/mapSeconds/menuSeconds 单位为秒。对应的 *Meters 为每秒采样位置的水平移动距离。teleports、mapOpens、grids 分别为传送、打开地图和不同网格数。计算时长取每个会话在区间内最后一份快照。 |
 | vitals | lcp、fcp、inp 单位 ms，cls 无单位。隐藏时输出浏览器支持且已观测的指标。INP 取已观测交互最大耗时的第 98 百分位，CLS 取最大布局偏移窗口。 |
 | failure / retry | 每次失败或重试一条，category 为 chunk/landmark/manifest。主动取消加载不计失败。 |
-| error | count、errorKind（error/rejection/webgl/chunk）及 8 位十六进制 signature。签名只使用文件名和行号。可选 message（≤160 字符，去掉查询串和邮箱）与 stack（前 5 帧 `文件:行:列`，以 `|` 分隔），IDOK-627。没有来源位置时，同种错误合并为一组。 |
+| error | count、errorKind（error/rejection/webgl/chunk/script；script 为跨域脚本的无详情错误）及 8 位十六进制 signature。签名只使用文件名和行号。可选 message（≤160 字符，去掉查询串和邮箱）与 stack（前 5 帧 `文件:行:列`，以 `|` 分隔），IDOK-627。没有来源位置时，同种错误合并为一组。 |
 | funnel | step 为 manifestReady/landmarkReady/firstChunk/loginOpen/loginSuccess/feedbackOpen/feedbackSuccess。前三步是进城加载阶段（IDOK-495），独立成批上报（防灰度期旧后端拒收整批连累其它指标），每会话各报一次并带 ms（页面打开起的 performance.now()，取整）：manifestReady 为 manifest.json 下载并解析完成；landmarkReady 为总览山水就绪且目标视角近处必需的碰撞地标已挂载（无待等地标时于首轮近景筛选确认 0 待等后触发）；firstChunk 为首个 .glc 瓦片挂进场景，与该会话第一条 chunk 事件同一时刻。登录、反馈步骤不带 ms。首次可操作复用 playable 事件：当前角色或相机位置的内圈瓦片与近处碰撞地标就绪、进城遮罩放行且画面在跑时记录（若个别内圈边缘瓦片持续失败退避，于 #boot 收起满 8 s 且已有瓦片挂载时兜底记录，避免永久阻塞预热与弱网恢复），不再等完整视野半径的外圈瓦片。 |
 
 ## 新版管理接口

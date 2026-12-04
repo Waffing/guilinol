@@ -1,5 +1,10 @@
 # 桂林北站：先定平面，再定标高
 
+> 状态：现行
+> 负责范围：桂林北站站房、广场与进站厅的平面定位与建模口径
+> 代码入口：`pipeline/landmarks/guilin_north_station.py`、`pipeline/north_station_paving.py`、`pipeline/north_station_overlay.py`
+> 最后核对：2026-12-04
+
 站房朝东侧广场，西侧接站台。路线图中的 `(-183, -5690)` 对应[车站标签点](https://www.openstreetmap.org/node/2509040864)（110.2981859°E，25.3314600°N），**不是站房中心**。落地应按[站房 relation 6792962](https://www.openstreetmap.org/relation/6792962) 拼合六段外环并保留两个内环，而不是以标签点居中放置矩形。
 
 | 控制要素 | 可定位的范围 | 不可由此推断 |
@@ -11,7 +16,7 @@
 
 ## 复核附件底图
 
-复查 11 月 OSM 快照，广场东侧有公交场 `way/692420989`、停车场 `way/692420969` 和候车设施 `relation/14244998`。没有与步行广场、出租车港湾对应的 `highway=pedestrian` 面、`amenity=taxi` 或 `area:highway` 面。公交场直接使用 OSM 面；`north_station_paving.py` 的步行广场和临时落客港湾使用下述 Esri 影像概化，范围分别为世界坐标 x −239 至 −148、z −5766 至 −5687 及 x −144 至 −138、z −5750 至 −5722。港湾不是测绘车位；铺装写进 GL04 原生批次，再扣除下穿洞口。
+复查 11 月 OSM 快照，广场东侧有公交场 `way/692420989`、停车场 `way/692420969` 和候车设施 `relation/14244998`。没有与步行广场、出租车港湾对应的 `highway=pedestrian` 面、`amenity=taxi` 或 `area:highway` 面。公交场直接使用 OSM 面；`pipeline/north_station_paving.py` 的步行广场和临时落客港湾使用下述 Esri 影像概化，范围分别为世界坐标 x −239 至 −148、z −5766 至 −5687 及 x −144 至 −138、z −5750 至 −5722。港湾不是测绘车位；铺装写进 GL04 原生批次，再扣除下穿洞口。
 
 IDOK-665 附件 `north-layout.jpg` 北向上。底层为 [Esri World Imagery 同范围导出](https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?bbox=110.294,25.328,110.302,25.335&bboxSR=4326&imageSR=4326&size=960,840&format=jpg&f=image)，上层为 [OSM 同范围节点、道路和建筑](https://api.openstreetmap.org/api/0.6/map?bbox=110.294,25.328,110.302,25.335)。两层同用 WGS84；未使用百度或高德坐标。像素映射为 `u=(lon−110.294)×120000`、`v=(25.335−lat)×120000`，勿直接以像素比量取米数。影像采集年月未确认，不用于判断工程是否已建成。
 

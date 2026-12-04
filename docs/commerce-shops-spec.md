@@ -1,8 +1,13 @@
 # 桂林商圈玩法闭环 Stage 1 技术契约（经济、存档、通用商店与个人电摩体系）
 
+> 状态：记录
+> 负责范围：商圈 Stage 1 定稿契约：经济定价、存档 schema、通用商店仲裁与原子扣款、商店 UI 门禁
+> 代码入口：`web/src/game/commerce.ts`、`web/src/game/save.ts`、`web/src/game/catalog.ts`、`web/src/ui/shop-overlay.ts`
+> 最后核对：2026-12-04
+
 > **文档状态**：Stage 1 正式定稿契约（按母单 `IDOK-121` 2026-11-21 统一拍板口径锁定，供 Stage 1A/1B/1C 与 Stage 2/3 并行开发）
 > **对应 Multica 任务**：总 Epic `IDOK-121` · Stage 1A `IDOK-122` · Stage 1B `IDOK-123` · Stage 1C `IDOK-124` · Stage 2 `IDOK-125 / IDOK-126 / IDOK-127` · Stage 3 `IDOK-128`
-> **对齐基线文档**：`docs/plan-2.md`（`IDOK-106 / IDOK-111`）、`docs/style.md`（Phase 2「桂林街头」）、`docs/ebike-v2-contract.md`
+> **对齐基线文档**：`docs/plan-2.md`（`IDOK-106 / IDOK-111`）、`docs/style.md`（Phase 2「桂林街头」）（原 `docs/ebike-v2-contract.md` 已不在仓库）
 
 ---
 
@@ -39,7 +44,7 @@
   - 所有数值消毒钳位，`activeTestRide` 永不落盘；
   - 交易立即同步落盘，电量/里程 `1500ms` 节流 + `pagehide`/`visibilitychange(hidden)` 冲刷，`QuotaExceededError` 裁剪流水至 16 条重试并支持回滚；
   - 提供离线游客与登录云端无损合并函数 `mergeCloudAndLocalSave()` 与 64 KiB 校验。
-- **`migrations/0006_player_saves.sql`**：ANSI SQL（`TEXT` / `INTEGER`），同时兼容 Cloudflare D1（SQLite）与 hk01 PostgreSQL（`deploy/postgres/001-schema.sql`），不触碰 `0001_auth.sql` ~ `0005_feedback_chat.sql`。
+- **`migrations/0006_player_saves.sql`**：ANSI SQL（`TEXT` / `INTEGER`），同时兼容 Cloudflare D1（SQLite）与 PostgreSQL（对应 `deploy/postgres/003-player-saves.sql`，依赖 `001-schema.sql`），不触碰 `0001_auth.sql` ~ `0005_feedback_chat.sql`。
 
 ---
 

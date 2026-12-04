@@ -1,5 +1,10 @@
 # 十字街 B1 天花板吊挂导视牌（wayfinding）v1
 
+> 状态：现行
+> 负责范围：十字街 B1 走廊图构建、吊挂导视牌布点与牌面内容、按牌寻路模拟和验收
+> 代码入口：`web/src/shizijie/wayfinding/`、`web/src/shizijie/layout/`
+> 最后核对：2026-12-04
+
 The code lives in `web/src/shizijie/wayfinding/`:
 
 - `graph.ts` builds the corridor graph.
@@ -69,9 +74,9 @@ Sign geometry:
 | Item | Value |
 |---|---|
 | Bottom edge above floor | `bottomY = 2.3m` |
-| Sign height | `min(0.58, 0.30 + 0.14 × rows, ceiling − 0.12 − bottomY)`, using the face with more rows (0.44–0.58m in current layout, `topY ≤ 2.88m` clearing `2.922m+` ceiling baffles & luminaires) |
+| Sign height | `min(0.58, 0.30 + 0.14 × rows, ceiling − 0.12 − bottomY)`, using the face with more rows (0.58m for every sign in current layout, `topY ≤ 2.88m` clearing `2.922m+` ceiling baffles & luminaires) |
 | Clearance to ceiling | ≥ 0.12m (ceiling 3.15m) |
-| Sign width | `min(2.8, corridor width − 0.8)`, at least 1.2m (2.0–2.8m in the current layout) |
+| Sign width | `min(4.24, corridor width − 0.8)`, at least 1.2m (2.0–4.24m in the current layout; the wide main ring gets 4.24m) |
 | Lightbox depth | `0.1m` |
 | Rod positions | `rodX = width/2 × 0.8` |
 

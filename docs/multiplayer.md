@@ -1,5 +1,10 @@
 # 联机服务（glol-rt）
 
+> 状态：现行
+> 负责范围：同城联机的客户端连接、共乘、AOI 同步协议，以及后台联机接口；服务端本体 `rt/` 为私有模块，见 [PRIVATE_MODULES.md](../PRIVATE_MODULES.md)。
+> 代码入口：`web/src/net.ts`、`web/src/ui/mp-pref.ts`、`web/src/carpool/`、`server/mp-admin.mjs`
+> 最后核对：2026-12-04
+
 全服一个大房间的实时同步服务：JSON over WebSocket，路径 `/ws`。客户端固定连
 `wss://<当前域名>/ws`（可用 `localStorage['guiling.ws']` 覆盖），所以只要 Ingress 把
 `/ws` 转给 `glol-rt:8790`，前端不需要任何构建期配置。
@@ -32,29 +37,24 @@ replaced；断线**无限重试**，指数退避封顶 16s 加抖动，只有被
 - 实测（单进程、单核=100%）：300 人城区分布约 1 核、单客户端 16 KB/s；
   密集（±250m）会踩满事件循环，`loopP99` 应在 50ms 以下，超过即视为容量到顶。
 - 压测：`npm run bench:rt -- --bots 300 --seconds 20`（离线自起，不碰线上）；
-  行为用例：`npm run test:rt-aoi`。
+  行为用例：`npm run test:rt-aoi`。两者都要启动 `rt/server-realtime.mjs`，单独 clone 公开仓库时无法运行。
 
 上线前在 `glol-env` 配置同一个随机 `RT_JOIN_SECRET` 给 api 和 rt。登录会话经同源
-`POST /api/rt/ticket` 取得 60 秒 HMAC 票据，作为 `join.ticket` 发送；rt 无密钥时拒绝所有 join。
+`POST /api/rt/ticket` 取得 60 秒 HMAC 票据（该接口不在公开 `server/` 中实现，随私有模块叠加），作为 `join.ticket` 发送；rt 无密钥时拒绝所有 join。
 不要把密钥放进前端或版本库；只将 `guiling.ws` 指向受信的 rt 服务。
 
 ## 组成
+
+以下文件属于私有模块，公开仓库中不存在：
 
 | 文件 | 作用 |
 | --- | --- |
 | `rt/server-realtime.mjs` | 服务本体：`join` / `pos` / `hit` / `revive` / `avatar` / `who` / `chat` |
 | `rt/package.json` | 唯一依赖 `ws@8` |
 
-## 为什么固定 1 副本
+## 为什么只能单实例
 
-房间状态（在线玩家、血量、抽烟状态）在进程内存里。两个副本 = 两个互不相通的房间，
-玩家会「看不见对方」。因此：
-
-- `replicas: 1`
-- `strategy: Recreate`：宁可发版时断 1–2 秒，也不要新旧两个房间同时在线
-- 不做 HPA
-
-要扩容得先改成「按区域分房间 + 房间路由」，那是协议层改动，不是加副本能解决的。
+房间状态（在线玩家、血量、抽烟状态）在进程内存里。两个实例 = 两个互不相通的房间，玩家会「看不见对方」，所以联机服务固定单实例运行、不做自动扩容。要扩容得先改成「按区域分房间 + 房间路由」，那是协议层改动。部署方式见私有部署仓库。
 
 ## 容量
 
@@ -63,16 +63,7 @@ replaced；断线**无限重试**，指数退避封顶 16s 加抖动，只有被
 
 ## 封禁
 
-```bash
-kubectl -n idoknow exec deployment/glol-rt -- \
-  wget -qO- --header='content-type: application/json' \
-  --header="x-kick-token: $KICK_TOKEN" \
-  --post-data='{"uid":100000,"reason":"违规"}' \
-  http://127.0.0.1:8790/kick
-```
-
-`KICK_TOKEN` 放在 secret `glol-rt` 里（`optional: true`，没配就禁用 `/kick`，
-此时 `/kick` 直接 403 且不碰任何连接）。8790 不对公网开放，只经 Ingress。
+服务端提供带令牌的内部 `/kick` 接口（只在集群内可达，未配置令牌时一律 403）。具体操作命令见私有部署仓库。
 
 - 踢人后 uid 会进内存封禁表，`KICK_BAN_SECONDS`（默认 600 秒）内重连会收到
   `{t:'banned'}` 并被断开；重启清空，多副本也不共享 —— 长期封禁得接账号系统。
@@ -105,9 +96,7 @@ FROM users ORDER BY proposed_uid;
 ## 验证
 
 ```bash
-# 健康检查（经 Ingress 不通，只能在集群内或 8080 之外直接打服务）
-kubectl -n idoknow exec deployment/glol-rt -- wget -qO- http://127.0.0.1:8790/health
-# {"ok":true,"online":0,"proto":4,"maxPlayers":200,"banned":0,"connections":0}
+# 健康检查走内部 /health，命令见私有部署仓库
 
 # WebSocket 握手（公网，期望 101 Switching Protocols）
 curl -i -N -H 'Connection: Upgrade' -H 'Upgrade: websocket' \

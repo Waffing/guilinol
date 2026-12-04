@@ -1,10 +1,15 @@
 # 用户反馈 → AI 建模 + 邮箱账号（IDOK-52）
 
+> 状态：现行
+> 负责范围：邮箱账号、用户反馈（照片、视角、状态机、对话、邮件提醒）与反馈桥接口
+> 代码入口：`lib/feedback.ts`、`lib/auth.ts`、`lib/feedback-contract.ts`、`web/src/ui/feedback.ts`
+> 最后核对：2026-12-04
+
 Rock 2026-11-19 需求：用户提交反馈（带位置、多视角照片），收到后由 AI 直接精细建模，用户能跟踪进度；顺带做账号体系，先只开放邮箱注册。
 
 ## 总体架构
 
-沿用 kenshi 地图反馈的做法（Pages Functions + D1 + R2），不引入新服务器：
+最初沿用 kenshi 地图反馈的做法（Pages Functions + D1 + R2）。接口代码仍是 `functions/api/[[path]].ts` → `lib/*.ts`；生产已改由 Node `server/index.mjs` + PostgreSQL + 对象存储承载（下图 D1/R2 即对应的表和桶）。反馈桥不在本仓库，随私有部署仓库定时运行。下图为最初架构：
 
 ```
 浏览器（glol.rcpd.cc）
@@ -99,7 +104,7 @@ bridge 请求均用 Bearer token。回写字段 `status,message,multica_issue,pr
 
 ## AI 建模链路（阶段 3）
 
-- 反馈桥（Node，无依赖或仅用仓库已有依赖），在 sg 主机由 systemd user timer 每 5 分钟跑一次，配置在 `~/.config/glol-feedback-bridge/env`（BRIDGE_TOKEN、MULTICA_CLI_PATH、建模 agent、父 issue、开关 `BRIDGE_ENABLED`）。
+- 反馈桥（Node，无依赖或仅用仓库已有依赖）不随本仓库分发，由私有部署仓库定时运行；配置项包括 BRIDGE_TOKEN、MULTICA_CLI_PATH、建模 agent、父 issue、开关 `BRIDGE_ENABLED`。
 - 新反馈 → 下载照片到临时目录 → `multica issue create`：项目 Guilin Online，父 issue = “用户反馈建模”汇总 issue，指派默认建模 agent（mac local codex），状态 todo，附全部照片，描述用建模任务模板填充（位置、OSM 附近要素、EXIF 位置、用户原文、验收要求）。
 - 建模 agent 的第一步是**判定**：信息不足 → 评论里写 ```feedback-status need_info``` 块和给用户的话；无效/重复 → `rejected`/`duplicate`。有效 → 按现有地标管线建模（证据先行、`npm run audit:landmarks --strict`、照片对比图、斜视总览图）。
 - bridge 读 issue 状态和这些结构化块回写反馈；建模 agent 交付时在评论里附一张对比截图，bridge 把它挂到时间线（复制到 R2 公共前缀）。
@@ -117,7 +122,7 @@ bridge 请求均用 Bearer token。回写字段 `status,message,multica_issue,pr
 
 ## 不做（这一期）
 
-- 第三方登录、手机号；公开反馈广场/点赞；管理后台（用 D1 控制台 + bridge 代替）；建模结果的自动合并（仍由 sg claude 验收）。
+- 第三方登录（后来已做，见 [aggregated-login.md](aggregated-login.md)）、手机号；公开反馈广场/点赞；管理后台（用 D1 控制台 + bridge 代替）；建模结果的自动合并（仍由 sg claude 验收）。
 ## 游戏视角（0004）
 新版审批和对话（迁移 `0005_feedback_chat.sql`）：提交即建协调 issue，但只能沟通。关联 issue 不等于批准。管理员从 `submitted` 或 `need_info` 发起 AI 制作后，bridge 发出开工通知并推进到 `queued`。旧 `queued` 不回填、不重新发通知。用户、管理员的回复按消息 ID 转发；协调人用 `feedback-reply` 回复。`feedback-status need_info` 同时写入对话。详情同步显示状态和消息。
 

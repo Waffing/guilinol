@@ -1,3 +1,10 @@
+# 龟龟打车
+
+> 状态：现行
+> 负责范围：玩家叫车、选点、过场传送与到站扣费的轻量打车（不含任务线「开出租」）
+> 代码入口：`web/src/taxi-ride/`、`scripts/verify-taxi.mjs`
+> 最后核对：2026-12-04
+
 龟龟打车（IDOK-840）：给玩家赶路用的轻量打车。代码在 `web/src/taxi-ride/`，和任务线里的「开出租」（`web/src/missions/taxi-*.json`）无关。
 
 ## 流程
@@ -13,8 +20,8 @@
 
 ## 联机
 
-人的坐标始终留在路边，车和镜头是本机演出，别的玩家看不到这辆车。传送请求是 `{t:'travel',reason:'taxi',target:'taxi',x,z,precheck:true}`，服务端发单次许可，战斗锁和冷却照旧；旧服务端会拒绝，客户端提示并不收费。
+人的坐标始终留在路边，车和镜头是本机演出，别的玩家看不到这辆车。传送请求是 `{t:'travel',seq,reason:'taxi',target:'taxi',x,z,precheck:true}`（`web/src/net.ts`），服务端发单次许可，战斗锁和冷却照旧；旧服务端会拒绝，客户端提示并不收费。
 
 ## 验证
 
-`npm run test:taxi`；浏览器全程见 `scripts/verify-taxi.mjs` 开头（`VIEWPORT=844x390` 跑手机）。
+`npm run test:taxi`；浏览器全程 `npm run verify:taxi`，参数见 `scripts/verify-taxi.mjs` 开头（`VIEWPORT=844x390` 跑手机）。

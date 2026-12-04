@@ -1,5 +1,10 @@
 # 地标精模清单（M2.6，2026-11-18 起）
 
+> 状态：记录
+> 负责范围：市中心地标精模的照片要点、机位对照与逐地标建模依据
+> 代码入口：`pipeline/landmarks.json`、`pipeline/landmark-refs.json`、`pipeline/landmarks/`、`pipeline/fetch_refs.py`
+> 最后核对：2026-12-04
+
 Rock 2026-11-18 要求：市中心关键地标按**近几年实拍照片**精细建模，**模型和贴图**都要做好；街道尽量还原现实布局。
 
 - 建模前先跑 [refpack](refpack.md)，核对实景比例和道路方位。

@@ -1,7 +1,12 @@
 # 聚合登录接入参考（login.mapay.cn）
 
+> 状态：记录
+> 负责范围：聚合登录（QQ / 微信等）上游协议速查与本项目接入设计、防护清单、验收用例的参考记录
+> 代码入口：`lib/social.ts`、`functions/api/[[path]].ts`、`deploy/postgres/004-social.sql`、`scripts/social-test.mjs`
+> 最后核对：2026-12-04
+
 > 上游文档：<https://a.idcfx.net/doc.php> · 本文对照 2026-11-22 抓取的页面内容整理，并针对本项目（Cloudflare Pages Functions + D1）给出落地方式与防护要求。
-> 本文是参考实现说明，不是已上线的功能；按第 8 节的顺序落地。
+> 本文是落地前写的参考实现说明；功能已按此落地，现行实现以 `lib/social.ts`（路由在 `functions/api/[[path]].ts` 的 `methods` 表）为准，下文骨架代码可能与之有出入。
 
 ## 0. 三条硬规则
 
@@ -67,9 +72,9 @@ const methods: Record<string, string[]> = {
 
 ### 2.2 环境变量（`wrangler.toml` / Pages 环境变量）
 
-> **生产部署（2026-11-20 起）**：glol.rcpd.cc 已从 Cloudflare Pages/D1 迁到 hk01 k3s（ns `idoknow`，Node `server/index.mjs` + PostgreSQL）。
-> 生产表结构走 `deploy/postgres/004-social.sql`（`deploy/deploy-hk.sh` 自动执行），`migrations/0007_social.sql` 只用于本地 wrangler。
-> `SOCIAL_APPID` / `SOCIAL_APPKEY` / `SOCIAL_ENABLED` / `SOCIAL_REDIRECT` 放 k8s secret `glol-env`（api 容器以 `process.env` 读取），不是 Pages secret。
+> **生产部署（2026-11-20 起）**：生产已从 Cloudflare Pages/D1 改为 Node `server/index.mjs` + PostgreSQL。
+> 生产表结构走 `deploy/postgres/004-social.sql`（及后续 `008`、`018`、`020` social 迁移），`migrations/0007_social.sql` 只用于本地 wrangler。
+> `SOCIAL_APPID` / `SOCIAL_APPKEY` / `SOCIAL_ENABLED` / `SOCIAL_REDIRECT` 由服务端以 `process.env` 读取，不是 Pages secret。
 
 
 ```

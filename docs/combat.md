@@ -1,5 +1,10 @@
 # 徒步拳击与救援
 
+> 状态：现行
+> 负责范围：徒步出拳、倒地爬行与长按救援的客户端状态、HUD、事件和联机消息
+> 代码入口：`web/src/combat/`、`scripts/verify-combat.mjs`
+> 最后核对：2026-12-04
+
 空手站稳后，单击场景出拳。鼠标从按下到松开须少于 200 毫秒，移动小于 6 像素。左右手交替，连续第三拳为摆拳。按住 E 救援附近倒地玩家。设置中的「出拳」「长按救援」支持改键。触屏可点「出拳」、按住「救援」。离线时可空挥。上下车和进店沿用已有 F 交互，骑行时 E 继续加档。
 
 倒地后，方向键和摇杆用于爬行。施救者移动超过 0.3 米、松键、离线或被打会中断救援。救援进度按配置回退，倒地倒计时继续。倒地会收起鱼竿、香烟和相机，正在进行的一次抛竿退回已扣鱼饵。
@@ -28,7 +33,7 @@ stateDiagram-v2
 
 ## 调整数值
 
-浏览器和实时服务共用 `rt/combat-config.json`。修改后重新构建客户端并重启本地 rt 测试进程。
+浏览器和实时服务共用 `rt/combat-config.json`（`rt/` 不随本仓库分发，见 [PRIVATE_MODULES.md](../PRIVATE_MODULES.md)）。修改后重新构建客户端并重启本地 rt 测试进程。
 
 | 字段 | 含义及默认值 |
 | --- | --- |
@@ -51,4 +56,4 @@ stateDiagram-v2
 
 前端状态与姿势分别在 `web/src/combat/state.ts` 和 `poses.ts`。HUD 使用 `cb-` 前缀，倒计时与救援条通过 CSS 变量 `--p` 读取 0 到 1 的进度。打击颜色、尺寸和时长在 `look.ts`。可以监听 window 的 `combat:hp`（hp、max）、`combat:state`（state）与 `combat:hit`（dmg、heavy、dir，弧度）更新表现。
 
-扩充武器或技能时，在配置表新增数值，在服务端增加动作资格、距离与冷却校验，再接入命中检测和姿势层。限定组队救援时，在取得锁前检查双方的服务端队伍关系。每次改动可运行 `node --test rt/combat-test.mjs`。构建开发世界后，运行 `node scripts/verify-mp.mjs --combat` 做双端验收，附加 `--frames` 测量八个可见角色的同场帧间隔。
+扩充武器或技能时，在配置表新增数值，在服务端增加动作资格、距离与冷却校验，再接入命中检测和姿势层。限定组队救援时，在取得锁前检查双方的服务端队伍关系。每次改动可运行 `node --test rt/combat-test.mjs`（需私有 `rt/`）和 `node --test web/src/combat/*.test.mjs`。构建开发世界后，运行 `node scripts/verify-mp.mjs --combat`（转入 `scripts/verify-combat.mjs`）做双端验收，附加 `--frames` 测量八个可见角色的同场帧间隔。

@@ -1,9 +1,14 @@
 # 小香港商业城 · 路线 A 骨架契约 v1
 
-本契约冻结 Stage 1 灰盒骨架的坐标系、入口、场景接口、转场时序、性能预算和布局数据格式。代码侧的唯一来源是 `web/src/xiaoxianggang/contract.ts`，本文档与其字段逐一对应。任何改动都必须同时改这两个文件，并把 `XXG_CONTRACT_VERSION` 加一；改动前先通知 Carbon（runtime）、Hy1（layout）和 Hy2（look）。
+> 状态：现行
+> 负责范围：小香港地下商业城室内场景的坐标系、下沉楼梯井入口、转场、预算、室内场景接口和布局 JSON 契约
+> 代码入口：`web/src/xiaoxianggang/contract.ts`、`web/src/xiaoxianggang/frame.ts`、`web/src/xiaoxianggang/runtime/`、`pipeline/landmarks/central_square.py`
+> 最后核对：2026-12-04
 
-- 路线：下沉口触发，veil 淡出后切到独立的室内场景（老板已拍板）。不挖城市地形，不改 `world.ts`、`terrain`、`walk/physics.ts` 和 `lib/atlas-ground.mjs`。
-- 数据来源：`pipeline/landmarks/central_square.py`（锚点、轴向坐标 `_ax_pt`、`_underground_portal`），以及 Hy2 的调研 `/Users/pan-work/z-test/xiaoxianggang/README.md`（入口地面高 153.868m，`audit_grounding` 6/6 pass）。
+本契约冻结 Stage 1 灰盒骨架的坐标系、入口、场景接口、转场时序、性能预算和布局数据格式。代码侧的唯一来源是 `web/src/xiaoxianggang/contract.ts`（坐标系和楼梯井的数值住在 `frame.ts`，由 contract.ts 转出），本文档与其字段逐一对应。任何改动都必须同时改这两个文件，并把 `XXG_CONTRACT_VERSION` 加一；改动前先通知 Carbon（runtime）、Hy1（layout）和 Hy2（look）。
+
+- 路线：独立的室内场景（老板已拍板）。现在四个入口是真楼梯井：地面由宿主按 `frame.ts` 的 `XXG_STAIRWELL` 开洞，玩家走 25 级踏步下到井底平台，在门前同帧换场。不挖城市地形的其余部分，不改 `world.ts`、`terrain`、`walk/physics.ts` 和 `lib/atlas-ground.mjs`。
+- 数据来源：`pipeline/landmarks/central_square.py`（锚点、轴向坐标 `_ax_pt`、`_underground_portal`），以及 Hy2 的调研（本机笔记，不入仓；入口地面高 153.868m，`audit_grounding` 6/6 pass）。
 
 ## 1. 坐标系（`XXG_FRAME`）
 
@@ -38,17 +43,16 @@
 | W2 | 西北入口 | (-78, -19.5) | (-911.417, 186.721) | -1.9242 | (0.938, 0.346) | (-916.859, 184.714, 1.2174) |
 
 - 所有入口的 `groundY` 都是 153.868。世界坐标和 Hy2 的实测值相差不超过 0.008m。
-- 入口的局部几何来自 pipeline：开口在局部 +Z 方向（顶级台阶外沿 z≈3.96），玩家朝局部 -Z 往下走，后墙在 z=-4.15。
+- 入口的局部几何来自 pipeline，数值在 `XXG_STAIRWELL`：开口在局部 +Z 方向（顶级踏步前缘 `zTop` = 4.05），玩家朝局部 -Z 往下走，25 级 × 0.168m = 4.2m，井底最后一级前缘 `zBottom` = -3.15，后墙（B1 门）内面 `zBack` = -3.97，净半宽 `halfWidth` = 2.27。
 
-触发规则：纯函数 `shouldEnterPortal(portal, pos, vel)`，runtime 每帧调用。以下坐标都是入口局部坐标，单位米。
+触发规则（`runtime/controller.ts`，`idle` 时每帧检查街上行人）：以下坐标都是入口局部坐标，单位米。
 
 | 字段 | 值 | 含义 |
 | --- | --- | --- |
-| `halfWidth` | 2.1 | 局部 \|x\| ≤ 2.1 |
-| `zMin` / `zMax` | -1.2 / 3.96 | 台阶范围 |
-| `thresholdZ` | 3.0 | 局部 z ≤ 3.0，且水平速度和 `inward` 的点积 > 0，就触发进入 |
-| `yTolerance` | 2 | 玩家 y 和 `groundY` 相差 ≤ 2m |
-| `landingZ` | 5.8 | 出来的落点在局部 (0, 5.8)，即开口外 1.5m，面朝外 |
+| `XXG_STAIRWELL.enterZ` | -3.45 | 下楼：在井底平台越过这条线、\|x\| ≤ `halfWidth`、脚下深度 ≥ 4.2 − 0.6m，同帧换进室内 |
+| `XXG_STAIRWELL.exitZ` | -3.25 | 上楼：室内玩家退回平台越过这条线，同帧换回街上 |
+| `XXG_STAIRWELL.blendStart` / `blendFull` | 0.6 / 3.4 | 井内按脚下深度把街上镜头渐入第一人称（`stairwellViewBlend`） |
+| `XXG_PORTAL_TRIGGER.landingZ` | 5.8 | 带遮罩的出口（地图、测试）把人放在局部 (0, 5.8)，面朝外 |
 
 辅助函数：`getPortal(id)`、`worldToPortalLocal(portal, p)`、`portalLanding(portal)`。
 
@@ -61,7 +65,8 @@
 | `swapBudgetMs` | 300 | veil 完全淡入后开始换场：挂载或显示室内、放置玩家、渲染出第一帧，整个阶段 ≤ 300ms |
 | `veilFadeOutMs` | 420 | `veil.done()` 的淡出时长（`loading.ts`，非 reduced-motion） |
 | `totalMaxMs` | 1000 | 从触发到玩家可以操作的总上限 |
-| `reenterCooldownMs` | 1500 | 出来后同一入口的再触发冷却，防止在落点来回抖动进出 |
+
+以下遮罩时序只用于 `enter(portalId)` / `exit()` 这两个探针入口（地图传送、测试）；正常走楼梯的换场在井底平台同帧完成，没有遮罩。
 
 进入流程：触发，然后 `openVeil('小香港商业城')`，再等待 280ms；接着依次 `suspendWorld()`、把玩家放到对应出口、渲染室内首帧，这一段 ≤ 300ms；最后调用 `veil.done()`。
 
@@ -104,7 +109,7 @@ runtime 必须通过 `getMetrics()` 返回 `XxgIndoorMetrics`，上报 `drawCall
 - `mount(ctx)`：从 `unmounted` 进入 `idle`，建场景，加载并校验布局。可以重复调用。
 - `enter(portalId)`：`idle` → `entering` → `inside`，按第 3 节的进入时序执行。
 - `exit()`：`inside` → `exiting` → `idle`，按第 3 节的出去时序执行。
-- `step(dt)`：`idle` 时检测入口触发；`inside` 时推进室内玩家并检测出口。
+- `step(dt)`：`idle` 时跟随井里的步行者（视角渐变、井底平台换场）；`inside` 时推进室内玩家，走回平台即换回街上。
 - `getMetrics()`：见第 4 节。
 - `dispose()`：任意状态都可调用，进入 `disposed`。释放几何、材质、纹理、DOM 和监听器，删除 `bodyFlag`。可以重复调用。
 
@@ -116,20 +121,21 @@ runtime 必须通过 `getMetrics()` 返回 `XxgIndoorMetrics`，上报 `drawCall
 
 | 字段 | 值 |
 | --- | --- |
-| `eyeHeight` | 1.6 |
+| `eyeHeight` | 1.62 |
 | `radius` | 0.3 |
 | `walkSpeed` | 1.6 |
 | `runSpeed` | 3.2 |
+| `streetRunSpeed` | 9（与街上跑步同速，换场不减速） |
 | `fovDeg` | 70 |
-| `exitTriggerRadius` | 1.5（站在出口落脚点 1.5m 内且朝外走，就触发出去） |
 
 ### `XxgHostContext`（整合步在 `main.ts` 里实现，以 SHARE+ 提交）
 
 - `renderer`、`worldCamera`：宿主现有对象。
-- `getWalker()`：步行时返回玩家位置和水平速度；骑车、开车、飞行时返回 `null`，不触发入口。
+- `getWalker()`：步行时返回玩家位置、水平速度和视角 yaw/pitch；骑车、开车、飞行时返回 `null`，不触发入口。
 - `openVeil(destination)`：直接调用 `web/src/ui/loading.ts` 的 `veil(label, { destination })`。
 - `suspendWorld()`：暂停步行输入、物理和世界渲染，宿主主循环改为调用 `indoor.step` 并渲染 `indoor.scene`。
-- `resumeWorldAt(point)`：恢复世界，并把玩家同步放到落点。入口周边的区块一直在内存里，不走网络。
+- `resumeWorldAt(point)`：恢复世界，并把玩家同步放到落点。带 `footY` 时按原姿态原地续走（井底平台无感换场），不带时走旧的找落点放置。入口周边的区块一直在内存里，不走网络。
+- 可选 `setWorldViewBlend(blend)`：井内第一人称渐变，`null` 交还宿主视角设置。
 - `bodyFlag = 'xxgActive'`：室内期间 runtime 设置 `document.body.dataset.xxgActive = '1'`，宿主的键盘和触屏处理要让路（这一条需要在 `input-guard.ts` 里提 SHARE+）。
 
 ## 6. 布局 JSON 格式（`XxgLayout`、`validateXxgLayout`）
