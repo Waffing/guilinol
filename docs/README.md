@@ -25,6 +25,7 @@
 | [multiplayer.md](multiplayer.md) | 联机服务、共乘、视野裁剪 | 现行 |
 | [world-time.md](world-time.md) | 全服统一时间 | 现行 |
 | [telemetry.md](telemetry.md) | 性能遥测上报字段 | 现行 |
+| [perf-budget.md](perf-budget.md) | 目标设备档位、帧预算表、分系统计时字段定义 | 现行 |
 | [perf-audit.md](perf-audit.md) | 城区渲染体检 | 记录 |
 | [perf-g5.md](perf-g5.md) | G5 默认街头车流复测 | 记录 |
 
@@ -112,5 +113,4 @@
 以下文档会随"地基"重构建立，建立后移到上面对应分类：
 
 - `game-loop.md`：主循环、系统顺序、固定步长、状态所有权表
-- `perf-budget.md`：目标设备档位与帧预算表
 - `perf-gate.md`：性能门禁的路线、指标和判定规则

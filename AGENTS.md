@@ -30,7 +30,7 @@
 |---|---|
 | 任何改动 | 本文件、`docs/README.md`、相关模块文档的"代码入口"一节 |
 | 主循环、每帧逻辑、系统间调用 | `docs/game-loop.md`（主循环重构中，合并前沿用现有循环，但仍不得新增动画循环） |
-| 性能相关、加新物体/新特效 | `docs/perf-budget.md`（制定中）、`docs/telemetry.md`、`docs/perf-audit.md` |
+| 性能相关、加新物体/新特效 | `docs/perf-budget.md`、`docs/telemetry.md`、`docs/perf-audit.md` |
 | 世界数据、地标、道路、地面 | `docs/chunk-format.md`、`docs/landmark-pipeline.md`、`docs/landmarks.md` |
 | 画面、材质、UI、HUD | `docs/style.md`、`docs/ui.md`、`docs/design-rules.md` |
 | 玩法、任务、经济 | `docs/plan-2.md`、对应玩法文档 |
