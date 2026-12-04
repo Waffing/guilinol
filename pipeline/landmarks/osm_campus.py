@@ -98,9 +98,17 @@ def _court_dims(sport: str, L: float, W: float) -> tuple[float, float]:
 def build_campus(b: SchoolBuilder, *, fence, gate_edge, gate_t: float = 0.5, buildings, tracks=(), pitches=(),
                  floor_h: float = 3.4, roof: str = 'flat_rail', roofs: dict | None = None,
                  court_surface: str = 'court_a', tree_species=('camphor', 'osmanthus', 'banyan', 'camphor'),
-                 tree_spacing: float = 13.0, max_trees: int = 36, gate_width: float = 7.6):
+                 tree_spacing: float = 13.0, max_trees: int = 36, gate_width: float = 7.6, pave_cut: bool = False,
+                 slab_courts: bool = False):
     roofs = roofs or {}
-    b.ground_slab(fence, region='pave_grey', lift=0.025, edge_drop=0.04)
+    if pave_cut:
+        # On sloping ground two separately triangulated slabs 2 cm apart cross each other, so the paving
+        # leaves the track and court areas to their own surfaces (IDOK-895).
+        cut = unary_union([Polygon(t) for _, t, _ in tracks] + [Polygon(p) for _, _, p in pitches])
+        for q in hole_free(Polygon(fence).difference(cut)):
+            b.ground_slab(q, region='pave_grey', lift=0.025, edge_drop=0.04)
+    else:
+        b.ground_slab(fence, region='pave_grey', lift=0.025, edge_drop=0.04)
     ring = b._clean_ring_ccw(fence)
     ge = _edge_index(ring, gate_edge)
     p0, p1 = ring[ge], ring[(ge + 1) % len(ring)]
@@ -146,6 +154,11 @@ def build_campus(b: SchoolBuilder, *, fence, gate_edge, gate_t: float = 0.5, bui
                     b.ground_slab(q, region='turf_a', lift=0.05, edge_drop=0.04)
         occupied.append(Polygon(tring).buffer(2.0))
     for _, sport, pring in pitches:
+        if slab_courts:
+            # Sloping ground: one terrain-following surface per court instead of a flat box that buries one end.
+            b.ground_slab(pring, region='court_b' if sport == 'tennis' else court_surface, lift=0.045, edge_drop=0.04)
+            occupied.append(Polygon(pring).buffer(2.0))
+            continue
         cx, cz, pl, pw, ang = mrr_stats(pring)
         w, d = _court_dims(sport, pl, pw)
         b.basketball_court(cx, cz, yaw=math.radians(ang), w=w, d=d, surface=court_surface,

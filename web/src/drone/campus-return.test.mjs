@@ -46,3 +46,9 @@ test('raised and saved damage both end up reachable', async () => {
   const near = health.raiseDamage('fpv','撞击',{x:-1732.88,y:157,z:1728.56})
   assert.deepEqual([near.x,near.z],[-1732.88,1728.56])
 })
+
+test('a wreck inside No.17 Middle School is handed back on Tiexi Middle Road', () => {
+  const back = campusReturn(-2640,1420)
+  assert.deepEqual([back.x,back.z],[-2654,1531.5])
+  assert.equal(campusReturn(back.x,back.z),null)
+})
