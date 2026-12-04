@@ -36,6 +36,10 @@ test('bounded stream rejects oversized body before SQL',async()=>{
   assert.equal((await receive(request,null,'http://localhost')).status,413)
 })
 test('collision timeout accepts bounded landmark IDs, including tile-only waits',()=>{
+  // IDOK-846 entry stall row: worst stall, total and the phase it happened in
+  assert.equal(validate({...batch(),rows:[{kind:'entryStall',ms:2400,total:5100,phase:'landWarm',mode:'walk'}]}),true)
+  assert.equal(validate({...batch(),rows:[{kind:'entryStall',ms:0,total:0,phase:'none'}]}),true)
+  assert.equal(validate({...batch(),rows:[{kind:'entryStall',ms:10,total:10,phase:'<script>'}]}),false)
   const valid=value=>validate({...batch(),rows:[{kind:'collisionTimeout',ms:60005,missingLandmarks:value}]})
   for(const ids of ['','jingjiang','jingjiang,wangcheng_teaching'])assert.equal(valid(ids),true)
   for(const ids of [['jingjiang'],'https://example.org',Array(13).fill('a').join(',')])assert.equal(valid(ids),false)

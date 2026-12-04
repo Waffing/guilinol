@@ -5,6 +5,7 @@
 // Long tasks come from PerformanceObserver('longtask') where supported (Chromium). Safari has no
 // longtask entries, so there a 100 ms heartbeat measures how late it fires instead.
 import {breadcrumb, captureSignal} from './sentry'
+import {record} from './telemetry'
 
 export type EntryStall = {phase: string; at: number; ms: number}
 export type EntrySnapshot = {
@@ -135,6 +136,8 @@ export function finishEntry() {
     if (!snapshot) return
     breadcrumb('entryTrace', {...snapshot, stalls: snapshot.stalls.map(s => `${s.phase}@${s.at}:${s.ms}`).join(' ')})
     const worst = snapshot.stalls[0]
+    // IDOK-846: every entry, stalled or not, so each platform has a denominator (release canary compares builds).
+    record('entryStall', {ms: worst?.ms ?? 0, total: snapshot.stalls.reduce((sum, s) => sum + s.ms, 0), phase: worst?.phase ?? 'none'})
     if (worst && worst.ms >= SIGNAL_MS) {
       captureSignal('entry_main_thread_stall', {...snapshot}, {fingerprint: ['entry_main_thread_stall', worst.phase]})
     }
