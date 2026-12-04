@@ -13,6 +13,7 @@ import {WS_MALFORMED_CLOSE_CODE,parseWsFrame} from './lib/ws-frame'
 import {poseChannel} from './pose-channel'
 
 import {bindRide,clearRide,isPassenger,receiveRide} from './carpool/state'
+import {myParking,receiveParking,setParkingUid} from './game/room-parking'
 import type {CaptureClientContext, CheatCapturePacket} from './cheat-capture'
 
 function publish(detail:MpStatus){window.dispatchEvent(new CustomEvent('glol:mp-status',{detail}))}
@@ -198,7 +199,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
                 if(!valid())return
               }
               onSetback?.(x,floor,z,code);if(code&&code!=='resume_position')rejectTravel(code)}
-            welcomed=true;arrival='resume'
+            welcomed=true;arrival='resume';setParkingUid(myUid);lastParkingPacket=undefined;nextParkingAt=0
             // 服务端没续上原来的会话：座位也没了（续上时服务端会补发 ride）
             if(!msg.me?.resumed)clearRide()
             // 续连（CDN 掐断后原地接管）：对账而不是清空重建，否则每 44 秒所有人的模型都会销毁再克隆一遍
@@ -210,6 +211,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
           case 'players':
             peers.clear();for(const player of msg.players)peers.add(player)
             attempt=0;update('online',msg.online);break
+          case 'parking':receiveParking(msg.nearby);break
           case 'online':if(welcomed)update('online',msg.online);break
           case 'roster':far=new Map();for(const [id,name,x,z,joinedAt] of msg.players as [string,string,number,number,number][])if(id!==myId)far.set(id,{id,name,x,z,yaw:0,v:0,bike:false,joinedAt,far:true});lastRoster=-Infinity;break
           // 服务端没认可这次上车/上船/起飞：只处理当前这次请求的拒绝，退回步行并对齐到服务端位置
@@ -295,9 +297,15 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     lastMobKey=key
     send({t:'vstate',seq:++mobilitySeq,mode:next.mode,...(next.id?{id:next.id}:{}),x:pose.x,y:pose.y,z:pose.z})
   }
-  function tick(dt:number){if(state!=='online'||!welcomed)return
+  let lastParkingPacket:string|undefined, nextParkingAt=0
+  function tick(dt:number){if(state!=='online'||!welcomed){if(lastParkingPacket!==undefined){setParkingUid(0);lastParkingPacket=undefined}return}
     flushEmote();const pose=getPose(),now=performance.now()
     syncMobility(pose)
+    if(now>=nextParkingAt){
+      nextParkingAt=now+1500
+      const parked=myParking(getMobility?.().id), packet=JSON.stringify(parked)
+      send({t:'parking',...(packet===lastParkingPacket?{}:{parked}),reset:lastParkingPacket===undefined});lastParkingPacket=packet
+    }
     if(now-lastSent>=50 && socket && socket.bufferedAmount<4096){lastSent=now;send({t:'pos',...pose})}
     if(getActivity&&now-lastActCheck>=500){
       lastActCheck=now
@@ -330,7 +338,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   window.addEventListener('glol:cards-send',event=>{const p=(event as CustomEvent<{t?:string}>).detail;if(p?.t==='cards')send(p)})
   return {list:peers.list,vehicle:peers.vehicle,vehicles:peers.vehicles,occupied:peers.occupied,send,emote,status,tick,who:()=>send({t:'who'}),probe:peers.probe,reconnect:manual,
     me:()=>({id:myId,uid:myUid,name:myName}),
-    dispose(){disposed=true;unsubscribe();stop();clearTimeout(timer);clearTimeout(rejoinTimer)
+    dispose(){setParkingUid(0);disposed=true;unsubscribe();stop();clearTimeout(timer);clearTimeout(rejoinTimer)
       bindRide();bindTravel();travelReply?.({ok:false})
       if(socket){const ws=socket;socket=undefined;ws.onopen=ws.onmessage=ws.onclose=ws.onerror=null;try{ws.close(1000,'dispose')}catch{}}
       badge?.remove();window.removeEventListener('glol:avatar-change',avatarChanged);window.removeEventListener('glol:mp-reconnect',manual)

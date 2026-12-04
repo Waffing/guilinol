@@ -29,7 +29,7 @@ export const MOBILE_CONTROL_LABELS: Record<MobileControlId, string> = {
   view: '远近',
   fpv: '第一视角',
   emote: '表情',
-  hail: '叫车',
+  hail: '寻车',
 }
 
 export const MOBILE_CONTROL_SELECTORS: Record<MobileControlId, string> = {

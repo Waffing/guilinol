@@ -1,6 +1,6 @@
 // IDOK-717 acceptance: a shared e-bike ridden flat must not come back through the hail, and a drained one
 // must never cost ¥2. Flow: pay ¥2 → ride to 0% → get off → press F at the same bike (no fee, stays on foot)
-// → hail → mount the delivered bike (¥2, battery usable).
+// → locate a parked bike without moving or charging it.
 //
 //   QA_DIST=<dist built with the private overlay> node scripts/verify-shared-ebike-battery.mjs
 //   BASELINE=1 ...   only report what happens (for the "before" capture on an unfixed build)
@@ -134,29 +134,12 @@ try {
   await shot(page, '02-unlock-drained.png')
   if (again.vehicle === 'bike') await dismount(page)
 
-  // 3. Hail, then mount the delivered bike.
-  const beforeHail = await page.evaluate(() => window.viewer.walk.parked('bike').map(b => b.map(v => Math.round(v * 10))))
+  const parked = () => page.evaluate(() => window.viewer.walk.parked('bike').map(([x,,z])=>`${x}:${z}`).sort())
+  const before = await parked()
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('walk:hail')))
-  await nextFrames(page)
-  const delivered = await page.evaluate(seen => {
-    const known = new Set(seen.map(b => `${b[0]},${b[2]}`))
-    const p = window.viewer.walk.position
-    return window.viewer.walk.parked('bike')
-      .filter(b => !known.has(`${Math.round(b[0] * 10)},${Math.round(b[2] * 10)}`))
-      .sort((a, b) => Math.hypot(a[0] - p.x, a[2] - p.z) - Math.hypot(b[0] - p.x, b[2] - p.z))[0] ?? null
-  }, beforeHail)
-  assert.ok(delivered, 'the hail delivered no bike')
-  // The flat bike is no longer where it was left: the hail took it.
-  report.deliveredFromFlatBike = await page.evaluate(f => !window.viewer.walk.parked('bike')
-    .some(b => Math.hypot(b[0] - f[0], b[2] - f[2]) < .3), flat)
-  await walkToBike(page, delivered, 'e2e-717-hailed')
-  const beforeMount = await money()
-  await mount(page)
-  await page.evaluate(() => {for (let i = 0; i < 6; i++) window.viewer.walk.tick(1 / 60)})
-  await nextFrames(page)
-  report.hailed = await page.evaluate(() => ({battery: window.viewer.walk.ebike.state?.battery ?? null}))
-  report.hailed.paid = beforeMount - await money()
-  await shot(page, '03-hailed-bike.png')
+  await page.waitForSelector('.atlas:not([hidden])',{timeout:90000})
+  assert.deepEqual(await parked(),before,'locating a bike must not relocate any bike')
+  await shot(page,'03-locate-bike.png')
   report.errors = errors
   console.log('IDOK-717 report', JSON.stringify(report))
 
@@ -165,9 +148,6 @@ try {
     assert.equal(again.paid, 0, 'a drained shared e-bike must not cost ¥2')
     assert.equal(again.vehicle, 'foot', 'a drained shared e-bike must not be unlocked')
     assert.match(again.toast, /没电了/)
-    assert.equal(report.deliveredFromFlatBike, false, 'the hail must not bring back the bike just ridden flat')
-    assert.ok(report.hailed.battery >= 30, `the hailed bike must have a usable battery, got ${report.hailed.battery}`)
-    assert.equal(report.hailed.paid, 2)
     assert.deepEqual(errors, [])
     console.log('IDOK-717 SHARED E-BIKE BATTERY PASSED')
   }

@@ -239,6 +239,9 @@ function sanitizePersonalVehicle(idKey: string, raw: unknown, nowMs: number): Ow
     modelId,
     ...(typeof raw.nickname === 'string' && raw.nickname.trim() ? {nickname: raw.nickname.trim().slice(0, 24)} : {}),
     purchasedAt,
+    ...(isPlainObject(raw.parking) && [raw.parking.x,raw.parking.y,raw.parking.z,raw.parking.yaw].every(Number.isFinite)
+      ? {parking:{x:Number(raw.parking.x),y:Number(raw.parking.y),z:Number(raw.parking.z),yaw:Number(raw.parking.yaw)}} : {}),
+    ...(typeof raw.lastRiddenAt==='number' && Number.isFinite(raw.lastRiddenAt) ? {lastRiddenAt: raw.lastRiddenAt} : {}),
     batteryPct: clampPct(raw.batteryPct, 100),
     durabilityPct: clampPct(raw.durabilityPct, 100),
     odometerKm: clampNonNegativeFloat(raw.odometerKm, 0),

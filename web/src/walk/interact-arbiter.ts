@@ -37,6 +37,8 @@ export interface VehicleCandidateSnapshot {
   ownership?: 'shared' | 'personal' | 'test_ride'
   ebikeTier?: 'shared' | 'normal'
   alreadyUnlocked?: boolean
+  /** Another room player's parked personal e-bike: shown, never rideable. */
+  foreign?: boolean
 }
 
 export interface BoatCandidateSnapshot {
@@ -235,7 +237,9 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
         ? '开车'
         : v.kind === 'bicycle'
           ? '骑单车'
-          : v.ownership === 'personal'
+          : v.foreign
+            ? '别人的电动车'
+            : v.ownership === 'personal'
             ? '骑我的电摩'
             : ctx.soloEnabled && v.ownership !== 'test_ride'
               ? v.alreadyUnlocked

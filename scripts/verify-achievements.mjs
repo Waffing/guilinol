@@ -272,7 +272,7 @@ try {
     fire('fishing:bag-full', {}); fire('fishing:bag-full', {})
     for (const phase of ['start', 'impact', 'rest']) fire('walk:ebike-tipover', {phase})
     fire('walk:boat-light', {lit: true}); fire('walk:boat-light', {lit: false})
-    fire('walk:hail', {}); fire('glol:bike-hailed')
+    fire('walk:hail', {}); fire('glol:bike-located')
     fire('crowd:bump', {})
     for (let i = 0; i < 6; i++) fire('walk:knockdown-mash', {})
     fire('mifen:cooking-stage', {}); fire('glol:mifen-station')

@@ -180,6 +180,13 @@ export function play(host:Host) {
     // ask whether the site was redeployed under us (old chunks 404 after a release) so the player can refresh.
     mapRetryAt = pulse+Math.min(60,10*2**mapFailures++); mapRequested = false; checkForUpdate(true); return undefined}).finally(done)}
   let mapFailures = 0, mapRetryAt = 2.5
+  window.addEventListener('walk:locate-bike',async event=>{
+    const target=(event as CustomEvent<{x:number;z:number;name:string}>).detail
+    const view=await ensureMap()
+    if(!view){window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'地图载入失败，请稍后重试'}}));return}
+    view.open(); view.focus(target.x,target.z); view.setNavTarget(target)
+    window.dispatchEvent(new CustomEvent('glol:bike-located'))
+  })
   const loadMap = ()=>void ensureMap(true)
   let mapRequested = !(host.manifest as {atlas?:unknown}).atlas
   // IDOK-656: 反馈常驻左上匾，接在「复位」右边（main.ts 先挂好复位），不再收在工具册页里。

@@ -57,7 +57,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     +'<button class="btn-gear-up" type="button" aria-label="升挡">+挡</button>'
     +'<button class="btn-gear-down" type="button" aria-label="降挡">-挡</button>'
     +'<button class="btn-tuck" type="button" aria-label="深压弯" aria-pressed="false">压弯</button>'
-    +'<button class="btn-hail" type="button" aria-label="叫一辆附近的共享电车">叫车</button>'
+    +'<button class="btn-hail" type="button" aria-label="查看电动车位置和路线">寻车</button>'
     +'<button class="btn-getup" type="button" aria-label="连点爬起来">'
     +'<svg class="getup-ring" viewBox="0 0 120 120" aria-hidden="true">'
     +'<circle class="getup-track" cx="60" cy="60" r="50"/>'

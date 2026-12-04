@@ -336,6 +336,7 @@ export type Actor = {
   ticketReceiveAnimUntil?:number,ticketReceiveAnimDuration?:number,ticketReceiveAnimActive?:boolean,ticketReceiveAnimElapsed?:number,
   postTicketSlowUntil?:number,
   ghostPassUntil?:number,
+  headOnPass?:{other:Actor;dir:1|-1},
   /** IDOK-676: lane side a fleeing rider keeps to; whether it stands for the officer; whether `dodge` carries `encroachOffset` (pulled over). */
   fleeSide?:-1|1,officerHold?:boolean,encroachInDodge?:boolean,
   pendingRecycle?:boolean,recycleHeadingX?:number,recycleHeadingZ?:number,recycleSpeed?:number,
@@ -4380,6 +4381,8 @@ export class Traffic {
       if(actor.unstickBackUntil!==undefined&&this.time>=actor.unstickBackUntil)actor.unstickBackUntil=undefined
 
       let headOnDodgeDir:0|1|-1=0
+      const previousPass=actor.headOnPass
+      actor.headOnPass=undefined
       let minX:number,maxX:number,minZ:number,maxZ:number
       if(person){
         minX=actor.x-4.2;maxX=actor.x+4.2;minZ=actor.z-4.2;maxZ=actor.z+4.2
@@ -4479,22 +4482,28 @@ export class Traffic {
           }
 
           let ghostActive=!protectedView&&actor.ghostPassUntil!==undefined&&this.time<actor.ghostPassUntil
-          const oppositeScooters=!this.cityFlowEnabled&&actor.kind==='scooter'&&otherIsNpc&&other.kind==='scooter'&&align<-0.5
+          const opposingRiders=actor.kind==='scooter'&&otherIsNpc&&other.kind==='scooter'&&align<-0.5
+          const oppositeScooters=opposingRiders&&actor.track===other.track&&Boolean(actor.wrongWay)!==Boolean(other.wrongWay)&&(!this.dutyConfig.constrainActorPosition||((actor.dutyState==='normal'&&other.dutyState==='normal')&&(lateral<0.35||previousPass?.other===other)))
+          if(oppositeScooters)ghostActive=false
           const latCorridor=oppositeScooters
-            ?0.42
-            :align<-0.5
+            ?actor.halfWidth+oHalfSide+0.08
+            :opposingRiders&&!this.cityFlowEnabled?0.42:align<-0.5
               ?(actor.halfWidth+oHalfSide+0.08)
               :(actor.halfWidth+oHalfSide+(actor.kind==='scooter'&&otherIsNpc&&other.kind==='scooter'?0.16:0.28))
 
           if(!ghostActive&&align<-0.6){
             // Head-on encounter: in cityFlow steer AWAY physically; outside cityFlow preserve legacy ghostPassUntil fallback
-            if(ahead>-1.5&&ahead<22&&lateral<(oppositeScooters?0.42:actor.halfWidth+oHalfSide+0.25)){
-              if(this.cityFlowEnabled){
+            if(ahead>-(oppositeScooters?actor.halfLength+oHalfAlong:1.5)&&ahead<22&&(oppositeScooters&&previousPass?.other===other||lateral<(opposingRiders&&!this.cityFlowEnabled&&!oppositeScooters?0.42:actor.halfWidth+oHalfSide+0.25))){
+              if(this.cityFlowEnabled||oppositeScooters){
                 const sSide=dz*dirX-dx*dirZ // >0 means other is to our right in travel frame
                 const awayInTravel:1|-1=Math.abs(sSide)<=0.25?1:(sSide>0?-1:1)
                 // Convert travel-frame right (+1)/left (-1) to track-frame `dodge` (track right is +1; when reverse, travel right is track -1)
                 headOnDodgeDir=reverse?(-awayInTravel as 1|-1):awayInTravel
-                if(!protectedView&&otherIsNpc&&actor.waitingSince!==undefined&&this.time-actor.waitingSince>=4.0){
+                if(oppositeScooters){
+                  if(previousPass?.other===other)headOnDodgeDir=previousPass.dir
+                  actor.headOnPass={other,dir:headOnDodgeDir}
+                }
+                if(!oppositeScooters&&!protectedView&&otherIsNpc&&actor.waitingSince!==undefined&&this.time-actor.waitingSince>=4.0){
                   actor.ghostPassUntil=Math.max(actor.ghostPassUntil??0,this.time+2.4)
                   actor.waitingFor=undefined;actor.waitingSince=undefined;ghostActive=true
                 }
@@ -4504,7 +4513,7 @@ export class Traffic {
               }
             }
           }
-          if(!this.cityFlowEnabled&&!ghostActive&&otherIsNpc&&actor.laneCompliant===false&&ahead>0&&lateral<latCorridor&&actor.waitingSince!==undefined&&this.time-actor.waitingSince>=3.0&&(align<-0.2||!this.signal.has(track.to)||this.phase(track)==='green')){
+          if(!oppositeScooters&&!this.cityFlowEnabled&&!ghostActive&&otherIsNpc&&actor.laneCompliant===false&&ahead>0&&lateral<latCorridor&&actor.waitingSince!==undefined&&this.time-actor.waitingSince>=3.0&&(align<-0.2||!this.signal.has(track.to)||this.phase(track)==='green')){
             actor.ghostPassUntil=Math.max(actor.ghostPassUntil??0,this.time+2.4)
             actor.waitingFor=undefined;actor.waitingSince=undefined;ghostActive=true
           }
@@ -4701,7 +4710,7 @@ export class Traffic {
       // Apply physical away-from-oncoming steering during head-on encounters (even while stopped nose-to-nose so both separate!)
       if(!person&&headOnDodgeDir!==0&&!passing){
         const targetDodge=headOnDodgeDir*1.15
-        const stepLat=2.0*dt
+        const stepLat=(this.dutyConfig.active?0.36:2.0)*dt
         const diff=targetDodge-actor.dodge
         const moveLat=Math.max(-stepLat,Math.min(stepLat,diff))
         const candDodge=actor.dodge+moveLat

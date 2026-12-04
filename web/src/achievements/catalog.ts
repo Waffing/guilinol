@@ -202,7 +202,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   {id: 'punch_50', name: '街头拳手', category: 'city', desc: '出拳命中 50 次', points: 20, title: '街头拳手', goal: 50, unit: '次', progress: c('punches')},
   {id: 'ebike_tipover', name: '两轮也有脾气', category: 'city', desc: '电动车侧翻 3 次', points: 10, title: '扶车高手', goal: 3, unit: '次', hidden: true, hint: '两轮也有脾气', progress: c('ebikeTipovers')},
   {id: 'boat_light', name: '夜航灯', category: 'city', desc: '点亮船灯 5 次', points: 10, title: '夜航灯', goal: 5, unit: '次', progress: c('boatLights')},
-  {id: 'hail_10', name: '招车达人', category: 'city', desc: '招来共享电车 10 次', points: 15, title: '招车达人', goal: 10, unit: '次', progress: c('hails')},
+  {id: 'hail_10', name: '招车达人', category: 'city', desc: '查看电动车位置 10 次', points: 15, title: '招车达人', goal: 10, unit: '次', progress: c('hails')},
   {id: 'crowd_bump', name: '人潮擦肩', category: 'city', desc: '撞到行人 20 次', points: 10, title: '人潮中人', goal: 20, unit: '次', hidden: true, hint: '热闹的街，难免擦肩', progress: c('crowdBumps')},
   {id: 'bag_full', name: '鱼篓爆满', category: 'city', desc: '鱼篓装满 3 次', points: 15, title: '满载而归', goal: 3, unit: '次', progress: c('bagFull')},
 

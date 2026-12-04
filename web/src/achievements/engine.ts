@@ -714,7 +714,7 @@ function boot() {
     ['fishing:bag-full', v => { if (!bagWasFull) v.bagFull += 1; bagWasFull = true }], // 满着再收鱼还会发
     ['walk:ebike-tipover', (v, d) => { if (d.phase === 'start') v.ebikeTipovers += 1 }], // 一次侧翻有三个阶段
     ['walk:boat-light', (v, d) => { if (d.lit) v.boatLights += 1 }],
-    ['glol:bike-hailed', v => { v.hails += 1 }],
+    ['glol:bike-located', v => { v.hails += 1 }],
     ['crowd:bump', v => { v.crowdBumps += 1 }],
     ['walk:knockdown-mash', v => { if (!mashed) v.knockdownMas += 1; mashed = true }], // 一次倒地只算一次
     ['glol:mifen-station', v => { v.cookingStages += 1 }],

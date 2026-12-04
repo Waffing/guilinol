@@ -72,6 +72,8 @@ export interface OwnedPersonalEbike {
   modelId: PersonalEbikeModelId
   nickname?: string
   purchasedAt: number
+  parking?: {x:number; y:number; z:number; yaw:number}
+  lastRiddenAt?: number
   batteryPct: number // 0..100
   durabilityPct: number // 0..100
   odometerKm: number

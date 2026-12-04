@@ -37,6 +37,8 @@ import type {BoatCandidateSnapshot, VehicleCandidateSnapshot} from './interact-a
 import {soloServices} from '../game/play-mode'
 import {PERSONAL_EBIKE_MODELS} from '../game/catalog'
 import {getShop} from '../game/shops'
+import {parkingOf,lastRidden} from '../game/bike-location'
+import {nearbyParking,parkingUid} from '../game/room-parking'
 import {isPointInQuietZone} from '../game/quiet-zones'
 import {emit, getState, setActiveTestRide, setActiveWorldInstanceId, setSummonCooldownUntil,
   type PersistedEbikeVisual, type PersonalEbikeModelId, type VehicleOwnership} from '../game/state'
@@ -85,9 +87,9 @@ const ROADSIDE_BATTERY_KEY = 'glol.ebike.batteries.v1'
 const MAX_PERSISTED_BATTERIES = 50
 // IDOK-717: the operator swaps the battery of a shared e-bike that has stood drained for this long.
 const SHARED_BATTERY_SWAP_MS = 20 * 60 * 1000
-// A shared e-bike below this cannot be unlocked (no fee is taken); the hail never delivers one below SHARED_HAIL_MIN_BATTERY.
+// A shared e-bike below this cannot be unlocked (no fee is taken).
 const SHARED_UNLOCK_MIN_BATTERY = 5
-const SHARED_HAIL_MIN_BATTERY = 30
+
 const bikeCoordKey = (x: number, z: number) => `${Math.round(x * 10)},${Math.round(z * 10)}`
 const isVerifySilentMode = () =>
   typeof location !== 'undefined' && (() => {
@@ -277,7 +279,7 @@ export async function vehicles(
     options?: {shared?: boolean; visual?: Partial<PersistedEbikeVisual>},
   ) => T.Mesh
 
-  let activePersonalMesh: T.Mesh | null = null
+  const personalMeshes = new Map<string,T.Mesh>()
   let activeTestRideMesh: T.Mesh | null = null
   let sharedRideSessionId = 0
   const sharedUnlockBootNonce = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
@@ -332,17 +334,6 @@ export async function vehicles(
       100
     )
   }
-  /** Operator battery swap: the bike is full again everywhere its battery is remembered (IDOK-717). */
-  function swapSharedBattery(mesh: T.Object3D) {
-    const coordKey = mesh.userData.coordKey as string | undefined
-    const state = bikeStates.get(mesh)
-    if (state) bikeStates.set(mesh, {...state, batteryPct: 100})
-    const coordState = coordKey ? bikeCoordStates.get(coordKey) : undefined
-    if (coordKey && coordState) bikeCoordStates.set(coordKey, {...coordState, batteryPct: 100})
-    mesh.userData.battery = 100
-    persistRoadsideBattery((mesh.userData.spawnCoordKey as string | undefined) ?? coordKey, 100, true)
-  }
-
   const parkedCells = new WeakMap<T.Group, ParkedBatches>()
   const pickupHandles=new WeakMap<T.Object3D,()=>void>()
   const pickupSolids=new WeakMap<T.Object3D,Solid>()
@@ -633,7 +624,9 @@ export async function vehicles(
             : '扶起电动车'
           : activeTarget.name === 'bicycle'
             ? '骑单车'
-            : activeTarget.userData.ownership === 'personal'
+            : activeTarget.userData.foreignBike
+              ? '别人的电动车'
+              : activeTarget.userData.ownership === 'personal'
               ? '骑我的电摩'
               : isSoloActive() && targetOwnership !== 'test_ride'
                 ? targetUnlocked
@@ -798,7 +791,8 @@ export async function vehicles(
     return mesh
   }
 
-  function despawnPersonalMesh() {
+  function despawnPersonalMesh(vehicleId:string) {
+    const activePersonalMesh=personalMeshes.get(vehicleId)
     if (!activePersonalMesh) return
     const id = activePersonalMesh.userData.instanceId as string | undefined
     const saved = bikeStates.get(activePersonalMesh)
@@ -810,7 +804,7 @@ export async function vehicles(
     if (nearBike === activePersonalMesh) nearBike = null
     if (nearDownedBike === activePersonalMesh) nearDownedBike = null
     detachMeshFromCells(activePersonalMesh)
-    activePersonalMesh = null
+    personalMeshes.delete(vehicleId)
   }
 
   function despawnTestRideMesh() {
@@ -829,6 +823,7 @@ export async function vehicles(
   // IDOK-839：附近玩家正在用的路边车（按车位编号），本地那一份先藏起来，也不能再上
   let occupied: ReadonlySet<string> = new Set()
   const spotOf = (mesh: T.Object3D | null) => {
+    if(parkingUid && mesh?.userData.ownership==='personal')return mesh.userData.foreignBike ?? `own:${parkingUid}:${mesh.userData.instanceId}`
     const key = mesh?.userData.spawnCoordKey as string | undefined
     return mesh && key && mesh.userData.ownership !== 'personal' && mesh.userData.ownership !== 'test_ride' ? `spot:${mesh.name}:${key}` : null
   }
@@ -890,6 +885,10 @@ export async function vehicles(
     let unsupportedInfo: UnsupportedDismountInfo | null = null
     if (bike) {
       delete bike.userData.sharedUnlockSession
+      if (bike.userData.ownership==='personal') {
+        const {x,y,z}=bike.position
+        soloServices()?.commerce.updatePersonalVehicleTelemetry(bike.userData.instanceId,{parking:{x,y,z,yaw:bikeCtrl.heading}},true)
+      }
       const isEbike = bikeCtrl.kind === 'bike'
       if (bike.userData.damaged) {
         // P1-1: 摔车报废后起身前离开 walk 直接运营回收，防止直立停回原地变僵尸报废车
@@ -1042,6 +1041,7 @@ export async function vehicles(
   }
 
   function mountBikeMesh(target: T.Object3D, forceBoard = false): boolean {
+    if(target.userData.foreignBike){window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'这是别人的电动车',ms:2400}}));return false}
     // A roadside record that has already been taken has no cell left; refuse before anything is charged (IDOK-449).
     if (!(target instanceof T.Mesh) && !target.parent) return false
     if (target.userData.damaged) {
@@ -1068,8 +1068,8 @@ export async function vehicles(
       // IDOK-717: never take ¥2 for a drained shared e-bike; point the player to another bike or the hail instead.
       if (!wasAlreadyUnlocked && sharedBatteryOf(target) < SHARED_UNLOCK_MIN_BATTERY) {
         const text = isSoloActive()
-          ? '这辆共享电动车没电了，未扣费。换一辆，或召唤一辆有电的车'
-          : '这辆共享电动车没电了，换一辆或召唤一辆有电的车'
+          ? '这辆共享电动车没电了，未扣费。请查看其他共享车的位置'
+          : '这辆共享电动车没电了，请查看其他共享车的位置'
         window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text, ms: 2600}}))
         return false
       }
@@ -1157,6 +1157,7 @@ export async function vehicles(
         window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text: unlockDecision.message, ms: 2400}}))
       }
     }
+    if (ownership==='personal') soloServices()?.commerce.updatePersonalVehicleTelemetry(bike.userData.instanceId,{lastRiddenAt:Date.now()},true)
     saveBikeInstanceState(bike, {parkLocked: bikeCtrl.parkLocked, kickstandDown: bikeCtrl.kickstandDown})
     syncHud()
     return true
@@ -1284,6 +1285,7 @@ export async function vehicles(
         distance,
         ...(tier ? {ebikeTier: tier} : {}),
         ...(ownership ? {ownership} : {}),
+        ...(mesh.userData.foreignBike ? {foreign: true} : {}),
         ...(alreadyUnlocked !== undefined ? {alreadyUnlocked} : {}),
       }
     }
@@ -1306,7 +1308,27 @@ export async function vehicles(
     }
   }
 
+  let syncedGarage: ReturnType<typeof getState>['garage']['vehicles'] | undefined
+  let lastRoomParking:typeof nearbyParking|undefined
+  const roomMeshes=new Map<string,T.Mesh>()
   function nearby(x: number, z: number, footY?: number) {
+    if(lastRoomParking!==nearbyParking){
+      lastRoomParking=nearbyParking
+      for(const mesh of roomMeshes.values())mesh.removeFromParent()
+      roomMeshes.clear()
+      for(const parked of nearbyParking){
+        const mesh=makeVehicleMesh('bike',parked.model==='city_range'?2:parked.model==='xiangshan_gt'?3:0)
+        mesh.userData.ownership='personal';mesh.userData.foreignBike=parked.id
+        mesh.position.set(parked.x,parked.y,parked.z);mesh.rotation.set(0,parked.yaw,KICKSTAND_REST_ROLL_RAD,'YXZ')
+        store(mesh);roomMeshes.set(parked.id,mesh)
+      }
+    }
+    const vehicles=isSoloActive()?getState().garage.vehicles:undefined
+    if (vehicles!==syncedGarage) {
+      syncedGarage=vehicles
+      for (const id of personalMeshes.keys()) if (!vehicles?.[id]) despawnPersonalMesh(id)
+      for (const id of Object.keys(vehicles??{})) if (!personalMeshes.has(id)) spawnPersonalBikeAtBay('shop_shizijie_ebike',id,true)
+    }
     if (!bike && activeUnlockedShared?.mesh) {
       const distToUnlocked = Math.hypot(activeUnlockedShared.mesh.position.x - x, activeUnlockedShared.mesh.position.z - z)
       if (!Number.isFinite(distToUnlocked) || distToUnlocked > 14) {
@@ -1489,7 +1511,7 @@ export async function vehicles(
     const ownedBike = gs.garage.vehicles[targetId]
     const spot = summonSpot(playerPos,playerYaw)
     if (!spot) return {ok:false,code:'NO_SAFE_SPOT'}
-    despawnPersonalMesh()
+    despawnPersonalMesh(ownedBike.id)
     const bikeYaw = playerYaw + Math.PI * 0.5
     const mesh = buildPersonalOrTestMesh(
       'personal',
@@ -1504,7 +1526,8 @@ export async function vehicles(
       ownedBike.upgrades,
       ownedBike.visual,
     )
-    activePersonalMesh = mesh
+    personalMeshes.set(ownedBike.id,mesh)
+    soloServices()?.commerce.updatePersonalVehicleTelemetry(ownedBike.id,{parking:{...spot,yaw:bikeYaw}},true)
     attachMeshToCell(mesh)
     setActiveWorldInstanceId(ownedBike.id)
     setSummonCooldownUntil(now + SUMMON_COOLDOWN_MS)
@@ -1570,42 +1593,14 @@ export async function vehicles(
     return spot
   }
 
-  function hailBike(playerPos: {x:number;y:number;z:number}, playerYaw:number) {
-    if (!active || car || bike || route >= 0 || freeBoats?.active || env?.isFootAnimBusy?.() || isPointInQuietZone(playerPos.x,playerPos.z)) return false
-    const spot = summonSpot(playerPos,playerYaw)
-    if (!spot) return false
-    // IDOK-717: dispatch the nearest bike with a usable battery; the one just ridden flat is usually the nearest.
-    let closest: T.Object3D | undefined, best = Infinity
-    let charged: T.Object3D | undefined, bestCharged = Infinity
-    for (const cell of visibleCells) for (const record of cell.children) {
-      if (record.name !== 'bike' || (!isSoloActive() && !record.userData.shared) || !record.userData.parkedModel || record.userData.downed || record.userData.damaged || record.userData.ownership !== 'shared') continue
-      const distance = Math.hypot(record.position.x-playerPos.x,record.position.z-playerPos.z)
-      if (distance<best) { best=distance; closest=record }
-      if (distance<bestCharged && sharedBatteryOf(record) >= SHARED_HAIL_MIN_BATTERY) { bestCharged=distance; charged=record }
-    }
-    const pick = charged ?? closest
-    if (!pick) return false
-    const lowBattery = sharedBatteryOf(pick) < SHARED_HAIL_MIN_BATTERY
-    const unit=takeRecord(pick)
-    // Only drained bikes in range: the operator swaps the battery before delivering it.
-    if (lowBattery) swapSharedBattery(unit)
-    const nextType = resolveEffectiveRoadsideType((unit.userData.paint as number | undefined) ?? 0, 'shared', undefined, unit.userData.vehicleType)
-    unit.userData.vehicleType = nextType
-    unit.userData.ebikeTier = nextType
-    unit.userData.shared = nextType === 'shared'
-    relocateParkedBike(unit,spot.x,spot.y,spot.z,playerYaw)
-    nearby(playerPos.x,playerPos.z,playerPos.y)
-    return true
-  }
-
-  function spawnPersonalBikeAtBay(shopId: string, vehicleId: string): boolean {
+  function spawnPersonalBikeAtBay(shopId: string, vehicleId: string, restore=false): boolean {
     if (!soloServices()) return false
     const shop = getShop(shopId)
     const ownedBike = getState().garage.vehicles[vehicleId]
     if (!shop?.deliveryBay || !ownedBike) return false
-    const bay = shop.deliveryBay
+    const bay = (restore && parkingOf(ownedBike)) || shop.deliveryBay
     const y = env?.supportYAt?.(bay.x, bay.z, bay.y) ?? bay.y
-    despawnPersonalMesh()
+    despawnPersonalMesh(ownedBike.id)
     const mesh = buildPersonalOrTestMesh(
       'personal',
       ownedBike.id,
@@ -1619,13 +1614,15 @@ export async function vehicles(
       ownedBike.upgrades,
       ownedBike.visual,
     )
-    activePersonalMesh = mesh
+    personalMeshes.set(ownedBike.id,mesh)
+    if (!restore) soloServices()?.commerce.updatePersonalVehicleTelemetry(ownedBike.id,{parking:{...bay,y}},true)
     attachMeshToCell(mesh)
     setActiveWorldInstanceId(ownedBike.id)
     return true
   }
 
   function refreshPersonalBikeVisual(vehicleId: string): boolean {
+    const activePersonalMesh=personalMeshes.get(vehicleId)
     const ownedBike = getState().garage.vehicles[vehicleId]
     if (!ownedBike) return false
     if (activePersonalMesh && activePersonalMesh.userData.instanceId === vehicleId) {
@@ -1887,7 +1884,25 @@ export async function vehicles(
     relocateParkedBike,
     parkRolledCar,
     summonPersonalBike,
-    hailBike,
+    locateBike(x:number,z:number) {
+      const owned=isSoloActive() && lastRidden(getState().garage.vehicles)
+      if (owned) {
+        const pose=parkingOf(owned)
+        return pose && {x:pose.x,z:pose.z,name:'我的电动车'}
+      }
+      let nearest:{x:number;z:number;name:string}|undefined, best=Infinity
+      const consider=(px:number,pz:number)=>{
+        const distance=(px-x)**2+(pz-z)**2
+        if(distance<best){best=distance; nearest={x:px,z:pz,name:'最近共享电动车'}}
+      }
+      for(const cell of cells.values()) {
+        for(const {kind,row,shared,spawnKey} of cell.pending) if(kind==='bike'&&(isSoloActive()||shared)&&!occupied.has(`spot:bike:${spawnKey??bikeCoordKey(row[0],row[2])}`)) consider(row[0],row[2])
+        for(const child of cell.group?.children??[]) if(child.name==='bike'&&child.userData.ownership==='shared'&&(isSoloActive()||child.userData.shared)&&!child.userData.damaged&&!takenByPeer(child)) consider(child.position.x,child.position.z)
+      }
+      const decor=env?.stream.batches.nearestBike(x,z,undefined,Math.sqrt(best))
+      if(decor)consider(decor.x,decor.z)
+      return nearest
+    },
     spawnPersonalBikeAtBay,
     refreshPersonalBikeVisual,
     startTestRide,

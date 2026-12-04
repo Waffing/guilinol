@@ -2075,7 +2075,7 @@ test('IDOK-539 API-4: duty story-mode override API dynamically raises regional v
   }
 })
 
-test('IDOK-539 FIX-1: head-on stuck opposing scooters receive sustained ghostPassUntil and pass cleanly without 1-tick re-freeze deadlock', () => {
+test('opposing scooters physically separate and pass without ghosting', () => {
   const graph = makeStraightCorridorGraph()
   const sim = new Traffic(graph, makeSeededRng(53911), 10, {
     classes: ['cycleway'],
@@ -2120,14 +2120,13 @@ test('IDOK-539 FIX-1: head-on stuck opposing scooters receive sustained ghostPas
 
   let sawGhostPass = false
   for (let i = 0; i < 180; i++) {
-    // Keep same lateral line so head-on stall definitely triggers ghostPassUntil
-    rev.dodge = 0.55
     sim.step(0.05, {x: 26, y: 151.7, z: 5})
+    if(Math.abs(fwd.x-rev.x)<fwd.halfLength+rev.halfLength) assert.ok(Math.abs(fwd.z-rev.z)>=fwd.halfWidth+rev.halfWidth)
     if ((fwd.ghostPassUntil ?? 0) > sim.time || (rev.ghostPassUntil ?? 0) > sim.time) {
       sawGhostPass = true
     }
   }
-  assert.equal(sawGhostPass, true, 'head-on stuck scooters must activate sustained ghostPassUntil to break deadlock')
+  assert.equal(sawGhostPass, false)
   assert.ok(fwd.dist > 45, `forward scooter must pass cleanly past head-on opponent, got dist=${fwd.dist.toFixed(2)}`)
   assert.ok(rev.dist < 10, `reverse scooter must pass cleanly past head-on opponent, got dist=${rev.dist.toFixed(2)}`)
 })

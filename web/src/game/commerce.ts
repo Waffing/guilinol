@@ -844,7 +844,7 @@ export function selectActivePersonalVehicle(vehicleId: string): boolean {
  */
 export function updatePersonalVehicleTelemetry(
   vehicleId: string,
-  patch: {batteryPct?: number; durabilityPct?: number; deltaOdometerKm?: number},
+  patch: {batteryPct?: number; durabilityPct?: number; deltaOdometerKm?: number; parking?:OwnedPersonalEbike['parking']; lastRiddenAt?:number},
   immediate = false,
 ): boolean {
   const baseSave = getActiveSaveSnapshot()
@@ -852,6 +852,8 @@ export function updatePersonalVehicleTelemetry(
   if (!existing) return false
   const nextSave = cloneSave(baseSave)
   const target = nextSave.garage.vehicles[vehicleId]
+  if (patch.parking) target.parking = {...patch.parking}
+  if (patch.lastRiddenAt !== undefined) target.lastRiddenAt = patch.lastRiddenAt
   if (patch.batteryPct !== undefined && Number.isFinite(patch.batteryPct)) {
     target.batteryPct = Math.max(0, Math.min(100, +patch.batteryPct.toFixed(2)))
   }
