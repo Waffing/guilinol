@@ -4,7 +4,7 @@
 
 ## 完成状态（2026-12-04，IDOK-659 / IDOK-827）
 
-世界包 `world-26b9c61b165f` 以线上 `world-1c9d45b96a59` 为底叠加本批地标，随定时发版上线。表中“进包”指模型和世界文件都在这一包里。
+第一包 `world-26b9c61b165f`（12-04 已上线）、第二包 `world-e930e9b3aec4`（随 12-04 之后的定时发版上线）。表中“进包”指模型和世界文件都已进入这两包之一。
 
 | 序号 | 地标 | 状态 | 地标 id |
 |---:|---|---|---|
@@ -13,12 +13,12 @@
 | 3 | 临桂市政中心 | 进包 | `lingui_civic` |
 | 4 | 桂林国际会展中心（临桂新馆） | 进包 | `lingui_expo` |
 | 5 | 桂林北站（含正面立面、进站厅） | 进包 | `guilin_north_station` |
-| 6 | 穿山公园·塔山 | 穿山入口进包；塔山寿佛塔、小东江岸接地审计未过，待 IDOK-894 修正后下一包；月岩缺西峰，另排 | `chuanshan_gate` |
+| 6 | 穿山公园·塔山 | 穿山入口进第一包；塔山寿佛塔、小东江岸经 IDOK-894 修正后进第二包；月岩缺西峰，另排 | `chuanshan_gate`、`shoufo_pagoda`、`xiaodongjiang_bank` |
 | 7 | 净瓶山大桥 | 进包 | `jingpingshan_bridge` |
 | 8 | 甑皮岩遗址公园 | 博物馆进包；遗址洞棚无可靠定位，未建 | `zengpiyan_museum` |
 | 9 | 龙门大桥 | 进包 | `longmen_bridge` |
 | 10 | 桂林塔 | 进包 | `guilin_pagoda` |
-| 11 | 飞虎队遗址公园 | 在做（IDOK-824） | |
+| 11 | 飞虎队遗址公园 | 纪念馆和 C-47 展机进第二包 | `flying_tigers_museum`、`flying_tigers_transport` |
 | 12 | 虞山公园 | 虞帝庙、西门、虞山桥进包；五福塔无可靠定位，未建 | `yudi_temple`、`yushan_gate`、`yushan_bridge` |
 | 13 | 芦笛岩 | 芳莲池水榭、洞口平台进包；景区牌坊无可靠定位，未建 | `fanglian_pavilion`、`ludi_entrance` |
 | 14 | 北极广场 | 进包 | `beiji_square` |
@@ -26,12 +26,12 @@
 | 16 | 甲天下广场老会展 | 进包 | `jiatianxia_hall` |
 | 17 | 漓江桥 | 进包 | `lijiang_bridge` |
 | 18 | 七星公园核心节点 | 桂海碑林入口、七星路驼峰门、骆驼山池岸进包 | `guihai_gate`、`qixing_tuofeng_gate` |
-| 19 | 西山公园 | 在做（IDOK-822） | |
-| 20 | 桃花江·鲁家村 | 在做（IDOK-822） | |
+| 19 | 西山公园 | 西南门、九曲桥和隐山崖面进第二包 | `xishan_park` |
+| 20 | 桃花江·鲁家村 | 未做（IDOK-822 只交付了西山） | |
 | 21 | 靖江王陵 | 庄简王陵陵门、神道进包 | `jingjiang_tomb` |
 | 22 | 尧山 | 索道下站进包；下站和山顶在开放边界外，扩边另开单 | `yao_station` |
-| — | 桂林西站 | 在做（IDOK-825，扩边） | |
-| — | B 级 8 处 | 在做（IDOK-824） | |
+| — | 桂林西站 | 开放区扩 11 块，站房和站前广场进第二包（IDOK-889） | `guilin_west_station` |
+| — | B 级 8 处 | 叠彩球场、桂医北门进第二包；其余在做（IDOK-824） | `diecai_courts`、`guiyi_north_gate` |
 
 其余已完成、不需要世界包的：中山中学城北校区（`zhongshan_north`，客户端加载）、南洲大桥、信义桥、西门桥、客世界。
 
