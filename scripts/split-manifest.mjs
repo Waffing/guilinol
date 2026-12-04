@@ -7,7 +7,7 @@ import {join,relative} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {gzipSync} from 'node:zlib'
 
-export const tunnelFields=['stations','joints','footprint','wallTop']
+export const tunnelFields=['stations','joints','footprint','wallTop','crossingFloor']
 const tileFields=['stationPaving','roadbeds']
 
 /** Same reach as nearbyTunnels() in station-tunnels.ts, so a hydrated tile can answer every query inside it. */

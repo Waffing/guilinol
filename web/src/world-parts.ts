@@ -5,7 +5,7 @@ import type {StationPavingStyle} from './street-worker'
 // IDOK-627: scripts/split-manifest.mjs moves the bulky per-tile records out of manifest.json. A tile that has some carries
 // {part} in its stationPaving slot; a manifest that was never split (development, older deployments) has no marker.
 export interface PartMarker {part?:string; tunnels?:1}
-type TunnelPart=Pick<Tunnel,'joints'|'footprint'|'wallTop'|'stations'>
+type TunnelPart=Pick<Tunnel,'joints'|'footprint'|'wallTop'|'stations'|'crossingFloor'>
 interface TilePart {stationPaving?:StationPavingStyle; roadbeds?:number[]; tunnels?:Record<string,TunnelPart>}
 
 let tunnels:Tunnel[]=[]
