@@ -41,7 +41,10 @@ def build(level):
                 first,last = start+delta*panel/count,start+delta*(panel+1)/count
                 outline = [first+normal,last+normal,last-normal,first-normal]
                 yield 'steel', box([first[0],site.floor(*first)+1.05,first[1]],[.09,2.2,.09]),True
-                heights = (1.05,2.1) if level else (.35,.70,1.05,1.4,1.75,2.1)
+                if not level:
+                    yield 'steel',prism(outline, lambda x,z:site.floor(x,z)-.035,
+                                       lambda x,z:site.floor(x,z)+.12),False
+                heights = (1.05,2.1) if level else (.70,1.05,1.4,1.75,2.1)
                 for height in heights:
                     yield 'steel',prism(outline, lambda x,z:site.floor(x,z)+height,
                                        lambda x,z:site.floor(x,z)+height+.035),False

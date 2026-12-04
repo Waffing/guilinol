@@ -1,3 +1,3 @@
 [展机锚点](https://www.openstreetmap.org/node/6746537228)是明确标注 C-47 的点，不是馆体中心。[展机一](https://commons.wikimedia.org/?curid=145685309)、[展机二](https://commons.wikimedia.org/?curid=145685616)确认该园展示一架双发运输机；相机 GPS 分别是 110.156983,25.217053 和 110.157119,25.216853。照片无方位元数据，机头方位尚待正射图校准；模型仅表现静态轮廓，不加涂装标识。
-[游戏日景](transport.jpg)：相机 `(-14374,159,6985)`，看向 `(-14386,155,6969)`。
+[游戏日景](transport.jpg)：相机 `(-14375,153.75,6988)`，看向 `(-14386.5,155,6969)`，东南侧眼高 1.65 米，固定 14:00。
 [OSM way 1461957136](https://www.openstreetmap.org/way/1461957136) 是 `building=hangar,name=C-47飞机`，与展机点重合。基线将整个面生成了 18.6 米高的楼，上一版相机就在楼内；2024 年现场照片为露天陈列，不保留商业墙壳。查过 [Esri World Imagery z19 瓦片](https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/19/224172/422571)，展示区处于林影和明亮斜线间，未可靠辨清机头和尾翼，不按机库轮廓推测机头，暂保留原朝向。

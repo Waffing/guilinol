@@ -15,4 +15,4 @@ def build(level):
 
 
 if __name__ == '__main__':
-    export('flying_tigers_museum',dict(masonry=(143,139,128),eaves=(83,83,78)),build)
+    export('flying_tigers_museum',dict(masonry=(143,139,128),eaves=(83,83,78)),build,vertex_colors=True)
