@@ -703,6 +703,9 @@ def build(bbox, output, palette, workers=4):
     subprocess.run(['node','--import','tsx','scripts/bake-collector-rails.mjs',output.resolve()],check=True,cwd=Path(__file__).resolve().parents[1])
     from idok279_patch import patch as patch_streetscape
     patch_streetscape(output, output.parent / (output.name + '-checks'))
+    # IDOK-908: lane heights on each lane's own drawn street, after every step that moves the street.
+    from lane_drawn_heights import bake as bake_lane_heights
+    print('Lane heights on the drawn street:', bake_lane_heights(output))
     print(f'{len(chunks)} chunks, {len(footprints)} footprints, {sum(c["bytes"] for c in chunks):,} chunk bytes')
 
 

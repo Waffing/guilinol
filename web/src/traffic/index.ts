@@ -109,7 +109,9 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const slotAlignedPitch=new Float32Array(SLOTS)
   const slotAlignedRoll=new Float32Array(SLOTS)
   // IDOK-842: beyond the walking physics the wheels read the ground as drawn (`withDrawnGround` in wheel-pose.ts).
-  // Lanes with a baked `floor` profile (bridges, tunnels, crossings: decks are not in the drawn street) keep it.
+  // Lanes with a baked `floor` profile (bridges, tunnels, crossings: decks are not in the drawn street) keep it, and so
+  // do lanes marked `layerUnsure` (IDOK-864/908: another paved layer lies too close for the drawn reader to tell, or a
+  // bridge lane's deck, which the drawn reader does not see).
   let drawnForWheels:DrawnGroundAt|undefined
   // Verify only: time spent aligning wheels and drawn reads, per traffic update (`alignMs`, `drawnReads`);
   // `noDrawnWheels` turns the drawn reading off, `noStagger` the every-other-update alignment, for before/after comparisons.
@@ -405,7 +407,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       const stepLag=(actor.kind!=='person'&&!isRidden&&actor.speed>.05)?Math.min(.05,Math.max(0,accumulator)):0
       const sx=stepLag?actor.x+Math.sin(actor.yaw)*actor.speed*stepLag:actor.x
       const sz=stepLag?actor.z+Math.cos(actor.yaw)*actor.speed*stepLag:actor.z
-      show(index,activeVariant,sx,actor.y,sz,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind,false,actor.lean??0,!!actor.track?.floor,actor,actor.track)
+      show(index,activeVariant,sx,actor.y,sz,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind,false,actor.lean??0,!!(actor.track?.floor||actor.track?.layerUnsure),actor,actor.track)
     })
     people.animate(dt,accumulator)
     showThrown(dt)
