@@ -54,14 +54,18 @@ body[data-carpool=passenger] :is(.joystick,.btn-jump,.btn-view,.walk-ui,.vehicle
   .cp-panel .cp-seat{position:static}
   .cp-leave{padding:0 14px}
 }
-/* 驾驶时右下、左下都是仪表和踏板：座位牌收成顶部正中一条 */
-body:not([data-carpool=passenger]) .cp-panel{left:0;right:0;top:calc(66px + env(safe-area-inset-top));bottom:auto;width:max-content;margin:0 auto;
-  padding:7px 9px;gap:8px;grid-auto-flow:column;align-items:center}
+/* 驾驶时屏幕正中是路，底部是仪表和踏板：座位牌收成一行，靠右贴在小地图 / 工具键下面 */
+body:not([data-carpool=passenger]) .cp-panel{left:auto;right:calc(16px + env(safe-area-inset-right));top:calc(222px + env(safe-area-inset-top));bottom:auto;width:max-content;
+  padding:6px 8px;gap:6px;grid-auto-flow:column;align-items:center}
 body:not([data-carpool=passenger]) .cp-panel :is(.cp-shape,.cp-title,.cp-hint){display:none}
 body:not([data-carpool=passenger]) .cp-map{display:flex;gap:4px;width:auto;height:auto}
-body:not([data-carpool=passenger]) .cp-panel .cp-seat{position:static;height:42px}
+body:not([data-carpool=passenger]) .cp-panel .cp-seat{position:static;width:38px;height:40px}
 @media (pointer:coarse) and (not (any-pointer:fine)) and (min-height:501px){
   .cp-prompt{bottom:calc(var(--stick-top,154px) + 110px)}
   body:not([data-carpool=passenger]) .cp-panel{top:calc(300px + env(safe-area-inset-top))}
+}
+/* 横屏手机：右侧中部是视距 / 鸣笛等拇指键，座位牌上移到顶部一行、小地图左边 */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
+  body:not([data-carpool=passenger]) .cp-panel{top:calc(52px + env(safe-area-inset-top));right:calc(112px + env(safe-area-inset-right))}
 }
 @media (prefers-reduced-motion:reduce){.cp-panel{animation:none}}
