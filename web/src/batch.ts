@@ -49,6 +49,7 @@ export interface TileBatchInput {
   walls:THREE.BufferGeometry|null
   pond:Float32Array|null
   bridge:THREE.BufferGeometry|null
+  galleryLining?:THREE.BufferGeometry
   tunnelLining?:THREE.BufferGeometry
   streetLining?:THREE.BufferGeometry
   tunnelLights?:THREE.BufferGeometry
@@ -584,7 +585,7 @@ export class ChunkBatcher {
 
   add(input:TileBatchInput) {
     const {tile} = input
-    for(const geom of [input.tunnelLining,input.tunnelLights])if(geom){
+    for(const geom of [input.tunnelLining,input.galleryLining,input.tunnelLights])if(geom){
       shiftPositions(geom,tile.x,tile.z);this.tunnelDirty=true
     }
     if(input.walls) shiftPositions(input.walls,tile.x,tile.z)
@@ -630,7 +631,8 @@ export class ChunkBatcher {
   }
 
   remove(tile:Tile) {
-    if(this.items.get(tile)?.tunnelLining)this.tunnelDirty=true
+    const item=this.items.get(tile)
+    if(item?.tunnelLining||item?.galleryLining||item?.tunnelLights)this.tunnelDirty=true
     if(!this.items.delete(tile)) return
     removeLamps(tile)
     const key = bucketKey(tile)
@@ -654,7 +656,8 @@ export class ChunkBatcher {
   private rebuildDirty(focus?:{x:number; z:number}) {
     if(this.tunnelDirty){
       const items=[...this.items.values()]
-      this.tunnelLining.rebuild(items.flatMap(({tile,tunnelLining:geom})=>geom?[{tile,geom}]:[]), focus)
+      this.tunnelLining.rebuild(items.flatMap(({tile,tunnelLining,galleryLining})=>
+        [tunnelLining,galleryLining].flatMap(geom=>geom?[{tile,geom}]:[])), focus)
       this.tunnelLights.rebuild(items.flatMap(({tile,tunnelLights:geom})=>geom?[{tile,geom}]:[]), focus)
       this.tunnelDirty=false
     }

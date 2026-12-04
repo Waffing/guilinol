@@ -15,9 +15,9 @@ from features import area, points
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(world):
+def check(world, gallery=None):
     m = json.loads((world/'manifest.json').read_bytes())
-    g = m['railGallery']
+    g = gallery if gallery is not None else m['railGallery']
     shape = Polygon(g['footprint'])
     near = shape.buffer(24)
     rails, shell = [], []
@@ -32,7 +32,7 @@ def check(world):
         if t.get('railGallery'):
             tris = np.array(t['railGallery']['shell']).reshape(-1,3,3)
             tris[:,:,[0,2]] += origin
-            shell.extend(tris)
+            shell.extend(tri for tri in tris if near.covers(Point(tri[:, ::2].mean(axis=0))))
     top = max(v[:,1].max() for v in shell)
     bottom = min(v[:,1].min() for v in shell)
     horizontal = [v for v in shell if np.ptp(v[:,1])<1e-6]
@@ -149,4 +149,7 @@ def check(world):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('world',type=Path)
-    print(json.dumps(check(parser.parse_args().world),indent=2,ensure_ascii=False))
+    world = parser.parse_args().world
+    manifest = json.loads((world/'manifest.json').read_bytes())
+    reports = [check(world, gallery) for gallery in manifest.get('railGalleries', [manifest['railGallery']])]
+    print(json.dumps(reports[0] if len(reports) == 1 else reports,indent=2,ensure_ascii=False))

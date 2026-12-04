@@ -14,12 +14,21 @@ from rail_sections import designs
 
 
 def bake(world, manifest, surface):
+    galleries = []
+    for tile in manifest['chunks']:
+        tile.pop('railGallery', None)
     for design in designs():
         if fill := design.get('tunnelFill'):
             _fill(world, manifest, surface, fill)
-            if ids := design.get('sharedGalleryWays'):
+            groups = design.get('galleryWayGroups', [])
+            if 'sharedGalleryWays' in design:
+                groups = [design['sharedGalleryWays'], *groups]
+            for ids in groups:
                 from rail_gallery import bake as bake_gallery
-                manifest['railGallery'] = bake_gallery(world, manifest, surface, ids)
+                galleries.append(bake_gallery(world, manifest, surface, ids))
+    if galleries:
+        manifest['railGallery'] = galleries[0]
+        manifest['railGalleries'] = galleries
 
 
 def _fill(world, manifest, surface, fill):

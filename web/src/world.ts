@@ -572,14 +572,21 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   for(const [index,cm] of railCuts)heights.setY(index,cm/100)
   if(railCuts.length){geometry.computeVertexNormals();geometry.computeBoundingSphere()}
   if(tile.platformAccess?.length)refinePlatformTerrain(geometry,tile.platformAccess)
-  let gallery:THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>|undefined
+  let gallery:{geometry:THREE.BufferGeometry}|undefined
+  let galleryLining:THREE.BufferGeometry|undefined
   if(tile.railGallery){
     refinePlatformTerrain(geometry,tile.railGallery.terrain)
     const shell=new THREE.BufferGeometry()
     shell.setAttribute('position',new THREE.Float32BufferAttribute(tile.railGallery.shell.flat(),3))
-    shell.computeVertexNormals()
-    gallery=new THREE.Mesh(shell,new THREE.MeshStandardMaterial({color:0x989898,side:THREE.DoubleSide}))
-    group.add(gallery)
+    gallery={geometry:shell}
+    // The collider stays tile-local while the lining batch stores world coordinates.
+    galleryLining=shell.clone()
+    galleryLining.computeVertexNormals()
+    const count=shell.getAttribute('position').count
+    const gray=new THREE.Color(0x989898)
+    const colors=new Float32Array(count*3)
+    for(let i=0;i<count;i++)gray.toArray(colors,i*3)
+    galleryLining.setAttribute('color',new THREE.BufferAttribute(colors,3))
   }
   const groundMesh = new THREE.Mesh(geometry,material)
   group.add(groundMesh)
@@ -625,6 +632,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     walls, pond:pond?.positions ?? null, bridge,
     streetSurface:streets.surface,
     streetLining:northLining?.geometry,
+    galleryLining,
     tunnelLining:tunnel && 'lining' in tunnel?tunnel.lining.geometry:undefined,
     tunnelLights:tunnel && 'lights' in tunnel?tunnel.lights.geometry:undefined,
     streetFence:streets.fence,
@@ -638,7 +646,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   return {
     group,groundMesh,gallery,terrain,underlay,water,rings:physicalBuildingRings(tile,activeRings),deck:activeDeck,thin:activeThin,streets,batch,tunnel,surfaceAt,cityUpgradeRaw,railCutVertices:new Set(railCuts.map(([index])=>index)),
     dispose(){
-      if(gallery){gallery.geometry.dispose();gallery.material.dispose()}
+      gallery?.geometry.dispose();galleryLining?.dispose()
       if(tunnel){
         for(const mesh of Object.values(tunnel))if(mesh){
           mesh.geometry.dispose()

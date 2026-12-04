@@ -51,10 +51,13 @@ if __name__=='__main__':
     parser.add_argument('world',type=Path)
     args=parser.parse_args()
     manifest=json.loads((args.world/'manifest.json').read_bytes())
-    gallery=manifest['railGallery']
-    ids=[row['way'] for row in gallery['tracks']]
-    ways=load_tracks(set(ids))
-    result=inspect_vegetation(args.world,manifest,Polygon(gallery['footprint']),
-                              [LineString(way_points(ways[w])) for w in ids])
-    print(json.dumps(dict(ways=ids,**result),indent=2))
-    raise SystemExit(int(bool(result['treesInBuffer'] or result['shrubsInBuffer'] or any(result['trackEnvelopeHits']))))
+    reports = []
+    for gallery in manifest.get('railGalleries', [manifest['railGallery']]):
+        ids = [row['way'] for row in gallery['tracks']]
+        ways = load_tracks(set(ids))
+        result = inspect_vegetation(args.world, manifest, Polygon(gallery['footprint']),
+                                    [LineString(way_points(ways[w])) for w in ids])
+        reports.append(dict(ways=ids, **result))
+    print(json.dumps(reports[0] if len(reports) == 1 else reports, indent=2))
+    raise SystemExit(any(r['treesInBuffer'] or r['shrubsInBuffer'] or any(r['trackEnvelopeHits'])
+                         for r in reports))
