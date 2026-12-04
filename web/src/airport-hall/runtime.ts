@@ -272,19 +272,21 @@ export async function createHallRuntime(host: HallHost): Promise<HallRuntime> {
     keys.clear(); look.reset()
   }
 
+  const snapshot = () => ({
+    x: +x.toFixed(3), z: +z.toFixed(3), yaw: +yaw.toFixed(4), pitch: +pitch.toFixed(4),
+    worldX: +(HALL_ANCHOR.x + x).toFixed(2), worldZ: +(HALL_ANCHOR.z + z).toFixed(2),
+    nearCounter: Math.hypot(x - SERVICE_COUNTER.stand.x, z - SERVICE_COUNTER.stand.z) < 2.2,
+  })
+
   return {
     get state() { return state },
     enter, exit, step, render, abortToSurface, abandon,
     place(px, pz, pyaw, ppitch = 0) {
       const settled = moveInHall(WALKABLE, OBSTACLES, PLAYER.radius, px, pz, 0, 0)
       x = settled.x; z = settled.z; yaw = wrap(pyaw); pitch = Math.max(-1.1, Math.min(1.1, ppitch))
-      return this.snapshot()
+      return snapshot()
     },
-    snapshot: () => ({
-      x: +x.toFixed(3), z: +z.toFixed(3), yaw: +yaw.toFixed(4), pitch: +pitch.toFixed(4),
-      worldX: +(HALL_ANCHOR.x + x).toFixed(2), worldZ: +(HALL_ANCHOR.z + z).toFixed(2),
-      nearCounter: Math.hypot(x - SERVICE_COUNTER.stand.x, z - SERVICE_COUNTER.stand.z) < 2.2,
-    }),
+    snapshot,
     metrics: () => ({ drawCalls, triangles: hall.triangles + figures.getMetrics().triangles, crowd: crowd.getAgents().length, lastSwapMs }),
     dispose() {
       if (state === 'disposed') return
