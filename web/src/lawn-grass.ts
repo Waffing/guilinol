@@ -69,6 +69,10 @@ export function lawnGrass(scene:THREE.Scene,tiles:Tile[]){
   }
   const mesh=new THREE.Mesh(geometry,material);mesh.name='lawn-grass';mesh.frustumCulled=false;mesh.visible=false;scene.add(mesh)
   let dirty=true,lastX=Infinity,lastZ=Infinity
+  // IDOK-941: the bake knows nothing of the landmark stairwells, so tufts left over the open wells hung in mid air.
+  // The wells load in their own chunk (as for trees); until it arrives, keep tufts as before and redraw when it does.
+  let blocked:((x:number,z:number)=>boolean)|undefined
+  void import('./ground-stairwells').then(wells=>{blocked=wells.blocksTree;dirty=true}).catch(()=>{})
   return (position:THREE.Vector3,seconds:number,enabled:boolean)=>{
     mesh.visible=enabled && geometry.instanceCount>0
     if(!enabled)return
@@ -93,7 +97,7 @@ export function lawnGrass(scene:THREE.Scene,tiles:Tile[]){
         const {data,slope,interior}=records
         for(let i=0;i<interior.length && count<CAPACITY;i+=mobile?2:1){
           const east=west+data[i*3]/100,south=north+data[i*3+1]/100,height=data[i*3+2]/100
-          if((east-lastX)**2+(south-lastZ)**2>64**2 || Math.abs(height-position.y)>65)continue
+          if((east-lastX)**2+(south-lastZ)**2>64**2 || Math.abs(height-position.y)>65 || blocked?.(east,south))continue
           const seed=((Math.imul(data[i*3],19349663)^Math.imul(data[i*3+1],83492791))>>>0)/4294967296
           lies.setXYZ(count,slope[i*2],slope[i*2+1],interior[i])
           origins.setXYZW(count++,east,height,south,seed)
