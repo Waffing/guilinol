@@ -2,7 +2,7 @@
 // node --import tsx --test scripts/test-mission-nav.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {addLit, litCenter, fogCell, fogCellCenter, fogReveal, FOG_LIT, litCell} from '../lib/fog.ts'
+import {addLit, litCenter, fogCell, fogCellCenter, fogReveal, fogValidKey, FOG_LIT, FOG_OUTER_BASE, litCell} from '../lib/fog.ts'
 
 const store = new Map()
 globalThis.localStorage = {getItem:k=>store.has(k)?store.get(k):null, setItem:(k,v)=>store.set(k,String(v)), removeItem:k=>store.delete(k)}
@@ -26,6 +26,33 @@ test('lit area: the bin centre is inside its own bin, whichever cell came first'
     const c = litCenter(litCell(x, z))
     assert.equal(litCell(c.x, c.z), litCell(x, z)); assert.ok(Math.hypot(c.x - x, c.z - z) < 17)
   }
+})
+
+test('fog grid: the airport outside the 48 km grid is recorded and lit (IDOK-907)', () => {
+  const ax = -25620, az = 7080, key = fogCell(ax, az)
+  assert.ok(key >= FOG_OUTER_BASE && fogValidKey(key), `airport key ${key}`)
+  const c = fogCellCenter(key); assert.ok(Math.hypot(c.x - ax, c.z - az) < 6)
+  assert.equal(fogCell(c.x, c.z), key)
+  const cells = new Set(); assert.ok(fogReveal(ax, az, cells) > 0)
+  for (const k of cells) assert.ok(fogValidKey(k))
+  const lit = new Set(); addLit(c.x, c.z, lit); assert.ok(lit.has(litCell(ax, az)))
+  assert.ok(key < 2 ** 31)
+})
+
+test('fog grid: old keys inside the 48 km grid keep their numbers; outer keys are unique', () => {
+  assert.equal(fogCell(-24000, -24000), 0)
+  assert.equal(fogCell(23999, 23999), 6000 * 6000 - 1)
+  assert.equal(fogCell(100, 100), 3012 * 6000 + 3012)
+  // a cell straddling the old edge: both sides valid, neighbours, never the same number
+  const a = fogCell(-23996, 0), b = fogCell(-24004, 0)
+  assert.ok(a < FOG_OUTER_BASE && b >= FOG_OUTER_BASE && fogValidKey(a) && fogValidKey(b))
+  // an outer-ring number that points inside the old grid would double-count that ground
+  assert.equal(fogValidKey(FOG_OUTER_BASE + 6000 * 12000 + 6000), false)
+  assert.equal(fogValidKey(FOG_OUTER_BASE + 12000 * 12000), false)
+  assert.equal(fogCell(-48001, 0), -1)
+  // revealing across the old edge lights both sides
+  const cells = new Set(); fogReveal(-24000, 0, cells)
+  assert.ok([...cells].some(k => k < FOG_OUTER_BASE) && [...cells].some(k => k >= FOG_OUTER_BASE))
 })
 
 test('lit area: the walked trail that is stored stays thin', () => {
