@@ -21,8 +21,8 @@ import { inRegion } from '../lib/play-region.ts'
 const NO_BAY = new Set([125, 101])
 const OUT_PATH = 'web/src/bus/routes-data.json'
 const SOURCE_DIR = 'pipeline/bus-routes'
-/** 计划平均速度（含停站与红灯）。 */
-const SCHEDULE_SPEED_MS = 6.4
+/** 计划平均速度（含停站与红灯）。IDOK-900：巡航 10.8→13 m/s，同比例 6.4→7.7，否则车队总是早点、被准点控制压速。 */
+const SCHEDULE_SPEED_MS = 7.7
 /**
  * 车辆数（IDOK-811：路上不能全是公交）。全城车队按线路长度分配，同时限制最挤的路段：
  * 几条线重叠的街道上，每公里（两个方向合计）最多 MAX_PER_KM 辆；每条线至少 3 辆、发车间隔最长 20 分钟。
@@ -403,7 +403,7 @@ function bakeRoute(spec, stops, extraKeys, graph, search, tunnels) {
     hours: spec.hours,
     headwaySec: 0,
     busCount: 0,
-    cruiseSpeedMs: 10.8,
+    cruiseSpeedMs: 13,
     totalLength: round2(totalLength),
     stops: bakedStops,
     signals,

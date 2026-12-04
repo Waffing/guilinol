@@ -3,7 +3,9 @@ export type Solid={
   x:number,y:number,z:number,yaw:number,halfWidth:number,halfLength:number,height:number,
   holdUntil?:number,knock?:Knock,
   speed?:number,ux?:number,uz?:number,
-  isBus?:boolean,isDwelling?:boolean,busId?:string,
+  isBus?:boolean,isDwelling?:boolean,
+  /** IDOK-900: on a bus, it is crawling by itself (not held by a light or a vehicle ahead), so it may be passed. */
+  crawling?:boolean,busId?:string,
   kind?:string,waitingForSignal?:boolean,onCrosswalk?:boolean,
   /** IDOK-753: on a bus, the path its front will sweep next ([x0,z0,x1,z1,…]); set while it asks a vehicle to yield. */
   path?:Float64Array,

@@ -65,6 +65,7 @@ export function syncBusSolid(bus: BusAgentState, groundY: number): void {
         uz: bus.pose.uz,
         isBus: true,
         isDwelling,
+        crawling: bus.motion === 'cruising' || bus.motion === 'approaching',
         busId: bus.id,
       },
     }
@@ -80,6 +81,7 @@ export function syncBusSolid(bus: BusAgentState, groundY: number): void {
     s.uz = bus.pose.uz
     s.isBus = true
     s.isDwelling = isDwelling
+    s.crawling = bus.motion === 'cruising' || bus.motion === 'approaching'
   }
   syncRegisteredBusSolid(entry.solid)
 }

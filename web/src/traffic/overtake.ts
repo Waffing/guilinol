@@ -10,6 +10,8 @@ export type Span={along:number,side:number,halfAlong:number,halfSide:number}
 export const NOTICE=24
 /** A vehicle this slow for this long is standing, not driving. Red lights and queues are told apart by the caller. */
 export const STANDING_SPEED=.5,STANDING_FOR=1.2
+/** IDOK-900: a bus crawling slower than this (pulling out of a stop, in a jam) is passed like a standing one; once it is faster than the second value the pass is dropped. */
+export const SLOW_BUS_SPEED=4.5,SLOW_BUS_RESUME=6.5
 /** Side room kept to the vehicle while passing. */
 export const SIDE_ROOM=.4
 /** Centre distance kept while waiting for a chance to pass: leaves the length a swerve needs. */

@@ -1,7 +1,7 @@
 /**
  * IDOK-853：客户端画出来的公交车跟着权威车队走（authority.ts）。
  *
- * 权威车队不知道本机的路人车流。前面有本机的车挡着时，画出来的车可以落后权威位置一点（最多 30 m、5 s），
+ * 权威车队不知道本机的路人车流。前面有本机的车挡着时，画出来的车可以落后权威位置一点（最多 33 m、5 s），
  * 再久就直接穿过去追上，所以本机的任何东西都不能把车卡住（以前蹭到绿化带、路边停的车就停在原地）。
  * 停站、开关门、红灯都以权威状态为准；车追上权威位置以后才开门。
  */
@@ -9,15 +9,15 @@ import type {AuthorityBus} from './authority.ts'
 import type {BusAgentState} from './schedule.ts'
 
 /** 落后权威位置超过这么多就不再给本机车流让路。 */
-export const FOLLOW_MAX_LAG_M = 30
+export const FOLLOW_MAX_LAG_M = 33
 /** 被本机车流挡住超过这么久就不再让路。 */
 export const FOLLOW_MAX_BLOCK_SEC = 5
 /** 和权威位置差这么多直接跳过去（刚出现、服务器重启、断线重连）。 */
-const SNAP_M = 45
+const SNAP_M = 54
 /** 一帧超过这么久（低帧率、切回标签页）：直接对齐权威位置，否则会越落越远、错过停站开门。 */
 const SLOW_FRAME_SEC = 0.25
 const GHOST_SEC = 8
-const ACCEL = 2.2
+const ACCEL = 2.7
 const DECEL = 3.6
 
 export interface FollowState {
