@@ -27,11 +27,11 @@
 | 17 | 漓江桥 | 进包 | `lijiang_bridge` |
 | 18 | 七星公园核心节点 | 桂海碑林入口、七星路驼峰门、骆驼山池岸进包 | `guihai_gate`、`qixing_tuofeng_gate` |
 | 19 | 西山公园 | 西南门、九曲桥和隐山崖面进第二包 | `xishan_park` |
-| 20 | 桃花江·鲁家村 | 未做（IDOK-822 只交付了西山） | |
+| 20 | 桃花江·鲁家村 | 未做（IDOK-822 只交付了西山），待另排 | |
 | 21 | 靖江王陵 | 庄简王陵陵门、神道进包 | `jingjiang_tomb` |
 | 22 | 尧山 | 索道下站进包；下站和山顶在开放边界外，扩边另开单 | `yao_station` |
 | — | 桂林西站 | 开放区扩 11 块，站房和站前广场进第二包（IDOK-889） | `guilin_west_station` |
-| — | B 级 8 处 | 叠彩球场、桂医北门进第二包；其余在做（IDOK-824） | `diecai_courts`、`guiyi_north_gate` |
+| — | B 级 8 处 | 叠彩球场、桂医北门进第二包；其余 6 处 IDOK-824 未交付，待另排 | `diecai_courts`、`guiyi_north_gate` |
 
 其余已完成、不需要世界包的：中山中学城北校区（`zhongshan_north`，客户端加载）、南洲大桥、信义桥、西门桥、客世界。
 
