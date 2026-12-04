@@ -2,7 +2,7 @@ import {type Env, invalid, limit, Problem, sessionAccount, sessionHash, unauthor
 import {AVATAR_KEY, sanitizeAvatar} from './avatar'
 
 const cap=64*1024
-const missing=()=>new Problem(404,'not_found','市民卡或头像不存在')
+const missing=()=>new Problem(404,'not_found','Guilin Pass 或头像不存在')
 const wrongMethod=()=>new Problem(405,'method','不支持的请求方式')
 const tooLarge=()=>new Problem(413,'too_large','头像不能超过 64 KiB')
 const key=(uid:number)=>`citizen/${uid}.webp`

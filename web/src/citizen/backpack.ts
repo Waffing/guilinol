@@ -6,6 +6,7 @@ import { readJson } from '../lib/json'
 import {setCloudAccount} from '../game/cloud-session'
 import {getActiveSaveSnapshot,loadLocalSave} from '../game/save'
 import {formatSmokeCount} from '../smoke/data'
+import {passHeld} from '../onboarding/save-block'
 const status=document.querySelector('#status')!,button=document.querySelector<HTMLButtonElement>('#portrait')!
 const itemsEl=document.querySelector('#items')!
 
@@ -32,8 +33,15 @@ async function openBag(){
     const row=document.createElement('li'),icon=document.createElement('span'),text=document.createElement('span'),name=document.createElement('b'),note=document.createElement('small')
     row.className='cz-item';icon.setAttribute('aria-hidden','true');text.className='cz-item-text';name.textContent=item.name;text.append(name,note)
     if(item.id==='citizen-card'){
-      icon.className='cz-item-icon cz-icon-card';note.textContent=`卡号 ${user!.uid} · 扫码就能给朋友看`
-      const link=document.createElement('a');link.className='cz-btn';link.href=item.viewUrl;link.textContent='查看';row.append(icon,text,link)
+      icon.className='cz-item-icon cz-icon-card'
+      // IDOK-903：新角色要先到两江机场到达厅「旅客服务」柜台领卡；老玩家没有新手块，默认已持有。
+      if(!passHeld(getActiveSaveSnapshot().onboarding)){
+        row.classList.add('cz-item--inactive');note.textContent='未激活 · 到两江机场到达厅「旅客服务」柜台领取'
+        const go=document.createElement('a');go.className='cz-btn cz-btn--ghost';go.href='/';go.textContent='去领取';row.append(icon,text,go)
+      }else{
+        note.textContent=`卡号 ${user!.uid} · 扫码就能给朋友看`
+        const link=document.createElement('a');link.className='cz-btn';link.href=item.viewUrl;link.textContent='查看';row.append(icon,text,link)
+      }
     }else{
       // 抽烟入口刻意放低调：素色小图、灰字，不用朱砂主按钮（IDOK-192 Rock：入口弱化）。
       row.classList.add('cz-item--quiet');icon.className='cz-item-icon cz-icon-cig'
@@ -59,7 +67,7 @@ async function openBag(){
     itemsEl.append(row)
   }
   if(syncCigarette)window.addEventListener('glol:save-written',syncCigarette)
-  status.textContent=user?'':response?.status===401?'未登录：仅显示本地香烟（登录后可查看市民卡并同步云端）':''
+  status.textContent=user?'':response?.status===401?'未登录：仅显示本地香烟（登录后可查看 Guilin Pass 并同步云端）':''
   button.hidden=!user
 }
 button.onclick=async()=>{

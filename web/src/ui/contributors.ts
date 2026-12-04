@@ -48,7 +48,7 @@ export const contributors:Contributor[] = [
     {kind:'design', text:'像素 Logo'},
     {kind:'code', text:'多人联机'},
     {kind:'code', text:'电动车模型'},
-    {kind:'code', text:'市民卡'},
+    {kind:'code', text:'Guilin Pass'},
   ]},
   {name:'py Xie', github:'CheatAndei', role:'玩法与地标', portrait:'pyxie', avatar:DEFAULT, items:[
     {kind:'code', text:'人物与载具'},

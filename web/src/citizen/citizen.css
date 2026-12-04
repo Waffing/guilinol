@@ -1,4 +1,4 @@
-/* 市民卡与背包（IDOK-192）：宣纸卡面 + 青玉顶带 + 朱砂一枚印，和首页/景册同一套 token。 */
+/* Guilin Pass（原市民卡）与背包（IDOK-192）：宣纸卡面 + 青玉顶带 + 朱砂一枚印，和首页/景册同一套 token。 */
 @import '../ui/theme.css';
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
@@ -32,7 +32,7 @@ a{color:inherit}
 .cz-item-text b{font-size:16.5px;letter-spacing:.14em}
 .cz-item-text small{font-size:12.5px;color:var(--ui-ink-soft);letter-spacing:.04em;line-height:1.5}
 .cz-item a.cz-btn{display:inline-flex;align-items:center;text-decoration:none}
-/* 市民卡缩略：青玉顶带的小卡 */
+/* Guilin Pass 缩略：青玉顶带的小卡 */
 .cz-icon-card{background:linear-gradient(var(--ui-jade-700) 0 34%,var(--ui-paper-hi) 34%);box-shadow:inset 0 0 0 1px rgba(47,74,69,.35),0 2px 6px rgba(20,33,30,.18)}
 .cz-icon-card::after{content:"";width:38px;height:4px;margin-top:14px;border-radius:2px;background:rgba(42,48,44,.28);box-shadow:0 7px 0 rgba(42,48,44,.18)}
 /* 香烟：一支横着的烟，素色，不带品牌 */
@@ -40,11 +40,13 @@ a{color:inherit}
 .cz-icon-cig::after{content:"";width:46px;height:7px;border-radius:2px;background:linear-gradient(90deg,#c9a46a 0 30%,#fbf8f0 30% 96%,#9b9b92 96%);box-shadow:0 1px 2px rgba(0,0,0,.25)}
 .cz-item--quiet .cz-item-text b{font-weight:500;color:var(--ui-ink-soft)}
 .cz-item--empty .cz-item-text small{color:var(--ui-seal)}
+.cz-item--inactive .cz-icon-card{filter:grayscale(1);opacity:.55}
+.cz-item--inactive .cz-item-text small{color:var(--ui-seal)}
 .cz-foot{display:flex;justify-content:center;margin-top:18px}
 .cz-foot .cz-btn[hidden]{display:none}
 @media (max-width:420px){.cz-item{grid-template-columns:52px 1fr;}.cz-item-icon{width:52px;height:38px}.cz-item .cz-btn{grid-column:1/-1;width:100%;justify-content:center}}
 
-/* —— 市民卡（扫码页）—— 横版卡，ISO 卡比例 85.6 : 54 */
+/* —— Guilin Pass（扫码页）—— 横版卡，ISO 卡比例 85.6 : 54 */
 .cz-stage{min-height:100vh;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px max(12px,env(safe-area-inset-left))}
 .cz-card{width:min(560px,calc(100vw - 24px));aspect-ratio:85.6/54;display:grid;grid-template-rows:auto 1fr auto;overflow:hidden;
   border-radius:clamp(10px,2.6vw,16px);background:var(--ui-paper-hi);color:var(--ui-ink);box-shadow:0 30px 70px rgba(6,12,11,.55),inset 0 0 0 1px rgba(60,60,50,.12);
@@ -54,7 +56,7 @@ a{color:inherit}
   background:radial-gradient(circle at 92% 110%,rgba(79,127,122,.18) 0 30%,transparent 31%),radial-gradient(circle at 78% 120%,rgba(79,127,122,.12) 0 38%,transparent 39%)}
 .cz-card-band{display:flex;align-items:center;gap:.9em;padding:.8em 1.2em;background:var(--ui-jade-700);color:var(--ui-paper)}
 .cz-card-emblem{height:2.6em;width:auto;border-radius:4px;background:var(--ui-paper);padding:2px}
-.cz-card-band h1{margin:0;font-size:1.45em;letter-spacing:.28em;font-weight:700}
+.cz-card-band h1{margin:0;font-size:1.55em;letter-spacing:.1em;font-weight:700}
 .cz-card-band small{display:block;margin-top:.2em;font-size:.68em;letter-spacing:.22em;opacity:.75}
 .cz-card-body{display:grid;grid-template-columns:26% 1fr 22%;gap:1.1em;align-items:center;padding:.9em 1.2em .4em;position:relative}
 .cz-card-photo{aspect-ratio:1;border-radius:8px;overflow:hidden;background:var(--ui-paper-2);box-shadow:inset 0 0 0 1px var(--ui-paper-line);display:grid;place-items:center}

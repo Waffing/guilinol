@@ -34,6 +34,16 @@ export interface TaxiOptions {
   /** 切模式、飞行、室内等不能叫车的全局状态 */
   blocked():boolean
   night():number
+  /** 新手引导（IDOK-903）：首单免费、地图预选目的地、到站回调。没有时一切照旧。 */
+  newcomer?:TaxiNewcomer
+}
+export interface TaxiNewcomer {
+  /** 这一单是否免费（新手首单还没用掉） */
+  freeRide():boolean
+  /** 叫车时没指定目的地，就预选这里 */
+  preset():TaxiTarget|undefined
+  /** 到站；waived = 这一单本该收费、因新手首单免了 */
+  arrived(waived:boolean):void
 }
 
 /** 步行街、校园里车进不来，最远到 400 米外的路边等 */
@@ -52,7 +62,7 @@ export function createTaxiRide(options:TaxiOptions) {
   let path:RoadPath|undefined, s = 0, speed = 0, kerb = 0, lane = 0, blockedFor = 0, plate = ''
   let pickup:TaxiTarget|undefined
   const stopGuide = ()=>{if(pickup) options.map()?.unguide(pickup); pickup = undefined}
-  let preset:TaxiTarget|undefined, target:TaxiTarget&{fare:number;meta:string}|undefined
+  let preset:TaxiTarget|undefined, target:TaxiTarget&{fare:number;meta:string;waived?:boolean}|undefined
   const pos = new THREE.Vector3(), seat = new THREE.Vector3(), step = new THREE.Vector3(), anchor = new THREE.Vector3()
   const eye = new THREE.Vector3(), look = new THREE.Vector3(), eyeTo = new THREE.Vector3(), lookTo = new THREE.Vector3()
   const a = {x:0,z:0}, b = {x:0,z:0}
@@ -182,7 +192,8 @@ export function createTaxiRide(options:TaxiOptions) {
     if(phase==='coming'||phase==='waiting'){if(to){preset = to; toast(`目的地改为${to.name}`)} return true}
     if(phase!=='idle'&&phase!=='leaving') return false
     const reason = refusal(walker()); if(reason){toast(reason); return false}
-    if(getPlayMode()==='solo'&&taxiBalance()<taxiFare(0)){toast(`余额不足，起步价 ¥${taxiFare(0)}`); return false}
+    const welcome = !!options.newcomer?.freeRide()
+    if(getPlayMode()==='solo'&&!welcome&&taxiBalance()<taxiFare(0)){toast(`余额不足，起步价 ¥${taxiFare(0)}`); return false}
     dismiss(); set('calling')
     const index = await loadRoads().catch(()=>undefined), player = walker()
     if((phase as Phase)!=='calling') return false
@@ -190,7 +201,7 @@ export function createTaxiRide(options:TaxiOptions) {
     if(!index||again||!player){set('idle'); toast(again||'路网没有载入，请再叫一次'); return false}
     const foot = player.footPosition, hit = index.nearest(foot.x,foot.z,PICKUP_RANGE)
     if(!hit){set('idle'); toast('附近没有车能到的路'); return false}
-    preset = to; ride++; honked = false
+    preset = to??options.newcomer?.preset(); ride++; honked = false
     plate = `桂C·D${String(1000+Math.floor(Math.random()*9000))}`
     summon(index.path(hit,foot.x,foot.z,APPROACH,70),APPROACH,foot.y,8)
     set('coming')
@@ -241,19 +252,21 @@ export function createTaxiRide(options:TaxiOptions) {
     set('picking')
     const map = options.map(), index = roads
     if(!map||!index){stepOut(); return}
-    const here = {x:anchor.x,z:anchor.z}, free = getPlayMode()==='tour'
+    const here = {x:anchor.x,z:anchor.z}, tour = getPlayMode()==='tour'
+    // 新手首单（IDOK-903）：本该收费的那一单免掉；游览模式本来就不收费，免费单留着
+    const waived = !tour&&!!options.newcomer?.freeRide(), free = tour||waived
     map.pick({origin:here,preset,
       snap(x,z,reach) {
         const hit = index.nearest(x,z,Math.max(60,reach)); if(!hit) return null
         const metres = taxiDistance(here.x,here.z,hit.x,hit.z), fare = free?0:taxiFare(metres)
         const short = !free&&taxiBalance()<fare, near = metres<150
         return {x:hit.x,z:hit.z,name:hit.name||'无名路',ok:!short&&!near,
-          meta:near?'就在附近':`${(metres/1000).toFixed(1)} 公里${free?'':` · ¥${fare}`}${short?' · 余额不足':''}`}
+          meta:near?'就在附近':`${(metres/1000).toFixed(1)} 公里${waived?` · 新手首单免费`:free?'':` · ¥${fare}`}${short?' · 余额不足':''}`}
       },
       go(choice) {
         if(phase!=='picking') return
         const metres = taxiDistance(here.x,here.z,choice.x,choice.z)
-        target = {x:choice.x,z:choice.z,name:choice.name,fare:free?0:taxiFare(metres),meta:choice.meta}
+        target = {x:choice.x,z:choice.z,name:choice.name,fare:free?0:taxiFare(metres),meta:choice.meta,waived}
         set('depart'); sound.door(false)
       },
       cancel(){if(phase==='picking') stepOut()},
@@ -295,6 +308,7 @@ export function createTaxiRide(options:TaxiOptions) {
       summon(real?index.path(real,anchor.x,anchor.z,40,70):line!,26,anchor.y,9)
       now.heli.begin(); cut = true; set('arriving'); draw(0,false); frame(0,now)
       if(to.fare) {if(chargeTaxi(to.fare,`${session}-${id}`)) sound.paid(); else toast('扣费没有成功，这趟免单')}
+      options.newcomer?.arrived(!!to.waived)
     } finally {
       cancelTravel = undefined
       await view.leave()

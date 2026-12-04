@@ -101,10 +101,13 @@ export interface SaveMetaBlock {
 import {emptyFishing, readFishing, type FishingSave} from '../fishing/save-block'
 import {emptyAchievements, mergeAchievements, readAchievements, type AchievementSave} from '../achievements/store'
 import {emptyCards, mergeCards, readCards, type CardsSave} from '../cards/save-block'
+import {mergeOnboarding, readOnboarding, type OnboardingSave} from '../onboarding/save-block'
 
 export interface LocalSaveV1 {
   fishing: FishingSave
   cards: CardsSave
+  /** 新手引导（IDOK-903）：只有新角色才有；没有 = 老玩家，Guilin Pass 默认已持有。 */
+  onboarding?: OnboardingSave
   [AVATAR_KEY]?: Avatar
   /** 成就：成就点 / 解锁 / 统计 / 称号与装饰（IDOK-643）。 */
   achievements: AchievementSave
@@ -361,6 +364,7 @@ export function cloneSave(save: LocalSaveV1): LocalSaveV1 {
     fishing: structuredClone(save.fishing ?? emptyFishing()),
     achievements: structuredClone(save.achievements ?? emptyAchievements()),
     cards: readCards(save.cards),
+    ...(save.onboarding ? {onboarding: {...save.onboarding}} : {}),
     [AVATAR_KEY]: sanitizeAvatar(save[AVATAR_KEY]),
     packs: readPacks(save.packs),
     money: save.money,
@@ -533,6 +537,7 @@ export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSave
     fishing: readFishing(raw.fishing),
     achievements: readAchievements(raw.achievements),
     cards: readCards(raw.cards),
+    ...(readOnboarding(raw.onboarding) ? {onboarding: readOnboarding(raw.onboarding)} : {}),
     schemaVersion: SAVE_SCHEMA_VERSION,
     money,
     owned: mirrorOwnedModels(vehicles, rawOwned),
@@ -919,6 +924,7 @@ export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSav
     fishing: readFishing(newer.fishing),
     achievements: mergeAchievements(local.achievements, cloud.achievements),
     cards: mergeCards(readCards(local.cards), readCards(cloud.cards)),
+    ...(mergeOnboarding(local.onboarding, cloud.onboarding) ? {onboarding: mergeOnboarding(local.onboarding, cloud.onboarding)} : {}),
     schemaVersion: SAVE_SCHEMA_VERSION,
     [AVATAR_KEY]: newer[AVATAR_KEY] ?? older[AVATAR_KEY],
     packs: readPacks(newer.packs),

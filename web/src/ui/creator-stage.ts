@@ -48,7 +48,7 @@ const mixRig = (a: Rig, b: Rig, k: number): Rig => ({
 })
 
 /**
- * 捏人舞台。capture=true 是贡献者头像/市民卡截图用的极简模式：透明背景、无环境、构图与旧版一致。
+ * 捏人舞台。capture=true 是贡献者头像/Guilin Pass 卡面截图用的极简模式：透明背景、无环境、构图与旧版一致。
  * 非 capture：全屏「夜渡口 · 青石台」舞台，按步骤切机位，可拖拽/推拉，并能用同一个 renderer 拍预设缩略图。
  */
 export function creatorStage(host: HTMLElement, reduced: boolean, capture = false) {

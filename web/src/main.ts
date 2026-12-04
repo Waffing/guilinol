@@ -33,6 +33,7 @@ import {trySoloLandings} from './lib/solo-landing'
 import {helicopter} from './helicopter/runtime'
 import {createCityBusSystem} from './bus'
 import {createTaxiRide} from './taxi-ride'
+import {mountNewcomer} from './onboarding/entry'
 import {createCarpool} from './carpool'
 import {isDeepLink} from './deeplink'
 import {readLastView, saveLastView, consumeRestore, applyLastView} from './lastview'
@@ -659,8 +660,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     walkTo:(x,z,yaw,reason,name)=>walkTo(x,z,yaw,reason,name),
     verify:params.has('verify'),
   })
+  // IDOK-903 新手引导：柜台领 Guilin Pass → 门口 → 龟龟打车首单免费（逻辑在 onboarding/，这里只接线）
+  const newcomer=mountNewcomer({get hall(){return aptHall},taxiPhase:()=>taxiRide.phase,hail:()=>window.dispatchEvent(new CustomEvent('taxi:hail')),
+    onFoot:()=>!!walker?.active&&walker.vehicle==='foot'&&!aptHall.isIndoor()&&!heli.active&&!cityBus.active&&!taxiRide.active})
   const taxiRide=createTaxiRide({
-    scene,camera,walker:()=>walker,
+    scene,camera,walker:()=>walker,newcomer:newcomer.taxi,
     map:()=>tour?.taxiMap,
     ground:(x,z,hintY=153)=>walker?.carSupportAt(x,z,hintY)?.y??walker?.supportAt(x,z,hintY)?.y??stream.groundAt(x,z)??hintY,
     surfaceAt:(x,z)=>stream.surfaceAt(x,z),
@@ -1484,7 +1488,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   })
   const tourProbe = {getState, missions: {start: () => ({ok:false, code:'SOLO_MODE_REQUIRED'})}}
   let staticAudit:ReturnType<typeof import('./verify-static').staticVerifier>|undefined
-  const publishViewer=()=>Object.assign(window,{viewer:{camera,stream,manifest,stats,walkTo,staticAudit,get game(){return solo?.probe ?? tourProbe},get mifen(){return mifen.getProbe()},get xxg(){return xxg.getProbe()},get szj(){return szj.getProbe()},get airportHall(){return aptHall},
+  const publishViewer=()=>Object.assign(window,{viewer:{camera,stream,manifest,stats,walkTo,staticAudit,get game(){return solo?.probe ?? tourProbe},get mifen(){return mifen.getProbe()},get xxg(){return xxg.getProbe()},get szj(){return szj.getProbe()},get airportHall(){return aptHall},get newcomer(){return newcomer},
     cityUpgrade: {
       getStats: () => ({ ...getCityUpgradeStats(), mountedPropGroups: cityUpgradeProps.mountedCount() }),
       setEnabled: (on: boolean) => { if (setCityUpgradeEnabled(on)) applyCityUpgradeState() },
@@ -1786,6 +1790,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(stats.readyMs && showGrass)grassTick??=lawnGrass(scene,manifest.chunks)
     grassTick?.(walker?.active?walker.position:camera.position,now/1000,showGrass)
     if(!switching&&!anyIndoor){if(walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)safeWalkerTick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000);cityBus.tick(elapsed/1000);taxiRide.tick(elapsed/1000);carpool.tick(elapsed/1000)}
+    newcomer.tick(elapsed/1000)
     cabinCruise=heli.first&&heli.phase==='cruise'
     if(frame===1) {
       if(!first)markFirstFrame()
@@ -1893,6 +1898,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(!await walkTo(gate.x,gate.z,gate.yaw,'creator'))throw Error('出生点暂时无法进入')
     // IDOK-902: the walker waits at arrivals door 3; the player starts inside, beside carousel 2. A hall that fails to load leaves them on the kerb.
     if(fresh)await aptHall.enter('spawn').catch(error=>console.warn('Airport hall spawn failed',error))
+    if(fresh)newcomer.start()
     showMode()}
   try{
     if(creatorSpawn)await spawnCreatedCharacter()

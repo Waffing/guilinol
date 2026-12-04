@@ -85,6 +85,7 @@
     "verify:bus-stops": "node --import tsx --test scripts/test-bus-stops.mjs",
     "test:bus-yield": "node --import tsx --test scripts/test-bus-yield.mjs",
     "test:taxi": "node --import tsx --test web/src/taxi-ride/roads.test.mjs",
+    "test:onboarding": "node --import tsx --test web/src/onboarding/onboarding.test.mjs",
     "verify:taxi": "node scripts/verify-taxi.mjs",
     "test:bus-detour": "node --import tsx --test scripts/test-bus-detour.mjs",
     "verify:bus-stops:city": "node --import tsx scripts/verify-bus-stops.mjs",

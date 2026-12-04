@@ -1,6 +1,6 @@
 import type * as THREE from 'three'
 import { backgroundOpen } from '../after-entry.ts'
-import { hallDistance } from './frame.ts'
+import { hallDistance, type HallXZ } from './frame.ts'
 import type { HallHost, HallRuntime, HallSnapshot, HallState } from './runtime.ts'
 
 /**
@@ -16,6 +16,8 @@ export interface LazyAirportHall {
   exit(doorId?: number): Promise<boolean>
   abortToSurface(): { x: number; z: number; yaw: number } | null
   abandon(): void
+  /** Floor guide line (新手引导, IDOK-903); kept until the hall loads if it is not loaded yet. */
+  setGuide(points: readonly HallXZ[] | null): void
   getProbe(): { state(): HallState | 'unmounted'; player(): HallSnapshot | null; metrics(): ReturnType<HallRuntime['metrics']> | null; place(x: number, z: number, yaw: number, pitch?: number): HallSnapshot | null }
   dispose(): void
 }
@@ -30,6 +32,7 @@ export function mountLazyAirportHall(host: HallHost, opts: { eager?: boolean; wo
   let plates: Promise<void> | null = null
   let platesGroup: THREE.Object3D | null = null
   let disposed = false
+  let guide: readonly HallXZ[] | null = null
 
   function ensure(): Promise<HallRuntime> {
     if (runtime) return Promise.resolve(runtime)
@@ -37,7 +40,7 @@ export function mountLazyAirportHall(host: HallHost, opts: { eager?: boolean; wo
       .then(async mod => {
         const created = await mod.createHallRuntime(host)
         if (disposed) created.dispose()
-        else runtime = created
+        else { runtime = created; if (guide) created.setGuide(guide) }
         return created
       })
       .catch(error => {
@@ -68,6 +71,7 @@ export function mountLazyAirportHall(host: HallHost, opts: { eager?: boolean; wo
     exit: async doorId => (disposed || !runtime ? false : runtime.exit(doorId)),
     abortToSurface: () => (disposed || !runtime ? null : runtime.abortToSurface()),
     abandon: () => runtime?.abandon(),
+    setGuide(points) { guide = points; runtime?.setGuide(points) },
     getProbe: () => ({
       state: () => (disposed ? 'disposed' : runtime?.state ?? 'unmounted'),
       player: () => runtime?.snapshot() ?? null,

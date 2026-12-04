@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import { HALL_ANCHOR, HALL_DOORS, doorLanding, doorUnderWalker, type HallDoor } from './frame.ts'
 import { DOOR_EXIT_X, HALL_SPAWN, LANES, OBSTACLES, PLAYER, SERVICE_COUNTER, WALKABLE, CEILING_Y, COLUMNS, COLUMN_HALF } from './layout.ts'
 import { moveInHall } from './collision.ts'
+import { createHallGuidePath } from './guide-path.ts'
+import type { HallXZ } from './frame.ts'
 import { createHallScene, type HallScene } from './scene.ts'
 import { STICK_RUN_MAG, createIndoorLook, thumbStick } from '../lib/indoor-touch.ts'
 import { isRendererContextLost, warmShaders } from '../shader-warmup.ts'
@@ -41,6 +43,8 @@ export interface HallRuntime {
   /** QA: put the indoor player at hall (x, z) with a view, through the same collision as walking. */
   place(x: number, z: number, yaw: number, pitch?: number): HallSnapshot
   metrics(): { drawCalls: number; triangles: number; crowd: number; lastSwapMs: number }
+  /** Floor guide line through these hall points (新手引导, IDOK-903); null clears it. */
+  setGuide(points: readonly HallXZ[] | null): void
   dispose(): void
 }
 
@@ -83,6 +87,7 @@ export async function createHallRuntime(host: HallHost): Promise<HallRuntime> {
   const touch = browser && (await import('../ui/input-mode.ts').then(m => m.touchUi(), () => false))
   const hall: HallScene = createHallScene()
   const scene = hall.scene
+  const guide = createHallGuidePath(scene)
   const camera = new THREE.PerspectiveCamera(PLAYER.fovDeg, host.worldCamera.aspect || 16 / 9, .08, 180)
   camera.rotation.order = 'YXZ'
 
@@ -235,6 +240,7 @@ export async function createHallRuntime(host: HallHost): Promise<HallRuntime> {
       x = moved.x; z = moved.z
     }
     hall.update(dt, env.night, { x, z })
+    guide.update(dt)
     crowd.step(dt, { x, z, yaw })
     syncCamera()
     agents = [clerk, ...crowd.getAgents()]
@@ -281,6 +287,7 @@ export async function createHallRuntime(host: HallHost): Promise<HallRuntime> {
   return {
     get state() { return state },
     enter, exit, step, render, abortToSurface, abandon,
+    setGuide: points => guide.set(points),
     place(px, pz, pyaw, ppitch = 0) {
       const settled = moveInHall(WALKABLE, OBSTACLES, PLAYER.radius, px, pz, 0, 0)
       x = settled.x; z = settled.z; yaw = wrap(pyaw); pitch = Math.max(-1.1, Math.min(1.1, ppitch))
@@ -302,6 +309,7 @@ export async function createHallRuntime(host: HallHost): Promise<HallRuntime> {
         window.removeEventListener('pointercancel', look.up, true)
       }
       style?.remove()
+      guide.dispose()
       crowd.dispose()
       figures.dispose()
       hall.dispose()
