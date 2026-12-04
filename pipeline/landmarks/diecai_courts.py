@@ -1,20 +1,12 @@
 """Terrain-following OSM pitches in Diecai Riverside Sports Park."""
 import math
-import sys
 
 import numpy as np
 from shapely import Polygon, box as bounds_box
 
 from scenic_model import Site, ll2xz
 from south_shell import prism, box, export
-
-
-RINGS = [
-    [(110.3196634,25.3255058),(110.3196618,25.3251329),(110.3198704,25.3251322),(110.3198719,25.3255051)],
-    [(110.3199006,25.3256458),(110.3199011,25.3253868),(110.3200536,25.3253870),(110.3200530,25.3256461)],
-    [(110.3184564,25.3249192),(110.3184620,25.3246996),(110.3185874,25.3247022),(110.3185818,25.3249218)],
-    [(110.3182694,25.3249184),(110.3182749,25.3246988),(110.3184003,25.3247014),(110.3183947,25.3249210)],
-]
+from diecai_footprints import RINGS
 
 
 def build(level):
