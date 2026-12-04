@@ -70,7 +70,8 @@ class Layout:
         tree_free = []
         areas = []
         compound_areas = []
-        tree_clearings = []
+        from service_streets import CAMEL_LOOKOUT
+        tree_clearings = [CAMEL_LOOKOUT]
         osm = {f"{item['type']}/{item['id']}":item for item in load_osm()}
         peak_models = {peak['model'] for peak in json.loads((root/'peaks.json').read_text()) if peak.get('model')}
         for entry in json.loads((root/'landmarks.json').read_text()):
