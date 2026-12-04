@@ -1,0 +1,1 @@
+临桂校界 way/643092102 含[门点 9468708243](https://www.openstreetmap.org/node/9468708243)，门内的[北门 1472161544](https://www.openstreetmap.org/way/1472161544)标作 `building=yes,layer=1`，与北侧进校道路对齐。不是 `entrance=main`，故只称北门。以屋盖轮廓替换封死道路的默认建筑，两端设门柱，无校名、无独立门卫室证据；不补知行桥。

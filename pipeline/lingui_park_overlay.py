@@ -28,13 +28,13 @@ def overlay(base, output):
     root = Path(__file__).resolve().parents[1]
     specs = {entry['id']:entry for entry in json.loads((root/'pipeline/landmarks.json').read_bytes())}
     tiles = {chunk['file']:chunk for chunk in manifest['chunks']}
-    for name,seeds in {'48_65.glc':(1775179143,1529119631),
+    for name,seeds in {'49_60.glc':(291794631,), '48_65.glc':(1775179143,1529119631),
                        '48_66.glc':(1775179143,1529119631,1291683094,621074222)}.items():
         for seed in seeds:
             if remove_station(output/name, seed) != 1:
                 raise ValueError(f'Missing source {seed} in {name}')
         tiles[name]['bytes'] = (output/name).stat().st_size
-    for key in ('flying_tigers_museum', 'flying_tigers_transport', 'diecai_courts'):
+    for key in ('flying_tigers_museum', 'flying_tigers_transport', 'diecai_courts', 'guiyi_north_gate'):
         spec = specs[key]
         east,south = ll2xz(*reversed(spec['anchor']))
         model = root/'public'/spec['model']
