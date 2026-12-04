@@ -14,4 +14,4 @@
 
 ## 开发
 
-本地开发、生成世界与验收命令见 [README.md](README.md)。
+本地开发、生成世界与验收命令见 [README.md](README.md)。开发规范（架构规则、文档规则、PR 要求）见 [AGENTS.md](AGENTS.md)，文档索引见 [docs/README.md](docs/README.md)。
