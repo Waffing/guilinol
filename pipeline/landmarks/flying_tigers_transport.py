@@ -20,7 +20,7 @@ def build(level):
         yield 'cowling', oval((sign*4.6,2.35,-2.5),(.85,.94,1.9),level), True
         yield 'tyre', oval((sign*4.6,.88,-1.9),(.4,.98,.98),level), True
     yield 'skin', oval((0,3.5,7.8),(.22,2.3,1.7),level), True
-    yield 'tyre', oval((0,.55,7.9),(.26,.7,.7),level), True
+    yield 'tyre', oval((0,.27,7.9),(.26,.71,.71),level), True
 
 
 if __name__ == '__main__':
