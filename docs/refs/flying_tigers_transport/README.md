@@ -1,0 +1,1 @@
+[展机锚点](https://www.openstreetmap.org/node/6746537228)是明确标注 C-47 的点，不是馆体中心。[展机一](https://commons.wikimedia.org/?curid=145685309)、[展机二](https://commons.wikimedia.org/?curid=145685616)确认该园展示一架双发运输机；相机 GPS 分别是 110.156983,25.217053 和 110.157119,25.216853。照片无方位元数据，机头方位尚待正射图校准；模型仅表现静态轮廓，不加涂装标识。

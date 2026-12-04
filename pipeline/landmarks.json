@@ -1,4 +1,6 @@
 [
+  {"id":"flying_tigers_museum","name":"美国飞虎队桂林纪念馆","anchor":[110.1556913833,25.217571575],"model":"landmarks/flying_tigers_museum.glb","replace":["way/718414490","16947cd9-3aab-45b8-9065-8d64b508409a"],"auditBuildings":{"way/718414490":null},"auditFloorElevation":3,"collision":"mesh"},
+  {"id":"flying_tigers_transport","name":"飞虎队遗址公园·露天运输机","anchor":[110.157077,25.216974],"model":"landmarks/flying_tigers_transport.glb","collision":"mesh"},
   {"id":"bailong_footbridge","name":"南溪山公园·白龙桥","anchor":[110.2806298,25.2518754],"model":"landmarks/bailong_footbridge.glb","replace":["way/691475900"],"collision":"mesh","auditWithin":"way/188582498"},
   {"id":"jiatianxia_hall","name":"甲天下广场·桂林国际会展中心老馆","anchor":[110.3043599756,25.2662241684],"model":"landmarks/jiatianxia_hall.glb","collision":"mesh","replace":["0862649d-ae59-4ed6-8cae-a531b8b37bdc"],"auditBuildings":{"0862649d-ae59-4ed6-8cae-a531b8b37bdc":null},"auditFloorElevation":3},
   {"id":"zengpiyan_museum","name":"桂林甑皮岩遗址博物馆","anchor":[110.2776571155,25.214954694],"model":"landmarks/zengpiyan_museum.glb","collision":"mesh","replace":["way/1474583991","4461aa62-f245-40f0-9efc-6f2f555d76b8"],"auditBuildings":{"way/1474583991":null},"auditFloorElevation":3},
