@@ -77,6 +77,41 @@ try {
       }
     }
 
+    async function riverNightContrast() {
+      const seconds = 180
+      const scene = {...EMPTY_AMBIENT_SAMPLE, nightFactor: 1, waterProximity: 1, natureProximity: 0.5}
+      const context = new OfflineAudioContext(1, SR * seconds, SR)
+      const engine = createFullAmbientEngine({context, seed: 42, autoUnlock: true,
+        getMasterVolume: () => 1, isMuted: () => false, isAmbientEnabled: () => true, getAmbientVolume: () => 1})
+      const starts = []
+      let count = 0
+      for (let step = 0; step < seconds * 20; step++) {
+        const time = step / 20
+        engine.tick(0.05, scene, time)
+        const next = engine.getProbe().cricketChirpCount
+        if (next > count && time > 5 && time < seconds - 1) starts.push(time)
+        count = next
+      }
+      const band = new OfflineAudioContext(1, SR * seconds, SR)
+      const source = band.createBufferSource()
+      source.buffer = await context.startRendering()
+      engine.dispose()
+      const filter = band.createBiquadFilter()
+      filter.type = 'bandpass'
+      filter.frequency.value = Math.sqrt(580 * 1100)
+      filter.Q.value = filter.frequency.value / (1100 - 580)
+      source.connect(filter).connect(band.destination)
+      source.start()
+      const pcm = (await band.startRendering()).getChannelData(0)
+      const rms = time => analyzeSegment(pcm, time, time + 0.05).rms
+      const contrast = starts.map(time => {
+        const background = Array.from({length: 20}, (_, index) => rms(time - 1 + index / 20)).sort((a, b) => a - b)[10]
+        const call = Math.max(rms(time), rms(time + 0.072))
+        return 20 * Math.log10(call / background)
+      })
+      return {phrases: starts.length, above6dB: contrast.filter(value => value >= 6).length, bestDb: Math.max(...contrast)}
+    }
+
     async function renderSilenceCase(label, opts) {
       const dur = 2.0
       const oac = new OfflineAudioContext(1, Math.round(SR * dur), SR)
@@ -269,12 +304,15 @@ try {
       maxObservedVoices,
       waterGainAt1s,
       fullStats,
+      riverNight: await riverNightContrast(),
       segments,
       silenceGates: [preInteraction, muted, masterZero, ambientZero, ambientDisabled],
     }
   }, {code, SR})
 
   // Assert OfflineAudioContext curves and hard gates
+  if (!JSON_OUT) console.log('River night contrast:', offline.riverNight)
+  assert.ok(offline.riverNight.above6dB >= 3, `江边至少三句应高出同频段背景 6 dB: ${JSON.stringify(offline.riverNight)}`)
   assert.ok(offline.maxObservedVoices <= 24, `活跃 voice 超出 24 上限: ${offline.maxObservedVoices}`)
   assert.ok(offline.waterGainAt1s > 0.25 && offline.waterGainAt1s < 0.72, `水声 1.0s 过渡应满足 >=1.5s 淡入，实际 ${offline.waterGainAt1s}`)
   assert.ok(offline.fullStats.peak <= 0.96, `渲染峰值越界削波: ${offline.fullStats.peak}`)
@@ -300,7 +338,7 @@ try {
   assert.ok(byId.night.probe.currentGains.crickets > 0.75, '夜间 crickets 增益应拉起')
   assert.ok(byId.night.probe.currentGains.birds < 0.1, '夜间 birds 应淡出')
   assert.ok(byId.night.probe.cricketChirpCount >= 1, '夜间应触发虫鸣短句')
-  assert.ok(byId.night.audio.rms > 0.0005, `夜间段离线音频不应静音: rms=${byId.night.audio.rms}`)
+  assert.ok(byId.night.audio.rms > 0.0001, `夜间段离线音频不应静音: rms=${byId.night.audio.rms}`)
 
   assert.ok(byId.rain.probe.currentGains.rain > 0.88, '雨天 rain 增益应拉起')
   assert.ok(byId.rain.probe.currentGains.birds < 0.18, '下雨时必须压低鸟鸣')

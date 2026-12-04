@@ -414,7 +414,8 @@ test('完整 7 层引擎：街道→江边→山脚→夜里→下雨→进室�
     ...EMPTY_AMBIENT_SAMPLE,
     natureProximity: 0.8,
     nightFactor: 1,
-  }, 4.5)
+  }, 600)
+  assert.ok(pNight.cricketChirpCount >= 42 && pNight.cricketChirpCount <= 120, `十分钟虫鸣短句数: ${pNight.cricketChirpCount}`)
   assert.ok(pNight.currentGains.crickets > 0.7, `入夜虫鸣应拉起: ${pNight.currentGains.crickets}`)
   assert.ok(pNight.currentGains.birds < 0.1, `入夜鸟鸣应淡出: ${pNight.currentGains.birds}`)
   assert.ok(pNight.cricketChirpCount >= 1, `夜间应触发虫鸣短句: ${pNight.cricketChirpCount}`)

@@ -8,7 +8,7 @@ import {build} from 'esbuild'
 
 /** [target RMS dBFS, tolerance] or a ceiling. Agreed on IDOK-447, 2026-11-30. */
 const TARGETS = {
-  walkBusy: [-36, 2], walkQuiet: [-42, 2], river: [-38, 2], rain: [-36, 2], night: [-42, 2], birds: [-44, 2],
+  walkBusy: [-36, 2], walkQuiet: [-42, 2], river: [-38, 2], rain: [-36, 2], night: {max: -65}, birds: [-44, 2],
   everything: {max: -32}, rideBusy: {max: -48}, rideRain: {max: -46}, car: {max: -48}, heli: {max: -48}, indoor: {max: -48},
 }
 /** Game sound → the ambient scene heard with it; the sound has to stay at least 6 dB above. */
@@ -110,6 +110,7 @@ export function checkMix(table) {
     else assert.ok(rms <= want.max, `${name} ${rms} dBFS, want ≤ ${want.max}`)
   }
   assert.ok(table.birds.peak <= -26, `bird peak ${table.birds.peak} dBFS`)
+  assert.ok(table.night.peak >= -54 && table.night.peak <= -38, `night chirp peak ${table.night.peak} dBFS`)
   assert.ok(Math.abs(table.footsteps.peak + 26) <= 2, `footstep peak ${table.footsteps.peak} dBFS`)
   for (const [sound, scene] of Object.entries(OVER_AMBIENT)) {
     const margin = table[sound].rms - table[scene].rms

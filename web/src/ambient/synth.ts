@@ -15,13 +15,11 @@ const BED_LEVELS = {
   waterRipple: 0.0128,
   rainSheet: 0.0498,
   rainShimmer: 0.0166,
-  cricketChorusBase: 0.0057,
-  cricketChorusDepth: 0.0048,
 } as const
 
 /**
  * Build the persistent 7-layer ambient WebAudio graph on the shared AudioContext.
- * Total persistent source count = 14 (leaves 10 slots inside the 24-voice cap for transient birds/crickets/footsteps).
+ * Total persistent source count = 12 (leaves 12 slots inside the 24-voice cap for transient birds/crickets/footsteps).
  * Per-frame updates only touch AudioParam values — zero AudioNode allocations in steady state.
  */
 export function buildFullAmbientGraph(ctx: BaseAudioContext, masterInput: GainNode, maxVoices = Infinity): ContinuousLayerGraph {
@@ -218,24 +216,6 @@ export function buildFullAmbientGraph(ctx: BaseAudioContext, masterInput: GainNo
     drizzleGain.connect(layerGains.rain)
   }
 
-  // 5) Night cricket chorus: subtle distant 26 Hz pulsed nocturnal shimmer (2 voices)
-  if (fits(2)) {
-    const carrier = trackSrc(ctx.createOscillator())
-    carrier.type = 'sine'
-    carrier.frequency.value = 4280
-    const bp = trackNode(ctx.createBiquadFilter())
-    bp.type = 'bandpass'
-    bp.frequency.value = 4300
-    bp.Q.value = 3.0
-    const chorusGain = trackNode(ctx.createGain())
-    chorusGain.gain.value = BED_LEVELS.cricketChorusBase
-    carrier.connect(bp)
-    bp.connect(chorusGain)
-    chorusGain.connect(layerGains.crickets)
-    carrier.start(0)
-    startLfo(26, 'triangle', BED_LEVELS.cricketChorusDepth, chorusGain.gain)
-  }
-
   return {
     persistentVoices: sources.length,
     layerGains,
@@ -352,10 +332,11 @@ export const ambientTransientSpawner: TransientVoiceSpawner = {
     return {voices: 1, durationSec: totalDur + 0.02, stop}
   },
 
-  spawnCricketChirp(ctx, dest, now, rng, gainScale, onEnded) {
-    const pulses = 3 + (rng() > 0.55 ? 1 : 0)
-    const freq = 4120 + rng() * 580
-    const level = (0.019 + rng() * 0.013) * gainScale
+  spawnCricketChirp(ctx, dest, now, rng, waterMasking, onEnded) {
+    const distant = rng() < 0.7
+    const pulses = 2 + (rng() > 0.65 ? 1 : 0)
+    const freq = distant ? 580 + rng() * 180 : 850 + rng() * 250
+    const level = distant ? 0.003 : 0.007 + 0.033 * waterMasking
     const osc = ctx.createOscillator()
     const env = ctx.createGain()
     osc.type = 'sine'
@@ -365,7 +346,7 @@ export const ambientTransientSpawner: TransientVoiceSpawner = {
     for (let i = 0; i < pulses; i++) {
       const t = now + i * 0.072
       env.gain.setValueAtTime(0.0001, t)
-      env.gain.linearRampToValueAtTime(level, t + 0.01)
+      env.gain.linearRampToValueAtTime(level, t + 0.022)
       env.gain.exponentialRampToValueAtTime(0.0001, t + 0.052)
     }
     const totalDur = pulses * 0.072 + 0.04
