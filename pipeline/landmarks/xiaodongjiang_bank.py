@@ -21,10 +21,10 @@ def build(directory):
             count = int(np.linalg.norm(delta)/(3 if level<2 else 6))
             for step in range(count):
                 east,south = start + delta*((step+.5)/count)
-                height,water = surface.sample(east,south)
+                height = surface.sample(east,south)[0]
                 rock = trimesh.creation.icosphere(subdivisions=int(level==0))
                 rock.apply_scale([1.2,.65+.15*np.cos(step),1.7 if level<2 else 3.2])
-                rock.apply_translation([east-origin[0],max(height,water or height)-datum-.28,south-origin[1]])
+                rock.apply_translation([east-origin[0],height-datum-rock.bounds[0,1],south-origin[1]])
                 rocks.append(rock)
         merged = trimesh.util.concatenate(rocks)
         if level==0:
