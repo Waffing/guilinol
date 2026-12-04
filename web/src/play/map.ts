@@ -653,7 +653,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   const sheet = document.createElement('section'); sheet.className = 'atlas'; sheet.hidden = true
   sheet.innerHTML = `<canvas></canvas><div class="atlas-search"><input type="search" placeholder="搜地名" aria-label="搜索地点" enterkeyhint="search"><div class="atlas-docks">${shops.map(sh=>`<button type="button" class="atlas-shop-btn" data-shop="${sh.shopId}">${sh.mapMarker.label} · ${sh.mapMarker.badge}</button>`).join('')}${waterDocks.map(d=>`<button type="button" data-dock="${d.id}">${d.name} · ${d.badge}</button>`).join('')}</div><ol></ol></div>
     <i class="atlas-me" aria-hidden="true"></i>
-    <h2 class="atlas-title" aria-hidden="true"><span>桂林</span><b>舆图</b></h2>
+    <h2 class="atlas-title" aria-hidden="true"><span>桂林</span><b>地图</b></h2>
     <i class="atlas-compass" aria-hidden="true"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="29"/><circle cx="32" cy="32" r="23.5" class="thin"/><path d="M32 7 37 32 32 29 27 32Z" class="n"/><path d="M32 57 37 32 32 35 27 32Z"/><path d="M7 32 32 27.5 29 32 32 36.5ZM57 32 32 27.5 35 32 32 36.5Z" class="ew"/></svg><b>北</b></i>
     <div class="atlas-scale" aria-hidden="true"><i></i><span></span></div>
     <button class="atlas-close" aria-label="关闭地图">×</button><button class="atlas-here" aria-label="回到我的位置" aria-pressed="true">◎</button>

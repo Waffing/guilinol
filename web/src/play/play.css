@@ -102,7 +102,7 @@ body:not([data-hud=street]) .road-name{font:var(--ui-fs-xs)/1 var(--ui-serif);le
 
 .road-name:empty{display:none}
 
-/* Full map（IDOK-852）：不再铺满全屏 —— 一幅装裱过的舆图浮在画面中间，四周露出游戏，地图开着也能接着走。
+/* Full map（IDOK-852）：不再铺满全屏 —— 一幅装裱过的地图浮在画面中间，四周露出游戏，地图开着也能接着走。
    外框 = 墨青绫边 + 一道描金线；四周压一圈淡暗（只是阴影，不挡点击）。 */
 .atlas{--atlas-mx:clamp(14px,6vw,120px);--atlas-my:clamp(14px,7vh,84px);position:fixed;z-index:12;
   inset:calc(var(--atlas-my) + env(safe-area-inset-top)) calc(var(--atlas-mx) + env(safe-area-inset-right)) calc(var(--atlas-my) + env(safe-area-inset-bottom)) calc(var(--atlas-mx) + env(safe-area-inset-left));
@@ -111,7 +111,7 @@ body:not([data-hud=street]) .road-name{font:var(--ui-fs-xs)/1 var(--ui-serif);le
 .atlas.show{opacity:1;transform:none}
 .atlas::after{content:"";position:absolute;inset:6px;border:1px solid rgba(42,48,44,.28);border-radius:3px;pointer-events:none}
 .atlas canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
-/* 题签：顶边正中一条朱红签条，「桂林」小字 + 「舆图」大字 */
+/* 题签：顶边正中一条朱红签条，「桂林」小字 + 「地图」大字 */
 .atlas-title{position:absolute;left:50%;top:0;transform:translateX(-50%);display:flex;align-items:baseline;gap:6px;margin:0;padding:5px 16px 6px;
   font:600 17px/1 var(--ui-serif);letter-spacing:.32em;color:var(--ui-paper);background:var(--ui-seal);border-radius:0 0 3px 3px;
   box-shadow:inset 0 0 0 2px var(--ui-seal),inset 0 0 0 3px rgba(244,239,226,.55),0 2px 6px rgba(60,20,10,.25);pointer-events:none}
