@@ -255,6 +255,19 @@ def main():
             row.update(reference=spec['sideDeckWays'], edgeErrorM=[round(e,2) for e in errors],
                        status='pass' if not shape.is_empty and max(errors)<=1 else 'fail')
             continue
+        if key=='xishan_park':
+            model=ROOT/'public'/spec['model']
+            shape=footprint(model,entry)
+            road=LineString(points(osm['way/675632925']))
+            bridge=LineString(points(osm['way/675632929']))
+            peak=osm['node/9994311681']
+            summit=Point((peak['lon']-LON0)*MLON,(LAT0-peak['lat'])*MLAT)
+            gate=footprint(model,entry,window=(0,0,10))
+            coverage=bridge.intersection(shape.buffer(.15)).length/bridge.length
+            near_peak=shape.intersection(summit.buffer(48)).area
+            passed=gate.distance(road)<.5 and 30<gate.area<75 and coverage>.98 and near_peak>40
+            row.update(bridgeCoverage=round(coverage,3),gateArea=round(gate.area,2),
+                       nearPeakArea=round(near_peak,2),status='pass' if passed else 'fail');continue
         if key == 'guihai_gate':
             gate = osm['node/13680845704']
             center = Point((gate['lon']-LON0)*MLON, (LAT0-gate['lat'])*MLAT)

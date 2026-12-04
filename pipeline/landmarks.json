@@ -1,4 +1,5 @@
 [
+  {"id":"xishan_park","name":"西山公园·西南门、九曲桥与隐山","anchor":[110.2758051,25.2826714],"rotation":0,"model":"landmarks/xishan_park.glb","collision":"mesh"},
   {"id":"guiyi_north_gate","name":"桂林医科大学临桂校区北门","anchor":[110.1583504,25.22914285],"rotation":0,"model":"landmarks/guiyi_north_gate.glb","replace":["way/1472161544","c781445e-0e16-4d11-b199-d137d1678a22"],"auditBuildings":{"way/1472161544":4.91},"collision":"mesh"},
   {"id":"diecai_courts","name":"叠彩滨江体育公园球场","anchor":[110.3192,25.3252],"rotation":0,"model":"landmarks/diecai_courts.glb","replacePitches":["way/1490917029","way/1490917030","way/1490917031","way/1490917032"],"collision":"mesh","auditWithin":"way/1005519861"},
   {"id":"flying_tigers_museum","name":"美国飞虎队桂林纪念馆","anchor":[110.1556913833,25.217571575],"model":"landmarks/flying_tigers_museum.glb","replace":["way/718414490","relation/20062693","16947cd9-3aab-45b8-9065-8d64b508409a","7a21ccd0-da42-4040-9be8-617e9dec9ced"],"auditBuildings":{"way/718414490":null},"auditFloorElevation":3,"collision":"mesh"},
