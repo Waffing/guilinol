@@ -147,7 +147,7 @@ body[data-home] .btn-guide{visibility:hidden}
 .guide-touch-row[data-touch=vista]{--ico:url("./ico-vista.svg")}
 
 .guide-note{margin:12px 2px 0;font-size:var(--ui-fs-xs);line-height:1.5;letter-spacing:.06em;color:var(--ui-text-3)}
-.guide-foot{flex:none;display:flex;justify-content:flex-end;margin-top:6px;padding:8px 2px 0;border-top:1px solid var(--ui-line)}
+.guide-foot{flex:none;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:6px;padding:8px 2px 0;border-top:1px solid var(--ui-line)}
 .guide-foot .ui-btn{background:none;min-height:max(40px,var(--ui-h))}
 
 /* 窄屏：标题和 × 一行，标签托盘独占第二行、两签对半——标题从不隐藏 */

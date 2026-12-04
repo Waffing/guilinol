@@ -1,3 +1,4 @@
+import {airportArrival} from './intro/arrival'
 import {addLandmarks} from './landmark-additions'
 import {hideLegacyBuildings} from './legacy-hidden'
 import {existingCityAudio,prepareCityAudioDuringLoad,resumeCityAudio} from './city-audio'
@@ -627,7 +628,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // Where the boot is about to put the player — the same choice spawnCreatedCharacter / landSolo(true) / toggle(true) make.
   function plannedLanding():{x:number;z:number}|null{
     const fresh=!isDeepLink(openParams)
-    if(creatorSpawn)return getPlayMode()==='solo'&&fresh?plazaSpawn:walkConfig.gate
+    if(creatorSpawn)return fresh?airportArrival:walkConfig.gate
     if(soloStart){
       const raw=fresh&&!mpEnabled()?readMpSpot(safeStore,Date.now(),SOLO_SPOT_KEY):null
       if(raw)return sanitizeResumeSpot(raw).spot
@@ -1876,7 +1877,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       uploads=0
     }
   }
-  spawnCreatedCharacter=async()=>{const gate=getPlayMode()==='solo'&&!isDeepLink(openParams)?plazaSpawn:walkConfig.gate
+  // IDOK-904: a new character arrives by air — the film ends at Liangjiang's arrivals door, so that is where they stand.
+  spawnCreatedCharacter=async()=>{const gate=!isDeepLink(openParams)?airportArrival:walkConfig.gate
     if(!await walkTo(gate.x,gate.z,gate.yaw,'creator'))throw Error('出生点暂时无法进入')
     showMode()}
   try{
