@@ -5,9 +5,17 @@ import shutil
 import sys
 from pathlib import Path
 
+from shapely import Polygon, STRtree
+
 from common import ll2xz
 from landmarks.world_surface import Surface
 from north_station_overlay import BASE_MANIFEST, remove_station
+from service_streets import bake_footprints
+
+
+def jinshan_plaza(root):
+    outline = json.loads((root/'pipeline/data/jinshan_plaza.json').read_text())['outline']
+    return Polygon([ll2xz(lat,lon) for lon,lat in outline])
 
 
 def overlay(base, output):
@@ -31,6 +39,8 @@ def overlay(base, output):
         manifest['landmarks'].append(dict(id=key, name=spec['name'], file=spec['model'], rotation=0,
             position=[east,surface.sample(east,south)[0],south], collision=spec['collision'],
             bytes=model.stat().st_size, **json.loads(model.with_suffix('.json').read_bytes())))
+    bake_footprints(output, manifest, json.loads((root/'pipeline/palette.json').read_bytes()),
+                    STRtree([jinshan_plaza(root)]), sidewalk=True)
     (output/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,separators=(',',':'))+'\n')
 
 
