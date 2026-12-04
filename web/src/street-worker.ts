@@ -25,7 +25,7 @@ import {isOuterOsmanthusBed} from './outer-osmanthus'
 import * as THREE from 'three'
 import {look} from './look/config'
 type Pair=[number,number]
-export interface StationPavingStyle {retainedCuts?:StationPavingCut[]; curbReturns?:CurbReturn[]; tracksideShoulders?:ShoulderPlane[]; crossingGrades?:ShoulderPlane[]; plaza?:Pair[]; platformEdges?:[Pair,Pair][]; platformGrades?:PlatformGrade[]; part?:string; tunnels?:1}
+export interface StationPavingStyle {retainedCuts?:StationPavingCut[]; curbReturns?:CurbReturn[]; ballastCuts?:ShoulderPlane[]; tracksideShoulders?:ShoulderPlane[]; crossingGrades?:ShoulderPlane[]; plaza?:Pair[]; platformEdges?:[Pair,Pair][]; platformGrades?:PlatformGrade[]; part?:string; tunnels?:1}
 type Path=[number,...Pair[][]]
 type RoadCtrl=[number,number[]]
 type Lower=[number,Pair[],[number,number,number,number][]]
@@ -73,6 +73,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   const stationLevel=stationRoads?stationRoadSurface(stationRoads):null
   const retained=paving?.retainedCuts && stationPaving(paving.retainedCuts, undefined, true)
   const shoulders=shoulderPlanes && stationShoulders(shoulderPlanes)
+  const ballastCuts = paving?.ballastCuts && stationShoulders(paving.ballastCuts)
   const trackside = paving?.tracksideShoulders && stationShoulders(paving.tracksideShoulders, 2)
   const crossing = paving?.crossingGrades && stationShoulders(paving.crossingGrades, 2)
   const remaining=stationCuts?stationPaving(stationCuts,stationLevel?.protectedAt):null
@@ -628,7 +629,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     box(x,y,z,w,h,d,yaw,tint)
     sleepers.push(...mats.splice(-16));sleeperColors.push(...cols.splice(-3))
   }
-  const railBarriers=railwayGeometry(rails,signs,railSupport,crossingHeight,underpass?retainEmbankment(railFace):railFace,box,levelFace,inspectSlope,panels,sleeperBox)
+  const railBarriers=railwayGeometry(rails,signs,railSupport,crossingHeight,underpass?retainEmbankment(railFace):railFace,box,levelFace,inspectSlope,panels,sleeperBox,ballastCuts)
   let roadBarriers=buildRoadBarriers(decor,railLevel,origin)
   if(underpass){
     const bars=emitMinzuUnderpass((a,b,c,color)=>railFace(a,b,c,color,[0,0,0],7),box,tone.lampHead)

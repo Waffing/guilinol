@@ -347,6 +347,10 @@ def bake(world_dir, manifest, inventory, samples):
         if "railProfiles" in section:
             coords,pieces,height = split_profile_tiles(section,coords,pieces,height,ways)
         fit_tracks(section, coords, pieces, height, ways)
+    from rail_junctions import shared_node_audit
+    junctions = shared_node_audit(pieces, coords, height, ways)
+    if junctions["over5cm"] or junctions["unrepresentedNodes"]:
+        raise ValueError(f"Shared rail node exceeds 5 cm: {junctions}")
     from station_rail_reference import locked_heights, verify_tiles
     frozen = locked_heights()
     tiles=defaultdict(list)
@@ -461,7 +465,7 @@ def bake(world_dir, manifest, inventory, samples):
                              x=coords[i][0],z=coords[i][1],east=round(axis[0],6),south=round(axis[1],6),
                              railY=round(height[i],4),roadY=round(road,4),
                              clearanceM=None if clearance is None else round(clearance,4)))
-    return dict(stationCorridor=station_corridor,branchLocalGrade=branch_report,crossings=measured,maxEncodedGradePermille=maximum_grade,missingSigns=missing_signs,treesRemoved=trees_removed,signs=sum(map(len,sign_sites.values())),tiles=len(tiles), segments=sum(map(len,tiles.values())), fixedNodes=len(anchors),
+    return dict(sharedRailNodes=junctions,stationCorridor=station_corridor,branchLocalGrade=branch_report,crossings=measured,maxEncodedGradePermille=maximum_grade,missingSigns=missing_signs,treesRemoved=trees_removed,signs=sum(map(len,sign_sites.values())),tiles=len(tiles), segments=sum(map(len,tiles.values())), fixedNodes=len(anchors),
                 maxPinErrorM=max(abs(height[i]-y) for i,y in anchors.items()), clearanceConflicts=violations)
 
 

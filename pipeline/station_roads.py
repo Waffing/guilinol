@@ -90,6 +90,15 @@ def tunnel_sections(profiles):
                               **({'fittedCarriageway': True} if chord in way.get('pavedChords', ()) else {}),
                               pairedWidth=way.get('stationWidth'),
                               stations=np.column_stack((distances-start, levels)).tolist()))
+            if plane := way.get("crossingPlane"):
+                tangent = (coords[i+1] - coords[i]) / (end-start)
+                crossfall = np.dot(plane["gradient"], [-tangent[1], tangent[0]])
+                lo, hi = plane["range"]
+                weight = np.clip(1 - np.maximum(0, np.maximum(lo-distances, distances-hi)) / plane["taperM"], 0, 1)
+                if np.any(weight):
+                    bores[-1]["crossfall"] = (weight * crossfall).tolist()
+            if way.get("plainConcrete"):
+                bores[-1]["plainConcrete"] = True
             if way.get("retainCutBanks"):
                 bores[-1]["retainCutBanks"] = True
             apron_nodes = set(chord).intersection(way.get("turningAprons", ()))
@@ -244,7 +253,7 @@ def apply_landing_survey(manifest, survey):
     tiles = {tile["file"]: tile for tile in manifest["chunks"]}
     for row in survey["paving"]:
         paving = tiles[row["file"]].setdefault("stationPaving", {})
-        for key in ("tracksideShoulders", "crossingGrades"):
+        for key in ("tracksideShoulders", "crossingGrades", "ballastCuts"):
             if key in row:
                 paving.setdefault(key, []).extend(row[key])
 

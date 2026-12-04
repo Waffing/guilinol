@@ -88,6 +88,14 @@ def fit_joint_tracks(section, coords, pieces, height, ways):
     report = parallel_height_audit(local, coords, height, ways, include_structures=True, baseline=baseline)
     if not report["directedSegmentPairs"] or report["over5cmWorse"]:
         raise ValueError(f"Joint rail profile exceeds parallel-track limits: {report}")
+    if section.get("turnouts"):
+        from rail_junctions import turnout_head_gaps
+        style = json.loads(Path(__file__).with_name("railway-style.json").read_bytes())
+        offset = (style["gauge"] + style["headWidth"]) / 2
+        for turnout in section["turnouts"]:
+            gaps = turnout_head_gaps(turnout, local, coords, height, ways, offset)
+            if max(gaps) > .05:
+                raise ValueError(f"Turnout {turnout['node']} railhead difference {max(gaps):.6f} m")
     return report
 
 
@@ -219,6 +227,8 @@ def road_profiles(section, ways, widths):
             ],
         )
         local["turningAprons"] = road.get("turningAprons", [])
+        if road.get("plainConcrete"):
+            local["plainConcrete"] = True
         if "pavedChords" in road:
             native = set(zip(local["nodes"], local["nodes"][1:]))
             paved = {tuple(pair) for pair in road["pavedChords"]}
@@ -239,6 +249,11 @@ def road_profiles(section, ways, widths):
             local["stackedRoad"] = True
         if road.get("retainCutBanks"):
             local["retainCutBanks"] = True
+        if "crossingPlane" in road:
+            plane = road["crossingPlane"]
+            local["crossingPlane"] = dict(plane, range=np.asarray(plane["range"]) - start)
+        if "outerShoulderM" in road:
+            local["outerShoulderM"] = road["outerShoulderM"]
         if "width" in road:
             local["profileWidth"] = road["width"]
         if wid in widths:

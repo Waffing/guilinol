@@ -18,7 +18,7 @@ const sleeper=new Color(style.sleeper),warning=new Color(style.warning),concrete
 const BRIDGE=1,TUNNEL=2,ELECTRIC=4,FENCE=8,LEVEL=16,RESERVED=32,PAINTED=64,GALLERY=128
 
 export function railwayGeometry(sections:RailSection[],signs:CrossingSign[],ground:(x:number,z:number)=>number,
-  roadLevel:(x:number,z:number,fallback:number)=>number,face:RailFace,box:Box,levelFace:(a:Vector3,b:Vector3,c:Vector3,color:Color,h:number,painted:boolean)=>void, inspectSlope?:(a:Vector3,b:Vector3,c:Vector3)=>void, panels:CrossingPanel[]=[], sleeperBox:Box=box){
+  roadLevel:(x:number,z:number,fallback:number)=>number,face:RailFace,box:Box,levelFace:(a:Vector3,b:Vector3,c:Vector3,color:Color,h:number,painted:boolean)=>void, inspectSlope?:(a:Vector3,b:Vector3,c:Vector3)=>void, panels:CrossingPanel[]=[], sleeperBox:Box=box, slopeCut?:(a:Vector3,b:Vector3,c:Vector3)=>Vector3[][]){
   const barriers:number[]=[]
   for(const [ax,az,ay,bx,bz,by,chainage,flags,ends=0] of sections){
     const fitted=flags&LEVEL ? panels.find(p=>p[0]===ax && p[1]===az && p[2]===bx && p[3]===bz) : undefined
@@ -54,8 +54,15 @@ export function railwayGeometry(sections:RailSection[],signs:CrossingSign[],grou
         return new Vector3(east,ground(east,south)-.03,south)
       }
       const a=toe(left),b=toe(right)
-      face(left,right,b,ballast,[0,0,0],7);face(left,b,a,ballast,[0,0,0],7)
-      inspectSlope?.(left,right,b);inspectSlope?.(left,b,a)
+      for(const tri of [[left,right,b],[left,b,a]]){
+        const [p,q,r]=tri
+        for(const poly of slopeCut?.(p,q,r)??[tri]){
+          for(let i=1;i+1<poly.length;i++){
+            face(poly[0],poly[i],poly[i+1],ballast,[0,0,0],7)
+            inspectSlope?.(poly[0],poly[i],poly[i+1])
+          }
+        }
+      }
     }
     const beam=(offset:number,h:number,size:number,depth:number,color:Color)=>{
       const mid=at(.5,offset,h)

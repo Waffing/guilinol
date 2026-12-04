@@ -10,6 +10,7 @@ from shapely import LineString, Point, STRtree
 from check_rail_section_tracks import tile_rails
 from common import load_osm
 from features import points
+from rail_junctions import shared_node_audit
 from station_corridor import parallel_height_audit
 
 
@@ -43,6 +44,7 @@ def check_network(world):
     report = parallel_height_audit(pieces, np.asarray(coords), np.asarray(heights), ways, include_structures=True)
     if not report["directedSegmentPairs"]:
         raise ValueError("World contains no comparable rail segments")
+    report["sharedNodes"] = shared_node_audit(pieces, coords, heights, ways)
     return dict(encodedSegments=len(pieces), matchedWays=len({row[4] for row in pieces}), **report)
 
 
@@ -52,4 +54,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     result = check_network(args.world)
     print(json.dumps(result, indent=2))
-    raise SystemExit(1 if result["over5cm"] else 0)
+    raise SystemExit(1 if result["over5cm"] or result["sharedNodes"]["over5cm"] or result["sharedNodes"]["unrepresentedNodes"] else 0)

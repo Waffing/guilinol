@@ -2951,9 +2951,10 @@
     "nodeEvidence": null,
     "measuredClearance": null,
     "railY": 155.8105,
-    "roadY": 155.7198,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "roadY": 149.834,
+    "designClearanceM": 4.7765,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.914126
   },
   {
     "rail": 454948576,
@@ -2986,9 +2987,10 @@
     "nodeEvidence": null,
     "measuredClearance": null,
     "railY": 155.8038,
-    "roadY": 156.5301,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "roadY": 149.6881,
+    "designClearanceM": 4.9156,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.975046
   },
   {
     "rail": 454948576,
@@ -3011,15 +3013,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 -1，道路 1）；IDOK-247 待补道路 1573855551 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 -1，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 156.1811,
-    "roadY": 162.8811,
-    "designClearanceM": 5.5,
+    "measuredClearance": 9.206093,
+    "railY": 156.1812,
+    "roadY": 166.68,
+    "designClearanceM": 9.2988,
     "surfaceSource": "deck",
-    "deferredRoad": 1573855551
+    "minimumSoffitToRailheadM": 9.206093
   },
   {
     "rail": 454948576,
@@ -3043,11 +3045,12 @@
     "status": "active",
     "evidence": "层级（铁路 -1，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 152.99,
-    "roadY": 159.69,
-    "designClearanceM": 5.5,
-    "surfaceSource": "deck"
+    "measuredClearance": 10.108439,
+    "railY": 152.9902,
+    "roadY": 164.44,
+    "designClearanceM": 10.2498,
+    "surfaceSource": "deck",
+    "minimumSoffitToRailheadM": 10.108439
   },
   {
     "rail": 454948576,
@@ -3070,15 +3073,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 -1，道路 1）；IDOK-247 待补道路 1573855551 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 -1，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 156.179,
-    "roadY": 162.879,
-    "designClearanceM": 5.5,
+    "measuredClearance": 9.098659,
+    "railY": 156.1791,
+    "roadY": 166.57,
+    "designClearanceM": 9.1909,
     "surfaceSource": "deck",
-    "deferredRoad": 1573855551
+    "minimumSoffitToRailheadM": 9.098659
   },
   {
     "rail": 454948576,
@@ -3099,15 +3102,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "rail_over",
-    "status": "pending_road_structure",
-    "evidence": "道路 tunnel=yes，铁路无隧道标签；IDOK-247 待补道路 1573855551 的结构后复验",
+    "status": "active",
+    "evidence": "道路 tunnel=yes，铁路无隧道标签",
     "nodeEvidence": null,
     "measuredClearance": null,
     "railY": 156.5873,
-    "roadY": 160.8803,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy",
-    "deferredRoad": 1573855551
+    "roadY": 150.6673,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.804036
   },
   {
     "rail": 459580360,
@@ -6801,15 +6804,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1028568326 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 154.55,
-    "roadY": 162.3,
-    "designClearanceM": 6.55,
+    "measuredClearance": 7.603048,
+    "railY": 154.5501,
+    "roadY": 163.42,
+    "designClearanceM": 7.6699,
     "surfaceSource": "deck",
-    "deferredRoad": 1028568326
+    "minimumSoffitToRailheadM": 7.603048
   },
   {
     "rail": 824017369,
@@ -6843,15 +6846,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1028568326 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 154.5444,
-    "roadY": 162.2944,
-    "designClearanceM": 6.55,
+    "measuredClearance": 7.598241,
+    "railY": 154.5445,
+    "roadY": 163.41,
+    "designClearanceM": 7.6655,
     "surfaceSource": "deck",
-    "deferredRoad": 1028568326
+    "minimumSoffitToRailheadM": 7.598241
   },
   {
     "rail": 824017369,
@@ -6884,15 +6887,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1573855551 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 155.2,
-    "roadY": 162.95,
-    "designClearanceM": 6.55,
+    "measuredClearance": 7.601749,
+    "railY": 157.8281,
+    "roadY": 166.68,
+    "designClearanceM": 7.6519,
     "surfaceSource": "deck",
-    "deferredRoad": 1573855551
+    "minimumSoffitToRailheadM": 7.601749
   },
   {
     "rail": 824017369,
@@ -6923,15 +6926,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1573855551 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 151.9,
-    "roadY": 159.65,
-    "designClearanceM": 6.55,
+    "measuredClearance": 7.587277,
+    "railY": 155.5835,
+    "roadY": 164.44,
+    "designClearanceM": 7.6565,
     "surfaceSource": "deck",
-    "deferredRoad": 1573855551
+    "minimumSoffitToRailheadM": 7.587277
   },
   {
     "rail": 824017369,
@@ -6967,10 +6970,11 @@
     "evidence": "层级（铁路 0，道路 -1）",
     "nodeEvidence": null,
     "measuredClearance": null,
-    "railY": 154.6018,
-    "roadY": 158.499,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "railY": 154.6019,
+    "roadY": 148.6814,
+    "designClearanceM": 4.7205,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.87257
   },
   {
     "rail": 824017369,
@@ -7006,9 +7010,10 @@
     "nodeEvidence": null,
     "measuredClearance": null,
     "railY": 154.6358,
-    "roadY": 159.9638,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "roadY": 148.7158,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.870493
   },
   {
     "rail": 824017369,
@@ -7041,15 +7046,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1573855551 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 155.19,
-    "roadY": 162.94,
-    "designClearanceM": 6.55,
+    "measuredClearance": 7.595774,
+    "railY": 157.724,
+    "roadY": 166.57,
+    "designClearanceM": 7.646,
     "surfaceSource": "deck",
-    "deferredRoad": 1573855551
+    "minimumSoffitToRailheadM": 7.595774
   },
   {
     "rail": 824017369,
@@ -7084,10 +7089,11 @@
     "evidence": "层级（铁路 0，道路 -1）",
     "nodeEvidence": null,
     "measuredClearance": null,
-    "railY": 155.4158,
-    "roadY": 160.4137,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "railY": 158.0439,
+    "roadY": 152.0912,
+    "designClearanceM": 4.7527,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.885898
   },
   {
     "rail": 826539758,
@@ -7121,15 +7127,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1028568326 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
+    "measuredClearance": 7.613063,
     "railY": 154.54,
-    "roadY": 162.29,
-    "designClearanceM": 6.55,
+    "roadY": 163.42,
+    "designClearanceM": 7.68,
     "surfaceSource": "deck",
-    "deferredRoad": 1028568326
+    "minimumSoffitToRailheadM": 7.613063
   },
   {
     "rail": 826539758,
@@ -7163,15 +7169,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1028568326 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
+    "measuredClearance": 7.612758,
     "railY": 154.53,
-    "roadY": 162.28,
-    "designClearanceM": 6.55,
+    "roadY": 163.41,
+    "designClearanceM": 7.68,
     "surfaceSource": "deck",
-    "deferredRoad": 1028568326
+    "minimumSoffitToRailheadM": 7.612758
   },
   {
     "rail": 826539758,
@@ -7204,15 +7210,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1573855551 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 155.19,
-    "roadY": 162.94,
-    "designClearanceM": 6.55,
+    "measuredClearance": 7.61992,
+    "railY": 157.81,
+    "roadY": 166.68,
+    "designClearanceM": 7.67,
     "surfaceSource": "deck",
-    "deferredRoad": 1573855551
+    "minimumSoffitToRailheadM": 7.61992
   },
   {
     "rail": 826539758,
@@ -7243,15 +7249,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1573855551 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 151.91,
-    "roadY": 159.66,
-    "designClearanceM": 6.55,
+    "measuredClearance": 7.60335,
+    "railY": 155.5675,
+    "roadY": 164.44,
+    "designClearanceM": 7.6725,
     "surfaceSource": "deck",
-    "deferredRoad": 1573855551
+    "minimumSoffitToRailheadM": 7.60335
   },
   {
     "rail": 826539758,
@@ -7288,9 +7294,10 @@
     "nodeEvidence": null,
     "measuredClearance": null,
     "railY": 154.5921,
-    "roadY": 158.7185,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "roadY": 148.6721,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.871905
   },
   {
     "rail": 826539758,
@@ -7326,9 +7333,10 @@
     "nodeEvidence": null,
     "measuredClearance": null,
     "railY": 154.6199,
-    "roadY": 160.0036,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "roadY": 148.6999,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.870496
   },
   {
     "rail": 826539758,
@@ -7361,15 +7369,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1573855551 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 155.18,
-    "roadY": 162.93,
-    "designClearanceM": 6.55,
+    "measuredClearance": 7.612928,
+    "railY": 157.7069,
+    "roadY": 166.57,
+    "designClearanceM": 7.6631,
     "surfaceSource": "deck",
-    "deferredRoad": 1573855551
+    "minimumSoffitToRailheadM": 7.612928
   },
   {
     "rail": 826539758,
@@ -7404,10 +7412,11 @@
     "evidence": "层级（铁路 0，道路 -1）",
     "nodeEvidence": null,
     "measuredClearance": null,
-    "railY": 155.4029,
-    "roadY": 160.2594,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "railY": 158.0229,
+    "roadY": 152.0877,
+    "designClearanceM": 4.7351,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.859469
   },
   {
     "rail": 826539760,
@@ -7443,15 +7452,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1028568326 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
+    "measuredClearance": 7.58287,
     "railY": 154.57,
-    "roadY": 162.32,
-    "designClearanceM": 6.55,
+    "roadY": 163.42,
+    "designClearanceM": 7.65,
     "surfaceSource": "deck",
-    "deferredRoad": 1028568326
+    "minimumSoffitToRailheadM": 7.58287
   },
   {
     "rail": 826539760,
@@ -7487,15 +7496,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1028568326 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
+    "measuredClearance": 7.582332,
     "railY": 154.5603,
-    "roadY": 162.3103,
-    "designClearanceM": 6.55,
+    "roadY": 163.41,
+    "designClearanceM": 7.6497,
     "surfaceSource": "deck",
-    "deferredRoad": 1028568326
+    "minimumSoffitToRailheadM": 7.582332
   },
   {
     "rail": 826539760,
@@ -7539,10 +7548,11 @@
     "evidence": "层级（铁路 0，道路 -1）",
     "nodeEvidence": null,
     "measuredClearance": null,
-    "railY": 155.7045,
-    "roadY": 155.559,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "railY": 155.6128,
+    "roadY": 149.6895,
+    "designClearanceM": 4.7233,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.909894
   },
   {
     "rail": 826539760,
@@ -7587,9 +7597,10 @@
     "nodeEvidence": null,
     "measuredClearance": null,
     "railY": 155.4809,
-    "roadY": 155.6,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "roadY": 149.5609,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.905489
   },
   {
     "rail": 826539760,
@@ -7624,15 +7635,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1573855551 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 155.21,
-    "roadY": 162.96,
-    "designClearanceM": 6.55,
+    "measuredClearance": 7.638054,
+    "railY": 157.7904,
+    "roadY": 166.68,
+    "designClearanceM": 7.6896,
     "surfaceSource": "deck",
-    "deferredRoad": 1573855551
+    "minimumSoffitToRailheadM": 7.638054
   },
   {
     "rail": 826539760,
@@ -7665,15 +7676,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1573855551 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 151.89,
-    "roadY": 159.64,
-    "designClearanceM": 6.55,
+    "measuredClearance": 7.582634,
+    "railY": 155.588,
+    "roadY": 164.44,
+    "designClearanceM": 7.652,
     "surfaceSource": "deck",
-    "deferredRoad": 1573855551
+    "minimumSoffitToRailheadM": 7.582634
   },
   {
     "rail": 826539760,
@@ -7712,9 +7723,10 @@
     "nodeEvidence": null,
     "measuredClearance": null,
     "railY": 154.6217,
-    "roadY": 158.2695,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "roadY": 148.7017,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.87094
   },
   {
     "rail": 826539760,
@@ -7751,10 +7763,11 @@
     "evidence": "层级（铁路 0，道路 -1）",
     "nodeEvidence": null,
     "measuredClearance": null,
-    "railY": 154.6539,
-    "roadY": 159.9037,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "railY": 154.6538,
+    "roadY": 148.7338,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.86994
   },
   {
     "rail": 826539760,
@@ -7789,15 +7802,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1573855551 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 155.2,
-    "roadY": 162.95,
-    "designClearanceM": 6.55,
+    "measuredClearance": 7.632131,
+    "railY": 157.6876,
+    "roadY": 166.57,
+    "designClearanceM": 7.6824,
     "surfaceSource": "deck",
-    "deferredRoad": 1573855551
+    "minimumSoffitToRailheadM": 7.632131
   },
   {
     "rail": 826539760,
@@ -7834,10 +7847,11 @@
     "evidence": "层级（铁路 0，道路 -1）",
     "nodeEvidence": null,
     "measuredClearance": null,
-    "railY": 155.4307,
-    "roadY": 160.5891,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "railY": 158.0112,
+    "roadY": 152.0912,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.853217
   },
   {
     "rail": 826539761,
@@ -7873,15 +7887,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1028568326 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
+    "measuredClearance": 7.633082,
     "railY": 154.52,
-    "roadY": 162.27,
-    "designClearanceM": 6.55,
+    "roadY": 163.42,
+    "designClearanceM": 7.7,
     "surfaceSource": "deck",
-    "deferredRoad": 1028568326
+    "minimumSoffitToRailheadM": 7.633082
   },
   {
     "rail": 826539761,
@@ -7917,15 +7931,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1028568326 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
+    "measuredClearance": 7.627043,
     "railY": 154.5157,
-    "roadY": 162.2657,
-    "designClearanceM": 6.55,
+    "roadY": 163.41,
+    "designClearanceM": 7.6943,
     "surfaceSource": "deck",
-    "deferredRoad": 1028568326
+    "minimumSoffitToRailheadM": 7.627043
   },
   {
     "rail": 826539761,
@@ -7969,10 +7983,11 @@
     "evidence": "层级（铁路 0，道路 -1）",
     "nodeEvidence": null,
     "measuredClearance": null,
-    "railY": 155.3514,
-    "roadY": 155.4492,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "railY": 155.4632,
+    "roadY": 149.5432,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.909098
   },
   {
     "rail": 826539761,
@@ -8016,10 +8031,11 @@
     "evidence": "层级（铁路 0，道路 -1）",
     "nodeEvidence": null,
     "measuredClearance": null,
-    "railY": 155.3514,
-    "roadY": 156.0304,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "railY": 155.4008,
+    "roadY": 149.4808,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.92
   },
   {
     "rail": 826539761,
@@ -8054,15 +8070,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1573855551 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 155.18,
-    "roadY": 162.93,
-    "designClearanceM": 6.55,
+    "measuredClearance": 7.63182,
+    "railY": 157.798,
+    "roadY": 166.68,
+    "designClearanceM": 7.682,
     "surfaceSource": "deck",
-    "deferredRoad": 1573855551
+    "minimumSoffitToRailheadM": 7.63182
   },
   {
     "rail": 826539761,
@@ -8095,15 +8111,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1573855551 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 151.92,
-    "roadY": 159.67,
-    "designClearanceM": 6.55,
+    "measuredClearance": 7.598231,
+    "railY": 155.5728,
+    "roadY": 164.44,
+    "designClearanceM": 7.6672,
     "surfaceSource": "deck",
-    "deferredRoad": 1573855551
+    "minimumSoffitToRailheadM": 7.598231
   },
   {
     "rail": 826539761,
@@ -8142,9 +8158,10 @@
     "nodeEvidence": null,
     "measuredClearance": null,
     "railY": 154.5724,
-    "roadY": 159.278,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "roadY": 148.6524,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.87018
   },
   {
     "rail": 826539761,
@@ -8182,9 +8199,10 @@
     "nodeEvidence": null,
     "measuredClearance": null,
     "railY": 154.6038,
-    "roadY": 160.1681,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "roadY": 148.6838,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.870697
   },
   {
     "rail": 826539761,
@@ -8219,15 +8237,15 @@
     "sharedNode": null,
     "geometry": "Point",
     "type": "road_over",
-    "status": "pending_road_structure",
-    "evidence": "层级（铁路 0，道路 1）；IDOK-247 待补道路 1573855551 的结构后复验",
+    "status": "active",
+    "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 155.17,
-    "roadY": 162.92,
-    "designClearanceM": 6.55,
+    "measuredClearance": 7.623738,
+    "railY": 157.696,
+    "roadY": 166.57,
+    "designClearanceM": 7.674,
     "surfaceSource": "deck",
-    "deferredRoad": 1573855551
+    "minimumSoffitToRailheadM": 7.623738
   },
   {
     "rail": 826539761,
@@ -8264,10 +8282,11 @@
     "evidence": "层级（铁路 0，道路 -1）",
     "nodeEvidence": null,
     "measuredClearance": null,
-    "railY": 155.3897,
-    "roadY": 160.2374,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "railY": 158.0077,
+    "roadY": 151.871,
+    "designClearanceM": 4.9368,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.853017
   },
   {
     "rail": 827587623,
@@ -16417,11 +16436,12 @@
     "status": "active",
     "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 152.99,
-    "roadY": 159.69,
-    "designClearanceM": 5.5,
-    "surfaceSource": "deck"
+    "measuredClearance": 10.116061,
+    "railY": 152.9901,
+    "roadY": 164.44,
+    "designClearanceM": 10.2499,
+    "surfaceSource": "deck",
+    "minimumSoffitToRailheadM": 10.116061
   },
   {
     "rail": 985684869,
@@ -16453,9 +16473,10 @@
     "nodeEvidence": null,
     "measuredClearance": null,
     "railY": 155.4049,
-    "roadY": 155.4,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "roadY": 149.4849,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.92
   },
   {
     "rail": 985684869,
@@ -16487,9 +16508,10 @@
     "nodeEvidence": null,
     "measuredClearance": null,
     "railY": 155.4049,
-    "roadY": 155.4,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "roadY": 149.4849,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.92
   },
   {
     "rail": 991384006,
@@ -18408,28 +18430,12 @@
     "status": "active",
     "evidence": "层级（铁路 0，道路 1）",
     "nodeEvidence": null,
-    "measuredClearance": null,
-    "railY": 155.5391,
-    "roadY": 159.63,
-    "designClearanceM": 2.8909,
+    "measuredClearance": 7.588941,
+    "railY": 155.539,
+    "roadY": 164.44,
+    "designClearanceM": 7.701,
     "surfaceSource": "deck",
-    "clearanceConflict": {
-      "surfaceSource": "deck",
-      "shortfallM": 2.609,
-      "requiredRailY": 152.93,
-      "boundDirection": "max",
-      "opposingGradeLimitY": 155.5391,
-      "permittedRiseFromWitnessM": 5.474,
-      "witness": {
-        "rail": 1023360315,
-        "road": 454949850,
-        "sharedNode": 9437426818,
-        "type": "level",
-        "surfaceSource": "carriageway",
-        "lat": 25.237198,
-        "lon": 110.1972823
-      }
-    }
+    "minimumSoffitToRailheadM": 7.588941
   },
   {
     "rail": 1023360315,
@@ -18555,10 +18561,11 @@
     "evidence": "层级（铁路 0，道路 -1）",
     "nodeEvidence": null,
     "measuredClearance": null,
-    "railY": 155.512,
-    "roadY": 155.4396,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "railY": 155.5132,
+    "roadY": 149.5906,
+    "designClearanceM": 4.7226,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.909256
   },
   {
     "rail": 1125982546,
@@ -18600,9 +18607,10 @@
     "nodeEvidence": null,
     "measuredClearance": null,
     "railY": 155.4507,
-    "roadY": 155.6,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "roadY": 149.5307,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.92
   },
   {
     "rail": 1125982547,
@@ -18643,10 +18651,11 @@
     "evidence": "层级（铁路 0，道路 -1）",
     "nodeEvidence": null,
     "measuredClearance": null,
-    "railY": 155.6589,
-    "roadY": 155.5123,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "railY": 155.5629,
+    "roadY": 149.6429,
+    "designClearanceM": 4.72,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.909341
   },
   {
     "rail": 1125982547,
@@ -18687,10 +18696,11 @@
     "evidence": "层级（铁路 0，道路 -1）",
     "nodeEvidence": null,
     "measuredClearance": null,
-    "railY": 155.5098,
-    "roadY": 155.6,
-    "designClearanceM": null,
-    "surfaceSource": "terrain_proxy"
+    "railY": 155.5007,
+    "roadY": 149.5806,
+    "designClearanceM": 4.7202,
+    "surfaceSource": "tunnel_profile",
+    "minimumRailheadToRoadM": 5.92
   },
   {
     "rail": 1125982549,

@@ -3953,6 +3953,21 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           }
         }
       }
+      // At a surveyed portal the capsule can catch an internal triangle edge
+      // even when the support ray and the continuous finished floor agree.
+      // Carry grounded runners along that floor while preserving jumps and steps.
+      if(!aboardGround && !busyFootAnim && !combat.f.down && !launch && wasGroundedStep &&
+        velocity<=0 && boreFloor!==undefined && Math.abs(ground.y-boreFloor)<.035 &&
+        Math.abs(next.y-cfg.height/2-boreFloor)<.18){
+        const floor=tunnelFloor(manifest.tunnels,next.x,next.z,nextFoot,true)
+        const prior=floor===undefined?undefined:tunnelFloor(manifest.tunnels,pos.x,pos.z,preStepFootY,true)
+        if(floor!==undefined && prior!==undefined && nextFoot-floor>cfg.skin+.024 &&
+          Math.abs(preStepFootY-prior-cfg.skin)<.065 &&
+          Math.abs(floor-prior)<=.085*Math.hypot(next.x-pos.x,next.z-pos.z)+.002){
+          next.y=floor+cfg.height/2+cfg.skin+.005
+          grounded=true;velocity=0
+        }
+      }
       const stepMoveDist=Math.hypot(next.x-pos.x,next.y-pos.y,next.z-pos.z)
       traveled+=Math.hypot(next.x-pos.x,next.z-pos.z);sim.body.setNextKinematicTranslation(next);sim.safeStep('walk:tick');if(grounded&&!blockedWater&&!isUnsafeStairwellSpot(next.x,next.z,.25))safe.set(next.x,next.y,next.z)
       if(aboardGround||launch||busyFootAnim||combat.f.down||knockdown.isDown||Math.hypot(next.x-bankAnchor.x,next.z-bankAnchor.z)>.8){

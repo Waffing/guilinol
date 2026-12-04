@@ -73,6 +73,7 @@ def finish_paving(directory, manifest, profiles, elements):
         for way, _, _ in profiles if way.get("gradeShoulders") or way.get("fitShoulderPlanes")
         for u, v in zip(way["nodes"], way["nodes"][1:])
     }
+    shoulder_extents = {way["id"]: way["outerShoulderM"] for way, _, _ in profiles if "outerShoulderM" in way}
     pairs = {
         (way["id"], u, v)
         for way, line, heights in profiles
@@ -143,6 +144,10 @@ def finish_paving(directory, manifest, profiles, elements):
             else:
                 regular.append((section, a, b))
         planes.extend(grade_planes(regular, fitted_shoulders, x, z))
+        for pad in {way["outerShoulderM"] for way, _, _ in profiles if "outerShoulderM" in way}:
+            extended = {(way["id"], u, v) for way, _, _ in profiles if way.get("outerShoulderM") == pad
+                        for u, v in zip(way["nodes"], way["nodes"][1:])}
+            planes.extend(grade_planes(local, extended, x, z, width_pad=pad + .10))
         # Keep native asphalt at the finished slab edge where the road turns
         # beside a lowered railway. GL04 street vertices are rounded to 0.1 m.
         supported = {(s["way"], *s["nodes"]) for s, _, _ in local if s.get("fittedCarriageway")}
@@ -182,11 +187,11 @@ def finish_paving(directory, manifest, profiles, elements):
             stations, levels = np.array(section["stations"]).T
             # Cover the shoulder and the support vertices of each intersecting
             # terrain triangle. Keep a graded bank beyond the paved band.
-            shoulder = section["halfWidth"] + 2
+            shoulder = section["halfWidth"] + shoulder_extents.get(section["way"], 2)
             bed = np.interp(along, stations, levels) - 0.22
             bed += np.maximum(0, distance - shoulder - step * math.sqrt(2)) * 0.5
             near = distance <= shoulder + step * math.sqrt(2) + 6
-            if not section.get("retainCutBanks"):
+            if not section.get("retainCutBanks") or section["way"] in shoulder_extents:
                 target[near] = np.minimum(target[near], bed[near])
             if section["openCut"]:
                 # The finished slab supplies the surface on selected chords.

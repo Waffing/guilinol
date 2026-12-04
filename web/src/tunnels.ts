@@ -56,9 +56,10 @@ function frame(tunnel:Tunnel){
     lateral:(x:number,z:number)=>-(x-start[0])*uz+(z-start[2])*ux,
     point:(at:number,offset:number,y:number):Point=>[start[0]+at*ux-offset*uz,y,start[2]+at*uz+offset*ux]}
 }
-export function tunnelFloor(tunnels:Tunnel[]|undefined,x:number,z:number,foot:number){
+export function tunnelFloor(tunnels:Tunnel[]|undefined,x:number,z:number,foot:number,continuousContactOnly=false){
   const local=station.nearbyTunnels(tunnels,x,z)
   for(const tunnel of local){
+    if(continuousContactOnly&&!tunnel.continuousFloorContact)continue
     if(tunnel.nodes){
       const floor=station.floorLevel(tunnel,x,z)
       if(floor!==undefined&&foot>=floor-.75&&foot<floor+tunnel.clearance-.25)return floor

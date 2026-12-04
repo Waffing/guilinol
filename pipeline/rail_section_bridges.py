@@ -93,6 +93,12 @@ def raise_interior_spans(directory, manifest, designs, ways):
                 ramp = np.where(distance < radius, distance**2 / (2 * radius), distance - radius / 2)
                 old = face[:, 1] / 100.
                 gap = design["deckM"] - design["approachGrade"] * ramp - old
+                if junction := design.get("junctionApproach"):
+                    left, right = junction["crossingRange"]
+                    gap_to_joint = np.maximum(0., np.maximum(left - stations, stations - right))
+                    radius = junction["transitionM"]
+                    run = np.where(gap_to_joint < radius, gap_to_joint**2 / (2*radius), gap_to_joint - radius/2)
+                    gap = np.maximum(gap, junction["deckM"] - junction["approachGrade"]*run - old)
                 blend = .05
                 lift = np.maximum(0., gap)
                 joint = abs(gap) < blend
