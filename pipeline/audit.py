@@ -323,6 +323,13 @@ def run_audit(world_dir: Path, root: Path) -> dict:
                     best = y
         return best
 
+    # Include the same tile-local triangles emitted as carriageway by streetGeometry.
+    for tile in manifest['chunks']:
+        panel = tile.get('stationPaving', {}).get('crossingPanel', [])
+        for i in range(0, len(panel), 3):
+            roads0_polys.append(Polygon([(tile['x'] + x, tile['z'] + z)
+                                         for x, _, z in panel[i:i+3]]))
+
     u_road0 = unary_union(roads0_polys) if roads0_polys else Polygon()
     u_deck = unary_union(deck_polys) if deck_polys else Polygon()
     u_cycle = unary_union(cycle_polys) if cycle_polys else Polygon()
@@ -553,6 +560,7 @@ def run_audit(world_dir: Path, root: Path) -> dict:
 
     uneven_issues = []
     gap_issues = []
+    diversion = manifest.get('guilinnanRoad', {})
     road_Elements = []
     for el in load_osm():
         tags = el.get('tags', {})
@@ -569,7 +577,8 @@ def run_audit(world_dir: Path, root: Path) -> dict:
                     gap_issues.append(make_issue('roadGap', rp.x, rp.y, 1.0,
                                                  f'way/{el["id"]} pedestrian plaza missing surface', way=el['id']))
             continue
-        coords = points(el)
+        coords = ([row[1:] for row in diversion['chain']]
+                  if el['id'] == diversion.get('way') else points(el))
         if len(coords) < 2:
             continue
         full_line = LineString(coords)

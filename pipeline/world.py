@@ -686,6 +686,8 @@ def build(bbox, output, palette, workers=4):
         grade_traffic(output, manifest, bridge_traffic)
     (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
     if play_region:
+        from guihai_vertical import bake as bake_guihai_vertical
+        bake_guihai_vertical(output, manifest)
         from rail_earthworks import bake as bake_rail_earthworks
         bake_rail_earthworks(output, manifest)
         (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
@@ -703,6 +705,11 @@ def build(bbox, output, palette, workers=4):
     subprocess.run(['node','--import','tsx','scripts/bake-collector-rails.mjs',output.resolve()],check=True,cwd=Path(__file__).resolve().parents[1])
     from idok279_patch import patch as patch_streetscape
     patch_streetscape(output, output.parent / (output.name + '-checks'))
+    if play_region:
+        from guilinnan_road import bake as bake_guilinnan_road
+        finished = json.loads((output/'manifest.json').read_bytes())
+        bake_guilinnan_road(output, finished)
+        (output/'manifest.json').write_text(json.dumps(finished, separators=(',', ':'))+'\n')
     # IDOK-908: lane heights on each lane's own drawn street, after every step that moves the street.
     from lane_drawn_heights import bake as bake_lane_heights
     print('Lane heights on the drawn street:', bake_lane_heights(output))

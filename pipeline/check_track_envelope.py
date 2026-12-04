@@ -21,7 +21,7 @@ from check_dingjiang_rail_clearance import (
     encoded_track,
 )
 from check_rail_overbridges import check as check_overbridges
-from common import load_osm
+from common import ll2xz, load_osm, xz2ll
 from features import points
 from station_roads import half_width
 
@@ -46,6 +46,21 @@ def excess_polygon(vertices, limit):
     return geometry(out)
 
 
+def crossing_groups(readings):
+    """Group consecutive rail intersections by chainage on one road way."""
+    groups = []
+    for reading in sorted(readings, key=lambda row: row["stationM"]):
+        if not groups or reading["stationM"] - groups[-1][-1]["stationM"] > 50:
+            groups.append([])
+        groups[-1].append(reading)
+
+    result = []
+    for group in groups:
+        heights = [row["railheadM"] for row in group]
+        result.append(dict(intersections=group, spreadM=max(heights) - min(heights)))
+    return result
+
+
 def run(world, faces):
     manifest = json.loads((world / "manifest.json").read_bytes())
     tiles = {(t["x"], t["z"]): t for t in manifest["chunks"]}
@@ -54,6 +69,11 @@ def run(world, faces):
         for w in load_osm()
         if w["type"] == "way" and len(w.get("geometry", [])) >= 2
     }
+    diversion = manifest.get("guilinnanRoad")
+    if diversion:
+        road = ways[diversion["way"]]
+        coords = [xz2ll(x, z) for _, x, z in diversion["chain"]]
+        ways[road["id"]] = dict(road, geometry=[dict(lat=lat, lon=lon) for lat, lon in coords])
     platforms = []
     for w in ways.values():
         tags = w.get("tags", {})
@@ -88,6 +108,9 @@ def run(world, faces):
         )
     cross = defaultdict(list)
     records = json.loads((ROOT / "docs/railway-crossings.json").read_bytes())
+    if diversion:
+        records.append(dict(type="level", road=diversion["way"], rail=diversion["rail"],
+                            lat=diversion["lat"], lon=diversion["lon"], sharedNode=diversion["newCrossing"]))
     for r in records:
         if r["type"] == "level":
             cross[r["rail"]].append(r["road"])
@@ -361,27 +384,42 @@ def run(world, faces):
             high[:2],
             owner,
         )
+    sections_by_road = {road: section for section, roads in registered.items() for road in roads}
+    readings_by_road = defaultdict(list)
+    for record in records:
+        if record["type"] != "level":
+            continue
+        road, rail = record["road"], record["rail"]
+        axis = lines_by_id[road]
+        alignment = LineString(points(ways[rail]))
+        p = Point(ll2xz(record["lat"], record["lon"]))
+        if max(axis.distance(p), alignment.distance(p)) > .002:
+            raise ValueError(f"Crossing inventory coordinate off alignment for {rail}/{road}")
+        tile = tiles[(int(p.x // 256) * 256, int(p.y // 256) * 256)]
+        height = encoded_track(world, tile, p, alignment)[0]
+        readings_by_road[road].append(dict(rail=rail, node=record["sharedNode"],
+                                           stationM=axis.project(p), railheadM=height))
+
     levels = {}
-    for sec, roads in registered.items():
-        for road in roads:
-            axis = LineString(points(ways[road]))
-            heights = []
-            for rail, ids in cross.items():
-                if road not in ids:
-                    continue
-                alignment = LineString(points(ways[rail]))
-                p = alignment.intersection(axis)
-                if p.geom_type != "Point":
-                    raise ValueError(f"Ambiguous crossing {rail}/{road}")
-                tile = tiles[(int(p.x // 256) * 256, int(p.y // 256) * 256)]
-                y = encoded_track(world, tile, p, alignment)[0]
-                heights.append([rail, y])
-            levels[road] = dict(
-                section=sec,
-                rails=heights,
-                spreadM=max(h for _, h in heights) - min(h for _, h in heights),
-            )
+    for road, readings in readings_by_road.items():
+        groups = crossing_groups(readings)
+        levels[road] = dict(
+            section=sections_by_road.get(road),
+            rails=[[row["rail"], row["railheadM"]] for row in readings],
+            groups=groups,
+            spreadM=max(group["spreadM"] for group in groups),
+        )
+    shared_crossings = []
+    if diversion:
+        members = []
+        for road, node in [(diversion["way"], diversion["newCrossing"]),
+                           (diversion["service"], diversion["existingCrossing"])]:
+            reading, = [r for r in readings_by_road[road] if r["node"] == node]
+            members.append(dict(road=road, **reading))
+        spread = abs(members[1]["railheadM"] - members[0]["railheadM"])
+        shared_crossings.append(dict(intersections=members, spreadM=spread))
     return dict(
+        sharedCrossings=shared_crossings,
         chords={
             s: {k: list(v.values()) for k, v in cats.items()}
             for s, cats in summary.items()
@@ -416,6 +454,6 @@ if __name__ == "__main__":
     raise SystemExit(
         int(
             bool(report["chords"]) or any(report["coveredRailHeads"].values())
-            or any(q["spreadM"] > 0.05 for q in report["crossings"].values())
+            or any(q["spreadM"] > 0.05 for q in [*report["crossings"].values(), *report["sharedCrossings"]])
         )
     )

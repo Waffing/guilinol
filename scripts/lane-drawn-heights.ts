@@ -6,6 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {gunzipSync} from 'node:zlib'
+import {axleHeight} from '../web/src/traffic/lane-surface'
 import {vehicleLayers} from './vehicle-surface'
 import {laneFrame,ownLayer,stationsAt} from './lane-layer'
 
@@ -41,7 +42,11 @@ function simplify(d:number[],y:number[]){
   return [...keep].sort((a,b)=>a-b)
 }
 
-const lanes=graph.lanes.filter(l=>!l.floor&&(l.gradeSeparated==='linear'||!l.gradeSeparated&&l.heights)).map(lane=>({lane,...laneFrame(lane,nodes)}))
+// An incremental road reconstruction may explicitly request dense heights on its
+// newly surveyed floor lanes. Use the new floor as the reference on their new geometry.
+const floorList=process.argv[4]
+const denseIds=floorList ? new Set<number>(JSON.parse(fs.readFileSync(floorList,'utf8'))) : undefined
+const lanes=graph.lanes.filter(l=>denseIds ? denseIds.has(l.id) && l.floor : !l.floor&&(l.gradeSeparated==='linear'||!l.gradeSeparated&&l.heights)).map(lane=>({lane,...laneFrame(lane,nodes)}))
   .filter(l=>l.length>.5)
   .sort((a,b)=>Math.floor(a.start.z/256)-Math.floor(b.start.z/256)||Math.floor(a.start.x/256)-Math.floor(b.start.x/256))
 const [shard,shards]=(process.env.SHARD??'0/1').split('/').map(Number)
@@ -57,7 +62,8 @@ for(const {lane,length,at,start,end} of band){
   const count=Math.max(1,Math.ceil(length/STEP))
   const distances=Array.from({length:count+1},(_,i)=>length*i/count)
   if(distances.some(d=>!inWorld(...at(d)))){stats.offWorld++;continue}
-  const refs=distances.map(d=>lane.heights?profileAt(lane.heights,d/length):start.y+(end.y-start.y)*d/length)
+  const track={floor:lane.floor,length}
+  const refs=distances.map(d=>denseIds ? axleHeight(track,d) : lane.heights?profileAt(lane.heights,d/length):start.y+(end.y-start.y)*d/length)
   const stations=stationsAt(layers,d=>at(d),distances)
   const bridge=lane.gradeSeparated==='linear'
   // A grade separated lane with no deck drawn is a tunnel (or a span drawn as a landmark): not ours to re-bake.
@@ -87,7 +93,10 @@ for(const {lane,length,at,start,end} of band){
   const onDeck=bridge&&own.stations.some(s=>s.deck.length)
   const unsure=onDeck||own.unsure.length>0||own.stacked.length>0
   if(unsure){stats.unsure++;changes[lane.id]={layerUnsure:1}}
-  if(!known.length)continue
+  if(!known.length){
+    if(denseIds)changes[lane.id]={...changes[lane.id],heights:distances.flatMap((d,i)=>[d/length,Number(refs[i].toFixed(2))])}
+    continue
+  }
   const filled=distances.map((d,i)=>{
     if(correction[i]!==undefined)return correction[i]!
     const before=known.filter(k=>k<i).at(-1),after=known.find(k=>k>i)
@@ -97,9 +106,9 @@ for(const {lane,length,at,start,end} of band){
     return correction[edge]!*Math.max(0,1-Math.abs(d-distances[edge])/FADE)
   })
   const largest=Math.max(...filled.map(Math.abs))
-  if(largest<KEEP)continue
+  if(largest<KEEP&&!denseIds)continue
   const ys=refs.map((r,i)=>r+filled[i])
-  const keep=simplify(distances,ys)
+  const keep=denseIds ? distances.map((_,i)=>i) : simplify(distances,ys)
   const heights=keep.flatMap(i=>[Number((distances[i]/length).toFixed(10)),Number(ys[i].toFixed(2))])
   heights[0]=0;heights[heights.length-2]=1
   changes[lane.id]={...changes[lane.id],heights}
