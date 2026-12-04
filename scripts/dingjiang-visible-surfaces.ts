@@ -28,7 +28,7 @@ function clip(poly: Vertex[], side: Cut) {
   return result
 }
 
-export function tileFaces(world: string, tile: any, tunnels: Tunnel[], visit: (p: Vertex[], role: string, floorOwner?: number) => void, includeRailBed = false, trackAudit = false) {
+export function readFinishedTile(world:string,tile:any){
   const raw = gunzipSync(fs.readFileSync(path.join(world, tile.file)))
   const [v, i, n, image, deck] = [4, 8, 12, 16, 20].map((k) => raw.readUInt32LE(k))
   const off = 16924 + 9 * v + 4 * i,
@@ -69,6 +69,11 @@ export function tileFaces(world: string, tile: any, tunnels: Tunnel[], visit: (p
     const a = at(k), b = at(k + 1), c = at(k + stride), d = at(k + stride + 1)
     return u + v <= 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v)
   }
+  return {raw,n,image,deck,off,paths,thin,asphalt,rails,railCuts,g,positions,sample}
+}
+
+export function tileFaces(world: string, tile: any, tunnels: Tunnel[], visit: (p: Vertex[], role: string, floorOwner?: number) => void, includeRailBed = false, trackAudit = false) {
+  const {raw,n,image,deck,off,paths,thin,asphalt,rails,railCuts,g,positions,sample}=readFinishedTile(world,tile)
   const street = streetGeometry(paths, sample(false), includeRailBed ? rails : [], [], sample(true), tile.stationPaving, new Set(tile.roadbeds))
   joinPortalRoads(tile, tunnels, [street.positions])
   if (trackAudit) {

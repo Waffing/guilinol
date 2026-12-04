@@ -19,6 +19,7 @@ import {emitRoadDividers,jiefangBridgeheadBaseLevel} from './road-divider-profil
 import {isShizijieCrosswalkRing,isShizijieDecorSuppressed,isShizijieSignalSuppressed,touchesShizijieTile} from './shizijie-zone.ts'
 import {curbEdgeKeyCm,isWangchengTerrainTile,repairStreetPaths} from './ground-repair'
 import {findCornerPits} from './corner-pits'
+import {fitCollectorFoot} from './collector-foot'
 import {isOuterOsmanthusBed} from './outer-osmanthus'
 import * as THREE from 'three'
 import {look} from './look/config'
@@ -29,7 +30,8 @@ type RoadCtrl=[number,number[]]
 type Lower=[number,Pair[],[number,number,number,number][]]
 type CrossingPanel=import('./railways').CrossingPanel
 type LayeredRoad = [...GradePlane, number]
-export type Streets=[Path[],Pair[],number[][],Pair[]?,Pair[]?,(RoadCtrl|null)?,number[][]?,number[][]?,number[][]?,number[][]?,Pair[][]?,(Lower|null)?,([number,number,number]|null)?,unknown?,StationRoadSegment[]?,StationPavingCut[]?,ShoulderPlane[]?,LayeredRoad[]?,CrossingPanel[]?]
+type CollectorRails=import('./road-divider-profiles').CollectorRailChord[]
+export type Streets=[Path[],Pair[],number[][],Pair[]?,Pair[]?,(RoadCtrl|null)?,number[][]?,number[][]?,number[][]?,number[][]?,Pair[][]?,(Lower|null)?,([number,number,number]|null)?,unknown?,StationRoadSegment[]?,StationPavingCut[]?,ShoulderPlane[]?,LayeredRoad[]?,CrossingPanel[]?,CollectorRails?]
 const colors=look.streets.surfaces.map(v=>new THREE.Color(v)),tone=Object.fromEntries((['railing','lampPole','lampHead'] as const).map(k=>[k,new THREE.Color(look.streets[k])]))
 const stoneLight=new THREE.Color(0xa6a39a),stoneMid=new THREE.Color(0x8c8981),stoneBase=new THREE.Color(0x74726b)
 const platformBrick=new THREE.Color(style.station.platformBrick)
@@ -65,7 +67,7 @@ function lowerHeight(x:number,z:number,base:number,terrain:number,[,corners,prof
 }
 
 const ROAD_LIFT=.03
-export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,stoneRails=[],beds=[],shops=[],decor=[],curbCuts=[],lower,platform,,stationRoads,stationCuts,shoulderPlanes,layeredRoads,panels]:Streets,ground:(x:number,z:number)=>number,rails:RailSection[]=[],signs:CrossingSign[]=[],railGround:(x:number,z:number)=>number=ground,paving?:StationPavingStyle,roadbeds=new Set<number>(),origin?:readonly [number,number], inspectSlope?:(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3)=>void, roadGraph?:RoadMarkingGraph|null, deckLine?:DeckLine, deckXyz?:Float32Array){
+export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,stoneRails=[],beds=[],shops=[],decor=[],curbCuts=[],lower,platform,,stationRoads,stationCuts,shoulderPlanes,layeredRoads,panels,collectorRails]:Streets,ground:(x:number,z:number)=>number,rails:RailSection[]=[],signs:CrossingSign[]=[],railGround:(x:number,z:number)=>number=ground,paving?:StationPavingStyle,roadbeds=new Set<number>(),origin?:readonly [number,number], inspectSlope?:(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3)=>void, roadGraph?:RoadMarkingGraph|null, deckLine?:DeckLine, deckXyz?:Float32Array, inspectCollector?:import('./road-divider-profiles').CollectorChange){
   const xyz:number[]=[],rgb:number[]=[],sidewalk:number[]=[],road:number[]=[],mats:number[]=[],cols:number[]=[]
   const stationLevel=stationRoads?stationRoadSurface(stationRoads):null
   const retained=paving?.retainedCuts && stationPaving(paving.retainedCuts, undefined, true)
@@ -418,6 +420,12 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   }
   // Dividers open where the painted zebras cross them. Station paving refits kerb returns first, so it paints last.
   if(!paving?.curbReturns)decor=openDividersAtCrossings(decor,paintMarkings()) as typeof decor
+  function fitFoot(x:number,z:number,yaw:number,tint:THREE.Color){
+    return fitCollectorFoot(x,z,yaw,xyz,[...obstacleTriOffsets,...roadTriOffsets,...cycleTriOffsets],(a,b,ay,by,top)=>{
+      emitSurfaceTri(a[0],ay,a[1],b[0],by,b[1],b[0],top,b[1],tint.r,tint.g,tint.b)
+      emitSurfaceTri(a[0],ay,a[1],b[0],top,b[1],a[0],top,a[1],tint.r,tint.g,tint.b)
+    })
+  }
   emitRoadDividers(decor,activePaths,suppressDecor,railLevel,origin,box,{
     railing:tone.railing,
     stoneLight,
@@ -425,7 +433,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     bannerRed:awnings[2],
     hedge,
     iron,
-  },beds,emitSurfaceTri)
+  },beds,emitSurfaceTri,collectorRails,fitFoot,inspectCollector)
   const railLodCount=mats.length/16
   for(const [kind,east,south,heading,span] of decor){
     const x=east/10,z=south/10

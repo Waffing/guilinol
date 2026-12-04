@@ -688,6 +688,7 @@ def build(bbox, output, palette, workers=4):
         final_manifest = json.loads((output/'manifest.json').read_bytes())
         grade_traffic(output, final_manifest, [], ferry_contacts=True)
         fit_shore_banks(output)
+    subprocess.run(['node','--import','tsx','scripts/bake-collector-rails.mjs',output.resolve()],check=True,cwd=Path(__file__).resolve().parents[1])
     print(f'{len(chunks)} chunks, {len(footprints)} footprints, {sum(c["bytes"] for c in chunks):,} chunk bytes')
 
 

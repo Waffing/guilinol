@@ -95,6 +95,17 @@ test('extractCollectorSoftDelineators places bollards only on narrow collector v
   assert(suppressed.length < posts.length)
 })
 
+test('collector terminal keeps its whole base outside the strip without bunching or trimming under an overpass',()=>{
+  const paths=[[4,[[1000,2000],[3000,2000],[3000,2022],[1000,2022]]]]
+  const baseline=extractCollectorSoftDelineators(paths,[])
+  const replay=(east,level)=>extractCollectorSoftDelineators(paths,[],undefined,[[east,10,east,30,level,level]],undefined,()=>150)
+  const moved=replay(31,150)
+  assert.deepEqual(moved.slice(0,-1),baseline.slice(0,-1))
+  assert.ok(moved.at(-1).x+0.1<=31-4 && moved.at(-1).x-moved.at(-2).x>=(baseline[1].x-baseline[0].x)/2)
+  assert.deepEqual(replay(28,150),baseline.slice(0,-1))
+  assert.deepEqual(replay(31,160),baseline)
+})
+
 test('emitRoadDividers avoids streets.ts uSlogan & batch.ts isProceduralShopBox magic dimensions on all divider styles', () => {
   const boxes = []
   const box = (x, y, z, w, h, d, yaw = 0, tint = null, pitch = 0) => boxes.push({x, y, z, w, h, d, yaw, tint, pitch})

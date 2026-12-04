@@ -2,6 +2,23 @@ import * as THREE from 'three'
 import {mergeCollinearChainLegs, sampleChainAt, traceDividerChains, type DividerChain, type DividerSegmentInput} from './median-rails.ts'
 import {sampleDividerSpanGrade} from './roadbed-clearance.ts'
 import {isShizijieDecorSuppressed} from './shizijie-zone.ts'
+import railStyle from '../../pipeline/railway-style.json'
+
+export type CollectorRailChord = [number, number, number, number,number,number]
+type CollectorPost = {x:number; z:number; yaw:number; relocated?:true}
+export type CollectorChange = (before:CollectorPost, after:CollectorPost|null)=>void
+
+function clearsCollectorRails(x:number, z:number, chords:readonly CollectorRailChord[], base?: (x:number,z:number)=>number) {
+  const radius = railStyle.ballastHalfWidth + 2 + 0.30 + Math.SQRT2 * 0.10 + 0.001
+  return chords.every(([ax,az,bx,bz,ay,by])=>{
+    const dx=bx-ax, dz=bz-az
+    const along=Math.max(0, Math.min(1, ((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz || 1)))
+    if(Math.hypot(x-ax-along*dx,z-az-along*dz)>=radius)return true
+    if(!base)return false
+    const rail=ay+along*(by-ay), foot=base(x,z)+.195
+    return foot+.72<rail || foot-.02>rail+railStyle.stationLevels.overheadClearance
+  })
+}
 
 export type MedianDividerKind = 'median_metal_rail' | 'median_green_trees'
 export type VergeDividerKind = 'hedge_curb' | 'metal_guardrail' | 'tree_planter' | 'soft_delineator' | 'marking_only'
@@ -1494,8 +1511,11 @@ export function extractCollectorSoftDelineators(
   paths: readonly StreetPath[],
   existingVergePoints: readonly (readonly [number, number])[],
   origin?: readonly [number, number],
-): {x: number; z: number; yaw: number}[] {
-  const out: {x: number; z: number; yaw: number}[] = []
+  railChords:readonly CollectorRailChord[] = [],
+  changed?:CollectorChange,
+  base?:(x:number,z:number)=>number,
+): CollectorPost[] {
+  const out: CollectorPost[] = []
   const ox = origin?.[0] ?? 0
   const oz = origin?.[1] ?? 0
 
@@ -1558,7 +1578,24 @@ export function extractCollectorSoftDelineators(
       if (overlapsArterial) break
       stripPosts.push({x: lx, z: lz, yaw})
     }
-    if (!overlapsArterial) out.push(...stripPosts)
+    if (overlapsArterial) continue
+    for (const [index,post] of stripPosts.entries()) {
+      if (clearsCollectorRails(post.x,post.z,railChords,base)) { out.push(post); continue }
+      const direction=index===0 ? 1 : -1
+      const neighbor=stripPosts[index+direction]
+      let replacement:CollectorPost|null=null
+      if(neighbor){
+        const distance=Math.hypot(neighbor.x-post.x,neighbor.z-post.z)
+        for(let cm=1; cm/100 <= distance-step/2; cm++){
+          const fraction=cm/(100*distance)
+          const x=post.x+(neighbor.x-post.x)*fraction,z=post.z+(neighbor.z-post.z)*fraction
+          if(clearsCollectorRails(x,z,railChords,base) && pointInRingM(x,z,ring)){
+            replacement={x,z,yaw,relocated:true}; out.push(replacement); break
+          }
+        }
+      }
+      changed?.(post,replacement)
+    }
   }
   return out
 }
@@ -1722,6 +1759,9 @@ export function emitRoadDividers(
   palette: DividerPalette,
   beds: readonly (readonly number[])[] = [],
   emitTri?: SurfaceTriEmitter,
+  railChords:readonly CollectorRailChord[] = [],
+  fitFoot?:(x:number,z:number,yaw:number,tint:THREE.Color)=>number|undefined,
+  changed?:CollectorChange,
 ): void {
   const ox = origin?.[0] ?? 0
   const oz = origin?.[1] ?? 0
@@ -1829,8 +1869,11 @@ export function emitRoadDividers(
 
   // Emit gentle soft-delineator bollards seated atop +0.195 narrow collector kind=4 verges (no rigid barrier wall)
   if (paths.length) {
-    for (const post of extractCollectorSoftDelineators(paths, existingArterialPoints, origin)) {
-      emitSoftDelineatorPost(post.x, post.z, post.yaw, baseLevel, box, 0.195)
+    for (const post of extractCollectorSoftDelineators(paths, existingArterialPoints, origin, railChords,changed,baseLevel)) {
+      let offset=0.195
+      const foot=post.relocated && fitFoot ? fitFoot(post.x,post.z,post.yaw,PAL.warnDark) : undefined
+      if(foot!==undefined)offset=foot+.02-baseLevel(post.x,post.z)
+      emitSoftDelineatorPost(post.x, post.z, post.yaw, baseLevel, box, offset)
     }
   }
 }
