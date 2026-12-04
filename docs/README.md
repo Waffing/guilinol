@@ -26,6 +26,7 @@
 | [world-time.md](world-time.md) | 全服统一时间 | 现行 |
 | [telemetry.md](telemetry.md) | 性能遥测上报字段 | 现行 |
 | [perf-budget.md](perf-budget.md) | 目标设备档位、帧预算表、分系统计时字段定义 | 现行 |
+| [perf-gate.md](perf-gate.md) | 基准路线、判定阈值与 PR 性能报告读法 | 现行 |
 | [perf-audit.md](perf-audit.md) | 城区渲染体检 | 记录 |
 | [perf-g5.md](perf-g5.md) | G5 默认街头车流复测 | 记录 |
 
@@ -106,6 +107,7 @@
 | [reviews/](reviews/) | 单个 issue 的评审材料 |
 | [qa/](qa/) | 专项验收材料 |
 | [perf/](perf/) | 性能专项数据 |
+| [M3 Pro 三跑与回归验证](perf/2026-12-04-m3-pro.md) | 三条路线波动与增加 200 个网格的实测 |
 | [perf-audit/](perf-audit/) | 渲染体检截图 |
 | [xp-schedule/](xp-schedule/) | 协作排期与合并记录 |
 
@@ -114,4 +116,3 @@
 以下文档会随"地基"重构建立，建立后移到上面对应分类：
 
 - `game-loop.md`：主循环、系统顺序、固定步长、状态所有权表
-- `perf-gate.md`：性能门禁的路线、指标和判定规则

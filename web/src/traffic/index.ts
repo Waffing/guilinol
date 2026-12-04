@@ -36,6 +36,19 @@ export interface MountActorSnapshot {
   scale:number
 }
 
+// A fresh stream per road cell keeps QA traffic generation independent of asset load order.
+function trafficRandom(key:string) {
+  const params = new URLSearchParams(location.search)
+  const seed = params.get('perfSeed')
+  if (!params.has('verify') || !seed || !/^\d+$/.test(seed)) return Math.random
+  let state = Number(seed) >>> 0
+  for (const char of key) state = Math.imul(state ^ char.charCodeAt(0), 16777619) >>> 0
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    return state / 4294967296
+  }
+}
+
 async function loadGraph(key:string,rules:typeof npcDefaults,surfaceAt?:Traffic['surfaceAt'],actorCap?:number,flowOptions?:CityFlowOptions){
   const start=performance.now()
   const response=await fetchWorld(`roads/${key}.json.gz`)
@@ -49,7 +62,7 @@ async function loadGraph(key:string,rules:typeof npcDefaults,surfaceAt?:Traffic[
   citySignals.add(graph.signals)
   const approaches=signalApproaches(graph,LANDMARK_SIGNAL_GROUPS)
   const cap=actorCap??(touchUi()?MOBILE_ACTORS:MAX_ACTORS)
-  const sim=new Traffic(graph,Math.random,cap,rules,surfaceAt,flowOptions)
+  const sim=new Traffic(graph,trafficRandom(key),cap,rules,surfaceAt,flowOptions)
   const timing=performance.getEntriesByName(response.url).at(-1) as PerformanceResourceTiming|undefined
   return {sim,approaches,graph,sample:{key,encodedBytes:timing?.encodedBodySize||bytes.byteLength,decodedBytes:decoded.byteLength,downloadMs:downloaded-start,parseAndIndexMs:performance.now()-downloaded}}
 }
@@ -74,6 +87,24 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshLambertMaterial({color:0x999999}),STATIC)
   const frustum=new THREE.Frustum(),projection=new THREE.Matrix4(),point=new THREE.Vector3()
   const visible=(actor:{x:number,y:number,z:number})=>frustum.containsPoint(point.set(actor.x,actor.y+.7,actor.z))
+  let variantRandom = Math.random
+  let appearanceRandom = Math.random
+  let warming = false
+  if (verify && new URLSearchParams(location.search).has('perfSeed')) {
+    mesh.userData.prepareRoute = async () => {
+      await Promise.all([people.prepareTemplates(), riders.prepareTemplates()])
+      people.clear()
+      riders.clear()
+      appearanceRandom = trafficRandom('actor-appearance')
+      variantRandom = trafficRandom('vehicle-appearance')
+      warming = true
+      mesh.userData.routeReady = false
+      sim = undefined
+      key = ''
+      accumulator = 0
+    }
+    mesh.userData.startRoute = () => { warming = false }
+  }
   mesh.userData.loads=[]
   sampleContacts(verify);mesh.userData.contactMs=contactSamples;mesh.userData.stepMs=[];let sampleIndex=0
   const parts={spawn:[] as number[],grid:[] as number[],motion:[] as number[]};mesh.userData.stepParts=parts
@@ -251,8 +282,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const probeIds=new WeakMap<object,number>();let nextProbeId=0
   batch.setColorAt(0,new THREE.Color(0xffffff))
   await warm?.(batch)
-  const people=crowd(scene,camera,sampleGround,warm);mesh.userData.crowd=people
-  const riders=riderPool(scene,camera,sampleGround);mesh.userData.riders=riders
+  const people=crowd(scene,camera,sampleGround,warm,()=>appearanceRandom());mesh.userData.crowd=people
+  const riders=riderPool(scene,camera,sampleGround,()=>appearanceRandom());mesh.userData.riders=riders
   let walking=new Set<object>(),ridden=new Set<object>()
   const riddenSlots=new Map<object,{slot:number,variant:Variant,pitch:number,roll:number}>()
   const thrown=new Map<Actor,{slot:number,variant:Variant}>()
@@ -302,9 +333,10 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       else {sim=undefined;heads?.setApproaches([]);people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,STATIC)}
     }
     if(!sim){effects.clear();heads?.update(dt,center);return}
-    accumulator+=Math.min(dt,.2)
+    if (warming && sim.time >= 3) { mesh.userData.routeReady = true; return }
+    accumulator += warming ? .25 : Math.min(dt,.2)
     // Lights follow the one city clock: this sim's signal time is `citySignalClock.now` minus the unstepped remainder.
-    signalDriver.advance(Math.min(dt,.2));sim.signalShift=citySignalClock.now-accumulator-sim.time
+    signalDriver.advance(Math.min(dt,.2));sim.signalShift=mesh.userData.prepareRoute ? 0 : citySignalClock.now-accumulator-sim.time
     heads?.update(dt,center)
     if(accumulator<.05){
       const lag=Math.min(.05,Math.max(0,accumulator))
@@ -331,7 +363,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     sim.setPedestrianExclusions(getCrowdThinningZones(scene))
     const elapsed=accumulator
     while(accumulator>=.05){
-      const start=verify?performance.now():0;sim.step(.05,center,vehicle,visible,profile);accumulator-=.05
+      const start=verify?performance.now():0;sim.step(.05,center,warming?undefined:vehicle,warming?undefined:visible,profile);accumulator-=.05
       if(verify)mesh.userData.stepMs[sampleIndex++%256]=performance.now()-start
     }
     mesh.count=sim.actors.length
@@ -378,7 +410,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       let entry=variants.get(actor)
       const spec=actor.kind==='scooter'?resolveTwoWheelSpec(actor):undefined
       if(!entry||(spec&&(entry.subtype!==spec.subtype||entry.violation!==spec.violation||entry.violationMask!==spec.violationMask||entry.noHelmet!==spec.noHelmet))){
-        const u=entry?.u??Math.random(),v=entry?.v??Math.random()
+        const u=entry?.u??variantRandom(),v=entry?.v??variantRandom()
         if(spec){
           const pair=models.twoWheelVariant(spec.subtype,spec.violation,u,v,spec.noHelmet,spec.violations)
           entry={full:pair.full,bare:pair.bare,subtype:spec.subtype,violation:spec.violation,violationMask:spec.violationMask,noHelmet:spec.noHelmet,u,v}

@@ -486,6 +486,7 @@ export function riderPool(
   scene: THREE.Scene,
   camera: THREE.Camera,
   groundAt?: (x: number, z: number, y: number, car: boolean) => number | undefined,
+  appearanceRandom = Math.random,
 ) {
   const mobile = touchUi()
   const LIMIT = mobile ? MOBILE_RIDER_LIMIT : DESKTOP_RIDER_LIMIT
@@ -505,9 +506,9 @@ export function riderPool(
     let meta = assigned.get(actor)
     if (!meta) {
       meta = {
-        driverIdx: Math.floor(Math.random() * POOL),
-        fourOnOverload: Math.random() < 0.5,
-        crossbarSide: Math.random() < 0.5 ? -1 : 1,
+        driverIdx: Math.floor(appearanceRandom() * POOL),
+        fourOnOverload: appearanceRandom() < 0.5,
+        crossbarSide: appearanceRandom() < 0.5 ? -1 : 1,
       }
       assigned.set(actor, meta)
     }
@@ -587,7 +588,7 @@ export function riderPool(
       if (!t) continue
       if (t.hasHelmet === wantHelmet && (!wantKid || t.isKidSuitable)) matches.push(i)
     }
-    if (matches.length) return matches[Math.floor(Math.random() * matches.length)]
+    if (matches.length) return matches[Math.floor(appearanceRandom() * matches.length)]
     for (let i = 0; i < POOL; i++) {
       if (exclude?.has(i)) continue
       const t = ready[i]
@@ -1029,6 +1030,10 @@ export function riderPool(
       }
       if (!view) return null
       return side === 'right' ? view.handMountR : view.handMountL
+    },
+    async prepareTemplates() {
+      for (let i=0; i<POOL; i++) template(i)
+      await Promise.all(templates)
     },
     clear() {
       for (const [actor, view] of active) release(actor, view)

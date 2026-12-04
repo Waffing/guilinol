@@ -1,0 +1,71 @@
+name: Publish route performance
+on:
+  workflow_run:
+    workflows: [Route performance]
+    types: [completed]
+permissions:
+  actions: read
+  pull-requests: write
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish numeric results for the measured head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import io, json, math, os, subprocess, zipfile
+          from pathlib import Path
+
+          def gh(*args, body=None):
+              return subprocess.check_output(['gh', *args], input=body)
+
+          repo = os.environ['GITHUB_REPOSITORY']
+          run = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())['workflow_run']
+          if run['path'] != '.github/workflows/route-perf.yml' or not run['head_repository']:
+              raise SystemExit(0)
+          sha = run['head_sha']
+          source = run['head_repository']['id']
+          prs = json.loads(gh('api','--paginate','--slurp',f'repos/{repo}/pulls?state=open&base=main&per_page=100'))
+          candidates = [p for page in prs for p in page if p['head']['sha'] == sha and p['head']['repo'] and p['head']['repo']['id'] == source and p['head']['ref'] == run['head_branch']]
+          if len(candidates) != 1:
+              raise SystemExit(0)
+          number = candidates[0]['number']
+          files = json.loads(gh('api',f"repos/{repo}/actions/runs/{run['id']}/artifacts?name=route-perf"))['artifacts']
+          lines = [f"路线性能（只报告） · [{sha[:8]} 的 Actions 报告](https://github.com/{repo}/actions/runs/{run['id']})", '']
+          if not files:
+              lines.append('本次运行未产生采样报告。')
+          else:
+              assert len(files) == 1 and files[0]['size_in_bytes'] < 2000000
+              data = gh('api',f"repos/{repo}/actions/artifacts/{files[0]['id']}/zip")
+              with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                  if 'result.json' in archive.namelist():
+                      info = archive.getinfo('result.json')
+                      assert info.file_size < 65536
+                      result = json.loads(archive.read(info))
+                      assert result['head'] == sha
+                      rows = result['rows']
+                      assert isinstance(rows,list) and len(rows) == 24
+                      lines.extend(['| 路线 | 指标 | 基线 | PR | 判定 |','|---|---|---:|---:|---|'])
+                      for row in rows:
+                          route, metric = row['route'], row['metric']
+                          assert route in ('walk','drive','fly') and metric in ('calls','triangles','geometries','textures','heap','fps','frameP95','longFramePct')
+                          a,b = row['base'],row['head']
+                          assert all(type(v) in (int,float) and math.isfinite(v) and 0 <= v < 1e15 for v in (a,b))
+                          limit = {'calls':.05,'triangles':.05,'geometries':.05,'textures':.05,'heap':.1}.get(metric)
+                          verdict = '仅报告' if limit is None else '超限' if b-a > a*limit else '通过'
+                          if limit is not None and metric != 'heap':
+                              series = row['series']
+                              assert len(series) == 2
+                              for side, values in zip(('基线','PR'),series):
+                                  assert len(values) == 3 and all(type(v) is int and 0 <= v < 1e15 for v in values)
+                                  spread_limit = 0 if route == 'fly' else .03
+                                  if max(values)-min(values) > spread_limit*min(values):
+                                      verdict += f' · {side}波动超限'
+                          lines.append(f'| {route} | {metric} | {a:.3f} | {b:.3f} | {verdict} |')
+                  else:
+                      lines.append('采集未完成，部分数据见 artifact。')
+          gh('api','--method','POST',f'repos/{repo}/issues/{number}/comments','--input','-',body=json.dumps({'body':'\n'.join(lines)}).encode())

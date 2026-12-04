@@ -171,7 +171,7 @@ export async function buildPasserby(look:ReturnType<typeof randomPasserby>,rando
 }
 
 /** Clones a passer-by with walk and idle clips at random phases, already posed (never the bind T-pose). */
-export function passerbyInstance(t:PasserbyTemplate,speed:number):PasserbyGait{
+export function passerbyInstance(t:PasserbyTemplate,speed:number,phaseRandom=Math.random):PasserbyGait{
   const instance=clone(t.scene)
   const mixer=new THREE.AnimationMixer(instance)
   const clip=(name:string)=>t.clips.find(item=>item.name===name)
@@ -182,12 +182,12 @@ export function passerbyInstance(t:PasserbyTemplate,speed:number):PasserbyGait{
   if(walk){
     walk.reset().setLoop(THREE.LoopRepeat,Infinity)
     walk.setEffectiveTimeScale(THREE.MathUtils.clamp(speed/STRIDE,.45,1.25))
-    walk.time=Math.random()*walk.getClip().duration
+    walk.time=phaseRandom()*walk.getClip().duration
   }
   if(idle){
     idle.reset().setLoop(THREE.LoopRepeat,Infinity)
     idle.setEffectiveTimeScale(1)
-    idle.time=Math.random()*idle.getClip().duration
+    idle.time=phaseRandom()*idle.getClip().duration
   }
   syncPasserbyActions(walk,idle,walkWeight)
   // Always evaluate frame 0 immediately so newly spawned or culled/far NPCs never display GLB bind-pose T-Pose.
@@ -204,7 +204,7 @@ export function passerbyGait(view:PasserbyGait,speed:number,dt:number){
   if(view.walk)view.walk.timeScale=THREE.MathUtils.clamp(speed/STRIDE,.45,1.25)
 }
 
-export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,z:number,y:number,car:boolean)=>number|undefined,warm?:(root:THREE.Object3D)=>Promise<void>){
+export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,z:number,y:number,car:boolean)=>number|undefined,warm?:(root:THREE.Object3D)=>Promise<void>,appearanceRandom=Math.random){
   const mobile=touchUi()
   // IDOK-253 + IDOK-640 1-C: keep rigged cap fixed (28 desktop / 12 mobile) while prioritizing camera frustum
   // + 12 m omnidirectional ring, pooling released clones, and culling off-frustum SkinnedMesh roots.
@@ -266,10 +266,10 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
     view.walkWeight=moving?1:0
     if(view.walk){
       view.walk.setEffectiveTimeScale(THREE.MathUtils.clamp(walker.speed/STRIDE,.45,1.25))
-      view.walk.time=Math.random()*view.walk.getClip().duration
+      view.walk.time=appearanceRandom()*view.walk.getClip().duration
     }
     if(view.idle){
-      view.idle.time=Math.random()*view.idle.getClip().duration
+      view.idle.time=appearanceRandom()*view.idle.getClip().duration
     }
     syncPasserbyActions(view.walk,view.idle,view.walkWeight)
     view.mixer.update(0)
@@ -285,7 +285,7 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
   }
   function build(walker:Walker,allowClone:boolean):{view?:View,cloned:boolean}{
     let index=assigned.get(walker)
-    if(index===undefined){index=Math.floor(Math.random()*POOL);assigned.set(walker,index)}
+    if(index===undefined){index=Math.floor(appearanceRandom()*POOL);assigned.set(walker,index)}
     const pooled=takePooled(index,walker)
     if(pooled)return {view:pooled,cloned:false}
     if(!allowClone)return {cloned:false}
@@ -299,7 +299,7 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
       }
     }
     if(!t)return {cloned:false}
-    const root=new THREE.Group(),gait=passerbyInstance(t,walker.speed)
+    const root=new THREE.Group(),gait=passerbyInstance(t,walker.speed,appearanceRandom)
     root.name='G2 passer-by';root.add(gait.instance)
     root.position.set(walker.x,walker.y,walker.z)
     root.rotation.y=walker.yaw+Math.PI
@@ -401,6 +401,11 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
           view.animAcc=0
         }
       }
+    },
+    async prepareTemplates(){
+      for(let i=0;i<POOL;i++) template(i)
+      await Promise.all(templates)
+      fallbackCursor=0
     },
     clear(){
       for(const [walker,view] of active)release(walker,view,false)

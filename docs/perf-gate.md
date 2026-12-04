@@ -1,0 +1,55 @@
+# 三条路线的性能门禁
+
+> 状态：现行
+> 负责范围：三条性能路线的采集、基线比较、PR 报告和真机校准
+> 代码入口：`scripts/perf-gate/`、`web/src/traffic/index.ts`
+> 最后核对：2026-12-04
+
+## 基准路线
+
+每条路线在清空站点数据的新页面中运行。种子为 926，游戏时间为 17:00，采样 30 秒。十字街从东南侧步行，解放桥西侧从停放的轿车开始驾驶并开启街面交通，飞行从 overview 预设向前。记录实际起终点，起终点距离不超过 1 米或没有绘制会使测量失败。路线定义见 `scripts/perf-gate/routes.mjs`。
+
+## GitHub Actions 门禁
+
+每个目标为 main 的 PR 触发 `.github/workflows/route-perf.yml`。Ubuntu 托管 runner 在一个 30 分钟 job 内检出 PR head 与 merge-base，以同一份公开 QA 桩和固定开发世界分别构建。首次运行通过 `npm run world:dev` 下载并校验 SHA-256，后续按世界摘要恢复缓存。npm 和 Playwright Chromium 按锁文件缓存。
+
+Chromium 使用 SwiftShader、320×180、低档画质、256 米加载半径、关闭平面反射和 DPR 1。驾驶通过同一载具接手接口在停放轿车前方 5 米起步。两侧交替测量三轮，每条路线持续 30 秒。计数取路线起点加载队列清空后的完整绘制帧，draw calls 和三角形包含离屏绘制，geometries 和 textures 取 three.js 资源计数。JS 堆取路线结束强制 GC 后的实测 MiB。每个指标比较三轮中位数，报告保留原始值并分别标记基线与 PR 的稳定性。
+
+| 指标 | 相比基线允许增长 | 用途 |
+|---|---:|---|
+| draw calls、三角形、geometries、textures | 5% | 超出则报告判失败 |
+| JS 堆 | 10% | 超出则报告判失败 |
+| fps、frameP95、长帧占比、可用的分系统耗时 | — | 报告相对表现 |
+
+两侧分别检验渲染计数。飞行三次须完全相同；步行和驾驶的三轮极差除以最小值须 ≤3%，三个零通过，零与正数混合超限。JS 堆只比较中位数。当前阶段只报告，性能超限会写入摘要和评论，采样、构建或数据损坏仍会令 job 失败。合并后先在下一个 PR 验证自动回帖，再由独立小 PR 启用拦截。
+
+基线为零时，硬指标的任何正增长都会超限。每轮两侧的 SHA、浏览器、场景快照与原始采样保存在 `route-perf` artifact，摘要见 Actions job summary。测量工作流仅有读取仓库权限。回帖工作流由默认分支上的 `workflow_run` 触发，从 GitHub 元数据匹配当前 PR，仅解析本次运行 artifact 中的数值。启用回帖需先将该工作流合入默认分支。
+
+## 每周校准（可选）
+
+在接电源的 Mac 上保留相同的开发世界和 Chrome，用 Metal 实测每条路线的帧耗时。准备带公开 QA 桩的 dist，执行以下命令并保存原始 JSON。
+
+```sh
+node scripts/perf-gate/sample.mjs dist mac-metal.json
+```
+
+### 安卓与 iPhone 抽检
+
+每周用同一台安卓和同一台 iPhone、同一个 main dist、横屏、相同刷新率与电源条件。在基准机上准备带采集入口的副本：
+
+```sh
+node scripts/perf-gate/device.mjs ../main/dist ../phone-build
+python3 -m http.server 4173 --bind 127.0.0.1 --directory ../phone-build
+```
+
+安卓可用 USB `adb reverse tcp:4173 tcp:4173`，在真机 Chrome 打开 `http://127.0.0.1:4173/`。iPhone 可把副本传入设备上的本地静态服务器，用 Safari 打开其 localhost 地址。保持页面在前台，三条路线跑完后点“保存三条路线的真机测量结果”。每次开始前清除该本地站点的数据。移动端与 Mac 共用路线、输入、种子和采样函数，保留设备自身 DPR。手机 heap 为浏览器可读的采样末值，Safari 缺失时记 null。校准时分别记录机型、系统、屏幕刷新率、是否低电量模式和异常；将两个原始 JSON 以日期和机型命名，一并提交到 [docs/perf/](perf/)。
+
+
+## 验收
+
+```sh
+node --test scripts/perf-gate/*.test.mjs
+npm run docs:check
+```
+
+回归夹具在同一场景中增加 200 个独立网格。用相同输入依次测量基线和夹具，比较命令应返回退出码 1，报告应列出 calls 超限的路线。严格比较用 `node scripts/perf-gate/ci-report.mjs reports`；托管的观察阶段加 `--report-only`。[M3 Pro 三跑与回归夹具实测](perf/2026-12-04-m3-pro.md)

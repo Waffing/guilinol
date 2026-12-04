@@ -1,0 +1,5 @@
+{
+  "crawlSpeed": 0, "hpMax": 1, "reachM": 0, "reviveRangeM": 0, "comboWindowMs": 0, "downSeconds": 1,
+  "overheadBarHideSeconds": 0, "punchCooldownMs": {"jab": 0, "hook": 0},
+  "damage": {"jab": 0, "hook": 0}, "zone": {"head": 1, "body": 1}
+}

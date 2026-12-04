@@ -1,0 +1,64 @@
+name: Route performance
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: route-perf-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Prepare merge base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git worktree add --detach "$RUNNER_TEMP/base" "$(git merge-base "$BASE_SHA" HEAD)"
+      - uses: actions/cache@v4
+        id: world
+        with:
+          path: public/world
+          key: dev-world-${{ hashFiles('world-dev.sha256') }}
+      - if: steps.world.outputs.cache-hit != 'true'
+        run: npm run world:dev
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Build both revisions with public QA modules
+        run: |
+          cp -a public/world "$RUNNER_TEMP/base/public/"
+          for tree in "$RUNNER_TEMP/base" "$GITHUB_WORKSPACE"; do
+            cp -R scripts/perf-gate/qa-stubs/web/. "$tree/web/"
+            mkdir -p "$tree/rt"
+            cp scripts/perf-gate/qa-stubs/rt/*.json "$tree/rt/"
+            (cd "$tree" && npm ci --no-audit --no-fund && npm run basis && ./node_modules/.bin/vite build web --config web/vite.config.ts)
+          done
+          ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Sample alternating revisions
+        env:
+          PERF_RENDERER: swiftshader
+        run: |
+          mkdir -p reports
+          for round in 1 2 3; do
+            node scripts/perf-gate/sample.mjs "$RUNNER_TEMP/base/dist" "reports/base-$round.json"
+            node scripts/perf-gate/sample.mjs dist "reports/head-$round.json"
+          done
+          node scripts/perf-gate/ci-report.mjs reports --report-only
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: route-perf
+          path: reports/
+          retention-days: 7
