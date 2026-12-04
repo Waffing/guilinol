@@ -102,6 +102,7 @@ import {mountHotkeys} from './ui/hotkeys'
 import {mountLazyTianyuanMifen} from './mifen/entry'
 import {mountLazyXiaoxianggang} from './xiaoxianggang/entry'
 import {mountLazyShizijie} from './shizijie/entry'
+import {mountLazyAirportHall} from './airport-hall/entry'
 import {shouldMountDrinksShop} from './drinks/site'
 import {isFirstPerson,setViewMode,enterIndoorFirstPerson,leaveIndoorFirstPerson} from './walk/view-mode'
 import {
@@ -664,7 +665,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     ground:(x,z,hintY=153)=>walker?.carSupportAt(x,z,hintY)?.y??walker?.supportAt(x,z,hintY)?.y??stream.groundAt(x,z)??hintY,
     surfaceAt:(x,z)=>stream.surfaceAt(x,z),
     travel:(x,z,yaw,name,cover)=>walkTo(x,z,yaw,'taxi',name,undefined,undefined,cover),
-    blocked:()=>switching||paused||!!host.cinema||heli.active||cityBus.active||xxg.isIndoor()||szj.isIndoor(),
+    blocked:()=>switching||paused||!!host.cinema||heli.active||cityBus.active||xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor(),
     night:()=>env.night,
   })
   if(!terrain){await guarded(presentOpening());checkpoint()}
@@ -1051,7 +1052,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   async function unstuck(){
     const player=walker
     if(!player?.active||switching)return
-    const indoor=xxg.isIndoor()||szj.isIndoor()
+    const indoor=xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()
     if(!indoor&&document.body.hasAttribute('data-aboard')&&performance.now()>unstuckArmedUntil){
       const what=document.body.dataset.ride==='boat'?'船':'车'
       unstuckArmedUntil=performance.now()+3000;unstuckButton.classList.add('armed');unstuckText.textContent=`再点一次 · 弃${what}复位`
@@ -1121,7 +1122,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const tourCamera=camera.clone()
   function saveSolo(exit=false){
     if(mpEnabled()||!walker?.active||switching||heli.active||cityBus.active||taxiRide.active||carpool.active)return
-    const indoor=szj.isIndoor()||xxg.isIndoor()
+    const indoor=szj.isIndoor()||xxg.isIndoor()||aptHall.isIndoor()
     const pos=walker.position
     if(!shouldPersistSpot({x:pos.x,z:pos.z,isIndoor:indoor}))return
     if(walker.isSafeToPersistSpot&&!walker.isSafeToPersistSpot())return
@@ -1353,7 +1354,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   walker?.setTrafficDuty?.(trafficDuty)
   // 小香港、十字街共用一份宿主桥：楼梯井里按深度渐入第一人称，换场同帧 resumeAt 原姿态，不跳。
   let indoorPose: { x: number; z: number } | null = null
-  const indoorHost = (tag: 'xxg' | 'szj', onWalk?: () => void) => {
+  const indoorHost = (tag: 'xxg' | 'szj' | 'apt', onWalk?: () => void) => {
     let prev: { x: number; z: number } | null = null
     return {
       renderer,
@@ -1402,6 +1403,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       })
   }
   const szj = mountLazyShizijie({ ...indoorHost('szj', ensureSzjStairs), bodyFlag: 'szjActive' }, { eager: params.has('szj') })
+  // IDOK-902: Liangjiang T2 arrivals hall, entered through doors 1–6 on the kerb or straight from the arrival film.
+  const aptHall = mountLazyAirportHall({ ...indoorHost('apt'), bodyFlag: 'aptActive' }, { eager: params.has('apt'), worldScene: scene })
   exitIndoorForSurface = () => {
     if (xxg.isIndoor()) {
       const pt = xxg.abortToSurface()
@@ -1417,15 +1420,22 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       walker?.setViewBlend(null)
       return pt
     }
+    if (aptHall.isIndoor()) {
+      const pt = aptHall.abortToSurface()
+      walker?.hold(false)
+      walker?.showFigure(true)
+      return pt
+    }
     return null
   }
   // 人在地下街时被地图传送、上车或起飞带走：室内画面必须让位并放开行人，否则困在室内画面里动不了（IDOK-610）。
   const leaveIndoorIfMoved = () => {
-    if (switching || surfaceTransitCount > 0 || !(xxg.isIndoor() || szj.isIndoor())) return
+    if (switching || surfaceTransitCount > 0 || !(xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor())) return
     if (walker?.active && walker.vehicle === 'foot' && indoorPose && Math.hypot(walker.position.x - indoorPose.x, walker.position.z - indoorPose.z) < 3) return
     xxg.abandon()
     szj.abandon()
-    if (xxg.isIndoor() || szj.isIndoor()) return
+    aptHall.abandon()
+    if (xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor()) return
     walker?.hold(false)
     walker?.showFigure(true)
   }
@@ -1474,7 +1484,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   })
   const tourProbe = {getState, missions: {start: () => ({ok:false, code:'SOLO_MODE_REQUIRED'})}}
   let staticAudit:ReturnType<typeof import('./verify-static').staticVerifier>|undefined
-  const publishViewer=()=>Object.assign(window,{viewer:{camera,stream,manifest,stats,walkTo,staticAudit,get game(){return solo?.probe ?? tourProbe},get mifen(){return mifen.getProbe()},get xxg(){return xxg.getProbe()},get szj(){return szj.getProbe()},
+  const publishViewer=()=>Object.assign(window,{viewer:{camera,stream,manifest,stats,walkTo,staticAudit,get game(){return solo?.probe ?? tourProbe},get mifen(){return mifen.getProbe()},get xxg(){return xxg.getProbe()},get szj(){return szj.getProbe()},get airportHall(){return aptHall},
     cityUpgrade: {
       getStats: () => ({ ...getCityUpgradeStats(), mountedPropGroups: cityUpgradeProps.mountedCount() }),
       setEnabled: (on: boolean) => { if (setCityUpgradeEnabled(on)) applyCityUpgradeState() },
@@ -1581,7 +1591,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   function draw(){
     if(glGuard.lost||isRendererContextLost(renderer))return
     try{
-      if(xxg.render()||szj.render()){confirmRestoredFrame();return}
+      if(xxg.render()||szj.render()||aptHall.render()){confirmRestoredFrame();return}
       renderer.info.reset()
       base.update(camera,heli.phase==='cruise')
       const metrics=stream.metrics
@@ -1669,7 +1679,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     getVehicle:()=>walker?.active?walker.vehicle:'fly' as const,
     isWalkingOnFoot:()=>Boolean(walker?.active&&walker.vehicle==='foot'&&walker.grounded),
     getWalkSpeed:()=>walker?.active&&walker.vehicle==='foot'?walker.footSpeed:0,
-    isIndoor:()=>Boolean(xxg.isIndoor()||szj.isIndoor()||mifen.getProbe()?.getState?.().insideShop||drinks?.getProbe()?.getState?.().insideShop),
+    isIndoor:()=>Boolean(xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()||mifen.getProbe()?.getState?.().insideShop||drinks?.getProbe()?.getState?.().insideShop),
     isHelicopterActive:()=>heli.active,
     isBusActive:()=>cityBus.active,
     tunnels:manifest.tunnels,
@@ -1711,7 +1721,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       void import('./flag').then(mod=>{squareFlag=assertModuleExports<typeof import('./flag')>(mod,'./flag',['centralSquareFlag']).centralSquareFlag(scene,params.has('verify'))})
         .catch(error=>{console.warn('Flag unavailable',error);void recoverFromChunkError(error,{force:isChunkLoadError(error)})})
     }
-    const onFoot=!!walker?.active&&walker.vehicle==='foot'&&!heli.active&&!cityBus.active&&!taxiRide.active&&!carpool.active&&!xxg.isIndoor()&&!szj.isIndoor()
+    const onFoot=!!walker?.active&&walker.vehicle==='foot'&&!heli.active&&!cityBus.active&&!taxiRide.active&&!carpool.active&&!xxg.isIndoor()&&!szj.isIndoor()&&!aptHall.isIndoor()
     squareFlag?.tick(dt,walker?.active?walker.footPosition:undefined,camera.position,onFoot)
   }
   // IDOK-835: the gymnasium LED wall on 中心广场 loops our own video; loaded only when the camera comes near.
@@ -1722,7 +1732,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       void import('./square-screen').then(mod=>{squareScreen=assertModuleExports<typeof import('./square-screen')>(mod,'./square-screen',['centralSquareScreen']).centralSquareScreen(scene,{lowRes:mobilePerfProfile||gfx.quality==='low',verify:params.has('verify')})})
         .catch(error=>{console.warn('Square screen unavailable',error);void recoverFromChunkError(error,{force:isChunkLoadError(error)})})
     }
-    squareScreen?.tick(walker?.active?walker.footPosition:undefined,camera,xxg.isIndoor()||szj.isIndoor(),!!walker?.active&&walker.vehicle==='foot'&&!heli.active&&!cityBus.active&&!taxiRide.active)
+    squareScreen?.tick(walker?.active?walker.footPosition:undefined,camera,xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor(),!!walker?.active&&walker.vehicle==='foot'&&!heli.active&&!cityBus.active&&!taxiRide.active)
   }
   // IDOK-715 F-Y：物理 trap 从 walker.tick() 抛出后，three 的 rAF 循环是「先回调、再订阅下一帧」，
   // 异常逃出去就再也不会订阅 → 画面永久停住、没有提示。这里只拦 Rapier 两类错误，其它照旧抛出。
@@ -1771,7 +1781,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     leaveIndoorIfMoved()
     flagTick(elapsed/1000)
     screenTick()
-    const anyIndoor=xxg.isIndoor()||szj.isIndoor()
+    const anyIndoor=xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()
     const showGrass=!anyIndoor && gfx.quality!=='low'
     if(stats.readyMs && showGrass)grassTick??=lawnGrass(scene,manifest.chunks)
     grassTick?.(walker?.active?walker.position:camera.position,now/1000,showGrass)
@@ -1844,8 +1854,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       shizijieSignals.update(walker?.active ? walker.position : camera.position, stepDt)
     }
     if(!switching&&surfaceTransitCount===0){
-      if(!szj.isIndoor())xxg.step(stepDt)
-      if(!xxg.isIndoor())szj.step(stepDt)
+      if(!szj.isIndoor()&&!aptHall.isIndoor())xxg.step(stepDt)
+      if(!xxg.isIndoor()&&!aptHall.isIndoor())szj.step(stepDt)
+      if(!xxg.isIndoor()&&!szj.isIndoor())aptHall.step(stepDt)
     }
     ambient?.step(stepDt)
     persistView?.()
@@ -1878,8 +1889,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
   }
   // IDOK-904: a new character arrives by air — the film ends at Liangjiang's arrivals door, so that is where they stand.
-  spawnCreatedCharacter=async()=>{const gate=!isDeepLink(openParams)?airportArrival:walkConfig.gate
+  spawnCreatedCharacter=async()=>{const fresh=!isDeepLink(openParams),gate=fresh?airportArrival:walkConfig.gate
     if(!await walkTo(gate.x,gate.z,gate.yaw,'creator'))throw Error('出生点暂时无法进入')
+    // IDOK-902: the walker waits at arrivals door 3; the player starts inside, beside carousel 2. A hall that fails to load leaves them on the kerb.
+    if(fresh)await aptHall.enter('spawn').catch(error=>console.warn('Airport hall spawn failed',error))
     showMode()}
   try{
     if(creatorSpawn)await spawnCreatedCharacter()

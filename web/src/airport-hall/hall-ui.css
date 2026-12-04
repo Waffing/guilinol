@@ -1,0 +1,61 @@
+/* 两江机场到达厅（IDOK-902）室内期间：和小香港一样，只留摇杆、菜单和复位，其他街面 HUD 让路。 */
+body[data-apt-active="1"] .mifen-hud-root,
+body[data-apt-active="1"] .keys-card,
+body[data-apt-active="1"] .hotbar,
+body[data-apt-active="1"] .btn-mode,
+body[data-apt-active="1"] .walk-ui > :not(.joystick),
+body[data-apt-active="1"] .cb-ui,
+body[data-apt-active="1"] .cb-controls,
+body[data-apt-active="1"] .emote-toggle,
+body[data-apt-active="1"] .emote-overlay,
+body[data-apt-active="1"] .vehicle-action,
+body[data-apt-active="1"] .ride-hud,
+body[data-apt-active="1"] .smoke-meter,
+body[data-apt-active="1"] .smoke-hint,
+body[data-apt-active="1"] .hint,
+body[data-apt-indoor="1"] .mifen-hud-root,
+body[data-apt-indoor="1"] .keys-card,
+body[data-apt-indoor="1"] .hotbar,
+body[data-apt-indoor="1"] .btn-mode,
+body[data-apt-indoor="1"] .walk-ui > :not(.joystick),
+body[data-apt-indoor="1"] .cb-ui,
+body[data-apt-indoor="1"] .cb-controls,
+body[data-apt-indoor="1"] .emote-toggle,
+body[data-apt-indoor="1"] .emote-overlay,
+body[data-apt-indoor="1"] .vehicle-action,
+body[data-apt-indoor="1"] .ride-hud,
+body[data-apt-indoor="1"] .smoke-meter,
+body[data-apt-indoor="1"] .smoke-hint,
+body[data-apt-indoor="1"] .hint {
+  display: none;
+}
+
+body[data-apt-active="1"] .mifen-pill,
+body[data-apt-active="1"] .mifen-pill--lazy,
+body[data-apt-active="1"] .gl-mission-entry,
+body[data-apt-active="1"] .gl-mission-hud,
+body[data-apt-active="1"] .drinks-hold-hud {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.apt-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  background: var(--ui-glass-solid, #f4f1ea);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms var(--ui-ease, ease);
+}
+
+.apt-veil.is-active {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .apt-veil {
+    transition: none;
+  }
+}
