@@ -3,6 +3,8 @@
 // because both ends of each flight fell into one endpoint cluster, and let the ground footways at
 // their feet run onto the lower carriageway of Linjiang Road. The landmark now carries the real flights, and
 // newer worlds pack neither shape, so every match below is exact.
+// Moved to pipeline/fixes/jiefang-stairs.json (IDOK-931): skipped on packs that list it in bakedFixes.
+import {bakedFix} from './baked-fixes'
 
 type Pair=[number,number]
 type Path=[number,...Pair[][]]
@@ -19,9 +21,9 @@ const FOOTWAYS=['13712,17254,14817,17801','21599,5211,22654,5875','18680,9974,19
 // Tile 103_38, west interchange: two footway slivers left across the open ramp mouths (IDOK-804).
 const MOUTH_FOOTWAYS=['15257,21092,16229,21465','14235,24801,15227,25223']
 
-export function isJiefangMouthTile(x:number,z:number){return x===-512&&z===-256}
+export function isJiefangMouthTile(x:number,z:number){return x===-512&&z===-256&&!bakedFix('jiefang-stairs')}
 
-export function isJiefangStairTile(x:number,z:number){return x===-256&&z===0}
+export function isJiefangStairTile(x:number,z:number){return x===-256&&z===0&&!bakedFix('jiefang-stairs')}
 
 export function dropStairSlabs(deck:Float32Array,thin:Set<number>,asphalt:number[]){
   const kept:number[]=[],newThin=new Set<number>(),newAsphalt:number[]=[],paved=new Set(asphalt)

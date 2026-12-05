@@ -43,3 +43,11 @@ test('the packed tile loses exactly the two slabs and four footways', async t =>
   const dropped = faces - result.deck.length / 9
   assert([0, 68].includes(dropped), `${dropped} faces`)
 })
+
+test('packs with the fix baked in are left alone', async () => {
+  const {setBakedFixes} = await import('../web/src/baked-fixes.ts')
+  const {isJiefangMouthTile} = await import('../web/src/jiefang-stairs.ts')
+  setBakedFixes(['jiefang-stairs'])
+  try { assert(!isJiefangStairTile(-256, 0) && !isJiefangMouthTile(-512, -256)) } finally { setBakedFixes([]) }
+  assert(isJiefangStairTile(-256, 0) && isJiefangMouthTile(-512, -256))
+})
