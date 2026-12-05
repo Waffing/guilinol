@@ -33,7 +33,7 @@ try{
     await page.route(/\/world\/vehicles(?:\.[0-9a-f]{8})?\.bin$/,route=>route.fulfill({body:rideVehicles}))
     // This route advances the rider in simulated time. An ambient bus on its
     // real timetable can occupy a waypoint for the entire accelerated test.
-    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?mode=walk&verify&busFleet=empty&radius=480`)
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?mode=walk&verify&busFleet=empty&traffic=0&radius=480`)
     await page.waitForFunction(()=>window.viewer?.walk?.active && ![1,2].includes(window.__loading?.level),null,{timeout:90000})
     assert.equal(await page.evaluate(()=>window.viewer.bus.snapshot().buses.length),0,'ride fixture requires an empty bus fleet')
     if(mobile)await page.getByRole('button',{name:'竖屏继续'}).tap()
@@ -284,7 +284,7 @@ try{
         try{for(let frame=0;frame<240&&walk.position.x<-318;frame++)walk.tick(1/60)}finally{press('KeyW',false)}
         press('KeyS',true)
         try{for(let frame=0;frame<120&&walk.speed>0;frame++)walk.tick(1/60)}finally{press('KeyS',false)}
-        return {kind:walk.vehicle,x:walk.position.x,z:walk.position.z,speed:walk.speed}
+        return {kind:walk.vehicle,x:walk.position.x,z:walk.position.z,speed:walk.speed,heading:walk.heading}
       })
       assert(parkedSlope.kind==='bike'&&parkedSlope.speed===0&&Math.hypot(parkedSlope.x+317,parkedSlope.z-94)<1,JSON.stringify(parkedSlope))
       await interact('下车')
@@ -308,8 +308,15 @@ try{
         }
         return surfY ?? walk.photoSupport(x,z).y
       },parkedSlope)
-      const slopePark=await page.evaluate(bikeRenderY=>{const w=window.viewer.walk;w.tick(1/60);const p=w.probe();return {vehicle:w.vehicle,pitch:p.bikePitch,bikeY:p.bikeY,bikeRenderY,renderY:p.renderY,inHouse:p.inHouse}},bikeSpotRenderY)
-      console.log('slope park',slopePark);assert(slopePark.vehicle==='foot'&&Math.abs(slopePark.pitch)>.025&&Math.abs(slopePark.bikeY-slopePark.bikeRenderY)<.05&&!slopePark.inHouse,`slope bike pitch/height bad: ${JSON.stringify(slopePark)}`)
+      // IDOK-685 rests each tyre on its own ground, and this spot is now a gently rising pavement (~1.5 %), so
+      // compare the parked pitch with the ground under the two axles instead of a fixed minimum (IDOK-975).
+      const slopePark=await page.evaluate(([bikeRenderY,parked])=>{
+        const w=window.viewer.walk;w.tick(1/60);const p=w.probe()
+        const [x,,z]=w.parked(parked.kind).find(([x,,z])=>Math.hypot(x-parked.x,z-parked.z)<.05),fx=-Math.sin(parked.heading),fz=-Math.cos(parked.heading)
+        const front=w.photoSupport(x+fx*.66,z+fz*.66).y,rear=w.photoSupport(x-fx*.62,z-fz*.62).y
+        return {vehicle:w.vehicle,pitch:p.bikePitch,ground:Math.asin((front-rear)/1.28),bikeY:p.bikeY,bikeRenderY,renderY:p.renderY,inHouse:p.inHouse}
+      },[bikeSpotRenderY,parkedSlope])
+      console.log('slope park',slopePark);assert(slopePark.vehicle==='foot'&&slopePark.pitch>.01&&Math.abs(slopePark.pitch-slopePark.ground)<.012&&Math.abs(slopePark.bikeY-slopePark.bikeRenderY)<.05&&!slopePark.inHouse,`slope bike pitch/height bad: ${JSON.stringify(slopePark)}`)
       await fixture(-743.45,-1833.01);await page.evaluate(()=>window.viewer.walk.tick(1/60))
       const highDiffBlocked=await page.evaluate(async()=>{
         const {walk}=window.viewer

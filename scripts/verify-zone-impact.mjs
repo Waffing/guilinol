@@ -24,22 +24,26 @@ try {
         }
         fixture.motorMask=gzipSync(bits).toString('base64')
       }
-      await page.route('**/world/vehicles.bin', route => route.fulfill({body:gzipSync(JSON.stringify(fixture))}))
-      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?verify&mode=walk&flow=0`)
-      await page.waitForFunction(()=>window.viewer?.walk?.active)
+      await page.route(/\/world\/vehicles(?:\.[0-9a-f]{8})?\.bin$/, route => route.fulfill({body:gzipSync(JSON.stringify(fixture))}))
+      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?verify&mode=walk&flow=0&busFleet=empty&traffic=0`)
+      await page.waitForFunction(()=>window.viewer?.walk?.active,null,{timeout:180000,polling:500})
       assert(await page.evaluate(([east,,south]) => window.viewer.walkTo(east,south,0,'zone-impact'), start))
       const label = {car:'开车',bike:'骑电动车',bicycle:'骑单车'}[kind]
       await page.waitForFunction(label=>document.querySelector('.vehicle-action:not([hidden])')?.textContent===label,label)
       await page.keyboard.press('f')
       await page.waitForFunction(kind=>window.viewer.walk.vehicle===kind,kind)
-      const result = await page.evaluate(({kind,start})=>{
+      const result = await page.evaluate(async({kind,start})=>{
         const {walk,game}=window.viewer
         if (kind!=='car') {walk.ebike.setPark(false,true);walk.ebike.setKickstand(false,true)}
         const from=walk.position.clone()
         window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyW'}))
         let contacts=0, entered=null
         try {
+          // A frozen 'streaming' walker is waiting for the next tile's collision; let the page load it instead of
+          // spending the drive budget on a halted bike (IDOK-975).
+          const loadDeadline=performance.now()+60000
           for(let frame=0;frame<600;frame++) {
+            while(walk.obstacle==='streaming'&&performance.now()<loadDeadline){walk.tick(1/60);await new Promise(resolve=>setTimeout(resolve,50))}
             walk.tick(1/60)
             const position=walk.position, zone=game.getState().zone
             if(walk.obstacle==='restricted') contacts++
