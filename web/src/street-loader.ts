@@ -3,6 +3,7 @@ import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js'
 import type {StreetData, StreetRequest, StreetResponse, Streets} from './street-worker'
 import {tilePart} from './world-parts'
 import {fetchWorld} from './world-url'
+import {bakedFixList} from './baked-fixes'
 import type {RoadMarkingBusStop, RoadMarkingGraph, RoadMarkingLane, RoadMarkingNode, RoadMarkingSignal} from './road-markings'
 
 interface RawRoadCell {
@@ -141,7 +142,7 @@ export async function loadStreetGeometry(paths:Streets,step:number,heights:THREE
   const deckXyz=deck?.length?deck:undefined
   const target=streetWorker(), id=nextId++
   const data=await new Promise<StreetData>((resolve,reject)=>{
-    target.postMessage({id,paths,step,elevations,rails,signs,railCuts,paving,roadbeds,origin,roadGraph,deckLine,deckXyz} satisfies StreetRequest,[elevations.buffer])
+    target.postMessage({id,paths,step,elevations,rails,signs,railCuts,paving,roadbeds,origin,roadGraph,deckLine,deckXyz,baked:bakedFixList()} satisfies StreetRequest,[elevations.buffer])
     pending.set(id,{resolve,reject})
   })
   const {positions,normals,colors,kinds,along,fencePositions,fenceNormals,fenceColors,fenceAlong,...instances}=data

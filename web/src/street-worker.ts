@@ -25,6 +25,7 @@ import {fitCollectorFoot} from './collector-foot'
 import {isOuterOsmanthusBed} from './outer-osmanthus'
 import * as THREE from 'three'
 import {look} from './look/config'
+import {setBakedFixes} from './baked-fixes'
 type Pair=[number,number]
 export interface StationPavingStyle {retainedCuts?:StationPavingCut[]; curbReturns?:CurbReturn[]; ballastCuts?:ShoulderPlane[]; tracksideShoulders?:ShoulderPlane[]; crossingPanel?:[number,number,number][]; pavementTies?:[number,number,number,number][]; vergeCeilings?:ShoulderPlane[]; parallelFloors?:ShoulderPlane[]; crossingGrades?:ShoulderPlane[]; crossingProfiles?:CrossingProfile[]; plaza?:Pair[]; platformEdges?:[Pair,Pair][]; platformGrades?:PlatformGrade[]; part?:string; tunnels?:1}
 type Path=[number,...Pair[][]]
@@ -726,11 +727,13 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
 }
 
 export type StreetData=ReturnType<typeof streetGeometry>
-export interface StreetRequest {id:number; paths:Streets; paving?:StationPavingStyle; roadbeds?:number[]; rails?:RailSection[]; signs?:CrossingSign[]; railCuts?:[number,number][]; step:number; elevations:Float32Array; origin?:readonly [number,number]; roadGraph?:RoadMarkingGraph|null; deckLine?:DeckLine; deckXyz?:Float32Array}
+export interface StreetRequest {id:number; paths:Streets; paving?:StationPavingStyle; roadbeds?:number[]; rails?:RailSection[]; signs?:CrossingSign[]; railCuts?:[number,number][]; step:number; elevations:Float32Array; origin?:readonly [number,number]; roadGraph?:RoadMarkingGraph|null; deckLine?:DeckLine; deckXyz?:Float32Array; baked?:string[]}
 export type StreetResponse={id:number; data:StreetData}|{id:number; error:string}
 
-if(typeof self!=='undefined')self.onmessage=({data:{id,paths,step,elevations,paving,rails=[],signs=[],railCuts=[],roadbeds=[],origin,roadGraph,deckLine,deckXyz}}:MessageEvent<StreetRequest>)=>{
+if(typeof self!=='undefined')self.onmessage=({data:{id,paths,step,elevations,paving,rails=[],signs=[],railCuts=[],roadbeds=[],origin,roadGraph,deckLine,deckXyz,baked}}:MessageEvent<StreetRequest>)=>{
   try {
+    // bakedFix() reads the same list inside the worker, so street patches moved into the pipeline skip themselves.
+    setBakedFixes(baked)
     const segments=256/step, stride=segments+1
     const sample=(grid:Float32Array)=>(x:number,z:number)=>{
       const col=Math.min(segments-1,Math.max(0,Math.floor(x/step))),row=Math.min(segments-1,Math.max(0,Math.floor(z/step))),at=row*stride+col
