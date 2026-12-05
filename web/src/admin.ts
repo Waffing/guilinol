@@ -333,6 +333,7 @@ const views: View[] = [
   { key: 'bus', label: '公交运营', icon: '⊟', domain: 'biz', group: '内容与玩法' },
   { key: 'smoke', label: '香烟', icon: '▥', domain: 'biz', group: '内容与玩法' },
   { key: 'gfx', label: '光影', icon: '☀', domain: 'biz', group: '内容与玩法' },
+  { key: 'world', label: '世界编辑', icon: '⌖', domain: 'biz', group: '内容与玩法' },
   // 运维侧：基础设施、联机引擎、网络探针、性能分布与故障排查
   { key: 'live', label: '实时监控', icon: '●', domain: 'ops', group: '服务监控' },
   { key: 'server', label: 'API 服务端', icon: '▣', domain: 'ops', group: '服务监控', ranged: true },
@@ -1360,6 +1361,12 @@ const pages: Record<string, (view: View) => void> = {
     economyPage({main, h, card, api, toast, emptyState, errorState, skeleton, query: params.get('q'),
       setQuery: (q) => { const href = hrefFor({q}, true); history.replaceState(history.state, '', href); params = new URLSearchParams(href) },
       userLink: (id, text) => navLink(text, {view: 'users', id}, {class: 'adm-link'})})
+  },
+  world() {
+    // IDOK-932：地图编辑器单独成模块（docs/world-editor.md），本文件只挂入口。
+    const slot = h('div')
+    main.append(slot)
+    import('./admin/world-editor').then((mod) => mod.mountWorldEditor(slot, { toast }))
   },
   overview() {
     const r = rangeWindow()

@@ -154,7 +154,11 @@ def names():
 def check():
     """Validate every fix file; returns the names in apply order."""
     for name in names():
-        load(name)
+        fix = load(name)
+        # Steps with their own `params` rules (e.g. the world editor's) expose check(fix).
+        module = importlib.import_module(fix['step'])
+        if hasattr(module, 'check'):
+            module.check(fix)
     return names()
 
 

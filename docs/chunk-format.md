@@ -9,6 +9,8 @@
 
 可选 `bakedFixes` 为字符串数组，列出已烘焙进本包的世界数据修补名（`pipeline/fixes/<名字>.json`，见[地标和街道生成约定](landmark-pipeline.md)「世界数据修补」），由 `pipeline/fixes.py apply` 追加。客户端里正在退役的运行时补丁看到自己的名字就跳过。
 
+可选 `marks` 为数组，世界编辑器标注的地图点位（`pipeline/fixes/map-marks.json` 经 `map_marks.py` 写入，见[世界编辑器](world-editor.md)）。每项 `{id, kind, name, x, z, radius, yaw?, props?}`：`kind` 为 `mission` / `photo` / `parking` / `dock`，`x`、`z` 为世界米制，`radius` 米，`yaw` 度（0 = 北，顺时针）；地面高度由运行时取。`landmark-moves` 修补直接改 `landmarks[]` 的 `position` / `rotation`，不新增字段。
+
 扩区发布包另有 `world/opening.bin`，供浏览器在完整清单到达前显示所选机位。56 字节文件头依次为 ASCII `GLF1`、4 个 float64 的 bbox、4 个 int32 的 extent，以及 1 个 uint32 的采样间距（米），数值均为小端。随后是按 z、x 顺序排列的 int16 分米高程，两端都包含边界样点，余下为烘焙地表 PNG。当前采样间距 64 m。已有扩区 world 可运行 `uv run --locked python pipeline/peak_sectors.py public/world` 补建此文件，再构建前端以生成对应的预加载链接。
 
 `overview.heights` 是小端 int16 分米显示高程（湿点为水面），网格间隔 `overview.step` = 32 m；从西北到东南逐行，每行 `width/32+1` 个值，共 `depth/32+1` 行。`overview.texture` 为整图 PNG，北朝上。两者不在块内。
@@ -95,3 +97,4 @@
 | formatVersion | 日期 | 变更 | 客户端范围 |
 |---:|---|---|---|
 | 1 | 2026-12-06 | 起点：本页描述的 GL04 / PK02 / 树木 / OV1 格式（IDOK-933 之前发布的包都按 1） | 1..1 |
+| 2 | 2026-12-06 | manifest 新增可选 `marks`（世界编辑器点位，IDOK-932）；`landmarks[]` 的位置可被 `landmark-moves` 修补改写，字段不变 | 1..2（旧客户端忽略 `marks`） |

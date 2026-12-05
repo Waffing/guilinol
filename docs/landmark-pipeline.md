@@ -91,7 +91,7 @@ npm run test:fixes                                             # check + 格式�
 | `places[].tiles` | 否 | 涉及的分块，`"列_行"`，与分块文件名相同，便于查找和审核 |
 | `places[].params` | 否 | 该地点的参数，覆盖整类的 `params` |
 
-`fixes.py check` 拒绝未知字段、重复 `id`、经纬度写反或把米当经纬度的坐标。每个处理步骤在文档字符串里写清 `params` 的键、单位和默认值。
+`fixes.py check` 拒绝未知字段、重复 `id`、经纬度写反或把米当经纬度的坐标。每个处理步骤在文档字符串里写清 `params` 的键、单位和默认值；步骤模块导出 `check(fix)` 时，`check` 也会调用它校验 `params`（如[世界编辑器](world-editor.md)产出的 `landmark-moves`、`map-marks`，没有改动时这两个文件不存在）。
 
 ### 现有修补
 

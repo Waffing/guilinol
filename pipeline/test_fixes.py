@@ -82,3 +82,66 @@ class VergeNotchTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class EditorStepsTest(unittest.TestCase):
+    """landmark-moves and map-marks, the two fixes the world editor writes (IDOK-932)."""
+
+    def world(self, manifest):
+        import tempfile
+        from pathlib import Path
+        folder = Path(tempfile.mkdtemp())
+        (folder/'manifest.json').write_text(json.dumps(manifest, separators=(',', ':'))+'\n')
+        return folder
+
+    def test_landmark_move(self):
+        import landmark_moves
+        from common import xz2ll
+        solid = [[1.0, 9.0, [[110.0, 200.0], [100.0, 210.0]]]]
+        folder = self.world({'version': 4, 'landmarks': [
+            {'id': 'demo_hall', 'position': [100.0, 150.0, 200.0], 'rotation': 0, 'solid': solid},
+            {'id': 'other', 'position': [0.0, 0.0, 0.0], 'rotation': 0}]})
+        lat, lon = xz2ll(110.0, 205.0)
+        move = fix(fix='landmark-moves', step='landmark_moves', places=[
+            place(id='demo-hall', osm=None, geometry={'type': 'Point', 'coordinates': [lon, lat]},
+                  params={'landmark': 'demo_hall', 'rotation': 90, 'dy': -0.5}),
+            place(id='gone', osm=None, geometry={'type': 'Point', 'coordinates': [lon, lat]}, params={'landmark': 'gone'})])
+        for p in move['places']:
+            del p['osm']
+        fixes.validate(move, 'landmark-moves')
+        summary = landmark_moves.apply(folder, move)
+        self.assertIn('not in this pack: gone', summary)
+        manifest = json.loads((folder/'manifest.json').read_text())
+        hall, other = manifest['landmarks']
+        self.assertAlmostEqual(hall['position'][0], 110.0, places=3)
+        self.assertAlmostEqual(hall['position'][2], 205.0, places=3)
+        self.assertEqual(hall['position'][1], 149.5)
+        self.assertEqual(hall['rotation'], 90.0)
+        # (10, 0) local east, turned 90° about y → (0, -10): ten metres north of the new anchor
+        self.assertEqual(hall['solid'][0][:2], [0.5, 8.5])
+        self.assertAlmostEqual(hall['solid'][0][2][0][0], 110.0, places=1)
+        self.assertAlmostEqual(hall['solid'][0][2][0][1], 195.0, places=1)
+        self.assertEqual(other['position'], [0.0, 0.0, 0.0])
+
+    def test_landmark_move_cap(self):
+        import landmark_moves
+        entry = {'id': 'far', 'position': [0.0, 0.0, 0.0], 'rotation': 0}
+        with self.assertRaises(landmark_moves.MoveError):
+            landmark_moves.move_entry(entry, 80.0, 0.0)
+
+    def test_map_marks(self):
+        import map_marks
+        folder = self.world({'version': 4, 'marks': [{'id': 'stale'}]})
+        marks = fix(fix='map-marks', step='map_marks', places=[
+            place(id='photo-1', geometry={'type': 'Point', 'coordinates': [110.29, 25.28]},
+                  params={'kind': 'photo', 'name': ' 象山 ', 'yaw': 370})])
+        del marks['places'][0]['osm']
+        fixes.validate(marks, 'map-marks')
+        self.assertEqual(map_marks.apply(folder, marks), 'marks: photo 1')
+        (mark,) = json.loads((folder/'manifest.json').read_text())['marks']
+        self.assertEqual((mark['id'], mark['kind'], mark['name'], mark['yaw'], mark['radius']), ('photo-1', 'photo', '象山', 10.0, 6.0))
+        self.assertAlmostEqual(mark['z'], 0.0, places=1)
+        bad = copy.deepcopy(marks)
+        bad['places'][0]['params']['kind'] = 'weapon'
+        with self.assertRaises(map_marks.MarkError):
+            map_marks.marks(bad)

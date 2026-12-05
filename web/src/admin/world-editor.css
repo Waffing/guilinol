@@ -1,0 +1,54 @@
+/* 管理后台 · 世界编辑（IDOK-932）。桌面：左图右栏；手机（≤820px）：上图下栏，地图占屏幕约 58%。 */
+.wed{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
+.wed-loading{color:var(--ui-ink-soft)}
+.wed-map{position:relative;height:calc(100vh - 150px);min-height:420px;border:1px solid var(--ui-paper-line);border-radius:14px;overflow:hidden;background:#efe8d8}
+.wed-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+.wed-canvas[data-tool=mark],.wed-canvas[data-tool=issue]{cursor:crosshair}
+.wed-overlay{position:absolute;left:10px;top:10px;display:flex;flex-direction:column;align-items:flex-start;gap:6px;pointer-events:none}
+.wed-tools{display:flex;gap:2px;padding:3px;border-radius:10px;background:rgba(28,44,42,.88);pointer-events:auto;box-shadow:0 4px 14px rgba(0,0,0,.18)}
+.wed-tool{border:0;background:transparent;color:var(--ui-paper);font:inherit;font-size:13px;padding:6px 12px;min-height:32px;border-radius:10px;cursor:pointer}
+.wed-tool[aria-pressed=true]{background:var(--ui-seal);color:#fff}
+.wed-hint:not(:empty){font-size:12px;padding:3px 10px;border-radius:8px;background:rgba(251,248,240,.92);color:var(--ui-ink)}
+.wed-find{position:absolute;right:10px;top:10px;width:min(240px,calc(100% - 20px));display:grid;gap:4px}
+.wed-search{width:100%;min-height:34px;padding:0 12px;border:1px solid var(--ui-paper-line);border-radius:10px;background:rgba(251,248,240,.95);font:inherit}
+.wed-results{display:grid;gap:2px;max-height:260px;overflow:auto;border-radius:10px}
+.wed-results:not(:empty){background:var(--ui-paper-hi);box-shadow:0 6px 18px rgba(0,0,0,.16);padding:4px}
+.wed-results button{border:0;background:none;text-align:left;font:inherit;padding:7px 9px;border-radius:7px;cursor:pointer}
+.wed-results button:hover{background:var(--ui-paper-3)}
+.wed-corner{position:absolute;right:10px;bottom:10px;display:flex;align-items:center;gap:6px}
+.wed-sat,.wed-scale{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 10px;border-radius:10px;background:rgba(251,248,240,.92);font-size:12px}
+.wed-sat input[type=range]{width:64px}
+.wed-zoom{width:36px;height:36px;border-radius:50%;border:1px solid var(--ui-paper-line);background:var(--ui-paper-hi);font-size:20px;line-height:1;cursor:pointer}
+.wed-panel{display:grid;gap:14px;position:sticky;top:76px;max-height:calc(100vh - 96px);overflow:auto;padding:16px;border:1px solid var(--ui-paper-line);border-radius:14px;background:var(--ui-paper-hi)}
+.wed-panel h3{font-size:16px}
+.wed-head{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--ui-paper-line)}
+.wed-form,.wed-list{display:grid;gap:10px}
+.wed-list{padding-top:12px;border-top:1px solid var(--ui-paper-line)}
+.wed-field{display:grid;gap:4px;font-size:12px;color:var(--ui-ink-soft)}
+.wed-field small{color:var(--ui-ink-3)}
+.wed-input{width:100%;min-height:36px;padding:6px 10px;border:1px solid var(--ui-paper-line);border-radius:8px;background:#fff;font:14px/1.5 var(--sans);color:var(--ui-ink)}
+textarea.wed-input{resize:vertical}
+.wed-sub{margin:0;color:var(--ui-ink-soft);font-size:12px}
+.wed-warn{margin:0;color:var(--ui-bad);font-size:12px;font-weight:600}
+.wed-ok{margin:0;padding:8px 10px;border-radius:8px;background:rgba(79,127,122,.12);color:var(--ui-jade-700)}
+.wed-empty{margin:0;color:var(--ui-ink-soft)}
+.wed-actions{display:flex;flex-wrap:wrap;gap:8px}
+.wed-actions .adm-btn{text-decoration:none}
+.wed-items{list-style:none;margin:0;padding:0;display:grid;gap:2px;max-height:200px;overflow:auto}
+.wed-items button{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;font:inherit;text-align:left;padding:6px 8px;border-radius:7px;cursor:pointer}
+.wed-items button:hover{background:var(--ui-paper-3)}
+.wed-dot{width:9px;height:9px;border-radius:50%;flex:none}
+.wed-problems{margin:0;padding:8px 10px 8px 26px;border-radius:8px;background:var(--ui-seal-wash);color:var(--ui-bad);font-size:12px}
+.wed-steps{margin:0;padding-left:20px;font-size:12px;color:var(--ui-ink-soft)}
+.wed-reset{justify-self:start}
+@media (max-width:1100px){.wed{grid-template-columns:minmax(0,1fr) 300px}}
+@media (max-width:820px){
+  .wed{grid-template-columns:minmax(0,1fr);gap:12px}
+  .wed-map{scroll-margin-top:64px;height:58vh;height:58svh;min-height:300px;border-radius:12px}
+  .wed-panel{position:static;max-height:none;padding:14px}
+  .wed-find{top:54px;left:10px;right:10px;width:auto}
+  .wed-hint:not(:empty){margin-top:42px}
+  .wed-sat{padding:0 8px}
+  .wed-sat input[type=range]{display:none}
+  .wed-tool{padding:6px 10px}
+}

@@ -215,6 +215,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     try{assertWorldFormat(manifest)}catch(error){record('failure',{category:'world-format'});captureError(error,{stage:'world-format'});throw error}
     registerWorldHashes(manifest)
     if(manifest.version!==4 || manifest.chunkSize!==256 || manifest.grid!==4) throw Error('Unsupported world format')
+    if(params.has('worldDraft')&&applyWorldDraft(manifest))console.info('world draft: preview overlay on')
     addLandmarks(manifest)
     hideLegacyBuildings(manifest)
     phaseStep('manifestReady')
@@ -640,6 +641,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     preloadCityUpgradeIndex(),
   ]))
   playBounds=manifest
+  if(params.has('worldDraft'))showDraftMarks(scene,(manifest as {marks?:Parameters<typeof showDraftMarks>[1]}).marks)
   clampOpening()
   checkpoint()
   reportLandmarks()
@@ -2058,3 +2060,5 @@ export const boot=start
 import {sessionMarkPass} from './session-mark-pass'
 import {registerPageUI} from './capture-page'
 import {lawnGrass} from './lawn-grass'
+import {applyWorldDraft} from './world-draft'
+import {showDraftMarks} from './world-draft-marks'
