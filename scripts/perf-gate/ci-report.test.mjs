@@ -13,7 +13,7 @@ test('200 extra draws fail while timing changes are report-only', () => {
   assert(!rows.find(r=>r.route==='walk' && r.metric==='frameP95').fail)
 })
 
-test('inclusive growth and spread boundaries; heap and timing have no stability limit', () => {
+test('inclusive rendering growth and spread boundaries', () => {
   const data = {counts:{calls:100,triangles:100,geometries:100,textures:100},heap:100,fps:60,frameP95:18,longFramePct:0}
   const base = [1,2,3].map(() => ({sha:'a',routes:Object.fromEntries(['fly','walk','drive'].map(r => [r,structuredClone(data)]))}))
   const head = base.map(s => structuredClone(s))
@@ -30,9 +30,32 @@ test('inclusive growth and spread boundaries; heap and timing have no stability 
   assert(!row('walk','heap').fail)
   head[1].routes.walk.heap = 111
   assert(row('walk','heap').growthFailed)
+  assert(row('walk','heap').reportOnly)
+  assert(!row('walk','heap').fail)
   base[0].routes.walk.counts.calls = 0
   assert(row('walk','calls').unstable[0])
   head[1].routes.drive.counts.calls = 103
   head[2].routes.drive.counts.calls = 103
   assert(!row('drive','calls').fail)
+})
+
+
+test('only stable heap regressions block, independent of render failures', () => {
+  function samples(heaps, calls = 100) {
+    return heaps.map(heap => {
+      const route = {counts:{calls,triangles:100,geometries:100,textures:100},heap,fps:60,frameP95:18,longFramePct:0}
+      return {sha:'a', routes:{walk:route,drive:route,fly:route}}
+    })
+  }
+  const heap = (base, head) => report(samples(base),samples(head)).find(r => r.route === 'drive' && r.metric === 'heap')
+  const css = heap([68.26,68.63,73.54],[82.29,68.23,79.82])
+  assert.deepEqual(css.unstable,[true,true])
+  assert(css.growthFailed && css.reportOnly && !css.fail)
+  for (const noisy of [heap([100,100,106],[120,120,120]),heap([100,100,100],[120,120,127])]) {
+    assert(noisy.reportOnly && !noisy.fail)
+  }
+  assert(heap([100,100,105],[120,120,126]).fail)
+  assert(!heap([100,100,100],[110,110,110]).fail)
+  const rows = report(samples([100,100,100]),samples([120,120,140],300))
+  assert(rows.some(r => r.metric === 'calls' && r.fail))
 })

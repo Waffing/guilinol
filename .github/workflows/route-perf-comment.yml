@@ -57,14 +57,21 @@ jobs:
                           assert all(type(v) in (int,float) and math.isfinite(v) and 0 <= v < 1e15 for v in (a,b))
                           limit = {'calls':.05,'triangles':.05,'geometries':.05,'textures':.05,'heap':.1}.get(metric)
                           verdict = '仅报告' if limit is None else '超限' if b-a > a*limit else '通过'
-                          if limit is not None and metric != 'heap':
+                          if limit is not None:
                               series = row['series']
                               assert len(series) == 2
+                              unstable_sides = []
                               for side, values in zip(('基线','PR'),series):
-                                  assert len(values) == 3 and all(type(v) is int and 0 <= v < 1e15 for v in values)
-                                  spread_limit = 0 if route == 'fly' else .03
+                                  assert len(values) == 3 and all(type(v) in (int,float) and math.isfinite(v) and 0 <= v < 1e15 for v in values)
+                                  if metric != 'heap':
+                                      assert all(type(v) is int for v in values)
+                                  spread_limit = limit / 2 if metric == 'heap' else (0 if route == 'fly' else .03)
                                   if max(values)-min(values) > spread_limit*min(values):
-                                      verdict += f' · {side}波动超限'
+                                      unstable_sides.append(side)
+                              if unstable_sides:
+                                  if metric == 'heap':
+                                      verdict = '不稳定，仅报告'
+                                  verdict += ' · ' + '/'.join(unstable_sides) + '波动超限'
                           lines.append(f'| {route} | {metric} | {a:.3f} | {b:.3f} | {verdict} |')
                   else:
                       lines.append('采集未完成，部分数据见 artifact。')
