@@ -5,6 +5,7 @@
 // Works on the raw payload only, so trees, trunk colliders and the street tree pits always agree.
 import KEEP from './tree-keep.json'
 import {isOuterOsmanthus} from './outer-osmanthus'
+import {bakedFix} from './baked-fixes'
 
 /** Crown radius (m) at scale 1 by species id, docs/trees.md §二. */
 const CROWN = [5.55, 7.4, 2.5, 3.3, 2.2, 1.75, 6.65, 6.2, 2.85, 3.5, 3.7]
@@ -38,6 +39,8 @@ function within(row: number[], x: number, z: number) {
 /** One byte per tree of an inflated `.trees` payload: 1 = leave it out. */
 export function thinTrees(data: DataView, left: number, top: number): Uint8Array {
   const count = data.byteLength / RECORD, dropped = new Uint8Array(count)
+  // Baked by pipeline/fixes/tree-thinning.json (IDOK-931): the pack already lacks the thinned trees and pits.
+  if (bakedFix('tree-thinning')) return dropped
   const keep = keptNear(left, top), standing: number[] = [], rest: number[] = []
   const place = (i: number) => {
     const at = i * RECORD, x = left + data.getUint16(at, true) / 100, z = top + data.getUint16(at + 2, true) / 100

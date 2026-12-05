@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：桂林行道树与滨水树种考证、树模型三级 LOD 生成、全城布树与加载时疏减规则
-> 代码入口：`pipeline/trees.py`、`pipeline/vegetation.json`、`web/src/forest.ts`、`web/src/tree-thinning.ts`
+> 代码入口：`pipeline/trees.py`、`pipeline/vegetation.json`、`pipeline/tree_thinning.py`、`web/src/forest.ts`、`web/src/tree-thinning.ts`
 > 最后核对：2026-12-04
 
 用途：支撑 M2.6-26（IDOK-71）桂林行道树与滨水树木的树种考证、低多边形精细模型生成（`pipeline/trees.py`）与全城按路段/水岸布置（`pipeline/vegetation.json`、`pipeline/scatter.py`）。所有外部照片链接**仅作形态与色彩参考，不入库、不做贴图**（遵循 `docs/style.md`）；色值体系以 `docs/reference.md` 深绿阔叶冠色板（近处冠团 `#2c582a`–`#48803b`、受光 `#6f9b42`、背光 `#17311c`）为基准扩展。
@@ -18,7 +18,7 @@
    - **历史轴线与色叶景观路**：靖江王城正阳路主轴两侧成排栽植**银杏**（11 月呈黄绿至金黄叶色，见 `walk-shizijie-wangcheng/25_IMG_1414.jpg`）；穿山路以高大**黄葛榕**绿色隧道闻名；七星路、西凤路以基调**香樟**配植秋冬暖色叶乔木（枫香/秋枫）；现代干道（环城北一路等）配植直立卵柱形团簇冠、零星挂红叶的阔叶树**杜英**。
    - **两江四湖滨水带**：**榕湖**以千年古榕（小叶榕/高山榕，多股融合粗干 1.2–2.0 m、支柱根粗如副干，见 `IMG_1310`、`IMG_1339`）与沿湖步道成排大**香樟**（`IMG_1334`）及亲水**垂柳**为主；**杉湖**以岸畔**水杉**尖塔冠得名（见 `docs/reference.md` R8），水际配**垂柳**与**小叶榕**；**漓江滨江路**以成排大**香樟**构成林荫隧道，江滨与庭院点缀**蒲葵/大王椰**（见 `IMG_1347`）。
 
-3. **加载时疏减（2026-12-03，IDOK-812）**：烘焙按固定株距种树，香樟、榕树的大冠会连成绿墙。`web/src/tree-thinning.ts` 在加载时去掉冠幅重叠过深的树（干距 < 0.95 × 两冠半径之和），并同步去掉对应树池、补上绿篱。山体植被、有实拍依据的林荫路和 OSM 标注的树不动，名单由 `scripts/build-tree-keep.py` 生成到 `web/src/tree-keep.json`。
+3. **疏减（2026-12-03，IDOK-812；2026-12-06 起烘焙进世界包，IDOK-931）**：烘焙按固定株距种树，香樟、榕树的大冠会连成绿墙。世界包构建时由 `pipeline/tree_thinning.py`（数据 `pipeline/fixes/tree-thinning.json`）去掉冠幅重叠过深的树（干距 < 0.95 × 两冠半径之和），并同步去掉对应树池、补上绿篱。山体植被、有实拍依据的林荫路和 OSM 标注的树不动，名单由 `scripts/build-tree-keep.py` 生成到 `web/src/tree-keep.json`。旧世界包没有 `bakedFixes: tree-thinning` 时，`web/src/tree-thinning.ts` 仍在加载时做同样的疏减。
 
 ---
 

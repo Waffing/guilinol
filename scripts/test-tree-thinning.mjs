@@ -38,3 +38,12 @@ test('built world', {skip: !existsSync('public/world/manifest.json')}, () => {
   console.log(`${flat} trees off the slopes, ${gone} thinned (${(100 * gone / flat).toFixed(1)}%), ${(ms / chunks.length).toFixed(2)} ms per tile`)
   assert.ok(gone / flat > .2 && gone / flat < .4)
 })
+
+test('packs with thinning baked in keep every tree', async () => {
+  const {setBakedFixes} = await import('../web/src/baked-fixes.ts')
+  const raw = new DataView(new ArrayBuffer(24))
+  for (const i of [0, 1]) { raw.setUint16(i * 12, 10000 + i * 300, true); raw.setUint16(i * 12 + 2, 10000, true); raw.setUint8(i * 12 + 6, 1); raw.setUint8(i * 12 + 7, 100) }
+  assert.equal(thinTrees(raw, 100000, 100000).reduce((a, b) => a + b, 0), 1)
+  setBakedFixes(['tree-thinning'])
+  try { assert.equal(thinTrees(raw, 100000, 100000).reduce((a, b) => a + b, 0), 0) } finally { setBakedFixes([]) }
+})
