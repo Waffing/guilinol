@@ -15,6 +15,8 @@ test('simulates in registry order before one presentation pass and sums CPU time
   assert.equal(events[0][1], fixedStep)
   assert.ok(Math.abs(events.at(-1)[2] - 0.5) < 1e-9)
   assert.deepEqual(loop.systems(), {player:2, physics:2, render:1})
+  assert.equal(loop.systemMs('render'), 1)
+  assert.equal(loop.systemMs('env'), 0)
 })
 
 test('dispatches all registered systems in budget order regardless of insertion order', () => {

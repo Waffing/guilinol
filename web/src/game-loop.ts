@@ -9,6 +9,7 @@ export const maxSteps = 6
 
 export function createGameLoop(systems: Partial<Record<SystemName, GameSystem>>, now = () => performance.now()) {
   const entries = systemOrder.flatMap(name => systems[name] ? [{name, system: systems[name]!, ms: 0}] : [])
+  const byName = new Map(entries.map(entry => [entry.name, entry]))
   let remainder = 0
   return {
     reset() { remainder = 0 },
@@ -34,6 +35,7 @@ export function createGameLoop(systems: Partial<Record<SystemName, GameSystem>>,
         entry.ms += now() - start
       }
     },
+    systemMs(name: SystemName) { return byName.get(name)?.ms ?? 0 },
     systems() { return Object.fromEntries(entries.map(({name, ms}) => [name, ms])) as Partial<Record<SystemName, number>> },
   }
 }

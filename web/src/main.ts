@@ -1,4 +1,5 @@
 import {airportArrival} from './intro/arrival'
+import {createGameLoop} from './game-loop'
 import {addLandmarks} from './landmark-additions'
 import {hideLegacyBuildings} from './legacy-hidden'
 import {existingCityAudio,prepareCityAudioDuringLoad,resumeCityAudio} from './city-audio'
@@ -1766,6 +1767,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
   }
 
+  const gameLoop=createGameLoop({render:{update:draw}})
+  let lastMainMs=0,lastRenderMs=0
+  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,main:lastMainMs})}})
+
   function animate(now:number){
     if(glGuard.lost)return
     const start=performance.now()
@@ -1780,6 +1785,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       previous=0
       if(!resized){if(awaitingRestoredFrame)draw();return}
     }
+    if(!previous)gameLoop.reset()
     const elapsed = previous?now-previous:0;previous=now
     gfx.frame(elapsed)
     leaveIndoorIfMoved()
@@ -1866,7 +1872,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     ambient?.step(stepDt)
     persistView?.()
     const renderStart=profiling?performance.now():0
-    draw()
+    gameLoop.frame(elapsed/1000)
     if(frameWaiters.length)for(const wake of frameWaiters.splice(0))wake()
     const renderMs=profiling?performance.now()-renderStart:0
     if(staticAudit && frame%30===0)staticAudit.check()
@@ -1891,6 +1897,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(profiling){
       Object.assign(stats,{mainMs:frameMainMs,renderMs,streamMs,simulationMs:renderStart-start-streamMs,uploads,triangles:renderer.info.render.triangles})
       uploads=0
+    }
+    if(elapsed>0&&!document.hidden){
+      lastRenderMs=gameLoop.systemMs('render')
+      lastMainMs=performance.now()-start
     }
   }
   // IDOK-904: a new character arrives by air — the film ends at Liangjiang's arrivals door, so that is where they stand.
