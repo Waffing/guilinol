@@ -63,7 +63,7 @@ type Placed=readonly number[]
 /** Drops the lamps, planters and dividers that would stand inside the walls. Coordinates are tile-local decimetres. */
 export function clearMinzuUnderpass<T extends Placed>(items:readonly T[],offset:0|1,margin:number){
   // Baked by pipeline/fixes/street-clearance.json (IDOK-931) on newer packs.
-  if(bakedFix('street-clearance'))return items
+  if(bakedFix('street-clearance'))return items.slice()
   return items.filter(item=>!insideMinzuUnderpass(item[offset]/10,item[offset+1]/10,margin))
 }
 
