@@ -67,7 +67,7 @@ test('simulates in registry order before one presentation pass and sums CPU time
 })
 
 test('dispatches all registered systems in budget order regardless of insertion order', () => {
-  const expected = ['input', 'gameplay', 'player', 'physics', 'traffic', 'npc', 'camera', 'stream', 'env', 'render', 'ui']
+  const expected = ['input', 'player', 'physics', 'traffic', 'gameplay', 'npc', 'camera', 'stream', 'env', 'render', 'ui']
   const called = []
   const systems = Object.fromEntries([...expected].reverse().map(name => [name, {update: () => called.push(name)}]))
   const loop = createGameLoop(systems)

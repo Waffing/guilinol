@@ -1783,13 +1783,61 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     player:{
       beginFrame(dt,alpha,steps){stepMsBefore=readWorldStepMs();safeWalkerTick(()=>walker!.frame.begin(dt,alpha,steps,presentWalkerCamera))},
       fixedUpdate(){safeWalkerTick(()=>walker!.frame.control())},
-      update(){safeWalkerTick(()=>walker!.frame.present())},
+      update(dt){
+        safeWalkerTick(()=>walker!.frame.present())
+        // Free flight and a walker whose tick returned early present here, before helicopter, bus, taxi and carpool may take over the camera.
+        gameLoop.presentCameraBeforeReaders()
+        if(!switching&&outdoorFrame){heli.tick(dt);cityBus.tick(dt);taxiRide.tick(dt);carpool.tick(dt)}
+        cabinCruise=heli.first&&heli.phase==='cruise'
+      },
     },
     physics:{fixedUpdate(){safeWalkerTick(()=>walker!.frame.physics())}},
     traffic:{
       fixedUpdate(){if(trafficFrame&&showTraffic)trafficTick?.fixedUpdate(trafficBlocker(),walker?.active?walker.position:undefined)},
-      update(dt,alpha){if(trafficFrame)trafficTick?.update(dt,alpha,walker?.active?walker.position:undefined,trafficBlocker(),showTraffic)},
+      update(dt,alpha){
+        if(trafficFrame)trafficTick?.update(dt,alpha,walker?.active?walker.position:undefined,trafficBlocker(),showTraffic)
+        if(!outdoorFrame)return
+        const stepDt=Math.min(.1,dt)
+        // Duty traffic reads the duty mission's state from the previous frame; the mission itself steps in gameplay.
+        dutyTraffic.step(stepDt,walkerFootPos(),{
+          officerActive:trafficDuty?.getSnapshot().phase==='active',
+          officerYaw:walker?.yaw??0,
+          officerRunning:Boolean(walker?.active&&walker.vehicle==='foot'&&(walker.footSpeed??0)>4.6),
+          vehiclePos:walker?.active&&walker.vehicle!=='foot'?(walkerFootPos()??undefined):undefined,
+        })
+        shizijieSignals.update(walker?.active?walker.position:camera.position,stepDt)
+      },
     },
+    gameplay:{update(dt){
+      const stepDt=Math.min(.1,dt)
+      newcomer.tick(dt)
+      // IDOK-643: 成就引擎每帧喂一次 —— 步行/飞行坐标、时辰天气、摔倒状态、无人机/直升机身姿。
+      const achWalker=walker,achPos=achWalker?.active?achWalker.position:camera.position
+      achievements.tick({
+        dt:stepDt,
+        x:achPos.x,z:achPos.z,
+        vehicle:achWalker?.vehicle??'foot',
+        hour:clock.hour,
+        weather:clock.weather,
+        drone:tour?.dronePose??null,
+        heli:heli.flying?{...heli.position,active:true}:null,
+        bikeDown:isKnockdownDown(),
+        landed:!!achWalker?.active,
+      })
+      if(outdoorFrame){
+        tour?.tick(dt)
+        solo?.step(stepDt)
+        mifen.step(stepDt)
+        drinks?.step(stepDt)
+        trafficDuty?.step(stepDt)
+      }
+      if(!switching&&surfaceTransitCount===0){
+        if(!szj.isIndoor()&&!aptHall.isIndoor())xxg.step(stepDt)
+        if(!xxg.isIndoor()&&!aptHall.isIndoor())szj.step(stepDt)
+        if(!xxg.isIndoor()&&!szj.isIndoor())aptHall.step(stepDt)
+      }
+      persistView?.()
+    }},
     npc:{update(dt){
       if(trafficFrame)trafficTick?.presentNpcs(dt)
       if(outdoorFrame)dutyOfficers.update(Math.min(.1,dt))
@@ -1820,9 +1868,17 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       },
     },
     render:{update:draw},
+    ui:{update(dt){
+      sum+=dt*1000;samples++
+      if(sum>=400||frame===0){
+        output.value=`${Math.round(samples*1000/(sum||16.7))} FPS · ${renderer.info.render.calls} calls · ${stream.loaded.size} 块 · ${bytes.toLocaleString()} B`
+        renderUi.refreshStats()
+        sum=0;samples=0
+      }
+    }},
   })
-  let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0,lastCameraMs=0,lastStreamMs=0,lastEnvMs=0
-  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,camera:lastCameraMs,stream:lastStreamMs,env:lastEnvMs,main:lastMainMs})}})
+  let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0,lastCameraMs=0,lastStreamMs=0,lastEnvMs=0,lastGameplayMs=0,lastUiMs=0
+  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,camera:lastCameraMs,stream:lastStreamMs,env:lastEnvMs,gameplay:lastGameplayMs,ui:lastUiMs,main:lastMainMs})}})
 
   function animate(now:number){
     if(glGuard.lost)return
@@ -1849,10 +1905,6 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     gameLoop.beginFrame(elapsed/1000)
     gameLoop.updateThrough('player')
     const walkerPhysicsMs=readWorldStepMs()-stepMsBefore
-    gameLoop.presentCameraBeforeReaders()
-    if(!switching&&!anyIndoor){heli.tick(elapsed/1000);cityBus.tick(elapsed/1000);taxiRide.tick(elapsed/1000);carpool.tick(elapsed/1000)}
-    newcomer.tick(elapsed/1000)
-    cabinCruise=heli.first&&heli.phase==='cruise'
     if(frame===1) {
       if(!first)markFirstFrame()
       void import('./play')
@@ -1872,60 +1924,21 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       faultWebglTriggered=true
       triggerWebGLContextLoss(faultNoRestore ? 0 : 800)
     }
-    if(frame>0&&!switching&&!anyIndoor) {
-      if(showTraffic&&!trafficRequested && camera.position.y<250 && !stream.pending.size){
-        trafficRequested=true
-        void import('./traffic').then(mod=>mod.traffic(scene,camera,params.has('verify'),(x,z,y,car)=>(car?walker?.carSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y,warmPrograms,(x,z)=>stream.surfaceAt(x,z),(x,z,y,car)=>(car?walker?.trafficSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y)).then(tick=>{trafficTick=tick}).catch(error=>console.warn('Traffic unavailable',error))
-      }
-      gameLoop.updateThrough('traffic')
+    if(showTraffic&&!trafficRequested && camera.position.y<250 && !stream.pending.size){
+      trafficRequested=true
+      void import('./traffic').then(mod=>mod.traffic(scene,camera,params.has('verify'),(x,z,y,car)=>(car?walker?.carSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y,warmPrograms,(x,z)=>stream.surfaceAt(x,z),(x,z,y,car)=>(car?walker?.trafficSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y)).then(tick=>{trafficTick=tick}).catch(error=>console.warn('Traffic unavailable',error))
     }
-    const stepDt = Math.min(0.1, elapsed/1000)
-    // IDOK-643: 成就引擎每帧喂一次 —— 步行/飞行坐标、时辰天气、摔倒状态、无人机/直升机身姿。
-    const achWalker = walker, achPos = achWalker?.active ? achWalker.position : camera.position
-    achievements.tick({
-      dt: stepDt,
-      x: achPos.x, z: achPos.z,
-      vehicle: achWalker?.vehicle ?? 'foot',
-      hour: clock.hour,
-      weather: clock.weather,
-      drone: tour?.dronePose ?? null,
-      heli: heli.flying ? {...heli.position, active: true} : null,
-      bikeDown: isKnockdownDown(),
-      landed: !!achWalker?.active,
-    })
-    if(!anyIndoor){
-      tour?.tick(elapsed/1000)
-      solo?.step(stepDt)
-      mifen.step(stepDt)
-      drinks?.step(stepDt)
-      dutyTraffic.step(stepDt, walkerFootPos(), {
-        officerActive: trafficDuty?.getSnapshot().phase === 'active',
-        officerYaw: walker?.yaw ?? 0,
-        officerRunning: Boolean(walker?.active && walker.vehicle === 'foot' && (walker.footSpeed ?? 0) > 4.6),
-        vehiclePos: walker?.active && walker.vehicle !== 'foot' ? (walkerFootPos() ?? undefined) : undefined,
-      })
-      trafficDuty?.step(stepDt)
-      gameLoop.updateThrough('stream')
-      shizijieSignals.update(walker?.active ? walker.position : camera.position, stepDt)
-    }
-    if(!switching&&surfaceTransitCount===0){
-      if(!szj.isIndoor()&&!aptHall.isIndoor())xxg.step(stepDt)
-      if(!xxg.isIndoor()&&!aptHall.isIndoor())szj.step(stepDt)
-      if(!xxg.isIndoor()&&!szj.isIndoor())aptHall.step(stepDt)
-    }
-    gameLoop.updateThrough('env')
-    persistView?.()
-    const renderStart=profiling?performance.now():0
     gameLoop.updateThrough('ui')
+    const loopEnd=profiling?performance.now():0
     if(frameWaiters.length)for(const wake of frameWaiters.splice(0))wake()
-    const renderMs=profiling?performance.now()-renderStart:0
+    const renderMs=profiling?gameLoop.systemMs('render')+gameLoop.systemMs('ui'):0
     if(staticAudit && frame%30===0)staticAudit.check()
     sampleFrame(elapsed)
     if(!frame)record('firstFrame',{ms:first||performance.now()})
     // IDOK-495: playable = #boot gone and the ground under the player is real (inner ring + collision landmarks), not
     // the whole render radius — with an 8 s post-boot safety bound so a broken edge tile never holds weakHold forever.
     tryMarkPlayable(now)
-    frame++; sum+=elapsed;samples++
+    frame++
     const frameMainMs=performance.now()-start
     if(adaptiveDprEnabled && frame>=45 && !switching){
       const nextDpr=dprController.sample({elapsedMs:elapsed,mainMs:frameMainMs,nowMs:now,currentDpr,bounds:dprBounds()})
@@ -1933,25 +1946,22 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
     Object.assign(stats,{ms:elapsed,calls:renderer.info.render.calls,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,frame,loaded:stream.loaded.size,pending:stream.pending.size,
       visited:stream.visited.size,failures:stream.failures.size,dpr:currentDpr})
-    if(sum>=400||frame===1) {
-      output.value=`${Math.round(samples*1000/(sum||16.7))} FPS · ${stats.calls} calls · ${stats.loaded} 块 · ${bytes.toLocaleString()} B`
-      renderUi.refreshStats()
-      sum=0;samples=0
-    }
     const streamMs=gameLoop.systemMs('stream')
     if(profiling){
-      Object.assign(stats,{mainMs:frameMainMs,renderMs,streamMs,simulationMs:renderStart-start-streamMs,uploads,triangles:renderer.info.render.triangles})
+      Object.assign(stats,{mainMs:frameMainMs,renderMs,streamMs,simulationMs:loopEnd-start-renderMs-streamMs,uploads,triangles:renderer.info.render.triangles})
       uploads=0
     }
     if(elapsed>0&&!document.hidden){
       lastRenderMs=gameLoop.systemMs('render')
-      lastTrafficMs=trafficFrame&&trafficTick?gameLoop.systemMs('traffic'):0
+      lastTrafficMs=gameLoop.systemMs('traffic')
       lastNpcMs=outdoorFrame?gameLoop.systemMs('npc'):0
       lastPhysicsMs=walkerPhysicsMs
       lastCameraMs=gameLoop.systemMs('camera')
       lastStreamMs=streamMs
       lastEnvMs=gameLoop.systemMs('env')
-      lastPlayerMs=walkerEnabled?Math.max(0,gameLoop.systemMs('player')+gameLoop.systemMs('physics')-walkerPhysicsMs):0
+      lastGameplayMs=gameLoop.systemMs('gameplay')
+      lastUiMs=gameLoop.systemMs('ui')
+      lastPlayerMs=Math.max(0,gameLoop.systemMs('player')+gameLoop.systemMs('physics')-walkerPhysicsMs)
       lastMainMs=performance.now()-start
     }
   }
