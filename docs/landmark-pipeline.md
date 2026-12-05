@@ -106,7 +106,7 @@ npm run test:fixes                                             # check + 格式�
 | 客户端文件 | 修什么 | 类 | 状态 / 迁移去向 |
 |---|---|---|---|
 | `verge-notches.ts` | 中山中路 101_39 绿化带缺口 | B | 已烘焙 `verge-notches` |
-| `aligned-crossings.ts` | 丽君路 × 信义路斑马线偏 11 m | B | 已烘焙 `aligned-crossings`（分块部分）；`median` 开口表留给 `road-markings.ts`，斑马线烘焙后一起删 |
+| `aligned-crossings.ts` | 丽君路 × 信义路斑马线偏 11 m | B＋C | 已烘焙 `aligned-crossings`（分块部分）。`median` 开口表和 `CROSSING_DIR` 为 C：中央隔离带开口要跟着 `road-markings.ts` 在运行时画出的斑马线走，管线里没有画好的斑马线位置；斑马线生成搬进管线后再迁 |
 | `jiefang-stairs.ts` | 解放桥东头台阶被打成平板、人行道伸进临江路；西头匝道口人行道碎片 | B | 已烘焙 `jiefang-stairs` |
 | `ximen-bridge.ts`、`xinyi-bridge.ts` | 桥面车行道沥青；桥上的树 | B | 已烘焙 `bridge-asphalt`、`tree-removals`（坡地树仍由客户端过滤） |
 | `ground-repair.ts` | 人行横道 U 形缺口、路面碎条、桥面缝、悬空桥台（规则，每块都跑）；人民路、王城、解放东路 103_38 的手工坡度 | A＋B | 待迁 1：规则拆成通用步骤，坡度做成数据；街道 worker 里的补丁要先把 `bakedFixes` 传进 worker |
@@ -125,10 +125,10 @@ npm run test:fixes                                             # check + 格式�
 | `lize-median.ts` | 丽泽桥西桥头中央护栏断开 | B | 待迁 5：护栏可烘焙进装饰，但街道 worker 还用它的支撑线算护栏底高，要一起改 |
 | `yangqiao-deck.ts` | 阳桥桥面坡度和河道切口（数据已在 `pipeline/data/landmarks/`） | B | 待迁 5：改为烘焙几何 |
 | `yueya-slope.ts` | 月牙山下龙隐路路肩和树 | B | 待迁 5：改山体和地形数据（山体在 `peaks` worker 里改） |
-| `seam-crossings.ts` | 分块边界上的斑马线被切成两半 | A | 待迁 6：斑马线烘焙进路面标线后删除 |
-| `rail-bike-clearance.ts` | 铁路限界里的共享单车 | A | 待迁 6：并入 `railway_parking.py` 过滤 |
+| `seam-crossings.ts` | 分块边界上的斑马线被切成两半 | C | 斑马线由 `road-markings.ts` 在每块里各自聚类、画线，跨块要靠这张整城表补齐中心和条数。改到包里也只是把表搬进分块，`joinSeamCrossings` 照样在客户端跑；真正的修法是在管线里跨块聚类斑马线，需要把整套斑马线生成（约 3000 行）搬进管线，不值得单独做 |
+| `rail-bike-clearance.ts` | 铁路限界里的共享单车 | C | `railway_parking.py` 已在管线里记下每个车位碰到的铁轨高度；剔除要比较的是单车实际落脚的路面高度（街道 worker 的 `baseLevel`，含 `ground-repair` 等运行时改动），管线里没有。`ground-repair` 烘焙、路面高度进包之后可改为在 `railway_parking.py` 直接过滤 |
 | `landmark-additions.ts` | 世界包打包后才建模的地标 | B | 已烘焙 `landmark-additions`（写进清单） |
-| `crossing-openings.ts` | 斑马线穿过的中央隔离带开口 | C | 斑马线位置仍由客户端 `road-markings.ts` 决定；斑马线烘焙后改为 A |
+| `crossing-openings.ts` | 斑马线穿过的中央隔离带开口 | C | 开口位置取自 `road-markings.ts` 在运行时画出的斑马线（含 `aligned-crossings` 的 `median` 表和 `seam-crossings`），管线里没有；斑马线生成搬进管线后改为 A |
 | `wall-occlusion.ts`、`static-freeze.ts`、`river-bridge-paving.ts` | 按相机剔除、矩阵冻结、合并绘制 | C | 依赖相机或属于渲染优化，不是数据修补 |
 | `station-*.ts`、`platform-*.ts`、`curb-returns.ts`、`crossing-panels.ts`、`crossing-profile.ts`、`roadbed-clearance.ts` | 按管线输出的车站、站台、路口坡度数据生成几何 | C | 输入已是管线数据，不是补丁 |
 | `road-barriers.ts`、`median-rails.ts`、`road-divider-profiles.ts`、`ground-stairwells.ts` | 护栏碰撞、隔离带、楼梯井 | C | 运行时生成和碰撞；其中的单块修补随 `ground-repair` 迁移 |
