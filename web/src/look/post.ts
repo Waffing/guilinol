@@ -37,6 +37,10 @@ function decodeScene(enabled:THREE.Uniform<boolean>){
 }
 
 export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:THREE.PerspectiveCamera,light:THREE.DirectionalLight,state:ReturnType<typeof gfxState>){
+  // Route QA streams the complete starting scene before its first GPU draw.
+  const query = new URLSearchParams(location.search)
+  let holdRouteDraw = query.has('verify') && query.has('perfSeed') && query.has('perfHoldDraw')
+  if (holdRouteDraw) window.addEventListener('glol:perf-route-ready', () => { holdRouteDraw = false }, {once:true})
   renderer.toneMapping=THREE.NoToneMapping
   const composer=new EffectComposer(renderer,{frameBufferType:THREE.HalfFloatType})
   renderer.autoClear=true
@@ -115,7 +119,7 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
     try{compile()}finally{renderer.toneMapping=previous}
   })
   return {render(focus:THREE.Vector3,cabin=false,movementSpeed=0){
-    if(isRendererContextLost(renderer))return 0
+    if(holdRouteDraw || isRendererContextLost(renderer))return 0
     const canvas=renderer.domElement
     if(canvas.width!==width||canvas.height!==height){width=canvas.width;height=canvas.height;const ratio=renderer.getPixelRatio();composer.setSize(width/ratio,height/ratio,false)}
     if(config!==state.config||Math.abs(hour-env.hour)>.01||!Number.isFinite(hour)){config=state.config;hour=env.hour;options=sample(config,hour)}

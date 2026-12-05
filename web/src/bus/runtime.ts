@@ -167,7 +167,16 @@ export function createCityBusSystem(options: CityBusOptions) {
     else modelPool.set(unit.route.id, [model])
   }
 
-  const startEpochSec = worldNow() / 1000
+  const params = new URLSearchParams(location.search)
+  const seededRoute = verify && params.has('perfSeed') && params.has('solo')
+  const epochMs = Date.UTC(2026, 11, 4, 9)
+  // Use the same timetable pose through setup, then advance at real speed during the route.
+  const fleetNow = () => {
+    if (!seededRoute) return worldNow()
+    const start = scene.userData.perfRouteStartedAt
+    return epochMs + (typeof start === 'number' ? performance.now() - start : 0)
+  }
+  const startEpochSec = fleetNow() / 1000
   for (const route of DATASET.routes) {
     const poly = new BusRoutePolyline(route)
     polylines.set(route.id, poly)
@@ -668,14 +677,14 @@ export function createCityBusSystem(options: CityBusOptions) {
 
   /** IDOK-853：推进权威车队（离线时本机跑；联机时只收服务端的），再让每辆画出来的车跟上去。 */
   const _localPlayers: { x: number; z: number }[] = []
-  let lastFleetMs = performance.now()
+  let lastFleetMs = seededRoute ? fleetNow() : performance.now()
   const _probeAhead = (agent: BusAgentState) => probeAheadTrafficDistance(agent.id, agent.pose, agent)
   function stepFleet(epochSec: number, focusX: number, focusZ: number, player: Walker | undefined) {
     // 车队按真实时间走，不用封顶 0.1 s 的帧时长：低帧率时画出来的车也要赶得上停站
-    const realMs = performance.now()
+    const realMs = seededRoute ? fleetNow() : performance.now()
     const dt = Math.min(2, Math.max(0, (realMs - lastFleetMs) / 1000))
     lastFleetMs = realMs
-    const nowMs = worldNow()
+    const nowMs = fleetNow()
     const online = authority.online
     // 联机时红绿灯时钟对齐全服时间：服务端的车按这个钟停红灯，本机看到的灯也必须是同一个颜色
     if (online && !verify && getPlayMode() !== 'tour') citySignalClock.now = epochSec
@@ -1106,7 +1115,7 @@ export function createCityBusSystem(options: CityBusOptions) {
 
   function tick(dt: number) {
     const safeDt = dt > 0 ? Math.min(0.1, dt) : 0
-    const epochSec = worldNow() / 1000
+    const epochSec = fleetNow() / 1000
 
     // Release post-alighting collision grace window cleanly
     if (exemptReleaseTimer > 0) {

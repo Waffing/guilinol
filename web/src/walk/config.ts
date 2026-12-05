@@ -35,6 +35,17 @@ export type TwoWheelCrashPhase = 'none' | 'sliding' | 'downed' | 'rider_rising' 
 export type EbikeHeadlightMode = 'off' | 'low' | 'high'
 export type EbikeTurnSignal = 'off' | 'left' | 'right'
 
+function spawnGate() {
+  const fallback = {x:-588,z:-212,yaw:Math.PI}
+  const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search)
+  const raw = params.get('perfStart')
+  if (!params.has('verify') || !params.has('perfSeed') || !params.has('solo') || !raw) return fallback
+  const values = raw.split(',')
+  if (values.length !== 3 || values.some(s => !s.trim() || !Number.isFinite(Number(s)))) return fallback
+  const [x,z,yaw] = values.map(Number)
+  return {x,z,yaw}
+}
+
 export const walkConfig = {
   height:1.7, radius:.29, walk:1.65, run:9, crouch:1.2, jump:1.2, gravity:-20, fallGravity:-28,
   accel:50, decel:135, grip:220, airAccel:18, pivotBoost:2.2, turnRate:20, coyote:.1, jumpBuffer:.12,
@@ -42,7 +53,7 @@ export const walkConfig = {
   // Camera (M2 look): figure stays small, scenery fills the frame (docs/style.md 原则 6).
   near:4.5, far:11, zoomMin:2.5, zoomMax:22, sensitivity:.003, touchSensitivity:.0046,
   pitch:.3, camRadius:.22, camRecover:9,
-  gate:{x:-588,z:-212,yaw:Math.PI},
+  gate:spawnGate(),
 }
 
 /** E-bike longitudinal dynamics, speed-scaled lean responsiveness, explicit mandatory fall angle, and real P/lights/cruise tuning. */

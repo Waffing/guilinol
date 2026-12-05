@@ -90,20 +90,26 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   let variantRandom = Math.random
   let appearanceRandom = Math.random
   let warming = false
-  if (verify && new URLSearchParams(location.search).has('perfSeed')) {
+  let awaitingRoute = verify && new URLSearchParams(location.search).has('perfSeed')
+  const warmCenter = new THREE.Vector3()
+  if (awaitingRoute) {
     mesh.userData.prepareRoute = async () => {
       await Promise.all([people.prepareTemplates(), riders.prepareTemplates()])
       people.clear()
       riders.clear()
       appearanceRandom = trafficRandom('actor-appearance')
       variantRandom = trafficRandom('vehicle-appearance')
+      awaitingRoute = false
       warming = true
       mesh.userData.routeReady = false
       sim = undefined
       key = ''
       accumulator = 0
     }
-    mesh.userData.startRoute = () => { warming = false }
+    mesh.userData.startRoute = () => {
+      warming = false
+      scene.userData.perfRouteStartedAt = performance.now()
+    }
   }
   mesh.userData.loads=[]
   sampleContacts(verify);mesh.userData.contactMs=contactSamples;mesh.userData.stepMs=[];let sampleIndex=0
@@ -317,7 +323,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     try{if(posts&&heads){posts.sync(heads);posts.update(dt,player??camera.position)}}catch(error){if(!postsFailed){postsFailed=true;console.warn('Bollards unavailable',error)}}
     try{stops?.update(dt,player??camera.position)}catch(error){if(!stopsFailed){stopsFailed=true;console.warn('Bus stops unavailable',error)}}
     if(verify&&mesh.userData.staticOnly){hide(0,STATIC);mesh.count=0;mesh.userData.allMotors=[];heads?.update(dt,player??camera.position);return}
-    const center=player??camera.position
+    const liveCenter=player??camera.position
+    const center=warming ? warmCenter.copy(liveCenter).multiplyScalar(100).round().multiplyScalar(.01) : liveCenter
     const target=`${Math.floor(center.x/512)}_${Math.floor(center.z/512)}`
     if(target!==key){
       key=target
@@ -333,6 +340,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       else {sim=undefined;heads?.setApproaches([]);people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,STATIC)}
     }
     if(!sim){effects.clear();heads?.update(dt,center);return}
+    // Cold-start frames must not allocate a varying set of actor meshes before the seeded reset.
+    if (awaitingRoute) return
     if (warming && sim.time >= 3) { mesh.userData.routeReady = true; return }
     accumulator += warming ? .25 : Math.min(dt,.2)
     // Lights follow the one city clock: this sim's signal time is `citySignalClock.now` minus the unstepped remainder.

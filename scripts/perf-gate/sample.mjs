@@ -37,7 +37,7 @@ try {
     page.on('pageerror', error => { errors.push(error.message); console.error(error.message) })
     console.log('Loading', route.id)
     const graphics = software ? 'gfx=low&radius=256&nomirror=1' : 'gfx=mid&radius=480'
-    await page.goto(url + '/?verify&' + graphics + '&dpr=1&perfSeed=926&flow=0&time=17&' + route.query, {waitUntil: 'domcontentloaded'})
+    await page.goto(url + '/?verify&' + graphics + '&dpr=1&perfSeed=926&flow=0&time=17&' + route.query + (software && route.id !== 'fly' ? '&perfHoldDraw' : ''), {waitUntil: 'domcontentloaded'})
     await page.waitForFunction(id => window.viewer?.stats.firstMs && (id === 'fly' || window.viewer.walk?.active), route.id, {timeout: 90000}).catch(async error => {
       console.error(await page.locator('body').innerText({timeout: 3000}).then(text => text.slice(-1200)))
       throw error
@@ -66,6 +66,11 @@ try {
       await page.waitForFunction(() => window.viewer.trafficProbe?.loads?.length, null, {timeout: 30000})
     }
     await page.evaluate(settle, {ground: route.id !== 'fly'})
+    if (software && route.id !== 'fly') {
+      await page.evaluate(() => window.dispatchEvent(new Event('glol:perf-route-ready')))
+      // Let streaming and LOD respond to normal draws before reading resident resources.
+      await page.evaluate(settle, {ground:true, spawn:true})
+    }
     const cdp = await context.newCDPSession(page)
     await cdp.send('HeapProfiler.collectGarbage')
     report.routes[route.id] = await page.evaluate(measure, {id: route.id, durationMs: report.durationMs})

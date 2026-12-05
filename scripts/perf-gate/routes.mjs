@@ -2,7 +2,13 @@ export const routes = [
   {id: 'walk', query: 'solo=1', x: -850, z: -130, heading: .66},
   {id: 'drive', query: 'solo=1&traffic=1', x: -432.7, z: -59, heading: 1.256},
   {id: 'fly', query: 'cam=overview'},
-]
+].map(route => {
+  if (route.id === 'fly') return route
+  const door = route.id === 'drive' ? 1.38 : 0
+  const x = route.x - door * Math.cos(route.heading)
+  const z = route.z + door * Math.sin(route.heading)
+  return {...route, spawn: {x,z}, query: route.query + '&perfStart=' + [x,z,route.heading].join(',')}
+})
 
 export function seedRandom(seed) {
   // The offline bus fleet uses epoch time even when sky time is pinned.
@@ -20,13 +26,8 @@ export function seedRandom(seed) {
 
 export async function placeWalker(route) {
   const {walkTo} = window.viewer
-  let {x, z, heading} = route
-  if (route.id === 'drive') {
-    // Driver door of the parked sedan west of Jiefang Bridge in the pinned world.
-    x -= Math.cos(heading) * 1.38
-    z += Math.sin(heading) * 1.38
-  }
-  if (!await walkTo(x, z, heading, 'perf-route')) throw Error('Could not place walker')
+  const {x,z} = route.spawn
+  if (!await walkTo(x, z, route.heading, 'perf-route')) throw Error('Could not place walker')
 }
 
 export function snapshot() {
