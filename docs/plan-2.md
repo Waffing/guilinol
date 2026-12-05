@@ -79,7 +79,7 @@ export function emit(event:GameEvent): void   // 'mission:start' | 'mission:done
 
 ### 存档
 
-`localStorage['glol.save.v1']`：`{money, owned:[kind], spotsFound:[id], missionsDone:[id], updatedAt}`。现行存档为 `schemaVersion: 2`，键名不变，另有经济、钓鱼、卡牌、成就等块，见 `web/src/game/save.ts`；登录用户云同步见 `web/src/game/cloud-session.ts`。
+`localStorage['glol.save.v1']`：`{money, owned:[kind], spotsFound:[id], missionsDone:[id], updatedAt}`。现行存档为 `schemaVersion: 2`，键名不变，另有经济、钓鱼、卡牌、成就等块，见 `web/src/game/save.ts`，schema、版本迁移与新增字段规则见 [存档与云存档](cloud-save.md)；登录用户云同步见 `web/src/game/cloud-session.ts`。
 
 ## 不做
 

@@ -9,7 +9,7 @@ import {
 } from '../lib/save-schema.ts'
 import {cloudSave} from '../lib/cloud-save.ts'
 import {
-  SAVE_CORRUPT_BACKUP_KEY, SAVE_STORAGE_KEY, createDefaultSave, loadLocalSave, sanitizeSave, validateCloudPayload,
+  SAVE_CORRUPT_BACKUP_KEY, SAVE_NEWER_BACKUP_KEY, SAVE_STORAGE_KEY, createDefaultSave, loadLocalSave, sanitizeSave, validateCloudPayload,
 } from '../web/src/game/save.ts'
 
 const DIR = new URL('./fixtures/saves/', import.meta.url)
@@ -120,7 +120,35 @@ test('比当前新的版本：迁移返回 newer_version，服务端拒收', () 
   const raw = JSON.parse(text('bad-newer-version.json'))
   assert.deepEqual(migrateSave(raw), {ok: false, reason: 'newer_version', from: 3})
   assert.equal(checkSaveV2(raw, NOW), 'schema_version')
-  assert.doesNotThrow(() => sanitizeSave(raw, NOW))
+  assert.equal(sanitizeSave(raw, NOW).newer, true)
+  // 客户端尽力读取，并在覆盖前把原文备份到 glol.save.v1.newer。
+  const storage = memoryStorage({[SAVE_STORAGE_KEY]: text('bad-newer-version.json')})
+  const {save} = loadLocalSave(storage, NOW)
+  assert.equal(save.money, 5000)
+  assert.equal(storage.map.get(SAVE_NEWER_BACKUP_KEY), text('bad-newer-version.json'))
+})
+
+test('清洗代码抛错时按损坏处理，不白屏', () => {
+  const raw = JSON.parse(text('v2-current.json'))
+  Object.defineProperty(raw, 'money', {enumerable: true, get() { throw new Error('boom') }})
+  const textRaw = '{"schemaVersion":2,"money":1}'
+  const storage = memoryStorage({[SAVE_STORAGE_KEY]: textRaw})
+  const parse = JSON.parse
+  JSON.parse = (t, ...rest) => (t === textRaw ? raw : parse(t, ...rest))
+  try {
+    const result = loadLocalSave(storage, NOW)
+    assert.equal(result.corruptBackedUp, true)
+    assert.equal(storage.map.get(SAVE_CORRUPT_BACKUP_KEY), textRaw)
+  } finally {
+    JSON.parse = parse
+  }
+})
+
+test('客户端读取 v1 时标记迁移来源并写回最新版本', () => {
+  const storage = memoryStorage({[SAVE_STORAGE_KEY]: text('v1-aliases.json')})
+  const result = loadLocalSave(storage, NOW)
+  assert.equal(result.migratedFrom, 'v1')
+  assert.equal(JSON.parse(storage.map.get(SAVE_STORAGE_KEY)).schemaVersion, SAVE_SCHEMA_VERSION)
 })
 
 test('超大样本：本地能读，云端超过 64 KiB 拒收', () => {

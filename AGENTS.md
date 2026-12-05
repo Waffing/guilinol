@@ -64,6 +64,7 @@ uv sync --locked             # 管线 Python 依赖
 7. **钱和物品不在客户端说了算。** 新增或修改涉及金额、物品、奖励、成就的功能，结算走服务端接口，客户端只提交行为。
 8. **模拟里的随机要可复现。** 新写的模拟逻辑（交通、NPC、任务）用带种子的随机数，不用 `Math.random()`；纯视觉抖动除外。
 9. **副玩法实现统一接口。** 实现 `PlayModule`（`enter` / `exit` / `fixedUpdate` / `update` / `dispose`），进入和退出都经 `playModules`，帧由主循环给，不自己起循环；真正的清理写在 `dispose`，退出后 three.js 资源和自建 WebGL 上下文要释放干净。非副玩法确需的 `requestAnimationFrame` 在 `scripts/check-raf.mjs` 登记理由（`npm run check:raf`）。见 [副玩法模块](docs/play-modules.md)。
+10. **存档字段改动带迁移和样本。** 新增、改名或删除 `glol.save.v1` 的字段，同一个 PR 里要登记 `lib/save-schema.ts`（新增可选字段登记 `SAVE_V2_FIELDS`；改名、改含义、删除要升 `SAVE_SCHEMA_VERSION` 并加迁移函数），补 `scripts/fixtures/saves/` 样本，`npm run test:save` 通过。见 [存档与云存档](docs/cloud-save.md)。
 
 ## 仓库边界
 

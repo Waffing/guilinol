@@ -38,15 +38,15 @@ v2 的顶层字段登记在 `SAVE_V2_FIELDS`（字段 → 加入时间与来源�
 
 1. **识别版本**：`detectSaveVersion`。非对象（数组、`null`、损坏 JSON）不是存档。
 2. **结构迁移**：`migrateSave` 按 `SAVE_MIGRATIONS` 从起始版本逐级执行到最新版本。每一步是纯函数，不改入参。现有一步：v1→v2 把顶层别名并入 `economy.claimedSpotBounties` / `claimedMissionFirstClear` / `missionHistory`。
-3. **逐字段清洗**（仅客户端）：`sanitizeSave` 补默认值、裁剪越界数值、去重、丢弃未知字段；`owned` 里的个人电动车补进 `garage`。清洗结果再清洗一次不变（幂等）。
+3. **逐字段清洗**（仅客户端）：`sanitizeSave` 先调 `migrateSave`，再补默认值、裁剪越界数值、去重、丢弃未知字段；`owned` 里的个人电动车补进 `garage`。清洗结果再清洗一次不变（幂等）。
 
 异常处理：
 
 | 情况 | 客户端 | 服务端 |
 |---|---|---|
 | JSON 损坏或不是对象 | 原文备份到 `glol.save.v1.corrupt`，重置为默认存档并提示，不白屏 | 读取时当作没有存档 |
-| 缺字段、类型错误、数值越界 | 补默认值或裁剪，照常进入游戏 | 写入时 `checkSaveV2` 拒收（400） |
-| 版本比当前新（如旧标签页读到新版本） | `migrateSave` 返回 `newer_version`，尽力按当前结构读取 | 写入时拒收 |
+| 缺字段、类型错误、数值越界；清洗时抛错 | 补默认值或裁剪，照常进入游戏；清洗抛错按损坏处理 | 写入时 `checkSaveV2` 拒收（400） |
+| 版本比当前新（如旧标签页读到新版本） | 尽力按当前结构读取，原文备份到 `glol.save.v1.newer` | 写入时拒收 |
 | 超过 64 KiB | 本地能读；未知字段和超长流水被清洗掉 | 请求体或结果超过 65,536 字节返回 413 |
 | 旧 `glol.stamps` | 首次加载并入 `spotsFound`，不删旧键、不补发奖励 | — |
 | 没有 `money` 的行（线上有只存头像和衣柜的老行） | — | `GET` 返回 `save: null` |
