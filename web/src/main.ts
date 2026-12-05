@@ -1501,7 +1501,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     get trafficProbe(){return scene.getObjectByName('G2 traffic')?.userData},
     async trafficPixels(){return (await import('./traffic/visibility-probe')).pixelVisible(renderer,scene,camera)},
     async motorPixelCounts(){return (await import('./traffic/visibility-probe')).motorPixelCounts(renderer,scene,camera)},
-    stepStreetTraffic(){if(!params.has('verify')||walker?.active||!trafficTick)throw Error('Street traffic probe unavailable');trafficTick(.05)},
+    stepStreetTraffic(){if(!params.has('verify')||walker?.active||!trafficTick)throw Error('Street traffic probe unavailable');for(let tick=0;tick<3;tick++)trafficTick.fixedUpdate();trafficTick.update(.05,0)},
     get renderRange(){return rangeStore.getConfig()},
     get rangeMetrics(){return rangeStore.getMetrics()},
     setRenderRange(next:unknown, persist=false){return stream.setRenderRange(next as number|string,{persist})},
@@ -1769,7 +1769,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
   }
 
-  let walkerEnabled=false,stepMsBefore=0
+  let walkerEnabled=false,stepMsBefore=0,trafficFrame=false,showTraffic=false
+  const trafficBlocker=()=>walker?.active&&walker.vehicle!=='foot'?walker.roadBlocker:taxiRide.blocker
   const gameLoop=createGameLoop({
     player:{
       beginFrame(dt,alpha,steps){stepMsBefore=readWorldStepMs();safeWalkerTick(()=>walker!.frame.begin(dt,alpha,steps))},
@@ -1777,11 +1778,15 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       update(){safeWalkerTick(()=>walker!.frame.present())},
     },
     physics:{fixedUpdate(){safeWalkerTick(()=>walker!.frame.physics())}},
+    traffic:{
+      fixedUpdate(){if(trafficFrame&&showTraffic)trafficTick?.fixedUpdate(trafficBlocker(),walker?.active?walker.position:undefined)},
+      update(dt,alpha){if(trafficFrame)trafficTick?.update(dt,alpha,walker?.active?walker.position:undefined,trafficBlocker(),showTraffic)},
+    },
     env:{update:()=>tickFarProps(camera.position)},
     render:{update:draw},
   })
-  let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0
-  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,main:lastMainMs})}})
+  let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0
+  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,main:lastMainMs})}})
 
   function animate(now:number){
     if(glGuard.lost)return
@@ -1808,6 +1813,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(stats.readyMs && showGrass)grassTick??=lawnGrass(scene,manifest.chunks)
     grassTick?.(walker?.active?walker.position:camera.position,now/1000,showGrass)
     walkerEnabled=Boolean(!switching&&!anyIndoor&&walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)
+    trafficFrame=frame>0&&!switching&&!anyIndoor
+    showTraffic=trafficFrame&&trafficEnabled(getPlayMode(),trafficOverride)
     gameLoop.beginFrame(elapsed/1000)
     gameLoop.updateThrough('player')
     const walkerPhysicsMs=readWorldStepMs()-stepMsBefore
@@ -1834,13 +1841,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       triggerWebGLContextLoss(faultNoRestore ? 0 : 800)
     }
     if(frame>0&&!switching&&!anyIndoor) {
-      const showTraffic=trafficEnabled(getPlayMode(),trafficOverride)
       if(showTraffic&&!trafficRequested && camera.position.y<250 && !stream.pending.size){
         trafficRequested=true
         void import('./traffic').then(mod=>mod.traffic(scene,camera,params.has('verify'),(x,z,y,car)=>(car?walker?.carSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y,warmPrograms,(x,z)=>stream.surfaceAt(x,z),(x,z,y,car)=>(car?walker?.trafficSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y)).then(tick=>{trafficTick=tick}).catch(error=>console.warn('Traffic unavailable',error))
       }
-      trafficTick?.(elapsed/1000,walker?.active&&walker.vehicle!=='foot'?walker.roadBlocker:taxiRide.blocker,
-        walker?.active?walker.position:undefined,getPlayMode()==='solo',showTraffic)
+      gameLoop.updateThrough('traffic')
       const target=heli.lookAhead??cityBus.lookAhead??walker?.destination??(walker?.active?walker.position:camera.position)
       const ahead=target===camera.position?flightFocus(camera,stream.groundAt(camera.position.x,camera.position.z),stream.radius,flightAhead):undefined
       const streamStart=profiling?performance.now():0
@@ -1916,6 +1921,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
     if(elapsed>0&&!document.hidden){
       lastRenderMs=gameLoop.systemMs('render')
+      lastTrafficMs=trafficFrame&&trafficTick?Math.max(0,gameLoop.systemMs('traffic')-trafficTick.npcMs):0
       lastPhysicsMs=walkerPhysicsMs
       lastPlayerMs=walkerEnabled?Math.max(0,gameLoop.systemMs('player')+gameLoop.systemMs('physics')-walkerPhysicsMs):0
       lastMainMs=performance.now()-start
