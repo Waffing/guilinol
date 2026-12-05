@@ -1,6 +1,8 @@
 // Nanzhou Bridge (OSM way/129337919, way/264929311; IDOK-795). The packed riverside road lines its pavement with
 // planters, tree pits and parked bikes straight across the mouths of the landmark's side decks.
 
+import {bakedFix} from './baked-fixes'
+
 // World metres: model origin and unit vector east along the deck.
 const ORIGIN=[1891.4,-4376.5] as const
 const ALONG=[.94202,.33555] as const
@@ -22,7 +24,8 @@ function inMouth(x:number,z:number){
   return along>-136&&along<-120&&Math.abs(across)>11.5&&Math.abs(across)<24
 }
 
-export function isNanzhouTile(x:number,z:number){return x===1536&&z===-4608}
+/** The mouth clearing moved to pipeline/fixes/street-clearance.json (IDOK-931); skipped on packs that list it. */
+export function isNanzhouTile(x:number,z:number){return x===1536&&z===-4608&&!bakedFix('street-clearance')}
 
 /** Drops street furniture in the mouths. Coordinates are tile-local decimetres, starting at the given offset. */
 export function openNanzhouMouths<T extends readonly number[]>(items:readonly T[],offset:0|1){

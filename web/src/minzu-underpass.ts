@@ -3,6 +3,7 @@
 // world only draws two bare decks. The road grade and the rail grade already leave 4.5 m of headroom; this module
 // adds the walls, roof, portals and wing walls around them and clears the street furniture they replace.
 import {Color,Vector3} from 'three'
+import {bakedFix} from './baked-fixes'
 
 const TILE=[-2560,768] as const
 export function isMinzuUnderpassTile(x:number,z:number){return x===TILE[0]&&z===TILE[1]}
@@ -61,6 +62,8 @@ export function insideMinzuUnderpass(x:number,z:number,margin=0){
 type Placed=readonly number[]
 /** Drops the lamps, planters and dividers that would stand inside the walls. Coordinates are tile-local decimetres. */
 export function clearMinzuUnderpass<T extends Placed>(items:readonly T[],offset:0|1,margin:number){
+  // Baked by pipeline/fixes/street-clearance.json (IDOK-931) on newer packs.
+  if(bakedFix('street-clearance'))return items
   return items.filter(item=>!insideMinzuUnderpass(item[offset]/10,item[offset+1]/10,margin))
 }
 
