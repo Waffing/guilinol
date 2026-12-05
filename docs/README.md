@@ -25,6 +25,7 @@
 | [graphics.md](graphics.md) | 主相机渲染管线、色调映射、后处理 | 现行 |
 | [multiplayer.md](multiplayer.md) | 联机服务、共乘、视野裁剪 | 现行 |
 | [world-time.md](world-time.md) | 全服统一时间 | 现行 |
+| [checkpoints.md](checkpoints.md) | 存档点：分布坐标、记录/传送/复位/重进衔接、存档字段与墓碑合并 | 现行 |
 | [telemetry.md](telemetry.md) | 性能遥测上报字段 | 现行 |
 | [perf-budget.md](perf-budget.md) | 目标设备档位、帧预算表、分系统计时字段定义 | 现行 |
 | [perf-gate.md](perf-gate.md) | 基准路线、判定阈值与 PR 性能报告读法 | 现行 |

@@ -102,6 +102,19 @@ import {emptyFishing, readFishing, type FishingSave} from '../fishing/save-block
 import {emptyAchievements, mergeAchievements, readAchievements, type AchievementSave} from '../achievements/store'
 import {emptyCards, mergeCards, readCards, type CardsSave} from '../cards/save-block'
 import {mergeOnboarding, readOnboarding, type OnboardingSave} from '../onboarding/save-block'
+import {
+  emptyCheckpoints,
+  mergeCheckpoints,
+  sanitizeCheckpoints,
+  withActiveCheckpoint,
+  withClearedCheckpoints,
+  withRecordedCheckpoint,
+  type CheckpointRecord,
+  type CheckpointsSaveBlock,
+} from './checkpoints-state'
+
+export type {CheckpointRecord, CheckpointsSaveBlock} from './checkpoints-state'
+export {emptyCheckpoints, sanitizeCheckpoints, mergeCheckpoints} from './checkpoints-state'
 
 export interface LocalSaveV1 {
   fishing: FishingSave
@@ -125,6 +138,8 @@ export interface LocalSaveV1 {
   }
   economy: SaveEconomyBlock
   saveMeta: SaveMetaBlock
+  /** IDOK-501 存档点：记录过的点 + 活跃点 + 删除墓碑（随 schemaVersion 2 走云存档）。 */
+  checkpoints: CheckpointsSaveBlock
 }
 
 export interface StorageLike {
@@ -345,6 +360,7 @@ export function createDefaultSave(nowMs = Date.now()): LocalSaveV1 {
       missionHistory: {},
       txHistoryRing: [],
     },
+    checkpoints: emptyCheckpoints(),
     saveMeta: {
       cloudRevision: 0,
       lastSyncedAt: null,
@@ -398,6 +414,11 @@ export function cloneSave(save: LocalSaveV1): LocalSaveV1 {
       completedMissionCounts: {...save.economy.completedMissionCounts},
       missionHistory,
       txHistoryRing: save.economy.txHistoryRing.map(tx => ({...tx})),
+    },
+    checkpoints: {
+      records: save.checkpoints.records.map(r => ({...r})),
+      activeId: save.checkpoints.activeId,
+      removed: {...save.checkpoints.removed},
     },
     saveMeta: {...save.saveMeta},
   }
@@ -561,6 +582,7 @@ export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSave
       missionHistory,
       txHistoryRing: sanitizeTxRing(rawEco?.txHistoryRing),
     },
+    checkpoints: sanitizeCheckpoints(raw.checkpoints),
     saveMeta: {
       cloudRevision,
       lastSyncedAt,
@@ -953,6 +975,7 @@ export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSav
       missionHistory,
       txHistoryRing,
     },
+    checkpoints: mergeCheckpoints(local.checkpoints, cloud.checkpoints),
     saveMeta: {
       cloudRevision: Math.max(cloud.saveMeta.cloudRevision, local.saveMeta.cloudRevision),
       lastSyncedAt: nowMs,
@@ -960,6 +983,37 @@ export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSav
     },
   }
   return sanitizeSave(merged, nowMs).save
+}
+
+/** IDOK-501：记录（或重记）存档点并置为活跃。 */
+export function recordCheckpoint(id: string, nowMs = Date.now()): boolean {
+  const current = getActiveSaveSnapshot()
+  const nextCheckpoints = withRecordedCheckpoint(current.checkpoints, id, nowMs)
+  if (nextCheckpoints === current.checkpoints) return false
+  const next = cloneSave(current)
+  next.checkpoints = nextCheckpoints
+  next.updatedAt = Math.max(next.updatedAt, Math.trunc(nowMs))
+  return persistSaveSync(next)
+}
+
+/** IDOK-501：切换活跃存档点（点必须已记录）。 */
+export function setActiveCheckpoint(id: string): boolean {
+  const current = getActiveSaveSnapshot()
+  const nextCheckpoints = withActiveCheckpoint(current.checkpoints, id)
+  if (nextCheckpoints === current.checkpoints) {
+    return current.checkpoints.activeId === id
+  }
+  const next = cloneSave(current)
+  next.checkpoints = nextCheckpoints
+  return persistSaveSync(next)
+}
+
+/** IDOK-501：删除存档点（留墓碑，防云端合并复活）；id 省略 = 清空全部。 */
+export function clearCheckpoints(id?: string, nowMs = Date.now()): boolean {
+  const current = getActiveSaveSnapshot()
+  const next = cloneSave(current)
+  next.checkpoints = withClearedCheckpoints(current.checkpoints, nowMs, id)
+  return persistSaveSync(next)
 }
 
 export function openPack(brand: string): boolean {
