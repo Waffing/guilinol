@@ -1245,13 +1245,12 @@ export async function openFeedback(
       mediaMeta = el('span', '默认附图，可直接提交', 'fb-media-meta'),
       mediaActions = el('div', '', 'fb-media-actions'),
       retakeBtn = el('button', '重拍', 'fb-mini-btn'),
-      replaceBtn = el('button', '更换', 'fb-mini-btn'),
-      removeBtn = el('button', '移除', 'fb-mini-btn fb-mini-btn--quiet'),
+      removeBtn = el('button', '移除截图', 'fb-mini-btn fb-mini-btn--quiet'),
       captureNowBtn = el('button', '截取当前画面', 'fb-mini-btn'),
-      pickBtn = el('button', '选择图片', 'fb-mini-btn')
-    retakeBtn.type = replaceBtn.type = removeBtn.type = captureNowBtn.type = pickBtn.type = 'button'
+      pickBtn = el('button', '添加照片', 'fb-mini-btn')
+    retakeBtn.type = removeBtn.type = captureNowBtn.type = pickBtn.type = 'button'
+    pickBtn.title = '从本地或相册选择，也可拖入或粘贴图片'
     mediaHead.append(mediaTitle, mediaMeta)
-    mediaActions.append(retakeBtn, replaceBtn, removeBtn)
 
     const pickerHost = el('div', '', 'fb-media-picker')
     mediaMain.append(mediaHead, mediaActions, pickerHost)
@@ -1491,7 +1490,6 @@ export async function openFeedback(
       mediaCard.classList.toggle('fb-media--custom', presentation.mode === 'photos')
       mediaTitle.textContent = presentation.title
       mediaMeta.textContent = presentation.meta
-      replaceBtn.textContent = presentation.replaceLabel
 
       if (presentation.mode === 'default-shot' && selection) {
         shotUrl = URL.createObjectURL(selection.shot)
@@ -1500,8 +1498,8 @@ export async function openFeedback(
         previewCross.hidden = !selection.view.target
         mediaActions.replaceChildren(
           ...(presentation.showRetake ? [retakeBtn] : []),
-          replaceBtn,
           removeBtn,
+          pickBtn,
         )
         return
       }
@@ -1512,8 +1510,7 @@ export async function openFeedback(
         mediaActions.replaceChildren(
           ...(presentation.showCaptureNow ? [captureNowBtn] : []),
           ...(presentation.showRetake ? [retakeBtn] : []),
-          replaceBtn,
-          removeBtn,
+          pickBtn,
         )
         return
       }
@@ -1619,9 +1616,6 @@ export async function openFeedback(
     retakeBtn.onclick = () => {
       if (!busy && canCapture) startAim()
     }
-    replaceBtn.onclick = () => {
-      if (!busy) picker.open()
-    }
     pickBtn.onclick = () => {
       if (!busy) picker.open()
     }
@@ -1629,7 +1623,6 @@ export async function openFeedback(
       if (busy) return
       useDefaultShot = false
       mediaResetSeq += 1
-      picker.clear()
       syncSummary()
     }
     captureNowBtn.onclick = () =>

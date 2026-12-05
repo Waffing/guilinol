@@ -434,7 +434,11 @@ export async function uiTest(page, origin, sql) {
   await page.screenshot({ path: '/tmp/idok497-mobile-photos.png', timeout: 120000 })
 
   // 移除图片后选择游戏 bug 仍可无图提交
-  await click('移除')
+  await click('移除截图')
+  assert.equal(await fb.locator('.fb-photo').count(), 4)
+  for (let remaining = 4; remaining > 0; remaining--) {
+    await fb.getByRole('button', { name: '移除这张照片' }).first().click()
+  }
   await fb.getByText('游戏 bug', { exact: true }).click()
   await fb.getByText('截图可选，可直接提交').waitFor()
   await fb.getByLabel('标题').fill('骑电动车过解放桥时卡住不动')

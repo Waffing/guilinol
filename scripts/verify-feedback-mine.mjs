@@ -469,13 +469,17 @@ async function runViewportScenario(context, origin, jpgBytes, vp, label, { check
 
   // 如果需要测加满 4 张照片的表单（例如 mobile 430x932）
   if (checkPhotosForm) {
-    await fb.getByLabel('添加照片').setInputFiles([
+    const choosing = page.waitForEvent('filechooser')
+    await fb.getByRole('button', { name: '添加照片', exact: true }).click()
+    await (await choosing).setFiles([
       { name: 'p1.jpg', mimeType: 'image/jpeg', buffer: jpgBytes },
       { name: 'p2.jpg', mimeType: 'image/jpeg', buffer: jpgBytes },
       { name: 'p3.jpg', mimeType: 'image/jpeg', buffer: jpgBytes },
       { name: 'p4.jpg', mimeType: 'image/jpeg', buffer: jpgBytes },
     ])
     await decodeImgs(fb.locator('.fb-grid--compact img'))
+    assert.equal(await fb.locator('.fb-view-shot').isVisible(), true)
+    assert.equal(await fb.locator('.fb-grid--compact img').count(), 4)
     const photosBox = await measureBox(page)
     assertBoxDelta(openBox, photosBox, `${label} [form-with-4-photos]`)
     assertOnePage(photosBox, `${label} [form-with-4-photos]`)

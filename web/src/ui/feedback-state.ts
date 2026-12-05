@@ -24,7 +24,6 @@ export interface FeedbackMediaPresentation {
   meta: string
   countText: string
   countEmpty: boolean
-  replaceLabel: '更换' | '继续添加'
   showCaptureNow: boolean
   showRetake: boolean
 }
@@ -97,7 +96,6 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
       meta: photoCount > 0 ? '随补充说明一起上传' : '补充说明必填，照片可选',
       countText: photoCount > 0 ? `已附 ${photoCount} 张图片` : '填写补充说明后提交，照片可选',
       countEmpty: false,
-      replaceLabel: photoCount > 0 ? '继续添加' : '更换',
       showCaptureNow: false,
       showRetake: canCapture,
     }
@@ -110,13 +108,12 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
       meta: '可附上提示或异常截图',
       countText: '可直接提交申诉',
       countEmpty: false,
-      replaceLabel: '更换',
       showCaptureNow: false,
       showRetake: false,
     }
   }
 
-  if (photoCount > 0) {
+  if (photoCount > 0 && !hasDefault) {
     const missingRequiredView = !optional && !hasView
     return {
       mode: 'photos',
@@ -140,7 +137,6 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
             : `已附 ${photoCount} 张图片，还需截取游戏画面`
         : `已附 ${photoCount} 张图片${!hasItem && !isAppeal && !placeless ? '与当前位置' : ''}`,
       countEmpty: missingRequiredView,
-      replaceLabel: '继续添加',
       showCaptureNow: !isAppeal && canCapture && !hasSelection,
       showRetake: !isAppeal && canCapture && hasSelection,
     }
@@ -151,9 +147,8 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
       mode: 'default-shot',
       title: '当前游戏画面',
       meta: '默认附图 · 可直接提交',
-      countText: placeless ? '已带当前画面，不带位置' : '已带当前画面与位置',
+      countText: (placeless ? '已带当前画面，不带位置' : '已带当前画面与位置') + (photoCount ? ` · ${photoCount} 张照片` : ''),
       countEmpty: false,
-      replaceLabel: '更换',
       showCaptureNow: false,
       showRetake: canCapture,
     }
@@ -166,7 +161,6 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
       meta: canCapture ? '可直接提交，也可补截图' : '可直接提交，也可附本地图片',
       countText: isAppeal ? '可直接提交申诉' : '截图可选，可直接提交',
       countEmpty: false,
-      replaceLabel: '更换',
       showCaptureNow: !isAppeal && canCapture,
       showRetake: false,
     }
@@ -187,7 +181,6 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
           ? '请先截取游戏画面，或改选「游戏 bug」'
           : '请先截取游戏画面',
       countEmpty: true,
-      replaceLabel: '更换',
       showCaptureNow: canCapture,
       showRetake: false,
     }
@@ -199,7 +192,6 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
     meta: canCapture ? '可截取当前画面或从本地选择' : '请从本地选择图片',
     countText: canCapture ? '请截取画面或选择图片' : '请选择图片',
     countEmpty: true,
-    replaceLabel: '更换',
     showCaptureNow: canCapture,
     showRetake: false,
   }
