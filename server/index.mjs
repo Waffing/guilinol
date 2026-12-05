@@ -21,6 +21,7 @@ import {resolveClientIp} from './client-ip.mjs'
 import {createPerfCache} from './perf-cache.mjs'
 import {fishingStore} from './fishing.mjs'
 import {helicopterStore} from './helicopter.mjs'
+import {createEconomy} from './economy.mjs'
 import {traceRoutes} from './trace-routes.mjs'
 import {createWeatherService, createZoneService, zonesPayload} from './weather.mjs'
 
@@ -113,6 +114,27 @@ async function screenAdmin(request,user){
   screenCache={at:0,value:null}
   return json(await readScreen())
 }
+// 后台：按玩家查金额流水、冲正、调整（IDOK-934）。
+function economyAdmin(store){
+  return async (path,request,actor)=>{
+    const url=new URL(request.url)
+    if(path==='admin/economy/ledger'&&request.method==='GET'){
+      const before=url.searchParams.get('before')
+      const result=await store.ledger(url.searchParams.get('q'),{limit:url.searchParams.get('limit'),before:/^\d{1,15}$/.test(before??'')?Number(before):null})
+      return result?json(result):json({error:{code:'not_found',message:'找不到这个玩家'}},404)
+    }
+    if(request.method!=='POST')return json({error:{code:'method',message:'不支持的请求方式'}},405)
+    const body=await request.json().catch(()=>null)
+    if(!body||typeof body!=='object')return json({error:{code:'invalid',message:'请求格式不对'}},400)
+    let result
+    if(path==='admin/economy/reverse'&&typeof body.txId==='string')result=await store.reverse(actor,body.txId,body.note)
+    else if(path==='admin/economy/adjust'&&typeof body.userId==='string')result=await store.adjust(actor,body.userId,body.delta,body.note)
+    else return json({error:{code:'not_found',message:'接口不存在'}},404)
+    if(result.code!=='OK')return json({error:{code:result.code,message:result.code}},result.code==='NOT_FOUND'?404:400)
+    await pool.query("INSERT INTO admin_audit(actor_id,action,target_type,target_id,detail) VALUES($1,$2,'ledger',$3,$4)",[actor,path==='admin/economy/reverse'?'economy.reverse':'economy.adjust',result.txId,body])
+    return json(result)
+  }
+}
 const env = {...process.env, gfxAdmin,smokeAdmin,npcAdmin,screenAdmin,mpAdmin:mp.route, perfQuery:cachedPerfQuery, DB:database(connections), FEEDBACK:bucket(process.env.S3_ENDPOINT)}
 env.loginEvent=async(ip,kind,subject)=>(await pool.query('select web_guard_event($1,$2,$3) banned',[ip,kind,subject])).rows[0].banned
 env.countProtection=category=>pool.query('select web_guard_hit($1)',[category])
@@ -126,6 +148,17 @@ Object.assign(env,traceRoutes(pool,env))
 env.updateCards=cardRoutes(pool,env)
 env.fishing=fishingStore(connections)
 env.helicopter=helicopterStore(connections)
+// IDOK-934 服务端权威经济：表和任务表就绪才启用；没就绪每分钟重试，期间按旧逻辑运行。
+// 私有仓库可提供 server/economy-rules.mjs 导出更严格的 rules（不进公开仓库）。
+const economyRules=(await import('./economy-rules.mjs').catch(()=>null))?.rules
+async function enableEconomy(){
+  const store=await createEconomy(connections,{rules:economyRules})
+  if(!store)return false
+  env.economy=store
+  env.economyAdmin=economyAdmin(store)
+  return true
+}
+if(!await enableEconomy()){const retry=setInterval(()=>void enableEconomy().then(ok=>{if(ok)clearInterval(retry)}),60000);retry.unref()}
 const online = presence(pool)
 const mpOnline = mpPresence()
 

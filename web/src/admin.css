@@ -1103,3 +1103,16 @@ a.adm-kpi:hover{border-color:var(--ui-jade-500);box-shadow:var(--ui-shadow-1);tr
 .adm-bus-late--warn{color:#a8741c}
 .adm-bus-late--bad{color:var(--ui-bad)}
 .adm-bus-note{line-height:1.6}
+/* IDOK-934 金额流水 */
+.adm-eco-summary .adm-now-big{margin-bottom:6px}
+.adm-eco-adjust{margin-top:14px;flex-wrap:wrap}
+.adm-eco-adjust .adm-eco-delta{max-width:170px}
+.adm-eco-table td{vertical-align:top}
+.adm-eco-time{white-space:nowrap;font:13px/1.4 var(--num);color:var(--ui-ink-soft)}
+.adm-eco-ref{display:block;margin-top:2px;font-size:11.5px;color:var(--ui-ink-soft);word-break:break-all}
+.adm-eco-amt{text-align:right;font-family:var(--num);font-variant-numeric:tabular-nums;white-space:nowrap}
+.adm-eco-amt.is-in{color:var(--ui-jade-700)}
+.adm-eco-amt.is-out{color:var(--ui-seal)}
+.adm-eco-note{max-width:260px;color:var(--ui-ink-soft);font-size:12.5px}
+.adm-eco-table tr.is-reversed td{opacity:.55}
+.adm-eco-table tr.is-reversed .adm-eco-amt{text-decoration:line-through}

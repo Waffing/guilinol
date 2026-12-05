@@ -1,3 +1,4 @@
+import {walletCharge} from './economy.mjs'
 import {cruiseSeconds,fareForTour,flightClock,routeVersion,queueETA,services} from '../lib/helicopter-clock.ts'
 
 function phaseOf(row,now){
@@ -16,6 +17,8 @@ export function helicopterStore(pool,clock=Date.now){
     try{
       await client.query('BEGIN');await client.query('SELECT pg_advisory_xact_lock(425,427)')
       const now=clock(),one=async(sql,args=[]) => (await client.query(sql,args)).rows[0]
+      let wallets
+      const hasWallets=async()=>wallets??=!!(await one("SELECT to_regclass('player_wallets') IS NOT NULL AS ok")).ok
       const remove=ticket=>client.query('DELETE FROM helicopter_queue WHERE ticket=$1',[ticket])
       async function advance(){
         await client.query('DELETE FROM helicopter_queue WHERE t0 IS NULL AND (last_seen < $1 OR offered_at <= $2)',[now-30000,now-60000])
@@ -45,14 +48,21 @@ export function helicopterStore(pool,clock=Date.now){
           const user=active.passenger
           await client.query('SELECT pg_advisory_xact_lock(907071)')
           const row=await one('SELECT payload_json FROM player_saves WHERE user_id=$1 FOR UPDATE',[user]),save=row&&JSON.parse(row.payload_json)
-          if(!Number.isSafeInteger(save?.money))return 'SAVE_NOT_READY'
+          // 有钱包时余额看钱包，存档只用来记搭乘次数；没有钱包表的老库仍要求存档里有钱。
+          if(!save||typeof save!=='object'||!await hasWallets()&&!Number.isSafeInteger(save.money))return 'SAVE_NOT_READY'
           else{
             const count=save.economy?.helicopterTours??0,fare=fareForTour(count)
-            if(save.money<fare)return 'INSUFFICIENT_FUNDS'
-            else{
-              const receipt=`heli:${active.ticket}`,balance=save.money-fare
-              await client.query(`INSERT INTO player_ledger_txns(tx_id,user_id,idempotency_key,kind,delta,balance_after,ref_id,created_at) VALUES($1,$2,$1,'purchase',$3,$4,'helicopter_tour:ticket',$5)`,[receipt,user,-fare,balance,Math.floor(now/1000)])
-              save.money=balance;save.updatedAt=Math.max(save.updatedAt+1,now);save.economy??={};save.economy.helicopterTours=count+1
+            const receipt=`heli:${active.ticket}`
+            // IDOK-934：有钱包表时从服务端钱包扣（权威余额）；老库没有钱包表时沿用存档余额。
+            let balance
+            if(await hasWallets()){
+              balance=await walletCharge(client,user,fare,{key:receipt,refId:'helicopter_tour:ticket',now})
+              if(balance===null)return 'INSUFFICIENT_FUNDS'
+            }else if(save.money<fare)return 'INSUFFICIENT_FUNDS'
+            else balance=save.money-fare
+            {
+              if(!await hasWallets())await client.query(`INSERT INTO player_ledger_txns(tx_id,user_id,idempotency_key,kind,delta,balance_after,ref_id,created_at) VALUES($1,$2,$1,'purchase',$3,$4,'helicopter_tour:ticket',$5)`,[receipt,user,-fare,balance,Math.floor(now/1000)])
+              save.money=balance;save.updatedAt=Math.max((save.updatedAt??0)+1,now);save.economy??={};save.economy.helicopterTours=count+1
               save.economy.txHistoryRing=[...(save.economy.txHistoryRing??[]),{txId:receipt,idempotencyKey:receipt,kind:'purchase',delta:-fare,balanceAfter:balance,refId:'helicopter_tour:ticket',at:now}].slice(-32)
               await client.query('UPDATE player_saves SET revision=revision+1,payload_json=$2,client_updated_at=$3,updated_at=$3 WHERE user_id=$1',[user,JSON.stringify(save),Math.floor(now/1000)])
               return 'OK'

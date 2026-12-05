@@ -13,6 +13,7 @@ import {createWeatherService} from '../../server/weather.mjs'
 import {cardsBoard} from '../../lib/cards-board'
 import {walkSpot} from '../../lib/walk-spot'
 import {weakPassword} from '../../lib/weak-password'
+import {parseSettleBatch} from '../../lib/economy'
 type User = SessionAccount & {salt:string;digest:string;locked_until:number}
 const profile=(user:SessionAccount)=>({id:user.id,uid:user.uid,email:user.email,nickname:user.nickname,verified:!!user.verified,role:user.role,notify_email:!!user.notify_email,email_placeholder:!!user.email_placeholder})
 const json=(data:unknown,status=200,session?:string)=>Response.json(data,{status,headers:{'Cache-Control':'no-store',...(session?{'Set-Cookie':session}:{})}})
@@ -57,6 +58,21 @@ async function handle(request:Request,env:Env) {
   if(env.updateCards && /^(?:admin\/)?updates(?:\/|$)/.test(path)) return env.updateCards(request,path)
   if(/^(feedback|bridge|admin)(\/|$)/.test(path)) return feedback(request,env,path)
   if(path==='me/save')return cloudSave(request,env)
+  // IDOK-934：客户端只报告交易，服务端裁定入账，返回权威余额。见 docs/economy.md。
+  if(path==='economy/settle'||path==='economy/wallet'||path==='economy/guest-merge'){
+    const want=path==='economy/wallet'?'GET':'POST'
+    if(method!==want)throw new Problem(405,'method','需要 '+want)
+    if(method!=='GET'&&request.headers.get('Origin')!==url.origin)throw new Problem(403,'origin','请求来源不符')
+    const account=await sessionAccount(db,await sessionHash(request));if(!account)unauthorized()
+    if(request.headers.get('X-Save-Owner')!==account.id)throw new Problem(409,'account_changed','登录账号已变更')
+    if(!env.economy)throw new Problem(503,'economy_disabled','结算服务暂不可用')
+    if(path==='economy/wallet')return json(await env.economy.wallet(account.id))
+    const body=await request.json().catch(()=>null) as Record<string,unknown>|null
+    if(path==='economy/guest-merge')return json(await env.economy.guestMerge(account.id,body?.money))
+    const batch=parseSettleBatch(body)
+    if(!batch.ok)throw new Problem(400,'invalid_settle',batch.reason)
+    return json(await env.economy.settle(account.id,batch.txs))
+  }
   if(path==='walk/fog')return walkFog(request,env)
   if(path==='cards/boards')return cardsBoard(request,env)
   if(path==='walk/spot')return walkSpot(request,env)

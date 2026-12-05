@@ -28,7 +28,9 @@ export async function cloudSave(request:Request,env:Env) {
   // 老版本的行在读出时按版本链迁移（只改返回值，不回写）；没有钱的行不算游戏存档。
   const migrated=migrateSave(existing)
   const current=migrated.ok?migrated.save:existing
-  const save=isGameSave(current)?{...current,updatedAt:current.updatedAt??row!.updated_at*1000}:null
+  // IDOK-934：有服务端钱包时，云存档里的钱一律以钱包为准；客户端提交的 money 不会写进去。
+  const wallet=env.economy?await env.economy.wallet(user.id):null
+  const save=isGameSave(current)?{...current,updatedAt:current.updatedAt??row!.updated_at*1000,...(wallet?{money:wallet.balance}:{})}:null
   const reply=(data:unknown)=>Response.json(data,{headers:{'Cache-Control':'no-store'}})
   if(method==='GET')return reply({save,revision:row?.revision??0})
   if(request.headers.get('If-Match')!==`"${row?.revision??0}"`)throw new Problem(409,'conflict','请重新读取存档')
@@ -40,6 +42,7 @@ export async function cloudSave(request:Request,env:Env) {
     if(save)return reply({save,revision:row!.revision})
     invalid()
   }
+  if(wallet)next.money=wallet.balance
   delete next[AVATAR_KEY]
   if(existing?.[AVATAR_KEY]){
     next[AVATAR_KEY]=existing[AVATAR_KEY]

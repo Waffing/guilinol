@@ -86,7 +86,7 @@
 |---|---|---|
 | [aggregated-login.md](aggregated-login.md) | 聚合登录接入参考 | 记录 |
 | [cloud-save.md](cloud-save.md) | 存档 schema、版本迁移与登录存档同步 | 现行 |
-| [economy.md](economy.md) | 服务端权威经济：结算规则、接口、金额流水 | 草案 |
+| [economy.md](economy.md) | 服务端权威经济：结算规则、接口、金额流水 | 现行 |
 | [citizen.md](citizen.md) | Guilin Pass（原市民卡）接口 | 现行 |
 | [onboarding.md](onboarding.md) | 新手引导与 Guilin Pass 领取、打车首单免费 | 现行 |
 | [chat.md](chat.md) | 游戏内聊天 | 现行 |

@@ -4,6 +4,7 @@ import './ui/theme.css'
 import './admin.css'
 import {safeShowModal} from './lib/dom-guards'
 import {socialIcon} from './ui/social-icon'
+import {economyPage} from './admin-economy'
 
 /* ───────────── DOM helpers ───────────── */
 type Child = Node | string | number | null | undefined | false | Child[]
@@ -327,6 +328,7 @@ const views: View[] = [
   { key: 'users', label: '用户与权限', icon: '☺', domain: 'biz', group: '用户与社区' },
   { key: 'security', label: '安全中心', icon: '⊘', domain: 'biz', group: '用户与社区' },
   { key: 'audit', label: '操作记录', icon: '☰', domain: 'biz', group: '用户与社区' },
+  { key: 'economy', label: '金额流水', icon: '¥', domain: 'biz', group: '用户与社区' },
   { key: 'npc', label: '路人与车流', icon: '⇄', domain: 'biz', group: '内容与玩法' },
   { key: 'bus', label: '公交运营', icon: '⊟', domain: 'biz', group: '内容与玩法' },
   { key: 'smoke', label: '香烟', icon: '▥', domain: 'biz', group: '内容与玩法' },
@@ -1353,6 +1355,12 @@ function render(opts: { scroll?: number; keepScroll?: boolean } = {}) {
 
 /* ───────────── pages ───────────── */
 const pages: Record<string, (view: View) => void> = {
+  // IDOK-934 金额流水：实现在 admin-economy.ts，这里只注入后台工具函数。
+  economy() {
+    economyPage({main, h, card, api, toast, emptyState, errorState, skeleton, query: params.get('q'),
+      setQuery: (q) => { const href = hrefFor({q}, true); history.replaceState(history.state, '', href); params = new URLSearchParams(href) },
+      userLink: (id, text) => navLink(text, {view: 'users', id}, {class: 'adm-link'})})
+  },
   overview() {
     const r = rangeWindow()
     const q = rangeQuery()
@@ -4098,7 +4106,8 @@ function banPanel(user: any, onchange: () => void) {
 function userDetail(id: string) {
   const slot = h('div')
   main.append(
-    h('div', { class: 'adm-toolbar' }, navLink('← 返回用户列表', { view: 'users', id: null }, { class: 'adm-btn adm-btn--ghost' })),
+    h('div', { class: 'adm-toolbar' }, navLink('← 返回用户列表', { view: 'users', id: null }, { class: 'adm-btn adm-btn--ghost' }),
+      navLink('金额流水 →', { view: 'economy', id: null, q: id }, { class: 'adm-btn adm-btn--ghost' })),
     card(null, slot))
   async(slot, () => api<{ user: any; social: SocialIdentity[] }>(`admin/users/${encodeURIComponent(id)}`), (data) => {
     const user = data.user,

@@ -93,6 +93,8 @@ export class MissionRunnerEngine {
   private elapsedSeconds = 0
   private soup = 1.0
   private attemptNonce = ''
+  /** 本次尝试开始的时间（毫秒），作为结算证据交给服务端（IDOK-934）。 */
+  private attemptStartedAt = 0
   private settled = false
   private deliveredByCar = false
   private simTime = 0
@@ -144,7 +146,8 @@ export class MissionRunnerEngine {
     this.elapsedSeconds = 0
     this.settled = false
     this.deliveredByCar = false
-    this.attemptNonce = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+    this.attemptStartedAt = Date.now()
+    this.attemptNonce = `${this.attemptStartedAt}_${Math.random().toString(36).slice(2, 7)}`
     this.timerRemaining = def.steps[0]?.timer ?? null
     this.brakeCooldownUntil = this.simTime + BRAKE_COOLDOWN_SEC
     this.wasCrashed = false
@@ -335,6 +338,7 @@ export class MissionRunnerEngine {
         taxiFare: this.taxiFare,
         riderBonus: !deliveredByCar,
         attemptNonce: nonce,
+        startedAt: this.attemptStartedAt,
       })
       this.lastOutcome = {
         missionId: def.id,

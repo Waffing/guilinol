@@ -1,6 +1,7 @@
 import {AVATAR_KEY} from '../../../lib/avatar'
 import {ACHIEVEMENTS_KEY,mergeAchievements,readAchievements,readJournal,sameMilestones} from '../achievements/store'
 import {SAVE_STORAGE_KEY,LEGACY_STAMPS_KEY,flushThrottledSave,loadLocalSave,sanitizeSave} from './save'
+import {GUEST_MERGE_KEY,settleEconomy} from './economy-sync'
 
 const ownerKey='glol.save.owner', keys=[SAVE_STORAGE_KEY,LEGACY_STAMPS_KEY,AVATAR_KEY,ACHIEVEMENTS_KEY]
 const STATS_SYNC_MS=300000
@@ -18,6 +19,10 @@ function swap(owner:string|null) {
     keys.forEach(key=>localStorage.removeItem(key))
   }
   const stored=owner && localStorage.getItem(`${ownerKey}.${owner}`)
+  // IDOK-934：游客进度第一次并入这个账号时记下本地余额，由服务端按游客合并规则折算（不直接写进云端）。
+  if(owner&&!previous&&!stored){
+    try{const money=JSON.parse(localStorage.getItem(SAVE_STORAGE_KEY)??'null')?.money;if(typeof money==='number')localStorage.setItem(GUEST_MERGE_KEY,JSON.stringify({owner,money}))}catch{}
+  }
   if(stored){
     const values=JSON.parse(stored)
     keys.forEach((key,index)=>{if(values[index]!=null)localStorage.setItem(key,values[index]);else localStorage.removeItem(key)})
@@ -32,6 +37,7 @@ export function setCloudAccount(owner:string|null) {
   stop(); active=null; swap(owner)
   if(!owner)return initial=Promise.resolve()
   active=owner
+  const account=owner
   const events=new AbortController(), headers={'X-Save-Owner':owner}
   let running=false, pending=false, timer=0, statsAt=0
   const valid=()=>!events.signal.aborted && localStorage.getItem(ownerKey)===owner
@@ -41,6 +47,10 @@ export function setCloudAccount(owner:string|null) {
     if(running){pending=true;return}
     running=true
     try{
+      flushThrottledSave()
+      // 先把本地账本里没结算的交易交给服务端裁定，随后拉到的存档余额就是服务端钱包余额。
+      await settleEconomy(account,headers,AbortSignal.any([events.signal,AbortSignal.timeout(8000)])).catch(()=>'failed')
+      if(!valid())return
       const signal=AbortSignal.any([events.signal,AbortSignal.timeout(5000)])
       const response=await fetch('/api/me/save',{headers,signal})
       if(!response.ok)return

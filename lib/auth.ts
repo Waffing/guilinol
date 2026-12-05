@@ -4,6 +4,13 @@ export interface Env {
   traceStatus?:()=>Promise<Response>
   traceAdmin?:(path:string,request:Request,actor:string)=>Promise<Response>
   helicopter?:(user:string,action:string,body:Record<string,unknown>)=>Promise<unknown>
+  /** IDOK-934 服务端权威经济（server/economy.mjs）；没有时按旧逻辑运行。 */
+  economy?:{
+    settle:(user:string,txs:import('./economy').SettleTx[])=>Promise<{balance:number;results:unknown[]}>
+    wallet:(user:string)=>Promise<{balance:number;guestMerged:boolean}>
+    guestMerge:(user:string,localMoney:unknown)=>Promise<{balance:number;credited:number}>
+  }
+  economyAdmin?:(path:string,request:Request,actor:string)=>Promise<Response>
   fishing?:{record:(user:string,body:unknown)=>Promise<unknown>,boards:(zone:string|null)=>Promise<unknown>}
   updateCards?:(request:Request, path:string)=>Promise<Response>
   mpAdmin?:(path:string,request:Request,actor:string)=>Promise<Response>

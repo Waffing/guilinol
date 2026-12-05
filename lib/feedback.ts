@@ -112,6 +112,7 @@ export async function feedback(request: Request, env: Env, path: string) {
     if(admin && env.traceAdmin && ['admin/trace','admin/trace/action','admin/trace/settings'].includes(path)) return env.traceAdmin(path,request,user)
     if(admin&&path==='admin/smoke'&&env.smokeAdmin)return env.smokeAdmin(request,user)
     if(admin&&path==='admin/gfx'&&env.gfxAdmin)return env.gfxAdmin(request,user)
+    if(admin&&path.startsWith('admin/economy/')&&env.economyAdmin)return env.economyAdmin(path,request,user)
     if(admin&&path==='admin/square-screen'&&env.screenAdmin)return env.screenAdmin(request,user)
     if(admin&&path==='admin/npc'&&env.npcAdmin)return env.npcAdmin(request)
     if(admin && /^admin\/(?:mp|chat|bans|ban|ban-record|unban|unban-window|appeal-resolve|user-search|security-search|bus)(?:\/|$)/.test(path) && env.mpAdmin) return env.mpAdmin(path,request,user)

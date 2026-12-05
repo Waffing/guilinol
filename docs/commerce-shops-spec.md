@@ -11,6 +11,8 @@
 
 ---
 
+> **2026-12-05 更新（IDOK-934）**：本文的客户端原子扣款契约仍然有效（本地先记账保证手感），但余额的权威来源已改为服务端钱包：每笔交易提交 `POST /api/economy/settle` 裁定入账，云存档 `money` 以钱包为准，下文 `mergeCloudAndLocalSave` 的「未同步奖励最多补 20,000」规则不再决定云端余额。新增发钱来源要登记 `lib/economy.ts`。见 [服务端权威经济](economy.md)。
+
 ## 0. 统一锁定口径与红线（`IDOK-121` 拍板）
 
 1. **唯一开发基线**：`origin/main` `2c4513ebbc2e581ca69cdd5d451ae4ea3af3f484`（含 PR `#94` 精细蒙皮 `public/avatar/figure.glb`、两轮车 V2、`input-guard.ts` 与 PR `#90` `shizijie.py`）。

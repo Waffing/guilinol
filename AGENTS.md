@@ -61,7 +61,7 @@ uv sync --locked             # 管线 Python 依赖
 4. **数据问题在管线修。** 地面、路沿、桥面、地标位置等错误改 `pipeline/` 或其数据文件：按地点的修补写进 `pipeline/fixes/<名字>.json`，格式和流程见 `docs/landmark-pipeline.md`「世界数据修补」。不再在 `web/src/` 新增按地点修补的运行时文件。确实只能在运行时处理的，PR 里写明原因，并登记到该文档的 C 类清单。
 5. **守住帧预算。** 新增物体、特效、玩法前对照 `docs/perf-budget.md`；PR 附与 main 的性能对比，变差要说明原因。手机优先，iOS 内存最紧。
 6. **大文件先拆再加。** 单文件超过 1500 行时，不要继续往里加新功能，先按"系统 + 它拥有的状态"拆出去。
-7. **钱和物品不在客户端说了算。** 新增或修改涉及金额、物品、奖励、成就的功能，结算走服务端接口，客户端只提交行为。
+7. **钱和物品不在客户端说了算。** 余额以服务端钱包为准：客户端照常调用钱包命令本地记账，交易经 `POST /api/economy/settle` 由服务端按 `lib/economy.ts` 裁定入账，云存档里的 `money` 被钱包余额覆盖。新增发钱的来源先在 `lib/economy.ts` 的 `REWARD_RULES`（或任务表）登记上限，否则服务端拒绝；服务端发起的扣费用 `server/economy.mjs` 的 `walletCharge`。反作弊检测规则不进公开仓库。见 [服务端权威经济](docs/economy.md)。
 8. **模拟里的随机要可复现。** 新写的模拟逻辑（交通、NPC、任务）用带种子的随机数，不用 `Math.random()`；纯视觉抖动除外。
 9. **副玩法实现统一接口。** 实现 `PlayModule`（`enter` / `exit` / `fixedUpdate` / `update` / `dispose`），进入和退出都经 `playModules`，帧由主循环给，不自己起循环；真正的清理写在 `dispose`，退出后 three.js 资源和自建 WebGL 上下文要释放干净。非副玩法确需的 `requestAnimationFrame` 在 `scripts/check-raf.mjs` 登记理由（`npm run check:raf`）。见 [副玩法模块](docs/play-modules.md)。
 10. **存档字段改动带迁移和样本。** 新增、改名或删除 `glol.save.v1` 的字段，同一个 PR 里要登记 `lib/save-schema.ts`（新增可选字段登记 `SAVE_V2_FIELDS`；改名、改含义、删除要升 `SAVE_SCHEMA_VERSION` 并加迁移函数），补 `scripts/fixtures/saves/` 样本，`npm run test:save` 通过。见 [存档与云存档](docs/cloud-save.md)。

@@ -10,6 +10,7 @@
  *  6. Clone -> Validate -> Persist to `localStorage['glol.save.v1']` FIRST -> Commit memory & emit events
  */
 
+import {noteSettleEvidence} from './economy-sync'
 import {
   evaluateSharedEbikeCompEligibility,
   localDayKey,
@@ -973,6 +974,8 @@ export function settleMissionReward(params: {
   riderBonus?: boolean
   soupRatio: number
   attemptNonce: string
+  /** 任务开始时间（毫秒），随交易交给服务端核对用时（IDOK-934）。 */
+  startedAt?: number
 }): RewardResult & {isFirstClear: boolean; riderBonusApplied: boolean} {
   const {mission, soupRatio, attemptNonce} = params
   const isFirstClear = !hasClaimedMissionFirstClear(mission.id)
@@ -989,6 +992,7 @@ export function settleMissionReward(params: {
     firstClearOnly: isFirstClear,
     idempotencyKey: `mission:${mission.id}:${attemptNonce}`,
   })
+  if (res.code === 'OK' && params.startedAt) noteSettleEvidence(`mission:${mission.id}:${attemptNonce}`, {startedAt: params.startedAt, finishedAt: Date.now()})
   return {...res, isFirstClear, riderBonusApplied: params.riderBonus === true && mission.line === 'noodle'}
 }
 

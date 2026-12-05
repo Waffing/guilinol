@@ -23,6 +23,7 @@
     "verify:cloud-save": "tsx scripts/verify-cloud-save.mjs",
     "test:save": "node --import tsx --test scripts/test-save-schema.mjs",
     "test:economy": "node --import tsx --test scripts/test-economy.mjs",
+    "test:economy-server": "node --import tsx --test scripts/test-economy-server.mjs",
     "test:checkpoints": "node --import tsx --test scripts/test-checkpoints.mjs",
     "check:checkpoints": "node scripts/check-checkpoint-spawn.mjs",
     "verify:checkpoints": "node scripts/verify-checkpoints.mjs",
