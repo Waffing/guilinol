@@ -262,6 +262,9 @@ export function landmarkStream(
 ){
   const loaderReady=sharedKtx2Loader(renderer).then(basis=>new GLTFLoader().setKTX2Loader(createCachedKtx2Loader(basis)).setMeshoptDecoder(MeshoptDecoder))
   const query=new URLSearchParams(location.search),profileId=query.has('verify')&&query.get('collisionProfile')
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  let limitDistantLandmarks = false
   let requestedAt=0,fetchedAt=0,parsingAt=0
   const pending=new Set<Landmark>(), priorityPending=new Set<Landmark>(), priorityQueue=new Set<Landmark>(), retry=new Map<Landmark,number>()
   const states=new WeakMap<THREE.Group,LandmarkState>()
@@ -372,8 +375,8 @@ export function landmarkStream(
     const {entry,buffer,isPriority}=item
     const distance=landmarkDistance(eye,entry)
     const nearCollision=entry.collision!=='none'&&distance<=guardDist
-    const {unload}=entryCutoffs(entry,metrics,guardDist)
-    if(!isPriority&&!nearCollision&&distance>unload){
+    const {pendingLimit}=entryCutoffs(entry,metrics,guardDist)
+    if(!isPriority&&!nearCollision&&distance>pendingLimit){
       finishPending(entry)
       return
     }
@@ -408,11 +411,15 @@ export function landmarkStream(
   }
 
   function entryCutoffs(entry:Landmark,metrics:RenderRangeMetrics,guardDist:number){
+    if(limitDistantLandmarks){
+      const load=Math.max(guardDist,Math.min(metrics.landmarkLoadRadius,220))
+      return {load,fadeCutoff:load,unload:load+80,pendingLimit:load}
+    }
     const far=entry.farRadius??0
     const load=Math.max(guardDist,metrics.landmarkLoadRadius,far)
     const fadeCutoff=Math.max(guardDist,entry.lods.includes('lod2')?load:metrics.landmarkLod1)
     const unload=Math.max(guardDist+80,metrics.landmarkUnloadRadius,far+80)
-    return {load,fadeCutoff,unload}
+    return {load,fadeCutoff,unload,pendingLimit:unload}
   }
 
   function precompileFade(state:LandmarkState){
@@ -483,8 +490,8 @@ export function landmarkStream(
     const {entry,group,isPriority}=item
     const distance=landmarkDistance(eye,entry)
     const nearCollision=entry.collision!=='none'&&distance<=guardDist
-    const {fadeCutoff,unload}=entryCutoffs(entry,metrics,guardDist)
-    if(!isPriority&&!nearCollision&&distance>unload){
+    const {fadeCutoff,pendingLimit}=entryCutoffs(entry,metrics,guardDist)
+    if(!isPriority&&!nearCollision&&distance>pendingLimit){
       disposeGroup(entry,group)
       finishPending(entry)
       return
@@ -606,8 +613,8 @@ export function landmarkStream(
       const ready=popBest(attachQueue,eye)!
       const distance=landmarkDistance(eye,ready.entry)
       const nearCollision=ready.entry.collision!=='none'&&distance<=guardDist
-      const {fadeCutoff,unload}=entryCutoffs(ready.entry,metrics,guardDist)
-      if(!ready.isPriority&&!nearCollision&&distance>unload){
+      const {fadeCutoff,pendingLimit}=entryCutoffs(ready.entry,metrics,guardDist)
+      if(!ready.isPriority&&!nearCollision&&distance>pendingLimit){
         disposeGroup(ready.entry,ready.group,ready.state)
         finishPending(ready.entry)
         continue
@@ -641,6 +648,8 @@ export function landmarkStream(
   }
 
   const tick = (eye:THREE.Vector3, priority?:Landmark,aerial=false)=>{
+    // Stay in the reduced range for this session to avoid reloading just-evicted assets.
+    if(ios && renderer.info.memory.textures>220)limitDistantLandmarks=true
     lastEye.copy(eye)
     const metrics=options?.getMetrics?.()??fallbackMetrics
     const guardDist=metrics.spawnRingEdge+48
