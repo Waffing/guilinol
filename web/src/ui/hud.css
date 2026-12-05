@@ -139,6 +139,8 @@ body:not([data-hud=street]) .vehicle-action{border-color:transparent;border-radi
 body:not([data-hud=street]) .vehicle-action:hover{background:var(--ui-seal-hi)}
 body:not([data-hud=street]) .vehicle-action:active{background:var(--ui-seal);transition-duration:var(--ui-press-t);transition-timing-function:var(--ui-ease-press)}
 body:not([data-hud=street]) .vehicle-action:focus-visible{outline:1.5px solid var(--ui-paper);outline-offset:-5px}
+/* IDOK-981：手机上按真实盒子避让拇指键的平移量（primary-action-place.ts 写 --va-dx/--va-dy）。用独立的 translate 属性，和各处的 transform / :active 缩放叠加，不改 bottom/left。 */
+.vehicle-action{translate:var(--va-dx,0px) var(--va-dy,0px)}
 body[data-photo] .vehicle-action{display:none}
 body[data-aboard] .btn-jump{display:none}
 

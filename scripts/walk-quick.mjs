@@ -662,10 +662,12 @@ try {
     await mobile.setViewportSize({width:w,height:h})
     await mobile.evaluate(async()=>{for(let i=0;i<4;i++)await new Promise(requestAnimationFrame)})
     // One evaluate per size: getBoundingClientRect forces style + layout, so combos need no frame waits.
-    const results=await mobile.evaluate(({THUMB_SEL})=>{
+    // IDOK-981: the [F] prompt re-places itself from a MutationObserver on <body>; one microtask lets it run.
+    const results=await mobile.evaluate(async({THUMB_SEL})=>{
       const out=[], b=document.body
       for(const layout of ['arc','column','corner'])for(const scale of [.8,1,1.15])for(const mirror of [false,true]){
         b.dataset.thumbLayout=layout;if(mirror)b.dataset.thumbHand='left';else delete b.dataset.thumbHand;b.style.setProperty('--thumb-scale',String(scale))
+        await Promise.resolve()
         const boxes=[]
         for(const sel of THUMB_SEL)for(const el of document.querySelectorAll(sel)){
           const st=getComputedStyle(el);if(st.display==='none'||st.visibility==='hidden'||el.closest('[hidden]'))continue

@@ -13,6 +13,7 @@ import {
   resetMobileLayoutConfig,
   setMobileLayoutConfig,
 } from './mobile-layout-editor'
+import {mountPrimaryActionPlacement} from './primary-action-place'
 
 export {
   openMobileLayoutEditor,
@@ -38,5 +39,6 @@ export function mountThumbLayout() {
   mounted = true
   applyThumbLayout()
   mountMobileLayoutEditor()
+  mountPrimaryActionPlacement()
   onPrefs(next => applyThumbLayout(next.thumb))
 }

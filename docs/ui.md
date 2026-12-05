@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：「山水印」UI 体系：`--ui-*` 设计令牌、组件样式与界面套用规则
 > 代码入口：`web/src/ui/theme.css`、`web/src/ui/`
-> 最后核对：2026-12-04
+> 最后核对：2026-12-05
 
 网上桂林所有界面（主界面、游戏内 HUD、对话框、卡片、地图、反馈）共用一套设计语言：桂林山水 + 木刻书页 / 印章。唯一的来源是 `web/src/ui/theme.css`：颜色、圆角、阴影、间距、动效、字体都在那里定义成 `--ui-*` 变量，组件文件只引用变量，不再写新的色值、圆角和字号。
 
@@ -144,6 +144,7 @@ S1（2026-11）重做了「游戏外」界面（主界面、账号、加载、�
    - 匾（`--ui-plaque*`，`::after` 内衬印框）：`.hud-me`、时辰天气栏 `.sky-ui`、物品栏 `.hotbar`、读数条 `.hud-stats`、按键卡 `.keys-card`（折叠态也是方角匾，不再是药丸）。匾内键悬停 `--ui-wash-hover`，按下 `--ui-wash-press` + `--ui-press`（`--ui-press-t` 快压）。
    - 签：选中 / 开着的状态一律宣纸签——时辰天气的当前时辰与天气、物品栏手上拿着的那格（只有这一格露名字，香烟格「丢弃」态照常露字；未选中格只露小像）、香烟包数角标（`--ui-num`）、拇指键的蹲 / 远近 / 翘头 / 压弯。
    - 印：`[F]` 交互键 `.vehicle-action`（上车 / 上船 / 进店 / 共享电驴不再各配描边或霓虹底）和抽烟下一步 `.btn-smoke` 是 `--ui-mask-bar` 残边朱印，按下 `--ui-press-seal`，焦点环 `outline-offset:-5px` 收进印内；桌面 `[F]` 键帽是 `::before` 读 `aria-keyshortcuts` 的宣纸小方块（`--ui-key` / `--ui-fs-key`），不加子节点、不改 `textContent`。
+   - 主动作避让（IDOK-981）：手机上 `.vehicle-action` 的基准位置仍由 CSS 给（竖屏摇杆列上方居中、横屏底边中段）；`web/src/ui/primary-action-place.ts` 在键位偏好、自定义键位、旋转、按钮文案变化时量一次真实盒子，求最小平移写到按钮的 `--va-dx` / `--va-dy`（`hud.css` 用独立的 `translate` 属性叠加，不改 `transform`、不靠 z-index）。规则：与拇指键、道具栏、顶边 HUD 留 6px，留在屏内，不进屏幕中央保留区（宽 30%–70%、高 22%–60%）；横挪优先于上下挪。纯函数 `placePrimaryAction` 的单测在 `web/src/ui/mobile-layout-editor.test.mjs`，按 `walk.css` 的槽位表覆盖 3 种布局 × 左右手 × 缩放 0.8–1.2 × 320/390 宽 × 横竖屏。
    - 拇指键：底色仍是 `var(--ui-glass)`、字体仍是 Noto Serif SC（`scripts/walk-quick.mjs` 逐键量），`::after` 叠一道离边 3px 的细圆印框，外沿套 `--ui-mask-round` 咬出崩口；选中态框线随纸底换墨线。
    - 摇杆是青玉罗盘：平的半透墨青盘面（不做径向渐变）+ 青玉细圈 + 四向刻度，摇杆头是宣纸圆片内衬青玉圈。远近滑轨是实色墨青刻度尺（不开 `backdrop-filter`），当前视距是一枚朱砂小圆印。
    - 刻线小像：`web/src/ui/ico-*.svg`，24 网格、黑 = 亮部，阴刻细线用 SVG `<mask>` 挖空，单枚 ≤ 2.5KB，**文件里不能出现 `--`（注释也不行）**，否则 CSS `mask` 整张失效。时辰 `ico-sky-dawn/noon/dusk/night`（晨 = 半日出地平线、午 = 高日照峰林、昏 = 日落峰后、夜 = 新月孤星），天气 `ico-sky-clear/mist/rain`，流转 `ico-flow-play`（暂停时显示）/ `ico-flow-pause`（两根竹节，流转时显示），物品栏 `ico-hand/camera/smoke/shop/rod/remote`。时辰栏按 `sky.ts` 写的 `data-sky` 选图，物品栏按 `data-slot` / `data-shop` / `data-act` 选图；字留在键里（`font-size:0` 或 `aria-label`）。圆印遮罩 `seal-round.svg` 外沿贴满 24 网格、三处崩口。
