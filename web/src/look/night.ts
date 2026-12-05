@@ -28,8 +28,8 @@ totalEmissiveRadiance += (vPick > .55 ? uJade : uWarm) * uNight * .09 * (1. - sm
 
 
 // Phase 2 湿路面 (shared by street surfaces and landmark paving): rain darkens the ground; at night each
-// lamp pool mirrors as a long streak pointing at the camera, half of them tinted by a neon colour.
-// Needs vFogWorld, uRain, uNight, uLamp, uNeon[6] and `flatG` (1 on level ground).
+// lamp pool mirrors as a long streak pointing at the camera, in the lamp's own colour.
+// Needs vFogWorld, uRain, uNight, uLamp and `flatG` (1 on level ground).
 // Pools sit under real lamp heads (lamp-pools.ts). Ground no lamp reaches keeps an even skyglow wash, and
 // beyond the detail range everything settles to the average so pools never shimmer from the air.
 const LAMP_PARS = 'uniform sampler2D uLampMap; uniform vec3 uLampRect;'
@@ -45,9 +45,8 @@ const WET_GLSL = `if (uRain > .01) {
     float along = dot(f, vd), across = dot(f, vec2(-vd.y, vd.x));
     float near = 1. - smoothstep(60., 260., length(vFogWorld.xz - cameraPosition.xz));
     float streak = exp(-across * across / .0011) * smoothstep(-.48, -.12, along) * (1. - smoothstep(-.02, .06, along)) * smoothstep(.02, .3, lampTexel.b);
-    float cellHash = lampTexel.a;
-    vec3 tint = cellHash > .5 ? uNeon[int(min(5., floor(fract(cellHash * 9.7) * 6.)))] : uLamp;
-    totalEmissiveRadiance += uRain * uNight * flatG * (tint * streak * 1.2 * near * lampDetail + uLamp * .01);
+    // IDOK-955: streaks keep the lamp's own sodium colour; random neon tints read as coloured glare on the road.
+    totalEmissiveRadiance += uRain * uNight * flatG * (uLamp * streak * 1.2 * near * lampDetail + uLamp * .01);
   }`
 
 // Street surfaces: pools of sodium light under each street lamp plus a faint wash; lamp heads (the .32×.42 boxes
