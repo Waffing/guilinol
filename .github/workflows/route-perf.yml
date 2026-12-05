@@ -9,22 +9,31 @@ concurrency:
   cancel-in-progress: true
 jobs:
   measure:
+    name: route-perf / measure
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - name: Prepare merge base
+      - name: Pin the application inputs
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: git worktree add --detach "$RUNNER_TEMP/base" "$(git merge-base "$BASE_SHA" HEAD)"
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags "https://github.com/$GITHUB_REPOSITORY.git" "refs/pull/$PR_NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          base=$(git merge-base HEAD "$HEAD_SHA")
+          echo "MEASURE_BASE=$base" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/app" "$RUNNER_TEMP/candidate"
+          git archive "$base" | tar -x -C "$RUNNER_TEMP/app"
+          git archive "$HEAD_SHA" web | tar -x -C "$RUNNER_TEMP/candidate"
       - uses: actions/cache@v4
         id: world
         with:
@@ -36,26 +45,69 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - name: Build both revisions with public QA modules
+      - name: Install trusted tools
         run: |
-          cp -a public/world "$RUNNER_TEMP/base/public/"
-          for tree in "$RUNNER_TEMP/base" "$GITHUB_WORKSPACE"; do
-            cp -R scripts/perf-gate/qa-stubs/web/. "$tree/web/"
-            mkdir -p "$tree/rt"
-            cp scripts/perf-gate/qa-stubs/rt/*.json "$tree/rt/"
-            (cd "$tree" && npm ci --no-audit --no-fund && npm run basis && ./node_modules/.bin/vite build web --config web/vite.config.ts)
-          done
+          npm ci --no-audit --no-fund
+          npm run basis
           ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Build browser applications in isolated containers
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          for side in base head; do
+            sha="$MEASURE_BASE"
+            web="$RUNNER_TEMP/app/web"
+            if [[ "$side" == head ]]; then
+              sha="$HEAD_SHA"
+              web="$RUNNER_TEMP/candidate/web"
+            fi
+            dist="$RUNNER_TEMP/$side-dist"
+            mkdir -p "$dist"
+            docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+              --user "$(id -u):$(id -g)" --workdir /tmp \
+              -v "$RUNNER_TEMP/app:/base:ro" -v "$web:/browser:ro" \
+              -v "$GITHUB_WORKSPACE/node_modules:/deps:ro" -v "$GITHUB_WORKSPACE/scripts/perf-gate/qa-stubs:/stubs:ro" \
+              -v "$GITHUB_WORKSPACE/public/world:/world:ro" -v "$GITHUB_WORKSPACE/public/basis:/basis:ro" \
+              -v "$dist:/out" node:22-bookworm \
+              bash -euc '
+                mkdir app
+                cd app
+                cp -R /base/. .
+                rm -r web
+                cp -R /browser web
+                test -z "$(find web -type l -print -quit)"
+                cp /base/web/vite.config.ts web/
+                cp -R /stubs/web/. web/
+                mkdir -p rt
+                cp /stubs/rt/*.json rt/
+                cp -R /deps node_modules
+                cp -R /world public/world
+                cp -R /basis public/basis
+                git init -q
+                echo "$1" > .git/refs/heads/measured
+                git symbolic-ref HEAD refs/heads/measured
+                node_modules/.bin/vite build web --config web/vite.config.ts
+                cp -R dist/. /out/
+              ' bash "$sha"
+            python3 - "$dist" "$sha" <<'PYTHON'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1]).resolve()
+          for path in root.rglob('*'):
+              if not path.resolve(strict=True).is_relative_to(root) or not (path.is_file() or path.is_dir()):
+                  raise SystemExit('Invalid dist entry')
+          assert json.loads((root/'version.json').read_text())['sha'] == sys.argv[2]
+          PYTHON
+          done
       - name: Sample alternating revisions
         env:
           PERF_RENDERER: swiftshader
         run: |
           mkdir -p reports
           for round in 1 2 3; do
-            node scripts/perf-gate/sample.mjs "$RUNNER_TEMP/base/dist" "reports/base-$round.json"
-            node scripts/perf-gate/sample.mjs dist "reports/head-$round.json"
+            node scripts/perf-gate/sample.mjs "$RUNNER_TEMP/base-dist" "reports/base-$round.json"
+            node scripts/perf-gate/sample.mjs "$RUNNER_TEMP/head-dist" "reports/head-$round.json"
           done
-          node scripts/perf-gate/ci-report.mjs reports --report-only
+          node scripts/perf-gate/ci-report.mjs reports
       - uses: actions/upload-artifact@v4
         if: always()
         with:

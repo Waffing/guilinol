@@ -35,7 +35,7 @@ jobs:
               raise SystemExit(0)
           number = candidates[0]['number']
           files = json.loads(gh('api',f"repos/{repo}/actions/runs/{run['id']}/artifacts?name=route-perf"))['artifacts']
-          lines = [f"路线性能（只报告） · [{sha[:8]} 的 Actions 报告](https://github.com/{repo}/actions/runs/{run['id']})", '']
+          lines = [f"路线性能 · [{sha[:8]} 的 Actions 报告](https://github.com/{repo}/actions/runs/{run['id']})", '']
           if not files:
               lines.append('本次运行未产生采样报告。')
           else:

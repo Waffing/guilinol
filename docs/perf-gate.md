@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：三条性能路线的采集、基线比较、PR 报告和真机校准
 > 代码入口：`scripts/perf-gate/`、`web/src/traffic/index.ts`
-> 最后核对：2026-12-04
+> 最后核对：2026-12-05
 
 ## 基准路线
 
@@ -11,19 +11,19 @@
 
 ## GitHub Actions 门禁
 
-每个目标为 main 的 PR 触发 `.github/workflows/route-perf.yml`。Ubuntu 托管 runner 在一个 30 分钟 job 内检出 PR head 与 merge-base，以同一份公开 QA 桩和固定开发世界分别构建。首次运行通过 `npm run world:dev` 下载并校验 SHA-256，后续按世界摘要恢复缓存。npm 和 Playwright Chromium 按锁文件缓存。
+每个目标为 main 的 PR 触发 `.github/workflows/route-perf.yml`。Ubuntu 托管 runner 在一个 30 分钟 job 内检出 PR head 与 merge-base，工作目录固定在 PR 事件的 base SHA。两个断网容器分别构建 merge-base 和 PR 浏览器应用，后者只叠加候选 web/ 文件。Vite 配置使用基线版本；依赖、开发世界、公开 QA 桩、采样器和报告器均由 base 提供。候选构建容器只写自己的输出目录，宿主校验 dist 文件和版本后负责采样。首次运行通过 `npm run world:dev` 下载并校验 SHA-256，后续按世界摘要恢复缓存。npm 和 Playwright Chromium 按锁文件缓存。
 
 Chromium 使用 SwiftShader、320×180、低档画质、256 米加载半径、关闭平面反射和 DPR 1。驾驶通过同一载具接手接口在停放轿车前方 5 米起步。两侧交替测量三轮，每条路线持续 30 秒。计数取路线起点加载队列清空后的完整绘制帧，draw calls 和三角形包含离屏绘制，geometries 和 textures 取 three.js 资源计数。地面路线用同一组起点坐标初始化出生区和人物落点，避免绕经出生门时随机留下阳桥栏杆等地标的 GPU 资源。步行和驾驶在开始预热前只加载交通路网，随后从固定种子和厘米精度的位置生成可见人车。单机公交在同一时刻表位置等待采样开始，再按真实时间推进，避免页面加载耗时改变公交 LOD。托管地面路线在加载和交通预热期间暂缓主场景绘制，恢复正常绘制后再等待队列稳定，随后读取已分配的资源。这样可避免在预热期间因帧率不同而绘制不同的临时场景。JS 堆取路线结束强制 GC 后的实测 MiB。每个指标比较三轮中位数，报告保留原始值并分别标记基线与 PR 的稳定性。
 
 | 指标 | 相比基线允许增长 | 用途 |
 |---|---:|---|
-| draw calls、三角形、geometries、textures | 5% | 超出则报告判失败 |
-| JS 堆 | 10% | 超出则报告判失败 |
+| draw calls、三角形、geometries、textures | 5% | 超出则测量 job 失败 |
+| JS 堆 | 10% | 超出则测量 job 失败 |
 | fps、frameP95、长帧占比、可用的分系统耗时 | — | 报告相对表现 |
 
-两侧分别检验渲染计数。飞行三次须完全相同；步行和驾驶的三轮极差除以最小值须 ≤3%，三个零通过，零与正数混合超限。JS 堆只比较中位数。当前阶段只报告，性能超限会写入摘要和评论，采样、构建或数据损坏仍会令 job 失败。合并后先在下一个 PR 验证自动回帖，再由独立小 PR 启用拦截。
+两侧分别检验渲染计数。飞行三次须完全相同；步行和驾驶的三轮极差除以最小值须 ≤3%，三个零通过，零与正数混合超限。JS 堆只比较中位数。渲染计数增长、三轮稳定性或堆增长超限时，`route-perf / measure` 返回失败。采样、构建或数据校验失败也会使检查失败。仓库维护者在 main 的分支保护中将该检查设为必需后，失败会阻止合并。
 
-基线为零时，硬指标的任何正增长都会超限。每轮两侧的 SHA、浏览器、场景快照与原始采样保存在 `route-perf` artifact，摘要见 Actions job summary。测量工作流仅有读取仓库权限。回帖工作流由默认分支上的 `workflow_run` 触发，从 GitHub 元数据匹配当前 PR，仅解析本次运行 artifact 中的数值。启用回帖需先将该工作流合入默认分支。
+基线为零时，硬指标的任何正增长都会超限。每轮两侧的 SHA、浏览器、场景快照与原始采样保存在 `route-perf` artifact，摘要见 Actions job summary。测量工作流仅有读取仓库权限。回帖工作流由默认分支上的 `workflow_run` 触发，从 GitHub 元数据匹配当前 PR，仅解析本次运行 artifact 中的数值。
 
 ## 每周校准（可选）
 
@@ -52,4 +52,4 @@ node --test scripts/perf-gate/*.test.mjs
 npm run docs:check
 ```
 
-回归夹具在同一场景中增加 200 个独立网格。用相同输入依次测量基线和夹具，比较命令应返回退出码 1，报告应列出 calls 超限的路线。严格比较用 `node scripts/perf-gate/ci-report.mjs reports`；托管的观察阶段加 `--report-only`。[M3 Pro 三跑与回归夹具实测](perf/2026-12-04-m3-pro.md)
+回归夹具在同一场景中增加 200 个独立网格。用相同输入依次测量基线和夹具，比较命令应返回退出码 1，报告应列出 calls 超限的路线。严格比较用 `node scripts/perf-gate/ci-report.mjs reports`；本地只生成报告时可加 `--report-only`。[M3 Pro 三跑与回归夹具实测](perf/2026-12-04-m3-pro.md)

@@ -1,0 +1,5 @@
+/.github/CODEOWNERS @RockChinQ
+/.github/workflows/route-perf*.yml @RockChinQ
+/scripts/perf-gate/ @RockChinQ
+/scripts/gl-perf.mjs @RockChinQ
+/scripts/telemetry-preview.mjs @RockChinQ
