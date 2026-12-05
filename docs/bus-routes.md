@@ -59,3 +59,5 @@ EDGE_TTS="uvx edge-tts" node --import tsx scripts/gen-bus-audio.mjs   # 新站�
 - 加线、改线或世界重烘焙后重跑 `node scripts/export-bus-signals.mjs <world>` 更新 `lib/bus-signals.json`（必须是完整世界）；漏跑时 `test-bus-fleet.mjs` 会报缺配时的路口。
 - 测试：`node --test scripts/test-bus-fleet.mjs`（全线跑 3 小时，`BUS_FLEET_HOURS` 可调）、`node --import tsx --test scripts/test-bus-follow.mjs`。
 - 地图：`web/src/play/bus-map.ts`。公交站不受迷雾限制；点站牌显示停靠线路，点线路号只看那一条。
+
+骑行回归 `npm run verify:ride` 使用 `?verify&busFleet=empty` 建立空公交车队。脚本会快进骑手，固定车队可避免按真实时刻运行的公交占住必经路点。公交相撞、停站和让行使用常规车队验收。

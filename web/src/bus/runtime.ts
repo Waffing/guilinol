@@ -168,6 +168,7 @@ export function createCityBusSystem(options: CityBusOptions) {
   }
 
   const params = new URLSearchParams(location.search)
+  const dataset = verify && params.get('busFleet') === 'empty' ? { ...DATASET, routes: [] } : DATASET
   const seededRoute = verify && params.has('perfSeed') && params.has('solo')
   const epochMs = Date.UTC(2026, 11, 4, 9)
   // Use the same timetable pose through setup, then advance at real speed during the route.
@@ -177,7 +178,7 @@ export function createCityBusSystem(options: CityBusOptions) {
     return epochMs + (typeof start === 'number' ? performance.now() - start : 0)
   }
   const startEpochSec = fleetNow() / 1000
-  for (const route of DATASET.routes) {
+  for (const route of dataset.routes) {
     const poly = new BusRoutePolyline(route)
     polylines.set(route.id, poly)
     const fleet = createRouteFleet(poly, startEpochSec)
@@ -203,7 +204,7 @@ export function createCityBusSystem(options: CityBusOptions) {
   }
 
   // IDOK-853：车队的权威状态（联机 = 服务端，离线 = 本机同一份模拟）
-  const authority = createBusAuthority(DATASET, startEpochSec)
+  const authority = createBusAuthority(dataset, startEpochSec)
   if (authority.local.buses.length !== units.length) console.warn('bus fleet size mismatch', authority.local.buses.length, units.length)
 
   // 别人坐在哪辆车哪个座位：画在座位上（net-players 通过 seats.ts 查询）
@@ -923,7 +924,7 @@ export function createCityBusSystem(options: CityBusOptions) {
     } | null = null
     let altInfo: { code: string; etaSec: number } | undefined
 
-    for (const route of DATASET.routes) {
+    for (const route of dataset.routes) {
       const poly = polylines.get(route.id)!
       const found = poly.nearestStop(px, pz, PLATFORM_DETECT_RADIUS)
       if (!found) continue
@@ -1218,7 +1219,7 @@ export function createCityBusSystem(options: CityBusOptions) {
         }
       },
       routes() {
-        return DATASET.routes.map(r => ({
+        return dataset.routes.map(r => ({
           id: r.id,
           code: r.code,
           name: r.name,
