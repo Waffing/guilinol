@@ -1,3 +1,4 @@
+import {createStepClock,fixedStep} from '../game-loop'
 import {record} from '../telemetry'
 import {nextTask} from '../after-entry'
 import {breadcrumb,captureSignal} from '../sentry'
@@ -1803,7 +1804,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const wheel=emoteWheel(canEmote,id=>emote.play(id),{active:()=>emote.holding,release:()=>emote.stop()})
   const saluteEnd=ceremonyButton('礼毕','G',()=>emote.stop())
   canvas.addEventListener('pointerdown',event=>{if(event.pointerType==='mouse'&&event.button===0&&!emote.holding)emote.stop()})
-  let vx=0,vz=0,velocity=0,grounded=false,wasGroundedFoot=true,crouching=false,jumpStage:'none'|'start'|'air'|'land'='none',jumpStageTimer=0,snapEnabled=true,coyoteTimer=0,jumpTimer=0,accumulator=0
+  let vx=0,vz=0,velocity=0,grounded=false,wasGroundedFoot=true,crouching=false,jumpStage:'none'|'start'|'air'|'land'='none',jumpStageTimer=0,snapEnabled=true,coyoteTimer=0,jumpTimer=0,poseAlpha=0
+  const manualClock=createStepClock()
+  let walkClockEpoch=0
+  function resetWalkClock(){manualClock.reset();poseAlpha=0;walkClockEpoch++;poseInterp.invalidate()}
   const stamina=createStaminaController({runSpeed:cfg.run,walkSpeed:cfg.walk})
   let staminaUnlimited=false
   let lastStaminaVal=-1,lastStaminaSig=''
@@ -1852,7 +1856,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const BANK_STUCK_SEC=1.5, bankAnchor={x:0,z:0};let bankStuck=0
   const still={right:0,forward:0,run:false,crouch:false,jump:false}
   sim.onWorldLocked(()=>{
-    vx=vz=velocity=accumulator=0
+    vx=vz=velocity=0;resetWalkClock()
     external=null
     rides?.stop()
     // Persist last verified safe pose (never trap-frame pose) before optional reload.
@@ -2132,7 +2136,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
     }
     active=true;rides?.show(true);requestAnimationFrame(()=>requestAnimationFrame(loadRides));figure.visible=true;firstPersonHidden=false
-    yaw=heading;facing=yaw+avatar.yaw;figure.rotation.y=facing;input.show(true);accumulator=0;rig.reset(arm)
+    yaw=heading;facing=yaw+avatar.yaw;figure.rotation.y=facing;input.show(true);resetWalkClock();rig.reset(arm)
     restoreFootLocomotion(avatar.clips.idle)
     emitStamina(stamina.reset(),true)
     syncGameTravelState()
@@ -2331,7 +2335,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
               if(r.relocateBoat(x,z)){
                 const bpos=fb.position,bp=r.boatProbe(),wy=bp?bp.y:bpos.y,dest={x:bpos.x,y:wy+cfg.height/2,z:bpos.z}
                 sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.syncCachedBodyPose(dest);safe.set(dest.x,dest.y,dest.z)
-                external=null;vx=vz=velocity=accumulator=0;boatBoardElapsed=BOAT_BOARD_DUR;follow(0,true)
+                external=null;vx=vz=velocity=0;resetWalkClock();boatBoardElapsed=BOAT_BOARD_DUR;follow(0,true)
                 resetPoseSpeed();checkDutyOutOfShift(bpos.x,wy,bpos.z);return
               }
               // 校正点不在可通航水面：下船回到校正点
@@ -2343,7 +2347,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
               const sup=r.car?carTreadAt(x,z,y):supportAt(x,z,y)
               const gy=sup?sup.y:y,dest={x,y:gy+cfg.height/2+.055,z}
               sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.syncCachedBodyPose(dest)
-              safe.set(x,dest.y,z);figure.position.set(x,gy,z);external=null;vx=vz=velocity=accumulator=0
+              safe.set(x,dest.y,z);figure.position.set(x,gy,z);external=null;vx=vz=velocity=0;resetWalkClock()
               coyoteTimer=0;jumpTimer=0;jumpStage='none';r.stop();bikeObstacle=''
               if(r.car){r.consumeCarImpact();prevCarSpeed=0;prevCarObstacle='';lastCarBraking=false;carShake=0;carSpeedArm=0;follow(0,true)}
               else{prevTwoWheelSpeed=0;const c=crashSession;if(c){c.bikeOriginX=x;c.bikeOriginZ=z;c.bikeSlideX=c.bikeSlideZ=c.slideSpeed=c.riderOffsetX=c.riderOffsetZ=0}else ebikeMountElapsed=bikeConfig.mountDuration;follow(0,true)}
@@ -2353,7 +2357,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
             const footY=y-combat.drop,dest={x,y:footY+cfg.height/2,z}
             sim.sync(x,z);sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.safeStep('mp:setback')
             safe.set(x,dest.y,z);figure.position.set(x,footY,z)
-            external=null;vx=0;vz=0;velocity=0;accumulator=0;coyoteTimer=0;jumpTimer=0;grounded=false;wasLandmarkHit=false;jumpStage='none'
+            external=null;vx=0;vz=0;velocity=0;resetWalkClock();coyoteTimer=0;jumpTimer=0;grounded=false;wasLandmarkHit=false;jumpStage='none'
             crashSession=null;standUpSession=null;pickupSession=null;bikeObstacle='';knockdown.reset();syncKnockdownDomState(false);resetAirTracker(footY)
             resetPoseSpeed()
             checkDutyOutOfShift(x,footY,z)
@@ -2665,7 +2669,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let bikeGroundMesh:THREE.Object3D|null=null
   let carStepMesh:THREE.Object3D|null=null,carStepX=0,carStepBase=0,carStepZ=0,carStepLift=0
   function follow(dt=0,snap=false){if(sim.locked)return;const rawPos=sim.body.translation(),rawHeading=(rides?.car||rides?.bike)?rides.heading:undefined
-    const alpha=(snap||document.body.dataset.drone==='rc')?1:accumulator*60
+    const alpha=(snap||document.body.dataset.drone==='rc')?1:poseAlpha
     const pos=poseInterp.sample(alpha,rawPos.x,rawPos.y,rawPos.z,rawHeading,snap,visPoseOut),footY=pos.y-cfg.height/2
     const visHeading=rawHeading!==undefined?pos.yaw:0
     // The part of the figure's height that only keeps its soles on the ground through the clip; the camera leaves it out.
@@ -3126,10 +3130,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   // Reverse LIFO reset: apply order below is locomotion.update() -> holdLayer.apply() -> smoking.tick() -> emote.tick() -> ticketHandover.tick() -> combat.tick().
   // A physics trap anywhere in the step must not escape into the animation loop: three would stop it for good (FRONTEND-Y).
-  function tick(dt:number){sim.guardTrap('walk:tick',()=>tickWalk(dt),undefined)}
-  function tickWalk(dt:number){wheel.sync();if(!active)return
+  function tick(dt:number,steps?:number,alpha=0){sim.guardTrap('walk:tick',()=>tickWalk(dt,steps,alpha),undefined)}
+  function tickWalk(dt:number,plannedSteps:number|undefined,alpha:number){wheel.sync();if(!active)return
     if(document.body.dataset.carpool)return // 搭车中：人物和镜头由 carpool 接管
-    if(sim.locked){vx=vz=velocity=accumulator=0;return}
+    if(sim.locked){vx=vz=velocity=0;resetWalkClock();return}
     const stuck=held||mpJoining()
     if(mpJoining()){external=null;jumpTimer=0}
     const piloting=document.body.dataset.drone==='rc'
@@ -3218,7 +3222,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(rides?.boat){emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));releaseDynamicBike();input.syncRideHud(null,'boat');input.vehicleControls.consumePulses();if(!stuck)rides.advance(Math.min(.25,dt));boatHudBox.probe=null;boatHudBox.heading=rides.heading;boatHudBox.speed=null;boatHudBox.freeKind=null;boatHudBox.isTourBoat=true;boatHudBox.lightOn=readBoatLightLit(!wasBoat);input.syncBoatHud(boatHudBox);if(!wasBoat){if(wasCar||wasBike){applyFootController();wasCar=wasBike=false;driverPose.reset(active)}yaw=rides.heading+.95;sit()}wasBoat=!!rides.boat;follow(dt);combat.hide();net?.tick(dt);return}
     if(wasBoat){wasBoat=false;clearAvatarPose(figure);restoreFootLocomotion(avatar.clips.idle)}
     if((rides?.car||rides?.bike)&&!vehicleCollisionReady(start.x,start.y,start.z)){
-      rides.stop();vx=vz=accumulator=0;bikeObstacle='streaming'
+      rides.stop();vx=vz=0;resetWalkClock();bikeObstacle='streaming'
       net?.tick(dt);return // 等碰撞数据时也要继续联机：否则上车状态发不出去，旁人看到的是定住的人（IDOK-839）
     }
     // 拿着鱼竿也能走动（需求方：不要把人固定在原地）；抛出去后走开会自动收线
@@ -3248,7 +3252,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       :crouching?cfg.crouch
       :footRunPlan.running?footRunPlan.speedMs
       :cfg.walk
-    const step=1/60;let traveled=0,simSteps=0;lastHits=[];blockedWater=false
+    const step=fixedStep;let traveled=0,simSteps=0;lastHits=[];blockedWater=false
     let bikeSpeed=(rides?.car||rides?.bike)?rides.speed:0
     if((wasCar&&!rides?.car)||(wasBike&&!rides?.bike)){
       applyFootController()
@@ -3408,8 +3412,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(keys.jump&&!combat.f.down&&!combat.f.helping&&!aboardGround&&!busyFootAnim)jumpTimer=cfg.jumpBuffer
     const preLoopBody=sim.body.translation()
     poseInterp.syncBeforeSubsteps(preLoopBody.x,preLoopBody.y,preLoopBody.z,aboardGround?rides?.heading:undefined)
-    accumulator=piloting?0:accumulator+Math.min(.12,dt)
-    while(accumulator>=step-1e-7){accumulator=Math.max(0,accumulator-step);steps++;simSteps++;elapsed+=step
+    if(piloting){resetWalkClock();plannedSteps=0}
+    else if(plannedSteps===undefined){manualClock.reset(poseAlpha);manualClock.advance(dt);plannedSteps=manualClock.steps;poseAlpha=manualClock.alpha}
+    else poseAlpha=alpha
+    const batchEpoch=walkClockEpoch
+    for(let substep=0;substep<plannedSteps&&batchEpoch===walkClockEpoch;substep++){steps++;simSteps++;elapsed+=step
       const stepBeginBody=sim.body.translation()
       poseInterp.beginSubstep(stepBeginBody.x,stepBeginBody.y,stepBeginBody.z,aboardGround?rides?.heading:undefined)
       if(grounded)coyoteTimer=cfg.coyote;else coyoteTimer=Math.max(0,coyoteTimer-step)
@@ -3988,10 +3995,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           break
         }
       }
+      if(batchEpoch!==walkClockEpoch)break
       poseInterp.endSubstep(next.x,next.y,next.z,aboardGround?rides?.heading:undefined)
       // IDOK-672: if substep 1 on foot ended completely motionless on ground with zero input/velocity, coalesce remaining idle substeps.
       if(simSteps===1&&!aboardGround&&!rides?.boat&&grounded&&!busyFootAnim&&!kdSnap.isDown&&!combat.f.down&&inputMag<=1e-3&&jumpTimer<=0&&Math.abs(vx)<1e-4&&Math.abs(vz)<1e-4&&Math.abs(velocity)<=.1&&stepMoveDist<1e-5){
-        if(accumulator>=step)accumulator%=step
         poseInterp.snap(next.x,next.y,next.z)
         break
       }
@@ -4759,11 +4766,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         const p={x:at.x,y:at.y+cfg.height/2,z:at.z}
         sim.body.setTranslation(p,true);sim.body.setNextKinematicTranslation(p)
         if(!sim.safeStep('drone:carry')&&sim.locked)return
-        velocity=0;vx=vz=0;accumulator=0
+        velocity=0;vx=vz=0;resetWalkClock()
         figure.visible=true
         figure.position.set(at.x,at.y,at.z)
       }else{
-        velocity=0;vx=vz=0;accumulator=0
+        velocity=0;vx=vz=0;resetWalkClock()
         resetMotion()
       }
       },undefined)

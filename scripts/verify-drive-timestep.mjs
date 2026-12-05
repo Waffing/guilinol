@@ -37,7 +37,9 @@ function replay(hz, clock) {
       world.timestep = dt
       world.step()
     }
-    const loop = createGameLoop({player: {fixedUpdate: advance}})
+    const loop = createGameLoop({player: {update(_dt, _alpha, steps) {
+      for (let substep = 0; substep < steps; substep++) advance(1 / 60)
+    }}})
     for (input of tape) {
       for (let frame = 0; frame < input.seconds * hz; frame++) {
         const dt = 1 / hz

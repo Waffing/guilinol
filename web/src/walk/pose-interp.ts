@@ -34,6 +34,8 @@ export class PoseInterpolator {
     this.maxSnapDistSq = maxSnapDist * maxSnapDist
   }
 
+  invalidate(): void { this.initialized = false }
+
   snap(x: number, y: number, z: number, yaw?: number): void {
     this.prevX = this.currX = x
     this.prevY = this.currY = y

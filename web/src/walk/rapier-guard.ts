@@ -453,6 +453,9 @@ export function createSafeTrimeshCollider(
   }
 }
 
+let stepCpuMs=0
+export function readWorldStepMs(){return stepCpuMs}
+
 export function safeWorldStep(
   world: Pick<WorldLike, 'step'>,
   body: Pick<R.RigidBody, 'translation' | 'setTranslation' | 'setNextKinematicTranslation'> | undefined,
@@ -475,12 +478,13 @@ export function safeWorldStep(
       // Non-lock pose read error; proceed to step guard below.
     }
   }
+  const stepStart=performance.now()
   try {
     world.step()
   } catch (error) {
     onFailure?.(context, error)
     return false
-  }
+  } finally { stepCpuMs+=performance.now()-stepStart }
   // Update cached pose ONLY after world.step() succeeds (IDOK-662 / py N 2d).
   if (body) {
     try {

@@ -48,7 +48,7 @@ import {atmo, env, evaluate, setFogMetrics} from './look/time'
 import {prepareMirror, renderMirror, resetWaterMirror, WATER_LAYER} from './look/water'
 import {invalidateSunShadows} from './look/sun-shadows'
 import {createWebGLRestoreWatchdog, readWebGLDprPenalty, type WebGLRecoveryReport} from './lib/webgl-recovery'
-import {isRapierOomError, isRapierWorldLockedError} from './walk/rapier-guard'
+import {isRapierOomError, isRapierWorldLockedError, readWorldStepMs} from './walk/rapier-guard'
 import {MAIN_DETAIL_LAYER} from './look/mirror-layer'
 import {rain} from './look/rain'
 import {windowLight} from './look/buildings'
@@ -1742,10 +1742,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // IDOK-715 F-Y：物理 trap 从 walker.tick() 抛出后，three 的 rAF 循环是「先回调、再订阅下一帧」，
   // 异常逃出去就再也不会订阅 → 画面永久停住、没有提示。这里只拦 Rapier 两类错误，其它照旧抛出。
   let physicsTrapReported = false
-  function safeWalkerTick(dt:number){
+  function safeWalkerTick(dt:number,steps:number,alpha:number){
     if(!walker) return
     if(physicsTrapReported) return
-    try{ walker.tick(dt) }
+    try{ walker.tick(dt,steps,alpha) }
     catch(error){
       if(!isRapierOomError(error) && !isRapierWorldLockedError(error)) throw error
       physicsTrapReported = true
@@ -1767,9 +1767,19 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
   }
 
-  const gameLoop=createGameLoop({render:{update:draw}})
-  let lastMainMs=0,lastRenderMs=0
-  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,main:lastMainMs})}})
+  let walkerEnabled=false,walkerPhysicsMs=0
+  const gameLoop=createGameLoop({
+    player:{update(dt,alpha,steps){
+      walkerPhysicsMs=0
+      if(!walkerEnabled)return
+      const before=readWorldStepMs()
+      safeWalkerTick(dt,steps,alpha)
+      walkerPhysicsMs=readWorldStepMs()-before
+    }},
+    render:{update:draw},
+  })
+  let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0
+  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,main:lastMainMs})}})
 
   function animate(now:number){
     if(glGuard.lost)return
@@ -1795,7 +1805,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const showGrass=!anyIndoor && gfx.quality!=='low'
     if(stats.readyMs && showGrass)grassTick??=lawnGrass(scene,manifest.chunks)
     grassTick?.(walker?.active?walker.position:camera.position,now/1000,showGrass)
-    if(!switching&&!anyIndoor){if(walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)safeWalkerTick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000);cityBus.tick(elapsed/1000);taxiRide.tick(elapsed/1000);carpool.tick(elapsed/1000)}
+    walkerEnabled=Boolean(!switching&&!anyIndoor&&walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)
+    gameLoop.beginFrame(elapsed/1000)
+    gameLoop.updateThrough('player')
+    if(!switching&&!anyIndoor){if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000);cityBus.tick(elapsed/1000);taxiRide.tick(elapsed/1000);carpool.tick(elapsed/1000)}
     newcomer.tick(elapsed/1000)
     cabinCruise=heli.first&&heli.phase==='cruise'
     if(frame===1) {
@@ -1872,7 +1885,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     ambient?.step(stepDt)
     persistView?.()
     const renderStart=profiling?performance.now():0
-    gameLoop.frame(elapsed/1000)
+    gameLoop.updateThrough('ui')
     if(frameWaiters.length)for(const wake of frameWaiters.splice(0))wake()
     const renderMs=profiling?performance.now()-renderStart:0
     if(staticAudit && frame%30===0)staticAudit.check()
@@ -1900,6 +1913,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
     if(elapsed>0&&!document.hidden){
       lastRenderMs=gameLoop.systemMs('render')
+      lastPhysicsMs=walkerPhysicsMs
+      lastPlayerMs=walkerEnabled?Math.max(0,gameLoop.systemMs('player')-walkerPhysicsMs):0
       lastMainMs=performance.now()-start
     }
   }

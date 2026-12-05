@@ -1,6 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createGameLoop, fixedStep, maxSteps} from './game-loop.ts'
+import {createGameLoop, createStepClock, fixedStep, maxSteps} from './game-loop.ts'
+import {PoseInterpolator} from './walk/pose-interp.ts'
+
+test('reset discards the old visual pair even for a sub-millimetre landing correction', () => {
+  const poses = new PoseInterpolator()
+  poses.snap(0, 10, 0)
+  poses.beginSubstep(0, 10, 0); poses.endSubstep(0, 10.1, 0)
+  assert.equal(poses.sample(0, 0, 10.1, 0).y, 10)
+  poses.invalidate()
+  assert.equal(poses.sample(0.5, 0, 10.1001, 0).y, 10.1001)
+})
 
 test('simulates in registry order before one presentation pass and sums CPU time', () => {
   let clock = 0
@@ -36,6 +46,26 @@ test('30 and 120 Hz both advance 600 ticks in ten seconds', () => {
     for (let frame = 0; frame < hz * 10; frame++) loop.frame(1 / hz)
     assert.equal(count, 600)
   }
+})
+
+test('staged player receives one shared step budget before legacy work and render', () => {
+  const events = []
+  const loop = createGameLoop({
+    player: {update: (_dt, alpha, steps) => events.push([steps, alpha])},
+    render: {update: () => events.push('render')},
+  })
+  for (const elapsed of [fixedStep / 2, fixedStep / 2, 1]) {
+    loop.beginFrame(elapsed)
+    loop.updateThrough('player'); loop.updateThrough('player')
+    events.push('legacy'); loop.updateThrough('ui')
+  }
+  assert.deepEqual(events, [[0, 0.5], 'legacy', 'render', [1, 0], 'legacy', 'render', [6, 0], 'legacy', 'render'])
+})
+
+test('manual tick can continue from the displayed interpolation phase', () => {
+  const clock = createStepClock()
+  clock.reset(0.5); clock.advance(fixedStep / 2)
+  assert.equal(clock.steps, 1); assert.equal(clock.alpha, 0)
 })
 
 test('caps catchup without replaying dropped time; reset discards remainder', () => {
