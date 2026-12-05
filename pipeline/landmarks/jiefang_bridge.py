@@ -246,6 +246,10 @@ def west_bank(model):
     model.pose=(0,0,0,0)
 
 
+# Visible part of the east landing, local metres along the axis (IDOK-969).
+EAST_APRON=150.5
+
+
 def bridge(model):
     from c_kit import landmark_surface
     from jiefang_layout import deck_level
@@ -306,6 +310,19 @@ def bridge(model):
         for left,right,offset in ((-21.5,-16.2,.14),(-16.2,16.2,0),(16.2,21.5,.14)):
             corners=[(along,landing(along)+offset,side) for along,side in ((start,left),(start,right),(start+1,right),(start+1,left))]
             model.solid.append(np.asarray(corners)[[[0,1,2],[0,2,3]]])
+            if start<EAST_APRON:
+                # The bank's 4 m terrain grid meets the skewed deck end in a sawtooth,
+                # leaving holes down to the road below (IDOK-969). Show the landing
+                # until it sinks under the drawn street.
+                model.mesh(corners,[[0,1,2],[0,2,3]],'pave' if offset else 'road')
+        if start<EAST_APRON:
+            a,b=landing(start),landing(start+1)
+            for side in (-1,1):
+                # Kerb riser between carriageway and walk, and the deck fascia outside.
+                model.mesh([(start,a,side*16.2),(start+1,b,side*16.2),(start+1,b+.14,side*16.2),(start,a+.14,side*16.2)],
+                           [[0,1,2],[0,2,3]],'curb_granite')
+                model.mesh([(start,a+.14,side*21.5),(start+1,b+.14,side*21.5),(start+1,b-1.22,side*21.5),(start,a-1.22,side*21.5)],
+                           [[0,1,2],[0,2,3]],'stone')
     for pier in springings[1:-1]:
         for side in (-1,1):
             z=side*21.28
