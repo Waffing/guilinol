@@ -1072,13 +1072,13 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   showMode()
   // IDOK-221: 按键卡 + 玩法指南 + 首次进城的新手引导（测试和分享/反馈链接不自动弹引导，?tour 强制）。
   mountGuide({autoTour:params.has('tour')||!(params.has('verify')||params.has('view')||params.has('debug'))})
-  // IDOK-234 复位：卡进墙 / 掉进水里时，传送到最近的平地。左上「复位」按钮 + 可改键（默认 R）。
+  // IDOK-234 复位：卡进墙 / 掉进水里时，传送到最近的路面（附近没有路面时回最近的平地）。左上「复位」按钮 + 可改键（默认 R）。
   // 坐在车 / 船上时复位会把载具留在原地，所以要 3 秒内再按一次确认，免得骑车时误触。
   const unstuckButton=document.createElement('button');unstuckButton.type='button';unstuckButton.className='btn-unstuck'
   unstuckButton.innerHTML='<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.6 8.2A6 6 0 1 1 4 11.4"/><path d="M3.2 4.6l1.4 3.6 3.6-1.3"/><circle cx="10" cy="10.2" r="1.6"/></svg><span>复位</span>'
   const unstuckText=unstuckButton.querySelector('span')!
   let unstuckArmedUntil=0,unstuckTimer=0
-  const unstuckTitle=()=>{unstuckButton.title=`复位：卡住或掉进水里时回到最近的平地（${bindingLabel('unstuck')}）`;unstuckButton.setAttribute('aria-label',unstuckButton.title)}
+  const unstuckTitle=()=>{unstuckButton.title=`复位：卡住或掉进水里时回到最近的路面（${bindingLabel('unstuck')}）`;unstuckButton.setAttribute('aria-label',unstuckButton.title)}
   const disarmUnstuck=()=>{unstuckArmedUntil=0;clearTimeout(unstuckTimer);unstuckButton.classList.remove('armed');unstuckText.textContent='复位'}
   async function unstuck(){
     const player=walker
@@ -1104,6 +1104,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       // IDOK-501（二轮审核）：复位只在**存档点足够近**时才回它，且联机模式不走这条分支。
       // 存档点走近就自动记录，几乎所有玩家都有一两个；不限制距离的话，在漓江边落水按复位
       // 可能被甩到 30 km 外的机场。300 m 内才算「就近回存档点」，超出照旧回最近平地。
+      // IDOK-1036：复位先回最近的路面（路 / 人行道 / 桥面）；附近没有路面时才考虑存档点，再退回最近平地。
+      const spot=!landed?player.findUnstuck():null
+      const paved=!!spot&&spot.rule!=='unstuck-ground'
+      if(!landed&&spot&&paved)landed=await walkTo(spot.x,spot.z,player.yaw,'unstuck','最近的路面')
       if(!landed&&!preferred&&!mpEnabled()){
         const activeId = loadLocalSave().save.checkpoints.activeId
         const checkpoint = activeId ? checkpointById.get(activeId) : undefined
@@ -1114,13 +1118,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         }
       }
       if(!landed){
-        const spot=player.findUnstuck()
-        if(spot)landed=await walkTo(spot.x,spot.z,player.yaw,'unstuck','最近的平地')
+        if(spot&&!paved)landed=await walkTo(spot.x,spot.z,player.yaw,'unstuck','最近的平地')
       }
       if(!landed){
         landed=await walkTo(plazaSpawn.x,plazaSpawn.z,plazaSpawn.yaw,'unstuck','中心广场')
       }
-      if(!landed){showToast('附近没找到能站稳的平地，打开地图（M）换个地方');return}
+      if(!landed){showToast('附近没找到能站稳的地方，打开地图（M）换个地方');return}
       if(getPlayMode()==='solo'&&!mpEnabled()&&walker?.active){
         saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
         pushSpot('solo',true)

@@ -986,8 +986,10 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   }
   // IDOK-234 复位：玩家卡进墙 / 掉进水里时，找最近的一块「平地」。
   // 不要原地（≥2 m，否则卡在死角里按了也没反应）；铺装路面 / 人行道 / 桥面优先（开阔、连通），
-  // 草地、土坡只在近得多时才选（加 PAVED_BONUS 米的距离惩罚）；坡度 ≤ FLAT，找不到再放宽到能站的坡度。
-  const FLAT=12*Math.PI/180, PAVED_BONUS=10
+  // 坡度 ≤ FLAT，找不到再放宽到能站的坡度。
+  // IDOK-1036：复位要回「最近的路面」。路、人行道、桥面一律优先于草地和野地：没铺装的点罚分超过搜索半径（200 m），
+  // 所以范围内只要有路面就选路面，200 m 内全是野地才退回最近平地。人行道 / 桥面比车行道略优先，免得落在车流中间。
+  const FLAT=12*Math.PI/180, UNPAVED_PENALTY=1000, CARRIAGEWAY_PENALTY=6
   // 离水 SHORE 米内的落点加罚分：堤沿一步就会滑回水边，复位等于没用（IDOK-778）。
   const SHORE=5, SHORE_PENALTY=12
   function nearWater(x:number,z:number,radius=SHORE){
@@ -1016,7 +1018,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       const floor=tread&&tread.slope<=cfg.slope?Math.max(tread.y,support.y):support.y
       const y=floor+cfg.height/2+.055
       if(world.intersectionWithShape({x,y,z},identity,shape,undefined,undefined,capsule))continue
-      const spot={x,y,z,rule:'unstuck-'+(deck?'bridge':walk?'sidewalk':paved?'road':'ground'),score:d+(paved?0:PAVED_BONUS)+(!deck&&nearWater(x,z)?SHORE_PENALTY:0)}
+      const spot={x,y,z,rule:'unstuck-'+(deck?'bridge':walk?'sidewalk':paved?'road':'ground'),score:d+(walk?0:paved?CARRIAGEWAY_PENALTY:UNPAVED_PENALTY)+(!deck&&nearWater(x,z)?SHORE_PENALTY:0)}
       // 复位不落在楼里（IDOK-623）；只有 200 m 内全是室内才退回。
       if((!best||spot.score<best.score)&&insideLandmarkShell(x,floor,z)){if(!enclosed||spot.score<enclosed.score)enclosed=spot;continue}
       if(support.slope>FLAT){if(!steep||spot.score<steep.score)steep=spot;continue}
