@@ -49,7 +49,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     lines.push('| '+[r.route,r.metric,r.base.toFixed(3),r.head.toFixed(3),delta,r.reportOnly ? '不稳定，仅报告' : r.threshold === undefined ? '仅报告' : r.growthFailed ? '增长超限' : r.fail ? '波动超限' : '通过',r.threshold === undefined ? '—' : r.unstable.map(v => v ? '超限' : '通过').join(' / ')].join(' | ')+' |')
   }
   for (const route of ['walk','drive','fly']) {
-    for (const key of ['main','render','physics','player','traffic','npc','stream','gameplay','ui','env']) {
+    for (const key of ['main','render','physics','player','traffic','npc','camera','stream','gameplay','ui','env']) {
       const series = [base,head].map(side => side.map(s => s.routes[route].systems?.[key]))
       if (!series.flat().every(Number.isFinite)) continue
       const [before,after] = series.map(median)

@@ -1792,16 +1792,24 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       if(outdoorFrame)dutyOfficers.update(Math.min(.1,dt))
     }},
     camera:{update(dt){if(cameraSolve)cameraSolve();else if(outdoorFrame&&!switching&&!walker?.active){controls(dt);clampOpening()}}},
+    stream:{update(){
+      if(!frame||switching||!outdoorFrame)return
+      const target=heli.lookAhead??cityBus.lookAhead??walker?.destination??(walker?.active?walker.position:camera.position)
+      const ahead=target===camera.position?flightFocus(camera,stream.groundAt(camera.position.x,camera.position.z),stream.radius,flightAhead):undefined
+      stream.tick(target,heli.phase==='cruise',ahead)
+      if(frame>=2) syncCityUpgradeProps()
+      stream.updateLandmarks?.(target,undefined,heli.phase==='cruise')
+      if(!walkModPromise && !stream.pending.size && camera.position.y<260) void prefetchWalk()
+    }},
     env:{update:()=>tickFarProps(camera.position)},
     render:{update:draw},
   })
-  let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0,lastCameraMs=0
-  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,camera:lastCameraMs,main:lastMainMs})}})
+  let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0,lastCameraMs=0,lastStreamMs=0
+  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,camera:lastCameraMs,stream:lastStreamMs,main:lastMainMs})}})
 
   function animate(now:number){
     if(glGuard.lost)return
     const start=performance.now()
-    let streamMs=0
     geoTick()
     // Resizing clears the canvas, so a resized frame still renders while paused.
     const resized=viewport.sync()
@@ -1858,14 +1866,6 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         void import('./traffic').then(mod=>mod.traffic(scene,camera,params.has('verify'),(x,z,y,car)=>(car?walker?.carSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y,warmPrograms,(x,z)=>stream.surfaceAt(x,z),(x,z,y,car)=>(car?walker?.trafficSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y)).then(tick=>{trafficTick=tick}).catch(error=>console.warn('Traffic unavailable',error))
       }
       gameLoop.updateThrough('traffic')
-      const target=heli.lookAhead??cityBus.lookAhead??walker?.destination??(walker?.active?walker.position:camera.position)
-      const ahead=target===camera.position?flightFocus(camera,stream.groundAt(camera.position.x,camera.position.z),stream.radius,flightAhead):undefined
-      const streamStart=profiling?performance.now():0
-      stream.tick(target,heli.phase==='cruise',ahead)
-      if(frame>=2) syncCityUpgradeProps()
-      stream.updateLandmarks?.(target,undefined,heli.phase==='cruise')
-      if(!walkModPromise && !stream.pending.size && camera.position.y<260) void prefetchWalk()
-      if(profiling)streamMs=performance.now()-streamStart
     }
     updateAtmosphere(now,elapsed)
     const stepDt = Math.min(0.1, elapsed/1000)
@@ -1894,7 +1894,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         vehiclePos: walker?.active && walker.vehicle !== 'foot' ? (walkerFootPos() ?? undefined) : undefined,
       })
       trafficDuty?.step(stepDt)
-      gameLoop.updateThrough('npc')
+      gameLoop.updateThrough('stream')
       shizijieSignals.update(walker?.active ? walker.position : camera.position, stepDt)
     }
     if(!switching&&surfaceTransitCount===0){
@@ -1927,6 +1927,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       renderUi.refreshStats()
       sum=0;samples=0
     }
+    const streamMs=gameLoop.systemMs('stream')
     if(profiling){
       Object.assign(stats,{mainMs:frameMainMs,renderMs,streamMs,simulationMs:renderStart-start-streamMs,uploads,triangles:renderer.info.render.triangles})
       uploads=0
@@ -1937,6 +1938,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       lastNpcMs=outdoorFrame?gameLoop.systemMs('npc'):0
       lastPhysicsMs=walkerPhysicsMs
       lastCameraMs=gameLoop.systemMs('camera')
+      lastStreamMs=streamMs
       lastPlayerMs=walkerEnabled?Math.max(0,gameLoop.systemMs('player')+gameLoop.systemMs('physics')-walkerPhysicsMs):0
       lastMainMs=performance.now()-start
     }
