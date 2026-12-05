@@ -32,11 +32,15 @@ import {
   type PersistedEbikeVisual,
 } from './catalog'
 import {
-  _commitPersistedSlice,
+  _commitPersistedSlice as commitSliceRaw,
   emit,
   type OwnedPersonalEbike,
   type WardrobeState,
 } from './state'
+import {withOwner} from '../state-owner'
+
+// IDOK-929：钱包、衣柜、车库等存档状态归 wallet（commerce.ts + save.ts）；别的模块调本文件导出的命令。
+const _commitPersistedSlice = (patch: Parameters<typeof commitSliceRaw>[0]) => withOwner('wallet', () => commitSliceRaw(patch))
 
 export const SAVE_STORAGE_KEY = 'glol.save.v1'
 export const SAVE_CORRUPT_BACKUP_KEY = 'glol.save.v1.corrupt'

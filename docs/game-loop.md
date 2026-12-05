@@ -1,8 +1,8 @@
 # 主循环：注册系统与推进一帧
 
 > 状态：现行
-> 负责范围：固定步长调度器的接口、执行顺序和系统读写边界
-> 代码入口：`web/src/game-loop.ts`、`web/src/main.ts`
+> 负责范围：固定步长调度器的接口、执行顺序、系统读写边界和状态所有权
+> 代码入口：`web/src/game-loop.ts`、`web/src/main.ts`、`web/src/state-owner.ts`、`web/src/walk/commands.ts`、`web/src/traffic/contact.ts`
 > 最后核对：2026-12-05
 
 `createGameLoop` 不请求浏览器帧。正常帧由 `main.ts` 调用 `beginFrame(elapsedSeconds)` 分配固定步数；`updateThrough('player')` 先执行角色与载具，主循环读出本帧物理耗时，再处理首帧和第二帧的一次性加载、按需请求交通模块，然后 `updateThrough('ui')` 依次执行其余全部系统并提交画面。`animate()` 里不再有逐帧推进的玩法或展示调用；剩下的只是帧胶水：定位权限轮询 `geoTick`（要在暂停早退前运行）、早退判断、视口同步、离开室内检测 `leaveIndoorIfMoved`（决定本帧是否室内，必须先于派发）、首帧加载、帧等待者、采样与遥测、自适应分辨率。分段派发不会重复执行系统；帧等待者在提交后唤醒。开场、恢复补画及手动重绘不是模拟帧。
@@ -56,21 +56,46 @@ Walker 落点或控制权重置时，会丢弃本帧未执行的子步，同时�
 
 ## 状态所有权
 
-下表列出每帧会被多个系统读到的状态。只有拥有者直接写；其他系统通过右列的入口提出改动，不直接改字段。新增跨系统状态时在这里补一行。
+每块核心状态只有一个拥有者，每帧会被多个系统读到的状态都登记在下表，新增跨系统状态时补一行。拥有者在自己的步骤里写；其他系统只读，或者调用拥有者的命令。命令有两种：
 
-| 状态 | 拥有者 | 其他系统怎么改 |
-|---|---|---|
-| 角色位置、朝向、载具档位、刚体 | `player`（`walk/index.ts` 的 walker） | `walker.enter` / `leave` 落点，`walker.drive` / `releaseDrive` / `face` 下达移动命令；`walk.tick` 只供验收单步 |
-| Rapier 世界与固定步快照 | `physics`（walker 的物理阶段） | 不直接调 `world.step()`；需要额外步进时走 walker 的步进请求 |
-| 直升机、公交、出租车、拼车阶段 | `player`（各自的 `tick`） | 各模块的上车、下车、取消入口；拼车接管期间 walker 不推进 |
-| 街道交通车辆、信号灯时钟 | `traffic`（`traffic/index.ts`、`citySignalClock`） | 通过 blocker、`useTrafficSolids` 等查询接口读；执勤交通经 `dutyTraffic.step` 的参数影响 |
-| 人群、骑手、执勤警员展示 | `npc` | 警员状态由执勤任务回调 `setJiefangState` 设置 |
-| 玩法状态（任务、商店、通缉、试驾、提示） | `gameplay`（`game/state.ts`） | `setMission`、`setActiveShop`、`setPrompt` 等 setter，再由 `onState` 广播 |
-| 成就进度 | `gameplay`（`achievements.tick`） | 只喂每帧观测值，结算走服务端 |
-| 展示相机 | `camera`；拼车、直升机、无人机、执勤剧情可在本帧覆盖 | 镜头锁和接管经各玩法自身入口；不要在 `camera` 之外另建跟随 |
-| 分块加载队列、渲染距离 | `stream` | `stream.setRenderRange`，传送和开场就绪检查直接驱动加载 |
-| 城市时钟、天气、画质档位 | `env`（`clock`、`gfx`） | 只读；调试面板改画质走 `gfx` 的设置入口 |
-| 调试状态行、FPS 角标 | `ui` 与帧胶水 | 只读其他系统的指标 |
+- **排队命令**：调用方只排一条请求，拥有者在自己的下一次更新开头统一处理。处理晚于调用，最多晚一帧（≤ 1/60 s）。别的系统要在模拟中途改状态时用这种。
+- **同步命令**：拥有者导出的函数，内部以拥有者身份立即写。用于一次性操作（上车、结算、传送）和验收脚本。
+
+| 状态 | 拥有者（代码） | 谁读、怎么读 | 其他系统怎么改 |
+|---|---|---|---|
+| 角色位置、速度、朝向、角色体（Rapier） | `player`（`web/src/walk/index.ts`） | `walker.position`、`footPosition`、`yaw`、`vehicle` 只读 | 同步：`walkTo` / `walker.enter`、`clampPosition`、`resumeAt`、`face`、`hold`、`carry`；乘车时只能走下方的乘客座位接口 |
+| 摔倒状态（`knockdown` 单例） | `player`（`walk/knockdown.ts`，由 walker 推进） | `isDown()`、`walker.knockdown.getSnapshot()` | 排队：`playerCommands.knockdown(source, kind, dir, severity, opts)`（`walk/commands.ts`）；同步：`walker.knockdown.trigger(...)` 仅限验收和调试 |
+| 乘客座位（谁在带着角色坐车；直升机、公交、出租、拼车各自的阶段由各模块 `tick` 拥有） | `player`（`walker.passenger`） | `walker.passenger.holder` | 同步：`board(source)` 占座 → `pose(source, …)` 每帧摆姿态 → `alight(source, point)` 下车；中止时 `release(source)`。`source` 取 `bus` / `taxi` / `helicopter` / `carpool`。拼车的 `walker.carpool.sit/exit/adopt` 同样按 `carpool` 占座检查 |
+| 当前载具（自己驾驶的车、电动车、船） | `player`（`walk/ride.ts`、`walk/vehicles.ts`） | `walker.vehicle`、游戏状态 `mode` / `vehicle` | 同步：`walker.shop.triggerInteract()`（上下车键）、拼车 `walker.carpool.adopt` |
+| 交通实体（街道车辆、骑手、公交碰撞体的 `holdUntil`、`knock`） | `traffic`（`web/src/traffic/sim.ts`、`traffic/index.ts`，命令在 `traffic/contact.ts`） | blocker、`useTrafficSolids`、`visitTrafficSolids`、`resolveContact` 的碰撞结果 | 排队：`trafficCommands.hold(solid, untilMs)`、`trafficCommands.knock(solid, impulse)`，`traffic` 槽每个固定步开头 `applyTrafficCommands()`。`traffic` 自己调用时立即写 |
+| 执勤拦停（`haltedByDuty`） | 执勤玩法（`traffic-duty/`、`traffic/duty-traffic.ts`） | 交通模拟只读 | 迁移中：执勤直接写交通实体字段，暂未改为命令 |
+| 钱、交易流水、衣柜、车库、已找到的景点 | `wallet`（`web/src/game/commerce.ts`、`game/save.ts`） | `getState()`、`onState()`、事件 `money:change` | 同步：`creditReward`、`settleMissionReward`、`executePurchase`、`chargeFine`、`fishingTransaction`、`cardsTransaction`；自带扣费流程的模块（公交、奶茶、出租）写盘后调 `commitWalletBalance(money)`，换装同步调 `commitWardrobeSlice` |
+| 任务进度（当前任务、步骤、计时） | `missions`（`web/src/game/missions.ts`） | `getState().mission`、`game.missions.status()` | 同步：`game.missions.start/abandon`；完成时任务模块调钱包的 `settleMissionReward` 发赏金，自己不改余额 |
+| 联机身份与他人状态 | `net`（`web/src/net.ts`） | `walker.net.me()`、`list()`、`vehicles()` | 通过 `net.send` 发消息，由服务器广播回来 |
+| Rapier 世界与固定步快照 | `physics`（walker 的物理阶段） | 物理快照只读 | 不直接调 `world.step()`；需要额外步进时走 walker 的步进请求 |
+| 信号灯时钟 | `traffic`（`citySignalClock`） | 交通、公交、执勤只读 | 执勤交通经 `dutyTraffic.step` 的参数影响 |
+| 人群、骑手、执勤警员展示 | `npc` | 展示只读 | 警员状态由执勤任务回调 `setJiefangState` 设置 |
+| 商店、通缉、试驾、交互提示 | `gameplay`（`game/state.ts`） | `getState()`、`onState()` | `setActiveShop`、`setWanted`、`setActiveTestRide`、`setPrompt` 等 setter，再由 `onState` 广播 |
+| 成就进度 | `gameplay`（`achievements.tick`） | 成就面板只读 | 只喂每帧观测值，结算走服务端 |
+| 展示相机 | `camera`；拼车、直升机、无人机、执勤剧情可在本帧覆盖 | 分块、渲染只读 | 镜头锁和接管经各玩法自身入口；不要在 `camera` 之外另建跟随 |
+| 分块加载队列、渲染距离 | `stream` | 只读 | `stream.setRenderRange`；传送和开场就绪检查直接驱动加载 |
+| 城市时钟、天气、画质档位 | `env`（`clock`、`gfx`） | 只读 | 调试面板改画质走 `gfx` 的设置入口 |
+| 调试状态行、FPS 角标 | `ui` 与帧胶水 | 只读其他系统的指标 | — |
+
+### 越权报警
+
+`?debug` 下打开开发期断言（`web/src/state-owner.ts`）。写入者是最内层 `withOwner(owner, fn)` 声明的身份；没有声明时取主循环正在执行的系统（`physics` 槽算 `player`），都没有时是 `outside-loop`。以下写入口会检查：
+
+| 写入口 | 要求的写入者 |
+|---|---|
+| `knockdown.triggerKnockdown`（摔倒单例） | `player` |
+| `_commitPersistedSlice`（游戏状态里的钱包、衣柜、车库、景点、已完成任务） | `wallet` |
+| `applyTrafficCommands`（有排队命令时） | `traffic` |
+| `walker.passenger.pose/alight`、`walker.carpool.sit` | 当前占座的 `source` |
+
+不符合时控制台打印 `[ownership] <writer> wrote <state> (owner: …)`，每个「状态 + 写入者」只打印一次，`window.__glolOwnership.violations()` 返回全部记录（含次数和首次调用栈），`reset()` 清空。不带 `?debug` 时 `guardOwned` 不包装方法，`checkWrite` 只做一次布尔判断。
+
+新增核心状态时：在上表登记拥有者和命令；拥有者的写入口调用 `checkWrite(state, owner)` 或用 `guardOwned` 包装；拥有者在主循环之外的入口（事件回调、手动单步）用 `withOwner` 声明身份。不要为了消除报警在调用方套 `withOwner`，应改成调用拥有者的命令。
 
 ## 动画循环白名单
 
@@ -93,11 +118,15 @@ FPS 角标不再自开循环：主循环每次回调先调用 `countStatsFrame()
 ## 验收
 
 ```sh
-node --import tsx --test web/src/game-loop.test.mjs
+node --import tsx --test web/src/game-loop.test.mjs web/src/state-owner.test.mjs
 node --import tsx scripts/verify-drive-timestep.mjs
+CHROMIUM=/usr/bin/chromium node scripts/verify-ownership.mjs   # 需先构建；?debug 下步行、开车、摔倒、送外卖无越权
+OWNERSHIP=1 BASE=http://127.0.0.1:4840 node scripts/verify-taxi.mjs   # 打车上下车无越权，先 vite preview
 npm run docs:check
 npm run check:raf
 ```
+
+`state-owner.test.mjs` 验证写入者判定、越权只报一次、角色命令按序处理、交通命令在 `traffic` 步写入。
 
 调度器测试验证 30 Hz 与 120 Hz 在 10 秒内均推进 600 步、长帧最多补 6 步，以及执行顺序、插值系数和计时求和。步数一致不能替代整车输入回放的终点误差验收。
 

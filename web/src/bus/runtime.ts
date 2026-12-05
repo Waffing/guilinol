@@ -493,7 +493,7 @@ export function createCityBusSystem(options: CityBusOptions) {
     setExemptBusCollision(agent.id)
 
     _fromPos.copy(player.heli.figure.position)
-    player.heli.begin()
+    player.passenger.board('bus')
     // Reset neutral look toward window
     player.heli.resetView?.(0, 0.34)
     setPhase('boarding')
@@ -584,7 +584,7 @@ export function createCityBusSystem(options: CityBusOptions) {
       // Fall back safely to baked curbside exit coordinates if world position is missing
       const groundY = sampleGround?.(_exitPos.x, _exitPos.z, _exitPos.y) ?? _exitPos.y
       _exitPos.y = groundY
-      player.heli.end(_exitPos)
+      player.passenger.alight('bus', _exitPos)
     }
   }
 
@@ -1015,7 +1015,7 @@ export function createCityBusSystem(options: CityBusOptions) {
         _actorPos.lerpVectors(_insidePos, _seatPos, easeSmooth((f - 0.65) / 0.35))
         clip = f > 0.88 ? 'sit' : 'walk'
       }
-      player.heli.pose(_actorPos, agent.pose.yaw, clip, dt, false, clip === 'sit' ? _actorQuat : undefined)
+      player.passenger.pose('bus', _actorPos, agent.pose.yaw, clip, dt, false, clip === 'sit' ? _actorQuat : undefined)
       if (f >= 1) {
         setPhase('seated')
       }
@@ -1023,7 +1023,7 @@ export function createCityBusSystem(options: CityBusOptions) {
       seatPoint(seatAnchor, _seatPos)
       _actorPos.copy(_seatPos)
       hideAvatar = firstPerson
-      player.heli.pose(_actorPos, agent.pose.yaw, 'sit', dt, hideAvatar, _actorQuat)
+      player.passenger.pose('bus', _actorPos, agent.pose.yaw, 'sit', dt, hideAvatar, _actorQuat)
     } else if (phase === 'alighting') {
       const f = Math.min(1, rideClock / ALIGHTING_DUR_SEC)
       seatPoint(seatAnchor, _seatPos)
@@ -1038,7 +1038,7 @@ export function createCityBusSystem(options: CityBusOptions) {
         _actorPos.lerpVectors(_rearInPos, _exitPos, easeSmooth((f - 0.45) / 0.55))
       }
       clip = 'walk'
-      player.heli.pose(_actorPos, agent.pose.yaw - Math.PI * 0.5, clip, dt, false)
+      player.passenger.pose('bus', _actorPos, agent.pose.yaw - Math.PI * 0.5, clip, dt, false)
       if (f >= 1) {
         finishAlighting()
         _rideUi.active = false

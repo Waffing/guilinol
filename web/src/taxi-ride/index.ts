@@ -234,7 +234,7 @@ export function createTaxiRide(options:TaxiOptions) {
     route.push(step.clone())
     for(const p of route.slice(1)) p.y = options.ground(p.x,p.z,pos.y)
     routeLength = 0; for(let i=1;i<route.length;i++) routeLength += route[i].distanceTo(route[i-1])
-    ui.hide(); stopGuide(); player.heli.begin(); cut = true; set('boarding')
+    ui.hide(); stopGuide(); player.passenger.board('taxi'); cut = true; set('boarding')
     return true
   }
   function along(points:THREE.Vector3[],metres:number,out:THREE.Vector3) {
@@ -297,7 +297,7 @@ export function createTaxiRide(options:TaxiOptions) {
       const now = walker()
       if(!landed||!now?.active) {
         if(now?.active) {
-          place(0); anchor.copy(now.footPosition); summonBack(); now.heli.begin(); stepOut()
+          place(0); anchor.copy(now.footPosition); summonBack(); now.passenger.board('taxi'); stepOut()
         } else abortRide()
         toast('行程没有完成，没有收费')
         return
@@ -306,7 +306,7 @@ export function createTaxiRide(options:TaxiOptions) {
       // 落点可能被挪了几米，车按人的实际位置重新找路边
       const real = index.nearest(anchor.x,anchor.z,60)
       summon(real?index.path(real,anchor.x,anchor.z,40,70):line!,26,anchor.y,9)
-      now.heli.begin(); cut = true; set('arriving'); draw(0,false); frame(0,now)
+      now.passenger.board('taxi'); cut = true; set('arriving'); draw(0,false); frame(0,now)
       if(to.fare) {if(chargeTaxi(to.fare,`${session}-${id}`)) sound.paid(); else toast('扣费没有成功，这趟免单')}
       options.newcomer?.arrived(!!to.waived)
     } finally {
@@ -344,7 +344,7 @@ export function createTaxiRide(options:TaxiOptions) {
     const dt = Math.min(.1,elapsed), player = walker()
     if(!player?.active){abortRide(); return}
     clock += dt
-    const heli = player.heli
+    const passengerSeat = player.passenger
     if(phase==='coming') {
       const there = drive(dt,path!.stop,11)
       ui.coming(plate,path!.stop-s)
@@ -358,21 +358,21 @@ export function createTaxiRide(options:TaxiOptions) {
       const walking = routeLength/3.2, t = clock-walking
       model!.setDoor(smooth((clock-walking+.45)/.45)*(1-smooth((t-.95)/.4)))
       if(clock-dt<walking-.45&&clock>=walking-.45||clock-dt<=0&&walking<.45) sound.door(true)
-      if(t<0) {const angle = along(route,clock*3.2,step); heli.pose(step,angle,'walk',dt,false)}
+      if(t<0) {const angle = along(route,clock*3.2,step); passengerSeat.pose('taxi',step,angle,'walk',dt,false)}
       else {
         const k = smooth(t/.75); point(SEAT.x,SEAT.z,.08,seat); point(OUT.x,OUT.z,0,step); step.y = route[route.length-1].y
-        anchor.copy(step); step.lerp(seat,k); heli.pose(step,yaw+Math.PI,k>.35?'sit':'walk',dt,k>=1)
+        anchor.copy(step); step.lerp(seat,k); passengerSeat.pose('taxi',step,yaw+Math.PI,k>.35?'sit':'walk',dt,k>=1)
       }
       draw(dt,true); frame(dt,player)
       if(t>1.5){sound.door(false); openMap()}
     } else if(phase==='picking') {
-      draw(dt,true); heli.pose(anchor,yaw+Math.PI,'sit',dt,true); frame(dt,player)
+      draw(dt,true); passengerSeat.pose('taxi',anchor,yaw+Math.PI,'sit',dt,true); frame(dt,player)
     } else if(phase==='depart') {
-      drive(dt,path!.length,10,false); heli.pose(anchor,yaw+Math.PI,'sit',dt,true); frame(dt,player)
+      drive(dt,path!.length,10,false); passengerSeat.pose('taxi',anchor,yaw+Math.PI,'sit',dt,true); frame(dt,player)
       if(clock>2.6||path!.length-s<1) void go()
     } else if(phase==='arriving') {
       const there = drive(dt,path!.stop,9)
-      heli.pose(anchor,yaw+Math.PI,'sit',dt,true); frame(dt,player)
+      passengerSeat.pose('taxi',anchor,yaw+Math.PI,'sit',dt,true); frame(dt,player)
       if(there&&!transit) stepOut()
     } else if(phase==='alighting') {
       model!.setDoor(smooth(clock/.45)*(1-smooth((clock-1.7)/.4)))
@@ -381,11 +381,11 @@ export function createTaxiRide(options:TaxiOptions) {
       // 下车后往路边再走两步，给车让出来
       if(away>0) {point(OUT.x+1.1,OUT.z+.2,0,seat); seat.y = options.ground(seat.x,seat.z,pos.y); if(Math.abs(seat.y-step.y)<.5) step.lerp(seat,away)}
       else step.lerpVectors(seat,step,out)
-      heli.pose(step,yaw+Math.PI/2,out<.4?'sit':'walk',dt,clock<.4)
+      passengerSeat.pose('taxi',step,yaw+Math.PI/2,out<.4?'sit':'walk',dt,clock<.4)
       draw(dt,true); frame(dt,player)
       if(clock>2.1) {
         sound.door(false); const at = step.clone()
-        preset = target = undefined; set('leaving'); heli.end(at); player.face(yaw,.2)
+        preset = target = undefined; set('leaving'); passengerSeat.alight('taxi',at); player.face(yaw,.2)
       }
     } else if(phase==='leaving') {
       model!.setDoor(0)

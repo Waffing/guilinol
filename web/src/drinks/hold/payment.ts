@@ -1,11 +1,11 @@
-import { creditReward } from '../../game/commerce.ts'
+import { commitWalletBalance, creditReward } from '../../game/commerce.ts'
 import {
   cloneSave,
   getActiveSaveSnapshot,
   persistSaveSync,
   type LocalSaveV1,
 } from '../../game/save.ts'
-import { _commitPersistedSlice, emit, getState } from '../../game/state.ts'
+import { emit, getState } from '../../game/state.ts'
 import {
   purchaseDrinkWithWallet,
   refundDrinkWithWallet,
@@ -24,7 +24,7 @@ export const mainGameDrinkWallet: DrinkWalletBackend<LocalSaveV1> = {
   getSnapshot: () => getActiveSaveSnapshot(),
   cloneSnapshot: save => cloneSave(save),
   persist: nextSave => persistSaveSync(nextSave),
-  commitMoney: money => _commitPersistedSlice({ money, bumpWalletSeq: true }),
+  commitMoney: money => commitWalletBalance(money),
   emitMoneyChange: (delta, balance, reason, txId) =>
     emit({ type: 'money:change', delta, balance, reason, txId }),
   emitShopBuy: (shopId, itemId, price, txId) =>

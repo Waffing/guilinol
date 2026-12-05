@@ -1,10 +1,12 @@
 // 龟龟打车全程（IDOK-840）：叫车 → 上车 → 地图选路 → 过场传送 → 下车。
 // 先 `npx vite preview web --config web/vite.config.ts --port 4840`，再 `BASE=http://127.0.0.1:4840 node scripts/verify-taxi.mjs <截图目录>`。
+// `OWNERSHIP=1` 时带 `?debug` 打开状态所有权断言，结束时要求没有越权写入（IDOK-929）。
 import assert from 'node:assert/strict'
 import {mkdirSync} from 'node:fs'
 import {chromium} from 'playwright-core'
 
 const out = process.argv[2]??'captures/taxi', base = process.env.BASE??'http://127.0.0.1:4840'
+const ownership = process.env.OWNERSHIP==='1'
 const [width,height] = (process.env.VIEWPORT??'1280x720').split('x').map(Number), touch = width<900
 mkdirSync(out,{recursive:true})
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM??'/usr/bin/chromium',args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']})
@@ -14,7 +16,7 @@ try {
   page.on('pageerror',error=>errors.push(String(error)))
   page.on('console',m=>{if(/taxi/.test(m.text())) console.log('  console',m.text().slice(0,200))})
   await page.addInitScript(()=>sessionStorage.setItem('glol.portraitOk','1'))
-  await page.goto(`${base}/?verify&mode=walk&play=solo`,{timeout:240000})
+  await page.goto(`${base}/?verify&mode=walk&play=solo${ownership?'&debug':''}`,{timeout:240000})
   const wait = (fn,arg,timeout = 240000)=>page.waitForFunction(fn,arg,{polling:200,timeout})
   await wait(()=>window.viewer?.walk?.active&&window.viewer.tour?.taxiMap&&!document.querySelector('.ld-veil:not([hidden])')&&(document.querySelector('#boot')?.hidden??true))
   await page.evaluate(()=>window.viewer.setRenderRange?.(1))
@@ -67,5 +69,6 @@ try {
   assert.equal(after.flag,''); assert.ok(Math.hypot(after.x-t.x,after.z-t.z)<30,'下车点离目的地太远'); assert.ok(Math.hypot(after.x-before.x,after.z-before.z)>150)
   await run('idle',20); assert.equal((await probe()).phase,'idle')
   assert.deepEqual(errors,[])
+  if(ownership) assert.deepEqual(await page.evaluate(()=>window.__glolOwnership.violations()),[],'越权写入')
   console.log('PASS taxi ride')
 } finally {await browser.close()}

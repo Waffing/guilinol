@@ -8,7 +8,8 @@ import {
   starterOutfit,
   type EquippedOutfit,
 } from '../game/catalog'
-import {_commitPersistedSlice, getState as getGameState} from '../game/state'
+import {getState as getGameState} from '../game/state'
+import {commitWardrobeSlice} from '../game/commerce'
 import {resolveAvatarOutfit} from '../walk/character'
 import {sameEquippedOutfit} from './outfit-catalog'
 
@@ -77,7 +78,7 @@ export function mirrorAvatarState(
   try {
     localStorage.setItem(AVATAR_KEY, JSON.stringify(syncedAvatar))
   } catch {}
-  _commitPersistedSlice({wardrobe: save.wardrobe})
+  commitWardrobeSlice(save.wardrobe)
   return save
 }
 

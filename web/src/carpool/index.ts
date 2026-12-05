@@ -30,7 +30,7 @@ export function createCarpool({scene,camera,walker}:{scene:THREE.Scene;camera:TH
   function enter(state:RideState){
     const player=walker();if(!player)return
     aboard=true;document.body.dataset.carpool='passenger';setOffer(null)
-    player.heli.begin()
+    player.passenger.board('carpool')
     player.heli.resetView(0,.3)
     Object.assign(pose,state.vehicle,{pitch:0,lean:0,speed:0})
   }

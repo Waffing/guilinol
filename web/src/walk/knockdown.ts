@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {guardOwned} from '../state-owner'
 import type {AvatarJointMap, AvatarJointName} from './avatar-rig'
 
 /**
@@ -1743,7 +1744,8 @@ function createKnockdownHud(container: HTMLElement | null | undefined, onMash: (
 
 // ───────────────────────────── 单例 ─────────────────────────────
 
-export const knockdown = createKnockdownState()
+// 单例归角色（player）所有：别的系统用 walk/commands.ts 的 playerCommands.knockdown 排命令。
+export const knockdown = guardOwned(createKnockdownState(), 'player.knockdown', 'player', ['triggerKnockdown'])
 
 export function triggerKnockdown(
   kind: KnockdownKind,

@@ -89,7 +89,7 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
     const result=await command('confirm',{ticket:queue.mine.ticket,seat:String(cabin.number)});if(!result)return
     if(result.code!=='OK'||!result.flight){panel.querySelector('[role=status]')!.textContent=result.code==='INSUFFICIENT_FUNDS'?'余额不足，已跳过':'存档未同步或登机资格已过期';return}
     sessionFlight=result.flight;mode=result.flight.mode;route=newRoute(mode)
-    from.copy(player.heli.figure.position);player.heli.begin();setPhase('board');panel.close()
+    from.copy(player.heli.figure.position);player.passenger.board('helicopter');setPhase('board');panel.close()
   }
   const interact=()=>{if(stopped())setPhase('exit');else if(phase==='idle'&&(near||queue?.mine)&&soloServices()){map();show()}}
   hint.onclick=interact
@@ -110,7 +110,7 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
     wash.update(pose?.clock??0,craft.visible&&pose&&(pose.phase==='ascend'||pose.phase==='descend')?pose.rpm*nearGround:0)
     sound.update(craft.visible?(pose?.rpm??0):0,first&&!!sessionFlight,camera.position.distanceTo(craft.position))
     if(remoteSeat.uid){point(cabin.seat,seat);passengerOrientation(model.anchor(cabin.seat),remoteSeat.orientation);Object.assign(remoteSeat,{x:seat.x,y:seat.y-.65,z:seat.z})}
-    if(phase==='idle'&&player?.active&&model.loaded&&queue?.mine?.offered&&queue.flight&&pose&&pose.phase!=='ended'){sessionFlight=queue.flight;mode=sessionFlight.mode;route=newRoute(mode);from.copy(player.heli.figure.position);player.heli.begin();setPhase(pose.phase)}
+    if(phase==='idle'&&player?.active&&model.loaded&&queue?.mine?.offered&&queue.flight&&pose&&pose.phase!=='ended'){sessionFlight=queue.flight;mode=sessionFlight.mode;route=newRoute(mode);from.copy(player.heli.figure.position);player.passenger.board('helicopter');setPhase(pose.phase)}
     if(phase==='idle'){
       near=!!player?.heli.available()&&player.position.distanceTo(padDoor)<4.5
       const nextNoticeHidden=!near||getPlayMode()!=='tour'
@@ -142,7 +142,7 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
     }
     measuredSpeed=craft.position.distanceTo(previousPosition)/Math.max(.001,dt);previousPosition.copy(craft.position);rotorPower=rpm
     craft.rotation.z=phase==='cruise'?-route.pose(clock).roll:0;craft.rotation.z+=.0016*rpm*Math.sin(clock*8)
-    model.animate(dt,rpm,door,camera.position.distanceTo(craft.position),phase==='start'?'startup':phase==='cruise'||phase==='ascend'?'cruise':phase==='descend'||phase==='stop'?'landing':'idle',phase==='cruise'&&!first,cabin.door,pose?.load??0);player.heli.pose(actor,heading,clip,dt,first&&orbit,clip==='sit'?passengerOrientation(model.anchor(cabin.seat),orientation):undefined)
+    model.animate(dt,rpm,door,camera.position.distanceTo(craft.position),phase==='start'?'startup':phase==='cruise'||phase==='ascend'?'cruise':phase==='descend'||phase==='stop'?'landing':'idle',phase==='cruise'&&!first,cabin.door,pose?.load??0);player.passenger.pose('helicopter',actor,heading,clip,dt,first&&orbit,clip==='sit'?passengerOrientation(model.anchor(cabin.seat),orientation):undefined)
     if(clip==='sit'){player.heli.arms.left(point(`hand_rest_pax_${cabin.number}_L`,target));player.heli.arms.right(point(`hand_rest_pax_${cabin.number}_R`,target))}
     else if(door>.05){point(cabin.door,target);target.y+=.66;player.heli.arms.right(target)}
     if(document.body.dataset.photo!=='on'){
@@ -152,7 +152,7 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
       if(first&&orbit)cabinCamera(camera,model.anchor(cabin.seat),cabin.number,yaw,pitch,craft.quaternion)
       else{target.copy(orbit?craft.position:actor);target.y+=1;const radius=orbit?9+arm:4;eye.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)).multiplyScalar(radius);camera.position.copy(target).add(eye);camera.lookAt(target)}
     }
-    if(phase==='exit'&&clock>=duration){if(queue?.mine?.offered&&queue.flight?.t0===sessionFlight?.t0){if(!busy)void command('unload',{ticket:queue.mine.ticket});return}player.heli.end(ground);first=false;sessionFlight=null;setPhase('idle')}
+    if(phase==='exit'&&clock>=duration){if(queue?.mine?.offered&&queue.flight?.t0===sessionFlight?.t0){if(!busy)void command('unload',{ticket:queue.mine.ticket});return}player.passenger.alight('helicopter',ground);first=false;sessionFlight=null;setPhase('idle')}
   }
   return {tick,get active(){return phase!=='idle'},get lookAhead(){return phase==='cruise'?ahead:null},get phase(){return phase},get mode(){return mode},get first(){return first},
     // IDOK-643: 成就引擎 —— 在飞（起飞/巡航/下降）时的机身坐标与高度。

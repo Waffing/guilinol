@@ -20,6 +20,7 @@ import {
   type PersistedEbikeUpgrades,
   type PersistedEbikeVisual,
 } from './catalog'
+import {checkWrite} from '../state-owner'
 
 export type {
   OutfitSlot,
@@ -360,6 +361,7 @@ export function _commitPersistedSlice(patch: {
   missionsDone?: string[]
   bumpWalletSeq?: boolean
 }): void {
+  checkWrite('wallet', 'wallet')
   const changed = new Set<keyof GameState>()
   let nextMoney = state.money
   if (patch.money !== undefined) {

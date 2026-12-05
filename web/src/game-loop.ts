@@ -6,6 +6,9 @@ export interface GameSystem {
   update?(dt: number, alpha: number, steps: number): void
 }
 export const fixedStep = 1 / 60
+let running: SystemName | undefined
+/** 主循环正在执行的系统名；不在任何注册回调里时为 undefined。供状态所有权检查判断写入者。 */
+export function activeSystem(): SystemName | undefined { return running }
 export const maxSteps = 6
 
 export function createStepClock() {
@@ -32,9 +35,11 @@ export function createGameLoop(systems: Partial<Record<SystemName, GameSystem>>,
   function presentCameraBeforeReaders() {
     if (cameraPresented || !camera?.system.update) return
     cameraPresented = true
-    const start = now()
+    const start = now(), outer = running
+    running = 'camera'
     try { camera.system.update(dt, clock.alpha, clock.steps) }
     finally {
+      running = outer
       const elapsed = now() - start
       camera.ms += elapsed
       if (activeEntry) activeEntry.ms -= elapsed
@@ -50,18 +55,16 @@ export function createGameLoop(systems: Partial<Record<SystemName, GameSystem>>,
     for (const entry of entries) {
       if (!entry.system.beginFrame) continue
       const start = now()
-      activeEntry = entry
-      entry.system.beginFrame(dt, clock.alpha, clock.steps)
-      activeEntry = undefined
+      activeEntry = entry; running = entry.name
+      try { entry.system.beginFrame(dt, clock.alpha, clock.steps) } finally { activeEntry = undefined; running = undefined }
       entry.ms += now() - start
     }
     for (let step = 0; step < clock.steps; step++) {
       for (const entry of entries) {
         if (!entry.system.fixedUpdate) continue
         const start = now()
-        activeEntry = entry
-        entry.system.fixedUpdate(fixedStep)
-        activeEntry = undefined
+        activeEntry = entry; running = entry.name
+        try { entry.system.fixedUpdate(fixedStep) } finally { activeEntry = undefined; running = undefined }
         entry.ms += now() - start
       }
     }
@@ -73,9 +76,8 @@ export function createGameLoop(systems: Partial<Record<SystemName, GameSystem>>,
       if (entry === camera) { presentCameraBeforeReaders(); continue }
       if (!entry.system.update) continue
       const start = now()
-      activeEntry = entry
-      entry.system.update(dt, clock.alpha, clock.steps)
-      activeEntry = undefined
+      activeEntry = entry; running = entry.name
+      try { entry.system.update(dt, clock.alpha, clock.steps) } finally { activeEntry = undefined; running = undefined }
       entry.ms += now() - start
     }
   }

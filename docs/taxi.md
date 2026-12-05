@@ -24,4 +24,4 @@
 
 ## 验证
 
-`npm run test:taxi`；浏览器全程 `npm run verify:taxi`，参数见 `scripts/verify-taxi.mjs` 开头（`VIEWPORT=844x390` 跑手机）。
+`npm run test:taxi`；浏览器全程 `npm run verify:taxi`，参数见 `scripts/verify-taxi.mjs` 开头（`VIEWPORT=844x390` 跑手机）。加 `OWNERSHIP=1` 时以 `?debug` 运行，结束时要求没有越权写入；上下车经 `walker.passenger`（占座方 `taxi`），见 [主循环 · 状态所有权](game-loop.md#状态所有权)。

@@ -47,17 +47,21 @@ import {
   type LocalSaveV1,
 } from './save'
 import {
-  _commitPersistedSlice,
+  _commitPersistedSlice as commitSliceRaw,
   emit,
   getState,
   type OwnedPersonalEbike,
 } from './state'
+import {withOwner} from '../state-owner'
 import {
   EBIKE_UPGRADE_MAX_KMH,
 } from '../walk/tuning'
 import {TITLE_BY_ID} from '../achievements/titles'
 
 import {rules} from '../smoke/data'
+
+// IDOK-929：钱包、衣柜、车库等存档状态归 wallet（commerce.ts + save.ts）；别的模块调本文件导出的命令。
+const _commitPersistedSlice = (patch: Parameters<typeof commitSliceRaw>[0]) => withOwner('wallet', () => commitSliceRaw(patch))
 import {RECENT_ACTION_LIMIT} from '../fishing/limits'
 import {queueCommand} from '../helicopter/queue'
 import {fareForTour} from '../../../lib/helicopter-clock'
@@ -579,6 +583,19 @@ export function executePurchase(req: PurchaseRequest): PurchaseResult {
   } finally {
     inFlightLocks.delete(lockKey)
   }
+}
+
+/**
+ * 钱包命令：自带扣费流程的模块（公交、奶茶、出租）在写盘成功后，用它把新余额提交到内存状态。
+ * 余额的唯一写入口仍在钱包；调用方负责先 persistSaveSync 再调用。
+ */
+export function commitWalletBalance(money: number): void {
+  _commitPersistedSlice({money, bumpWalletSeq: true})
+}
+
+/** 钱包命令：换装同步写盘后把衣柜提交到内存状态。 */
+export function commitWardrobeSlice(wardrobe: LocalSaveV1['wardrobe']): void {
+  _commitPersistedSlice({wardrobe})
 }
 
 /**

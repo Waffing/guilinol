@@ -1,4 +1,5 @@
 import {KNOCK_SPEED,startKnock,type Knock} from './knock.ts'
+import {checkWrite,currentWriter} from '../state-owner.ts'
 export type Solid={
   x:number,y:number,z:number,yaw:number,halfWidth:number,halfLength:number,height:number,
   holdUntil?:number,knock?:Knock,
@@ -15,6 +16,33 @@ export type Solid={
   yieldBus?:Solid,yieldBusTtl?:number,
 }
 type Point={x:number,y:number,z:number}
+type KnockImpulse=Parameters<typeof startKnock>[1]
+// IDOK-929：交通实体（含公交碰撞体）归 traffic。角色撞车、车撞人时只排命令，
+// traffic 槽在自己的固定步开头 applyTrafficCommands() 统一写入；traffic 自己调用时立即生效。
+const pendingHold=new Map<Solid,number>(),pendingKnock=new Map<Solid,KnockImpulse>()
+export const trafficCommands={
+  /** 让这辆车至少停到 untilMs（performance.now() 毫秒），等前面的人或车让开。 */
+  hold(solid:Solid,untilMs:number){
+    if(currentWriter()==='traffic'){solid.holdUntil=Math.max(solid.holdUntil??0,untilMs);return}
+    pendingHold.set(solid,Math.max(pendingHold.get(solid)??0,untilMs))
+  },
+  /** 把骑手连车撞倒（IDOK-649 的被撞摔车）。已经倒地或排过队的忽略。 */
+  knock(solid:Solid,impulse:KnockImpulse){
+    if(solid.knock||pendingKnock.has(solid))return
+    if(currentWriter()==='traffic'){solid.knock=startKnock(solid,impulse);return}
+    pendingKnock.set(solid,impulse)
+  },
+  /** 已倒地或已排队待倒地。 */
+  knocked:(solid:Solid)=>!!solid.knock||pendingKnock.has(solid),
+}
+/** 只由 traffic 槽调用：把排队的命令写进交通实体。 */
+export function applyTrafficCommands(){
+  if(!pendingHold.size&&!pendingKnock.size)return
+  checkWrite('traffic.solids','traffic')
+  for(const [solid,until] of pendingHold)solid.holdUntil=Math.max(solid.holdUntil??0,until)
+  for(const [solid,impulse] of pendingKnock)if(!solid.knock)solid.knock=startKnock(solid,impulse)
+  pendingHold.clear();pendingKnock.clear()
+}
 export const cellKey=(col:number,row:number)=>col*65536+row
 type Visit=(x:number,z:number,callback:(solid:Solid)=>void)=>void
 export class SolidGrid {
@@ -139,7 +167,7 @@ export function resolveContact(point:Point,footY:number,yaw:number,width:number,
     }
     if(!canPush||canPush(point,pushX,pushZ,yaw,length)){point.x+=pushX;point.z+=pushZ}
     hit=true
-    solid.holdUntil=Math.max(solid.holdUntil??0,performance.now()+250)
+    trafficCommands.hold(solid,performance.now()+250)
   })
   if(sampling)contactSamples[sampleIndex++%1024]=performance.now()-start
   return hit
@@ -156,7 +184,7 @@ export function useKnockableRiders(source?:Visit){riders=source}
 export function knockRiders(point:Point,footY:number,yaw:number,width:number,length:number,vx:number,vz:number,reach:(x:number,z:number,ux:number,uz:number,y:number)=>number){
   let hardest=0
   riders?.(point.x,point.z,(solid:Rider)=>{
-    if(solid.kind!=='scooter'||solid.knock||solid.leaving||(solid.scale??1)<.6)return
+    if(solid.kind!=='scooter'||trafficCommands.knocked(solid)||solid.leaving||(solid.scale??1)<.6)return
     const dx=solid.x-point.x,dz=solid.z-point.z,far=Math.hypot(dx,dz)||1
     const speed=solid.speed??0
     const rx=vx-Math.sin(solid.yaw)*speed,rz=vz-Math.cos(solid.yaw)*speed
@@ -166,7 +194,7 @@ export function knockRiders(point:Point,footY:number,yaw:number,width:number,len
     if(!resolveContact({...point},footY,yaw,width,length,(_x,_z,visitOne)=>visitOne(solid)))return
     const ux=.8*rx/closing+.2*dx/far,uz=.8*rz/closing+.2*dz/far,norm=Math.hypot(ux,uz)||1
     const free=Math.max(0,reach(solid.x,solid.z,ux/norm,uz/norm,solid.y)-1)
-    solid.knock=startKnock(solid,{vx:ux/norm*closing,vz:uz/norm*closing,side:dz*vx-dx*vz>=0?1:-1,reach:free})
+    trafficCommands.knock(solid,{vx:ux/norm*closing,vz:uz/norm*closing,side:dz*vx-dx*vz>=0?1:-1,reach:free})
     hardest=Math.max(hardest,closing)
   })
   return hardest

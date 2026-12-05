@@ -4,7 +4,8 @@ import {
   persistSaveSync,
   type LocalSaveV1,
 } from '../game/save.ts'
-import { _commitPersistedSlice, emit, getState } from '../game/state.ts'
+import { commitWalletBalance } from '../game/commerce.ts'
+import { emit, getState } from '../game/state.ts'
 import { BUS_FARE_YUAN, type BusRouteId } from './types.ts'
 
 export const BUS_TX_RING_LIMIT = 64
@@ -89,7 +90,7 @@ export const mainGameBusWallet: BusWalletBackend<LocalSaveV1> = {
   getSnapshot: () => getActiveSaveSnapshot(),
   cloneSnapshot: save => cloneSave(save),
   persist: nextSave => persistSaveSync(nextSave),
-  commitMoney: money => _commitPersistedSlice({ money, bumpWalletSeq: true }),
+  commitMoney: money => commitWalletBalance(money),
   emitMoneyChange: (delta, balance, reason, txId) =>
     emit({ type: 'money:change', delta, balance, reason, txId }),
 }

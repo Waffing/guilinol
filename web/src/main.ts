@@ -129,7 +129,9 @@ import {
   type TrafficDutyController,
 } from './traffic-duty'
 import {createDutyTraffic} from './traffic/duty-traffic'
-import {isDown as isKnockdownDown, knockdown, triggerKnockdown} from './walk/knockdown'
+import {applyTrafficCommands} from './traffic/contact'
+import {isDown as isKnockdownDown, knockdown} from './walk/knockdown'
+import {playerCommands} from './walk/commands'
 import {mountChat} from './ui/chat'
 import {mountGuide} from './ui/guide'
 import {touchUi} from './ui/input-mode'
@@ -1373,9 +1375,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       getHandle: () => walker?.getDutyPropsHandle?.() ?? walker?.dutyPropsHandle ?? null,
     },
     knockdownBridge: {
+      // 角色状态归 walker：执勤只排命令，walker 在下一帧控制前处理（IDOK-929）。
       triggerKnockdown: (kind, dir, severity) => {
         if (trafficDuty && !trafficDuty.canStartKnockdown()) return
-        triggerKnockdown(kind === 'ebike_fall' ? 'bike_crash' : kind, dir, severity, { yaw: walker?.yaw ?? 0 })
+        playerCommands.knockdown('traffic-duty', kind === 'ebike_fall' ? 'bike_crash' : kind, dir, severity, { yaw: walker?.yaw ?? 0 })
       },
       isDown: () => isKnockdownDown(),
     },
@@ -1824,7 +1827,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     },
     physics:{fixedUpdate(){safeWalkerTick(()=>walker!.frame.physics())}},
     traffic:{
-      fixedUpdate(){if(trafficFrame&&showTraffic)trafficTick?.fixedUpdate(trafficBlocker(),walker?.active?walker.position:undefined)},
+      fixedUpdate(){applyTrafficCommands();if(trafficFrame&&showTraffic)trafficTick?.fixedUpdate(trafficBlocker(),walker?.active?walker.position:undefined)},
       update(dt,alpha){
         if(trafficFrame)trafficTick?.update(dt,alpha,walker?.active?walker.position:undefined,trafficBlocker(),showTraffic)
         if(!outdoorFrame)return

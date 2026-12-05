@@ -1,5 +1,6 @@
 import {cloneSave,getActiveSaveSnapshot,persistSaveSync} from '../game/save.ts'
-import {_commitPersistedSlice,emit,getState} from '../game/state.ts'
+import {commitWalletBalance} from '../game/commerce.ts'
+import {emit,getState} from '../game/state.ts'
 
 const RING = 64
 
@@ -13,7 +14,7 @@ export function chargeTaxi(yuan:number,ride:string,now = Date.now()):boolean {
   next.economy.txHistoryRing = [...next.economy.txHistoryRing,
     {txId,idempotencyKey:key,kind:'service' as const,delta:-yuan,balanceAfter,refId:'taxi:ride',at:now}].slice(-RING)
   if(!persistSaveSync(next)) return false
-  _commitPersistedSlice({money:balanceAfter,bumpWalletSeq:true})
+  commitWalletBalance(balanceAfter)
   emit({type:'money:change',delta:-yuan,balance:balanceAfter,reason:'taxi_ride',txId})
   return true
 }
