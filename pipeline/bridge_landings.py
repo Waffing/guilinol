@@ -7,9 +7,9 @@ and the deck reads as a floating strip. Current builds snap ends to the
 graded street in `road_grading.finalize_bridges`; this overlay applies the
 same rule to a published world directory:
 
-    uv run --locked python pipeline/bridge_landings.py WORLD_DIR
+    uv run --locked python pipeline/fixes.py apply WORLD_DIR --only bridge-landings
 
-For every way in bridge-landings.json the deck triangles (GL04 segment 10)
+For every way in fixes/bridge-landings.json the deck triangles (GL04 segment 10)
 within half a width of the OSM line get a new profile: each end sits
 ENDS_ABOVE over the walking surface there (a drawn road or sidewalk when one
 covers the landing, as finalize_bridges does, otherwise the ground), the span follows the straight
@@ -26,12 +26,12 @@ from pathlib import Path
 import numpy as np
 from shapely.geometry import LineString, Point, Polygon
 
-from block_lifts import CELLS, CHUNK, DRY, GRID, Tile
+from block_lifts import CELLS, CHUNK, DRY, GRID, Tile, patch_bytes
 from road_grading import eval_bspline_grid
 from common import load_osm
 from features import points
+from fixes import osm_id
 
-SPEC = Path(__file__).with_name('bridge-landings.json')
 ENDS_ABOVE = 0.02    # m above the walking surface at a landing
 CLEAR = 0.12         # m above dry ground under the span
 WATER_CLEAR = 2.0    # m above water, as the deck builder requires
@@ -136,10 +136,11 @@ def profile(line, width, tiles, step=1.0):
 
 
 def land(world, manifest, entry, osm):
-    way = osm[entry['way']]
+    way_id = osm_id(entry)[1]
+    way = osm[way_id]
     line = LineString(points(way))
     tags = way.get('tags', {})
-    width = float(entry.get('width', 3 if tags.get('highway') in ('footway', 'path', 'steps', 'cycleway') else 10))
+    width = float(entry.get('params', {}).get('width', 3 if tags.get('highway') in ('footway', 'path', 'steps', 'cycleway') else 10))
     tiles = {}
     for chunk in manifest['chunks']:
         x0, z0 = chunk['x'], chunk['z']
@@ -173,32 +174,31 @@ def land(world, manifest, entry, osm):
         tile.entry['bytes'] = tile.path.stat().st_size
     if not moved:
         raise ValueError(f'No deck triangles found for way {entry["way"]}')
-    return dict(way=entry['way'], vertices=moved,
+    return dict(way=way_id, vertices=moved,
                 before=(round(min(before), 2), round(max(before), 2)),
                 after=(round(float(levels.min()), 2), round(float(levels.max()), 2)),
                 ends=tuple(round(e, 2) for e in ends))
 
 
+def apply(world, fix):
+    """Fix step for fixes/bridge-landings.json (see pipeline/fixes.py)."""
+    world = Path(world)
+    manifest = json.loads((world/'manifest.json').read_text())
+    before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
+    wanted = {osm_id(place)[1] for place in fix['places']}
+    osm = {el['id']: el for el in load_osm() if el['type'] == 'way' and el['id'] in wanted}
+    for place in fix['places']:
+        print(place['id'], land(world, manifest, place, osm))
+    patch_bytes(world, manifest, before)
+    return f'{len(fix["places"])} bridges'
+
+
 def main():
+    """Standalone run without the bakedFixes marker."""
+    from fixes import load
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('world', type=Path)
-    args = parser.parse_args()
-    manifest_path = args.world/'manifest.json'
-    text = manifest_path.read_text()
-    manifest = json.loads(text)
-    before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
-    wanted = {entry['way'] for entry in json.loads(SPEC.read_text())}
-    osm = {el['id']: el for el in load_osm() if el['type'] == 'way' and el['id'] in wanted}
-    for entry in json.loads(SPEC.read_text()):
-        print(land(args.world, manifest, entry, osm))
-    # Patch only the changed byte counts so the rest of the manifest stays byte-identical.
-    for chunk in manifest['chunks']:
-        if chunk['bytes'] != before[chunk['file']]:
-            old = f'"file":"{chunk["file"]}","bytes":{before[chunk["file"]]}'
-            if text.count(old) != 1:
-                raise ValueError(f'Cannot locate {chunk["file"]} in the manifest')
-            text = text.replace(old, f'"file":"{chunk["file"]}","bytes":{chunk["bytes"]}')
-    manifest_path.write_text(text)
+    print(apply(parser.parse_args().world, load('bridge-landings')))
 
 
 if __name__ == '__main__':

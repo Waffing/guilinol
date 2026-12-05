@@ -7,9 +7,9 @@ left metres below its sidewalks, which reads as a sunken lot behind a kerb wall.
 The downtown core is published from a frozen archive, so this runs as an
 overlay on a published world directory:
 
-    uv run --locked python pipeline/block_lifts.py WORLD_DIR
+    uv run --locked python pipeline/fixes.py apply WORLD_DIR --only block-lifts
 
-Every block in block-lifts.json is refilled with a harmonic membrane spanning
+Every place in fixes/block-lifts.json (a Polygon in [lon, lat]) is refilled with a harmonic membrane spanning
 the street level around it (the same `max(road spline, ground)` the street
 worker uses), so it meets each sidewalk at grade. The fill only raises dry
 cells. Buildings, trees and lawn grass inside the block move up with it; each
@@ -28,7 +28,6 @@ from shapely import Point, Polygon, STRtree, intersects_xy
 from landmark_layout import polygon
 from road_grading import eval_bspline_grid
 
-SPEC = Path(__file__).with_name('block-lifts.json')
 CHUNK, GRID, CELLS = 256, 4, 65
 DRY = -32768
 KERB_DROP = 1.5   # dm below the paving top
@@ -85,7 +84,7 @@ def bilinear(field, east, south):
 
 
 def lift_block(world, manifest, entry):
-    region = polygon(entry['polygon'])
+    region = polygon(entry['geometry']['coordinates'][0])
     reach = region.buffer(EDGE + GRID)
     x0, z0, x1, z1 = reach.bounds
     tiles = {}
@@ -252,23 +251,10 @@ def lift_city_upgrade(directory, blocks):
     return changed
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('world', type=Path)
-    parser.add_argument('--city-upgrade', type=Path, help='public/city-upgrade directory to update with the buildings')
-    args = parser.parse_args()
-    world = args.world
+def patch_bytes(world, manifest, before):
+    """Write the changed chunk byte counts, leaving the rest of the manifest byte-identical."""
     manifest_path = world/'manifest.json'
     text = manifest_path.read_text()
-    manifest = json.loads(text)
-    before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
-    blocks = []
-    for entry in json.loads(SPEC.read_text()):
-        blocks.append(lift_block(world, manifest, entry))
-        print(entry['id'], {k: v for k, v in blocks[-1].items() if k not in ('rise', 'moved')})
-    if args.city_upgrade:
-        print('city-upgrade', lift_city_upgrade(args.city_upgrade, blocks))
-    # Patch only the changed byte counts so the rest of the manifest stays byte-identical.
     for chunk in manifest['chunks']:
         if chunk['bytes'] != before[chunk['file']]:
             old = f'"file":"{chunk["file"]}","bytes":{before[chunk["file"]]}'
@@ -276,6 +262,31 @@ def main():
                 raise ValueError(f'Cannot locate {chunk["file"]} in the manifest')
             text = text.replace(old, f'"file":"{chunk["file"]}","bytes":{chunk["bytes"]}')
     manifest_path.write_text(text)
+
+
+def apply(world, fix, city_upgrade=None):
+    """Fix step for fixes/block-lifts.json (see pipeline/fixes.py)."""
+    world = Path(world)
+    manifest = json.loads((world/'manifest.json').read_text())
+    before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
+    blocks = []
+    for entry in fix['places']:
+        blocks.append(lift_block(world, manifest, entry))
+        print(entry['id'], {k: v for k, v in blocks[-1].items() if k not in ('rise', 'moved')})
+    if city_upgrade:
+        print('city-upgrade', lift_city_upgrade(city_upgrade, blocks))
+    patch_bytes(world, manifest, before)
+    return f'{len(blocks)} blocks'
+
+
+def main():
+    """Standalone run without the bakedFixes marker; `--city-upgrade` also lifts public/city-upgrade."""
+    from fixes import load
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('world', type=Path)
+    parser.add_argument('--city-upgrade', type=Path, help='public/city-upgrade directory to update with the buildings')
+    args = parser.parse_args()
+    print(apply(args.world, load('block-lifts'), args.city_upgrade))
 
 
 if __name__ == '__main__':

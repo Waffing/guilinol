@@ -3,9 +3,11 @@
 > 状态：现行
 > 负责范围：世界发布包的二进制/JSON 格式：manifest、GL04 分块、树木、PK02 山体、开场包、区域地图与远景建筑。
 > 代码入口：`pipeline/world.py`、`web/src/world.ts`、`web/src/peaks.ts`、`web/src/forest.ts`
-> 最后核对：2026-12-04
+> 最后核对：2026-12-05
 
 静态入口 `world/manifest.json`，version = 4。`bbox` 为请求的南、西、北、东 WGS84 度数；`origin` 为纬经度。沿用 `pipeline/common.py`：原点 (25.280, 110.300)，x 东、z 南，y 为绝对高程，米。`extent` 是向外对齐到 256 m 的 `[minX,minZ,width,depth]`；块列表按 z、x 递增，条目含左上角世界坐标 `x,z`、相对 manifest 的 `file`、落盘 `bytes`。
+
+可选 `bakedFixes` 为字符串数组，列出已烘焙进本包的世界数据修补名（`pipeline/fixes/<名字>.json`，见[地标和街道生成约定](landmark-pipeline.md)「世界数据修补」），由 `pipeline/fixes.py apply` 追加。客户端里正在退役的运行时补丁看到自己的名字就跳过。
 
 扩区发布包另有 `world/opening.bin`，供浏览器在完整清单到达前显示所选机位。56 字节文件头依次为 ASCII `GLF1`、4 个 float64 的 bbox、4 个 int32 的 extent，以及 1 个 uint32 的采样间距（米），数值均为小端。随后是按 z、x 顺序排列的 int16 分米高程，两端都包含边界样点，余下为烘焙地表 PNG。当前采样间距 64 m。已有扩区 world 可运行 `uv run --locked python pipeline/peak_sectors.py public/world` 补建此文件，再构建前端以生成对应的预加载链接。
 
@@ -51,7 +53,7 @@
 
 陆地在 1.15R 内将高于山脚的 DEM 压到低地高程，在 1.15–1.8R 间用三次 smoothstep 恢复原地形；R 取当地轮廓射线半径与全圈平均半径中的较大者。低于山脚的地面不抬高，湿点不参与削平或山体高度回写，保留原水面与河床。第 3 段取陆地底面与所有近景三角面在 4 m 格点的最高交点，分米取整；`overview.heights` 从该面（湿点取水面）每 32 m 采样。绘制时使用同格式的 `overview.underlay` 和块尾底面，上方叠独立带山脚的网格。步行在山峰 600 m 内使用近景网格做侧向碰撞。
 
-步行仅在附近 384 m 内挂地形碰撞；未加载块取 overview，不能用作安全落脚点。每次水平运动查目标位置最近 4 m 格点，段 4 减段 3 超过 5 分米则拒绝入水，除非该点有段 10 桥面且脚底不在桥面以下。桥面沿 OSM 桥梁道路生成，端点高程从岸上取样，沿线线性插值，湿区桥面至少水面加 2 m，然后逐块裁切。冻结旧城区块里桥头悬空的步行桥，登记在 `pipeline/bridge-landings.json`，用 `uv run --locked python pipeline/bridge_landings.py WORLD_DIR` 叠加到已发布世界：两端与端点的步行面齐平（有路面或人行道覆盖时取其顶面，否则取地面），跨中不低于水面加 2 m、干地加 12 cm，坡度不超过 10%，只改对应块的段 10 和清单字节数。
+步行仅在附近 384 m 内挂地形碰撞；未加载块取 overview，不能用作安全落脚点。每次水平运动查目标位置最近 4 m 格点，段 4 减段 3 超过 5 分米则拒绝入水，除非该点有段 10 桥面且脚底不在桥面以下。桥面沿 OSM 桥梁道路生成，端点高程从岸上取样，沿线线性插值，湿区桥面至少水面加 2 m，然后逐块裁切。冻结旧城区块里桥头悬空的步行桥，登记在 `pipeline/fixes/bridge-landings.json`，用 `uv run --locked python pipeline/fixes.py apply WORLD_DIR --only bridge-landings` 叠加到已发布世界：两端与端点的步行面齐平（有路面或人行道覆盖时取其顶面，否则取地面），跨中不低于水面加 2 m、干地加 12 cm，坡度不超过 10%，只改对应块的段 10 和清单字节数。
 
 4 m 步行高度场在干点取段 3、湿点取段 4，再以同位置 8 m 渲染三角面的插值高程为下限（含块边拼接）。细分沿相同的三角形对角线，因此岸边干湿交界不会在可见地面下方形成落脚面。河床原始值仍用于水深判定。验收用独立向下射线仅与已加载细块地面 mesh 求交，记录脚底减渲染面高程；缺失射线交点或低于渲染面超过 0.15 m 都失败。
 

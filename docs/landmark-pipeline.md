@@ -1,9 +1,9 @@
 # 地标和街道生成约定
 
 > 状态：现行
-> 负责范围：地标 GLB 生成、打包、配置字段与承重底面审计的约定
-> 代码入口：`pipeline/landmarks.json`、`pipeline/landmarks/`、`pipeline/pack_landmarks.py`、`pipeline/audit_grounding.py`
-> 最后核对：2026-12-04
+> 负责范围：地标 GLB 生成、打包、配置字段、承重底面审计，以及世界数据修补（`pipeline/fixes/`）的格式与迁移规则
+> 代码入口：`pipeline/landmarks.json`、`pipeline/landmarks/`、`pipeline/pack_landmarks.py`、`pipeline/audit_grounding.py`、`pipeline/fixes.py`、`pipeline/fixes/`
+> 最后核对：2026-12-05
 
 `pipeline/landmarks.json` 管运行时资源，`pipeline/landmark-refs.json` 只管照片参考。`anchor` 使用 `[经度,纬度]` 或 `node/123`、`way/123`、`relation/123`；模型本地坐标 x 向东、y 向上、z 向南，单位米，原点落在地面。`rotation` 单位度，绕 y 轴。`replace` 接受 Overture UUID / OSM 要素键数组，或 `{"polygon":[[经度,纬度],…]}`。`replacePolygons` 是额外的经纬度环，用来清掉模型实际占住、但对应 OSM 面比模型大的房子。线状的桥写进 `replace` 后不再生成程序化桥面。`flatten` 为 `{"polygon":[…],"elevation":绝对高程米}`。
 
@@ -28,3 +28,111 @@
 薄窗板或招牌与背墙的每个顶点投影均重合时，底部 0.50 m 内的饰面按贴墙距离复核，报告记录背墙编号和实测间隙。背墙继续接受基础检查。东西巷全域使用同一套承重及挂墙判定。
 
 运行时由 `web/src/landmarks.ts` 按与地标包围球的距离决定加载和卸载。在 iOS 触发贴图预算后，普通地标与带 `farRadius` 的地标均使用较小范围，近处碰撞支撑仍可优先加载。阈值和线上复核口径见[性能预算](perf-budget.md)第 5 节。
+
+## 世界数据修补（`pipeline/fixes/`）
+
+世界数据的缺陷（桥头悬空、街块下沉、路沿把车道挤窄、行道树太密等）在管线里修，烘焙进世界包，不在客户端加载后再补。每一类修补是一个数据文件加一个处理步骤：
+
+- 数据文件 `pipeline/fixes/<名字>.json`：要修哪些地方、参数是多少。非程序员和标注工具（IDOK-932）只改这里。
+- 处理步骤 `pipeline/<模块>.py`：读数据文件、改世界目录里的分块。模块导出 `apply(world: Path, fix: dict) -> str`，只改它负责的分块文件和清单里这些分块的 `bytes`，其余字节保持不变。
+- 登记 `pipeline/fixes.py` 的 `STEPS`：按列表顺序执行，名字和数据文件名一一对应。
+
+```sh
+uv run --locked python pipeline/fixes.py check                 # 校验全部数据文件
+uv run --locked python pipeline/fixes.py list                  # 列出修补、地点和 issue
+uv run --locked python pipeline/fixes.py apply WORLD_DIR       # 按 STEPS 顺序全部执行
+uv run --locked python pipeline/fixes.py apply WORLD_DIR --only bridge-landings
+npm run test:fixes                                             # check + 格式单元测试
+```
+
+`apply` 每执行完一类，就把名字追加到清单的 `bakedFixes`（见[分块格式](chunk-format.md)）。已登记的修补再次执行会跳过，同一个包不会被修两次。
+
+### 数据文件格式
+
+```json
+{
+  "fix": "bridge-landings",
+  "class": "B",
+  "step": "bridge_landings",
+  "summary": "冻结旧城区块里桥头悬空的步行桥：两端落到步行面……",
+  "crs": "lonlat",
+  "params": {},
+  "places": [
+    {
+      "id": "aiqingdao-west-south",
+      "issue": "IDOK-1019",
+      "note": "象山公园爱情岛西侧步行桥（南）……",
+      "osm": "way/230580625",
+      "tiles": ["101_42"],
+      "geometry": {"type": "LineString", "coordinates": [[110.2981, 25.2702], [110.2983, 25.2705]]},
+      "params": {"width": 3}
+    }
+  ]
+}
+```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `fix` | 是 | 等于文件名（不含 `.json`），小写单词用 `-` 连接 |
+| `class` | 是 | `A`＝规则性修补（全城按同一规则处理，`places` 可为空，只放例外）；`B`＝按地点的手工数据（至少一个地点） |
+| `step` | 是 | `pipeline/` 下处理步骤的模块名，须与 `STEPS` 一致 |
+| `summary` | 是 | 一句中文：修什么问题、修成什么样 |
+| `crs` | 否 | 坐标系。`lonlat`（默认）＝ WGS84 `[经度,纬度]`；`world`＝世界米制 `[x,z]`，x 向东、z 向南，原点同 `pipeline/common.py`（25.280°N, 110.300°E）。手工标注用 `lonlat`；从世界包算出来的数据可用 `world` |
+| `params` | 否 | 整类共用参数，键名和单位由处理步骤的文档字符串规定 |
+| `places[].id` | 是 | 文件内唯一，小写单词用 `-` 连接，改名视同删除再新增 |
+| `places[].issue` | 是 | 发现问题的 issue，如 `IDOK-1019` |
+| `places[].note` | 是 | 中文说明：这里原来是什么样、为什么要修 |
+| `places[].osm` | 二选一 | 目标要素 `node/…`、`way/…`、`relation/…` |
+| `places[].geometry` | 二选一 | GeoJSON 几何（`Point`、`LineString`、`Polygon` 及其 `Multi*`），坐标按 `crs`，可带第三维高程（米） |
+| `places[].tiles` | 否 | 涉及的分块，`"列_行"`，与分块文件名相同，便于查找和审核 |
+| `places[].params` | 否 | 该地点的参数，覆盖整类的 `params` |
+
+`fixes.py check` 拒绝未知字段、重复 `id`、经纬度写反或把米当经纬度的坐标、没登记到 `STEPS` 的文件。每个处理步骤在文档字符串里写清 `params` 的键、单位和默认值。
+
+### 现有修补
+
+| 名字 | 类 | 步骤 | 内容 |
+|---|---|---|---|
+| `block-lifts` | B | `block_lifts.py` | 街块内部比四周人行道低时，抬到街面高度（IDOK-892） |
+| `bridge-landings` | B | `bridge_landings.py` | 冻结旧城区块里桥头悬空的步行桥，两端落到步行面（IDOK-1019） |
+
+### 运行时补丁的迁移
+
+`web/src/` 根目录还有一批历史上的运行时补丁（客户端加载分块后再修）。它们按下表迁到 `pipeline/fixes/`，迁完删除客户端文件，并从本表删除对应行。C 类保留在客户端，原因写在表里。
+
+| 客户端文件 | 修什么 | 类 | 迁移去向 |
+|---|---|---|---|
+| `ground-repair.ts` | 人行横道 U 形缺口、路面碎条、桥面缝、悬空桥台（规则，每块都跑）；人民路、王城、解放东路 103_38 四块的手工坡度 | A＋B | 规则拆成通用步骤；四块的坡度做成数据文件 |
+| `merge-gaps.ts` | 南环路双幅并单幅处的裸地（99_42） | B | 并入 `ground-repair` 迁移 |
+| `tree-thinning.ts`、`tree-keep.json` | 按树冠间距疏伐行道树，保留 460 棵 OSM 实测树 | A | 疏伐步骤，`tree-keep` 转为例外数据 |
+| `side-road-mouths.ts`、`.json` | OSM 支路差几米没接上主路，路沿和绿篱把路口堵死（29 处） | A | 通用步骤，扫描结果作为数据 |
+| `corner-pits.ts` | 路口 `clear` 圆咬掉人行道转角 | A | 通用步骤 |
+| `seam-crossings.ts` | 分块边界上的斑马线被切成两半 | A | 烘焙进路面标线 |
+| `rail-bike-clearance.ts` | 铁路限界里的共享单车 | A | 并入 `railway_parking.py` 过滤 |
+| `verge-pinches.ts` | 翠竹路建筑把非机动车道挤到 0.36 m（93_45） | B | 数据文件 |
+| `verge-notches.ts` | 中山中路 101_39 绿化带缺口 | B | 数据文件 |
+| `aligned-crossings.ts` | 丽君路 × 信义路斑马线偏 11 m | B | 数据文件 |
+| `jiefang-stairs.ts` | 解放桥东头台阶被打成平板、人行道伸进临江路 | B | 数据文件 |
+| `lize-median.ts` | 丽泽桥西桥头中央护栏断开 | B | 数据文件 |
+| `ximen-bridge.ts`、`xinyi-bridge.ts`、`nanzhou-bridge.ts` | 桥面铺装、桥上的树和桥口障碍 | B | 数据文件 |
+| `yangqiao-deck.ts` | 阳桥桥面坡度和河道切口（数据已在 `pipeline/data/landmarks/`） | B | 改为烘焙几何 |
+| `yueya-slope.ts` | 月牙山下龙隐路路肩和树 | B | 数据文件 |
+| `minzu-underpass.ts` | 民主路铁路箱涵的墙、顶和洞口 | B | 数据文件或地标模型 |
+| `shizijie-kerb.ts`、`.json`、`shizijie-zone.ts` | 十字街四角的非机动车道残段、多余的斑马线和信号灯 | B | 数据文件（JSON 已由 `shizijie_kerb.py` 生成） |
+| `legacy-hidden.ts`、`.json` | 冻结后新增地标里残留的普通建筑 | B | 烘焙时直接去掉这些建筑 |
+| `zhongshan-north.ts`（树的部分） | 中山中学北校区里的普通行道树 | B | 数据文件；校园范围仍供无人机返航使用 |
+| `outer-osmanthus.ts` | 解放东路、中山中路人行道外沿多出的一排桂花 | B | 重新烘焙两条路的树后删除 |
+| `landmark-additions.ts` | 世界包打包后才建模的地标 | B | 下一次打包写进清单后删除 |
+| `crossing-openings.ts` | 斑马线穿过的中央隔离带开口 | C | 斑马线位置仍由客户端 `road-markings.ts` 决定；斑马线烘焙后改为 A |
+| `wall-occlusion.ts`、`static-freeze.ts`、`river-bridge-paving.ts` | 按相机剔除、矩阵冻结、合并绘制 | C | 依赖相机或属于渲染优化，不是数据修补 |
+| `station-*.ts`、`platform-*.ts`、`curb-returns.ts`、`crossing-panels.ts`、`crossing-profile.ts`、`roadbed-clearance.ts` | 按管线输出的车站、站台、路口坡度数据生成几何 | C | 输入已是管线数据，不是补丁 |
+| `road-barriers.ts`、`median-rails.ts`、`road-divider-profiles.ts`、`ground-stairwells.ts` | 护栏碰撞、隔离带、楼梯井 | C | 运行时生成和碰撞；其中的单块修补随 `ground-repair` 迁移 |
+
+每迁一项的步骤：
+
+1. 写数据文件和处理步骤，登记到 `STEPS`，`npm run test:fixes` 通过。
+2. 在当前固定版本的世界包上执行 `fixes.py apply WORLD_DIR --only <名字>`，发布新世界包。
+3. 对应的客户端补丁先改为：清单 `bakedFixes` 含这个名字时跳过。世界包和客户端谁先上线都不会修两次或漏修。
+4. 新世界包上线后，删除客户端文件，清理引用它的文档。验收：同机位截图前后一致，`verify:walk`、`verify:ride` 通过，首次进入的加载耗时不劣于 main。
+
+以后新发现的数据问题默认在这里修。确实需要在客户端处理的（依赖玩家、车流、时间、设备档位等运行时状态），PR 描述里写明为什么不能放管线，并在上表 C 类登记。
