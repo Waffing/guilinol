@@ -4,7 +4,9 @@ Downtown tiles are copied byte for byte from the published core (legacy_core.py)
 landmark added later cannot drop the generic buildings its `replace` list names. Their
 walls then share planes with the model and z-fight (IDOK-727: People's Hospital windows
 flickered at night). The client hides the listed parts while the world manifest carries
-the landmark; see web/src/legacy-hidden.ts.
+the landmark; see web/src/legacy-hidden.ts. The same lists go to
+pipeline/fixes/legacy-hidden.json, which bakes them into the pack as
+manifest `hiddenParts` (legacy_hidden_parts.py).
 
 Rule as in features.buildings(): a part more than 40 % inside the model footprint
 (or a lot listed in `replacePolygons`) goes.
@@ -27,6 +29,32 @@ from legacy_core import EXPANDED_DIGEST, Downtown, cached_archive
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'web' / 'src' / 'legacy-hidden.json'
+FIX = ROOT / 'pipeline' / 'fixes' / 'legacy-hidden.json'
+
+
+def tile_key(key):
+    x, z = map(int, key.split(','))
+    return f'{(x + 26880) // CHUNK}_{(z + 9984) // CHUNK}'
+
+
+def fix_file(hidden):
+    """pipeline/fixes/legacy-hidden.json for the `hidden` table (landmark -> "x,z" -> [index, seed])."""
+    landmarks = {entry['id']: entry for entry in json.loads((ROOT / 'pipeline' / 'landmarks.json').read_text())}
+    places = [{
+        'id': landmark.replace('_', '-'),
+        'issue': 'IDOK-727',
+        'note': f'{landmarks[landmark]["name"]}：地标晚于冻结旧城区块建模，块里还留着 {sum(map(len, tiles.values()))} 个普通建筑部件，墙面和模型重叠闪烁。',
+        'tiles': [tile_key(key) for key in tiles],
+        'geometry': {'type': 'Point', 'coordinates': landmarks[landmark]['anchor']},
+        'params': {'landmark': landmark, 'parts': tiles},
+    } for landmark, tiles in hidden.items()]
+    return {
+        'fix': 'legacy-hidden',
+        'class': 'B',
+        'step': 'legacy_hidden_parts',
+        'summary': '冻结旧城区块里、晚建地标范围内残留的普通建筑：在清单分块条目里标为 hiddenParts，客户端不画也不建碰撞（不删部件，序号不变）。',
+        'places': places,
+    }
 
 
 def solids(raw):
@@ -107,6 +135,7 @@ def main():
                     break
     hidden.update(additions_outside(known, inner))
     OUTPUT.write_text(json.dumps(hidden, separators=(',', ':')) + '\n')
+    FIX.write_text(json.dumps(fix_file(hidden), ensure_ascii=False, indent=2) + '\n')
     for landmark, tiles in hidden.items():
         print(landmark, {tile: len(parts) for tile, parts in tiles.items()})
 

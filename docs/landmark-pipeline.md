@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：地标 GLB 生成、打包、配置字段、承重底面审计，以及世界数据修补（`pipeline/fixes/`）的格式与迁移规则
-> 代码入口：`pipeline/landmarks.json`、`pipeline/landmarks/`、`pipeline/pack_landmarks.py`、`pipeline/audit_grounding.py`、`pipeline/fixes.py`、`pipeline/fixes/`、`pipeline/verge_notches.py`、`pipeline/world-steps/0002-fixes.json`、`web/src/baked-fixes.ts`
+> 代码入口：`pipeline/landmarks.json`、`pipeline/landmarks/`、`pipeline/pack_landmarks.py`、`pipeline/audit_grounding.py`、`pipeline/fixes.py`、`pipeline/fixes/`、`pipeline/verge_notches.py`、`pipeline/legacy_hidden_parts.py`、`pipeline/world-steps/0002-fixes.json`、`web/src/baked-fixes.ts`
 > 最后核对：2026-12-06
 
 `pipeline/landmarks.json` 管运行时资源，`pipeline/landmark-refs.json` 只管照片参考。`anchor` 使用 `[经度,纬度]` 或 `node/123`、`way/123`、`relation/123`；模型本地坐标 x 向东、y 向上、z 向南，单位米，原点落在地面。`rotation` 单位度，绕 y 轴。`replace` 接受 Overture UUID / OSM 要素键数组，或 `{"polygon":[[经度,纬度],…]}`。`replacePolygons` 是额外的经纬度环，用来清掉模型实际占住、但对应 OSM 面比模型大的房子。线状的桥写进 `replace` 后不再生成程序化桥面。`flatten` 为 `{"polygon":[…],"elevation":绝对高程米}`。
@@ -121,7 +121,7 @@ npm run test:fixes                                             # check + 格式�
 | `nanzhou-bridge.ts` | 桥口的花池、树池、单车；桥上的树 | B | 已烘焙 `street-clearance`、`tree-removals` |
 | `minzu-underpass.ts` | 民主路铁路箱涵：清掉桥下杂物；箱涵墙、顶、洞口 | B | 清理已烘焙 `street-clearance`；箱涵几何待迁 5：改地标模型 |
 | `shizijie-kerb.ts`、`.json`、`shizijie-zone.ts` | 十字街四角的非机动车道残段、多余的斑马线和信号灯 | B | 四角铺装已烘焙 `shizijie-corners`（路沿护栏、核心范围仍由客户端读 JSON）；`shizijie-zone.ts` 的斑马线和信号灯抑制在街道 worker，待迁 1 |
-| `legacy-hidden.ts`、`.json` | 冻结后新增地标里残留的普通建筑 | B | 待迁 4：烘焙时直接去掉这些建筑。要先查清建筑的部件序号还被哪些模块引用（城建升级、渲染批次），删掉会让序号整体移位 |
+| `legacy-hidden.ts`、`.json` | 冻结后新增地标里残留的普通建筑 | B | 已烘焙 `legacy-hidden`：不删部件，在清单块条目写 `hiddenParts`（城建升级覆盖、`buildingColliderRings`、悬空基础、打包顶点区间都按部件序号对应，删掉会整体移位）；`pipeline/legacy_hidden.py` 同时生成客户端表和数据文件 |
 | `lize-median.ts` | 丽泽桥西桥头中央护栏断开 | B | 待迁 5：护栏可烘焙进装饰，但街道 worker 还用它的支撑线算护栏底高，要一起改 |
 | `yangqiao-deck.ts` | 阳桥桥面坡度和河道切口（数据已在 `pipeline/data/landmarks/`） | B | 待迁 5：改为烘焙几何 |
 | `yueya-slope.ts` | 月牙山下龙隐路路肩和树 | B | 待迁 5：改山体和地形数据（山体在 `peaks` worker 里改） |

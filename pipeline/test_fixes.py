@@ -145,3 +145,31 @@ class EditorStepsTest(unittest.TestCase):
         bad['places'][0]['params']['kind'] = 'weapon'
         with self.assertRaises(map_marks.MarkError):
             map_marks.marks(bad)
+
+
+class LegacyHiddenTest(unittest.TestCase):
+    def test_fix_matches_client_table(self):
+        from pathlib import Path
+        table = json.loads((Path(__file__).parents[1]/'web/src/legacy-hidden.json').read_text())
+        fix = fixes.load('legacy-hidden')
+        self.assertEqual({p['params']['landmark']: p['params']['parts'] for p in fix['places']}, table)
+
+    def test_marks_matching_seeds_only(self):
+        import gzip
+        import struct
+        import tempfile
+        from pathlib import Path
+        import legacy_hidden_parts
+        folder = Path(tempfile.mkdtemp())
+        parts = json.dumps([[[0, 0, [], 1, 1, 11], [0, 0, [], 1, 1, 22], [0, 0, [], 1, 1, 33]], []]).encode()
+        head = b'GL04' + struct.pack('<3I', 0, 0, len(parts)) + bytes(8 + 16900)
+        (folder/'0_0.glc').write_bytes(gzip.compress(head + parts))
+        manifest = {'landmarks': [{'id': 'late'}], 'chunks': [{'x': 0, 'z': 0, 'file': '0_0.glc', 'bytes': 9}]}
+        (folder/'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')))
+        fix = {'places': [{'params': {'landmark': 'late', 'parts': {'0,0': [[0, 11], [1, 99], [2, 33]]}}},
+                          {'params': {'landmark': 'absent', 'parts': {'0,0': [[1, 22]]}}}]}
+        self.assertEqual(legacy_hidden_parts.apply(folder, fix), '2 parts hidden in 1 tiles')
+        text = (folder/'manifest.json').read_text()
+        self.assertIn('"file":"0_0.glc","bytes":9,"hiddenParts":[0,2]}', text)
+        legacy_hidden_parts.apply(folder, fix)
+        self.assertEqual((folder/'manifest.json').read_text(), text)
