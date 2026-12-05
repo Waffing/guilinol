@@ -100,7 +100,7 @@ export let modeSwitchBlocked:()=>string=()=>''
 export function setPaused(on:boolean){paused=on}
 import {mountDevHud} from './ui/hud-dev'
 import {armOrientationGate} from './ui/orientation'
-import {mountStats} from './ui/stats'
+import {countStatsFrame, mountStats} from './ui/stats'
 import {mountHotkeys} from './ui/hotkeys'
 import {mountLazyTianyuanMifen} from './mifen/entry'
 import {mountLazyXiaoxianggang} from './xiaoxianggang/entry'
@@ -1883,6 +1883,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   function animate(now:number){
     if(glGuard.lost)return
     const start=performance.now()
+    countStatsFrame()
     geoTick()
     // Resizing clears the canvas, so a resized frame still renders while paused.
     const resized=viewport.sync()

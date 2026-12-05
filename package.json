@@ -142,6 +142,7 @@
     "bench:rt": "node scripts/rt-load.mjs",
     "audit:station-road-grades": "tsx scripts/audit-station-road-grades.ts",
     "verify:fishing:suspend": "node scripts/verify-fishing-suspend.mjs",
+    "check:raf": "node scripts/check-raf.mjs && node --test scripts/check-raf-test.mjs",
     "docs:check": "node scripts/docs-check.mjs"
   },
   "dependencies": {

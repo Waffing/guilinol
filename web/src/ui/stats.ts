@@ -22,6 +22,10 @@ function speed(bytesPerSecond: number) {
   return `${Math.round(bytesPerSecond)} B/s`
 }
 
+let tickFps: (() => void) | undefined
+/** Counts one browser frame for the FPS chip. The main loop calls this on every animation callback, paused frames included. */
+export function countStatsFrame() { tickFps?.() }
+
 export function mountStats() {
   const chip = document.createElement('div')
   chip.className = 'hud-stats'
@@ -80,8 +84,8 @@ export function mountStats() {
       // 调试开关可在运行中切（控制台改 body[data-debug]、量测脚本还原玩家视角），半秒内跟上。
       if (shownDev !== debugHud()) { syncVisibility(); paintMp() }
     }
-    requestAnimationFrame(loop)
   }
+  tickFps = loop
 
   try {
     const observer = new PerformanceObserver(list => {
@@ -141,7 +145,6 @@ export function mountStats() {
   paintFps()
   paintNet()
   syncVisibility()
-  requestAnimationFrame(loop)
   return chip
 }
 import {registerPageUI} from '../capture-page'

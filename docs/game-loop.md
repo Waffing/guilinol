@@ -54,6 +54,35 @@ Walker 落点或控制权重置时，会丢弃本帧未执行的子步，同时�
 | `render` | 场景、相机、模拟快照 | 插值后的展示变换、画面 |
 | `ui` | 已完成的状态与指标 | HUD、界面；操作以命令送回输入端 |
 
+## 状态所有权
+
+下表列出每帧会被多个系统读到的状态。只有拥有者直接写；其他系统通过右列的入口提出改动，不直接改字段。新增跨系统状态时在这里补一行。
+
+| 状态 | 拥有者 | 其他系统怎么改 |
+|---|---|---|
+| 角色位置、朝向、载具档位、刚体 | `player`（`walk/index.ts` 的 walker） | `walker.enter` / `leave` 落点，`walker.drive` / `releaseDrive` / `face` 下达移动命令；`walk.tick` 只供验收单步 |
+| Rapier 世界与固定步快照 | `physics`（walker 的物理阶段） | 不直接调 `world.step()`；需要额外步进时走 walker 的步进请求 |
+| 直升机、公交、出租车、拼车阶段 | `player`（各自的 `tick`） | 各模块的上车、下车、取消入口；拼车接管期间 walker 不推进 |
+| 街道交通车辆、信号灯时钟 | `traffic`（`traffic/index.ts`、`citySignalClock`） | 通过 blocker、`useTrafficSolids` 等查询接口读；执勤交通经 `dutyTraffic.step` 的参数影响 |
+| 人群、骑手、执勤警员展示 | `npc` | 警员状态由执勤任务回调 `setJiefangState` 设置 |
+| 玩法状态（任务、商店、通缉、试驾、提示） | `gameplay`（`game/state.ts`） | `setMission`、`setActiveShop`、`setPrompt` 等 setter，再由 `onState` 广播 |
+| 成就进度 | `gameplay`（`achievements.tick`） | 只喂每帧观测值，结算走服务端 |
+| 展示相机 | `camera`；拼车、直升机、无人机、执勤剧情可在本帧覆盖 | 镜头锁和接管经各玩法自身入口；不要在 `camera` 之外另建跟随 |
+| 分块加载队列、渲染距离 | `stream` | `stream.setRenderRange`，传送和开场就绪检查直接驱动加载 |
+| 城市时钟、天气、画质档位 | `env`（`clock`、`gfx`） | 只读；调试面板改画质走 `gfx` 的设置入口 |
+| 调试状态行、FPS 角标 | `ui` 与帧胶水 | 只读其他系统的指标 |
+
+## 动画循环白名单
+
+`npm run check:raf` 统计 `web/src` 中直接调用 `requestAnimationFrame` 或 `setAnimationLoop` 的文件和次数，与 `scripts/check-raf.mjs` 的白名单比对。新文件出现调用、或已登记文件的次数增加时失败；次数减少时提醒收紧上限。白名单分四类：
+
+- `main`：只有 `shader-warmup.ts` 的 `glGuard` 持有主循环的 `setAnimationLoop`。
+- `screen`：封面、开场影片、捏人台、牌桌、看鱼弹窗。它们用独立画布或渲染器，只在主循环不画城市或弹窗打开时运行，关闭即停。
+- `bounded`：有时长或队列上限的短循环，例如金额滚动、地标解码队列、分块时间切片。`play/index.ts` 的 `flyCamera` 镜头过渡会写主相机，待迁入 `camera`。
+- `once`：只等一两帧，用于加 class、聚焦、量布局或合并重绘。
+
+FPS 角标不再自开循环：主循环每次回调先调用 `countStatsFrame()`（暂停帧也计数），再进入早退判断。
+
 ## 步长与计时
 
 - 每步 `fixedStep = 1/60` 秒，每帧最多 `maxSteps = 6` 步。单帧超过 0.1 秒的增量不计入模拟，不在后续帧追赶。不要在迁移后的系统里用第二个累加器再推一次物理。
@@ -67,6 +96,7 @@ Walker 落点或控制权重置时，会丢弃本帧未执行的子步，同时�
 node --import tsx --test web/src/game-loop.test.mjs
 node --import tsx scripts/verify-drive-timestep.mjs
 npm run docs:check
+npm run check:raf
 ```
 
 调度器测试验证 30 Hz 与 120 Hz 在 10 秒内均推进 600 步、长帧最多补 6 步，以及执行顺序、插值系数和计时求和。步数一致不能替代整车输入回放的终点误差验收。
