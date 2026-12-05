@@ -1,0 +1,270 @@
+{
+  "fix": "landmark-additions",
+  "class": "B",
+  "step": "landmark_additions",
+  "summary": "世界包打包之后才建好的地标：把它们的条目写进清单的 landmarks（已有同 id 的不动）。",
+  "crs": "world",
+  "places": [
+    {
+      "id": "xinyi-bridge",
+      "issue": "IDOK-683",
+      "note": "信义桥：地标模型晚于锚点世界包，清单里没有这一项。",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -1879.63,
+          276.89
+        ]
+      },
+      "params": {
+        "entry": {
+          "id": "xinyi_bridge",
+          "name": "信义桥",
+          "file": "landmarks/xinyi_bridge.glb",
+          "position": [
+            -1879.63,
+            146.1,
+            276.89
+          ],
+          "rotation": 82.746,
+          "collision": "mesh",
+          "lods": [
+            "lod0",
+            "lod1"
+          ],
+          "sphere": [
+            1.282,
+            7.053,
+            0,
+            27.312
+          ],
+          "bytes": 39908
+        }
+      }
+    },
+    {
+      "id": "ximen-bridge",
+      "issue": "IDOK-684",
+      "note": "西门桥：地标模型晚于锚点世界包，清单里没有这一项。",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -1938.583,
+          694.996
+        ]
+      },
+      "params": {
+        "entry": {
+          "id": "ximen_bridge",
+          "name": "西门桥",
+          "file": "landmarks/ximen_bridge.glb",
+          "position": [
+            -1938.583,
+            146.1,
+            694.996
+          ],
+          "rotation": 21.93,
+          "collision": "mesh",
+          "lods": [
+            "lod0",
+            "lod1"
+          ],
+          "sphere": [
+            -0.75,
+            6.156,
+            0,
+            48.265
+          ],
+          "bytes": 62224
+        }
+      }
+    },
+    {
+      "id": "nanzhou-bridge",
+      "issue": "IDOK-795",
+      "note": "南洲大桥：地标模型晚于锚点世界包，清单里没有这一项。",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          1891.4,
+          -4376.5
+        ]
+      },
+      "params": {
+        "entry": {
+          "id": "nanzhou_bridge",
+          "name": "南洲大桥",
+          "file": "landmarks/nanzhou_bridge.glb",
+          "position": [
+            1891.4,
+            146.1,
+            -4376.5
+          ],
+          "rotation": -19.606,
+          "collision": "mesh",
+          "lods": [
+            "lod0",
+            "lod1"
+          ],
+          "sphere": [
+            8.75,
+            28.7,
+            0,
+            146.48
+          ],
+          "bytes": 160408
+        }
+      }
+    },
+    {
+      "id": "keshijie",
+      "issue": "IDOK-774",
+      "note": "客世界：地标模型晚于锚点世界包，清单里没有这一项。",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          704.613,
+          2034.562
+        ]
+      },
+      "params": {
+        "entry": {
+          "id": "keshijie",
+          "name": "客世界",
+          "file": "landmarks/keshijie.glb",
+          "position": [
+            704.613,
+            154,
+            2034.562
+          ],
+          "rotation": 0,
+          "collision": "mesh",
+          "lods": [
+            "lod0",
+            "lod1"
+          ],
+          "sphere": [
+            2,
+            15.435,
+            6.95,
+            130.438
+          ],
+          "bytes": 74960
+        }
+      }
+    },
+    {
+      "id": "zhongshan-north",
+      "issue": "IDOK-668",
+      "note": "桂林市中山中学（城北校区）：地标模型晚于锚点世界包，清单里没有这一项。",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          1284.41,
+          -6315.987
+        ]
+      },
+      "params": {
+        "entry": {
+          "id": "zhongshan_north",
+          "name": "桂林市中山中学（城北校区）",
+          "file": "landmarks/zhongshan_north.glb",
+          "position": [
+            1284.41,
+            161.51,
+            -6315.987
+          ],
+          "rotation": 0,
+          "collision": "mesh",
+          "lods": [
+            "lod0",
+            "lod1",
+            "lod2"
+          ],
+          "sphere": [
+            0.053,
+            6.737,
+            -1.448,
+            166.503
+          ],
+          "bytes": 1615960
+        }
+      }
+    },
+    {
+      "id": "wulidian-market",
+      "issue": "IDOK-931",
+      "note": "五里店果蔬批发市场：地标模型晚于锚点世界包，清单里没有这一项。",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          2647.334,
+          3483.081
+        ]
+      },
+      "params": {
+        "entry": {
+          "id": "wulidian_market",
+          "name": "五里店果蔬批发市场",
+          "file": "landmarks/wulidian_market.glb",
+          "position": [
+            2647.334,
+            150,
+            3483.081
+          ],
+          "rotation": 0,
+          "collision": "mesh",
+          "lods": [
+            "lod0",
+            "lod1"
+          ],
+          "sphere": [
+            -14.4,
+            7.275,
+            9.05,
+            372.099
+          ],
+          "bytes": 137176
+        }
+      }
+    },
+    {
+      "id": "guilin-seventeen",
+      "issue": "IDOK-895",
+      "note": "桂林市第十七中学：地标模型晚于锚点世界包，清单里没有这一项。",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -2653.776,
+          1412.351
+        ]
+      },
+      "params": {
+        "entry": {
+          "id": "guilin_seventeen",
+          "name": "桂林市第十七中学",
+          "file": "landmarks/guilin_seventeen.glb",
+          "position": [
+            -2653.776,
+            150.726,
+            1412.351
+          ],
+          "rotation": 0,
+          "collision": "mesh",
+          "lods": [
+            "lod0",
+            "lod1",
+            "lod2"
+          ],
+          "sphere": [
+            -5.138,
+            8.346,
+            -1.181,
+            133.614
+          ],
+          "bytes": 1141364
+        }
+      }
+    }
+  ]
+}
