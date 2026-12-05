@@ -100,14 +100,5 @@ def apply(world, fix):
             path.write_bytes(gzip.compress(data[:12] + struct.pack('<I', len(packed)) + data[16:start]
                                            + packed + data[start+size:], compresslevel=5, mtime=0))
             closed += 1
-    _patch_bytes(world)
     return f'{closed} bites closed'
 
-
-def _patch_bytes(world):
-    from block_lifts import patch_bytes
-    manifest = json.loads((world/'manifest.json').read_text())
-    before = {c['file']: c['bytes'] for c in manifest['chunks']}
-    for chunk in manifest['chunks']:
-        chunk['bytes'] = (world/chunk['file']).stat().st_size
-    patch_bytes(world, manifest, before)

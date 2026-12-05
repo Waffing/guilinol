@@ -4,7 +4,8 @@ Data defects (a floating bridge end, a pinched cycle lane, a sunken block)
 are fixed here instead of in the client. Each fix is a JSON file in
 `pipeline/fixes/<name>.json` (format in docs/landmark-pipeline.md, "世界数据修补")
 plus a step module that applies it to a world directory. The steps run in
-the order of STEPS below, after the world is built or on a published pack:
+file-name order (fixes are independent; a fix that must run after another
+gets a name that sorts later), after the world is built or on a published pack:
 
     uv run --locked python pipeline/fixes.py check             # validate every file
     uv run --locked python pipeline/fixes.py list              # fixes, places, issues
@@ -24,14 +25,11 @@ from pathlib import Path
 
 DIR = Path(__file__).with_name('fixes')
 
-# Apply order. A step module exposes `apply(world: Path, fix: dict) -> dict`
-# (a short summary for the log) and must change only tile files and the
-# `bytes` of the chunks it rewrote; `apply` below patches the manifest marker.
-STEPS = [
-    ('block-lifts', 'block_lifts'),
-    ('bridge-landings', 'bridge_landings'),
-    ('verge-notches', 'verge_notches'),
-]
+# A step module exposes `apply(world: Path, fix: dict) -> str` (a short
+# summary for the log) and must change only tile files and the `bytes` of the
+# chunks it rewrote; `apply` below patches the manifest marker. Every
+# fixes/<name>.json is a step; there is no separate list to edit, so fixes
+# added in parallel PRs do not conflict.
 # Fixes already contained in the world-build anchor (world-af68aa42c802, see
 # docs/world-pack.md). A plain `apply` only records them in bakedFixes, because
 # re-running them would apply them twice and bridge-landings needs raw OSM;
@@ -154,16 +152,9 @@ def names():
 
 
 def check():
-    registered = {name for name, _ in STEPS}
+    """Validate every fix file; returns the names in apply order."""
     for name in names():
-        fix = load(name)
-        if name not in registered:
-            raise FixError(f'fixes/{name}.json is not registered in fixes.STEPS')
-        if fix['step'] != dict(STEPS)[name]:
-            raise FixError(f'fixes/{name}.json: step {fix["step"]} != STEPS entry {dict(STEPS)[name]}')
-    missing = registered - set(names())
-    if missing:
-        raise FixError(f'STEPS lists fixes without a data file: {sorted(missing)}')
+        load(name)
     return names()
 
 
@@ -197,11 +188,21 @@ def mark_baked(manifest_text, name):
     return body + sep + field + '}' + manifest_text[len(end):]
 
 
+def sync_bytes(world):
+    """Set each chunk's `bytes` to its file size, leaving the rest of the manifest byte-identical."""
+    from block_lifts import patch_bytes
+    manifest = json.loads((world/'manifest.json').read_text())
+    before = {c['file']: c['bytes'] for c in manifest['chunks']}
+    for chunk in manifest['chunks']:
+        chunk['bytes'] = (world/chunk['file']).stat().st_size
+    patch_bytes(world, manifest, before)
+
+
 def apply(world, only=None):
     world = Path(world)
     manifest_path = world/'manifest.json'
     done = baked(manifest_path.read_text())
-    for name, module in STEPS:
+    for name in names():
         if only and name not in only:
             continue
         if name in done:
@@ -212,7 +213,8 @@ def apply(world, only=None):
             print(f'{name}: contained in the anchor pack, recorded')
             continue
         fix = load(name)
-        summary = importlib.import_module(module).apply(world, fix)
+        summary = importlib.import_module(fix['step']).apply(world, fix)
+        sync_bytes(world)
         manifest_path.write_text(mark_baked(manifest_path.read_text(), name))
         print(f'{name}: {summary}')
 
@@ -220,9 +222,9 @@ def apply(world, only=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest='cmd', required=True)
-    sub.add_parser('check', help='validate every fixes/*.json against the format and STEPS')
+    sub.add_parser('check', help='validate every fixes/*.json against the format')
     sub.add_parser('list', help='print fixes with their places and issues')
-    run = sub.add_parser('apply', help='apply fixes to a world directory in STEPS order')
+    run = sub.add_parser('apply', help='apply fixes to a world directory in file-name order')
     run.add_argument('world', type=Path)
     run.add_argument('--only', action='append', help='fix name; repeatable')
     args = parser.parse_args(argv)

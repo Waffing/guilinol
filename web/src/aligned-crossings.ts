@@ -2,6 +2,9 @@
 // Only the north carriageway's shared node is tagged highway=crossing, so the frozen downtown tiles baked the
 // south zebra 11 m away from it and left the south verge and its fence closed on the OSM line.
 // Applied to the decoded tile, so paint, fences and collision all read the same opening.
+// The tile edit moved to pipeline/fixes/aligned-crossings.json (IDOK-931) and is skipped on packs that list it in
+// bakedFixes. `median` and CROSSING_DIR stay: road-markings.ts paints its median openings at runtime.
+import {bakedFix} from './baked-fixes'
 
 type Pt = [number, number]
 type Path = [number, ...Pt[][]]
@@ -69,6 +72,7 @@ function inBand(ring: readonly Pt[], at: Pt): boolean {
 
 /** Returns replacement paths and decor for the tile, or the originals when the tile has no listed crossing. */
 export function alignCrossings(tile: {x: number; z: number}, paths: Path[], decor: number[][] | undefined): {paths: Path[]; decor: number[][] | undefined} {
+  if (bakedFix('aligned-crossings')) return {paths, decor}
   for (const c of ALIGNED_CROSSINGS) {
     if (tile.x !== c.tile[0] || tile.z !== c.tile[1]) continue
     const local = (p: Pt): Pt => [p[0] - tile.x, p[1] - tile.z]

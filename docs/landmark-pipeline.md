@@ -35,19 +35,19 @@
 
 - 数据文件 `pipeline/fixes/<名字>.json`：要修哪些地方、参数是多少。非程序员和标注工具（IDOK-932）只改这里。
 - 处理步骤 `pipeline/<模块>.py`：读数据文件、改世界目录里的分块。模块导出 `apply(world: Path, fix: dict) -> str`，只改它负责的分块文件和清单里这些分块的 `bytes`，其余字节保持不变。
-- 登记 `pipeline/fixes.py` 的 `STEPS`：按列表顺序执行，名字和数据文件名一一对应。
+- 执行顺序：按数据文件名排序。各类修补互相独立；确需在另一类之后执行的，起一个排在它后面的名字。没有单独的登记表，并行的修补 PR 不会互相冲突。
 
 ```sh
 uv run --locked python pipeline/fixes.py check                 # 校验全部数据文件
 uv run --locked python pipeline/fixes.py list                  # 列出修补、地点和 issue
-uv run --locked python pipeline/fixes.py apply WORLD_DIR       # 按 STEPS 顺序全部执行
+uv run --locked python pipeline/fixes.py apply WORLD_DIR       # 按文件名顺序全部执行
 uv run --locked python pipeline/fixes.py apply WORLD_DIR --only bridge-landings
 npm run test:fixes                                             # check + 格式单元测试
 ```
 
 `apply` 每执行完一类，就把名字追加到清单的 `bakedFixes`（见[分块格式](chunk-format.md)）。已登记的修补再次执行会跳过，同一个包不会被修两次。
 
-线上世界包由世界步骤 `pipeline/world-steps/0002-fixes.json` 自动执行 `fixes.py apply {world}`（构建方式见 IDOK-933 的世界包文档）。锚点包 `af68aa42c802` 已含 `block-lifts`、`bridge-landings`（`fixes.py` 的 `ANCHORED`）：不带 `--only` 时只记入 `bakedFixes`，不重跑；新加的修补都会真正执行。新增一类修补只需加数据文件、处理步骤并登记到 `STEPS`，不用再登记世界步骤。
+线上世界包由世界步骤 `pipeline/world-steps/0002-fixes.json` 自动执行 `fixes.py apply {world}`（构建方式见 IDOK-933 的世界包文档）。锚点包 `af68aa42c802` 已含 `block-lifts`、`bridge-landings`（`fixes.py` 的 `ANCHORED`）：不带 `--only` 时只记入 `bakedFixes`，不重跑；新加的修补都会真正执行。新增一类修补只需加数据文件和处理步骤，不用再登记世界步骤。
 
 客户端用 `web/src/baked-fixes.ts` 的 `bakedFix(名字)` 判断当前包是否已含某个修补（`world.ts` 读清单时调用 `setBakedFixes`）。
 
@@ -79,7 +79,7 @@ npm run test:fixes                                             # check + 格式�
 |---|---|---|
 | `fix` | 是 | 等于文件名（不含 `.json`），小写单词用 `-` 连接 |
 | `class` | 是 | `A`＝规则性修补（全城按同一规则处理，`places` 可为空，只放例外）；`B`＝按地点的手工数据（至少一个地点） |
-| `step` | 是 | `pipeline/` 下处理步骤的模块名，须与 `STEPS` 一致 |
+| `step` | 是 | `pipeline/` 下处理步骤的模块名 |
 | `summary` | 是 | 一句中文：修什么问题、修成什么样 |
 | `crs` | 否 | 坐标系。`lonlat`（默认）＝ WGS84 `[经度,纬度]`；`world`＝世界米制 `[x,z]`，x 向东、z 向南，原点同 `pipeline/common.py`（25.280°N, 110.300°E）。手工标注用 `lonlat`；从世界包算出来的数据可用 `world` |
 | `params` | 否 | 整类共用参数，键名和单位由处理步骤的文档字符串规定 |
@@ -91,15 +91,11 @@ npm run test:fixes                                             # check + 格式�
 | `places[].tiles` | 否 | 涉及的分块，`"列_行"`，与分块文件名相同，便于查找和审核 |
 | `places[].params` | 否 | 该地点的参数，覆盖整类的 `params` |
 
-`fixes.py check` 拒绝未知字段、重复 `id`、经纬度写反或把米当经纬度的坐标、没登记到 `STEPS` 的文件。每个处理步骤在文档字符串里写清 `params` 的键、单位和默认值。
+`fixes.py check` 拒绝未知字段、重复 `id`、经纬度写反或把米当经纬度的坐标。每个处理步骤在文档字符串里写清 `params` 的键、单位和默认值。
 
 ### 现有修补
 
-| 名字 | 类 | 步骤 | 内容 |
-|---|---|---|---|
-| `block-lifts` | B | `block_lifts.py` | 街块内部比四周人行道低时，抬到街面高度（IDOK-892） |
-| `bridge-landings` | B | `bridge_landings.py` | 冻结旧城区块里桥头悬空的步行桥，两端落到步行面（IDOK-1019） |
-| `verge-notches` | B | `verge_notches.py` | 中山中路 101_39 绿化带和非机动车道的矩形缺口，补齐绿篱（IDOK-698） |
+以 `pipeline/fixes/` 目录为准，用 `uv run --locked python pipeline/fixes.py list` 查看每类修补的说明、地点和 issue。本文不另列清单，避免并行的修补 PR 改同一张表。
 
 ### 运行时补丁的迁移
 
@@ -135,7 +131,7 @@ npm run test:fixes                                             # check + 格式�
 
 每迁一项的步骤：
 
-1. 写数据文件和处理步骤，登记到 `STEPS`，`npm run test:fixes` 通过。
+1. 写数据文件和处理步骤，`npm run test:fixes` 通过。
 2. 在当前固定版本的世界包上执行 `fixes.py apply WORLD_DIR --only <名字>`，发布新世界包。
 3. 对应的客户端补丁先改为：清单 `bakedFixes` 含这个名字时跳过。世界包和客户端谁先上线都不会修两次或漏修。
 4. 新世界包上线后，删除客户端文件，清理引用它的文档。验收：同机位截图前后一致，`verify:walk`、`verify:ride` 通过，首次进入的加载耗时不劣于 main。

@@ -20,7 +20,8 @@ def fix(**extra):
 
 class FixFilesTest(unittest.TestCase):
     def test_repository_files_are_valid_and_registered(self):
-        self.assertEqual(fixes.check(), sorted(name for name, _ in fixes.STEPS))
+        self.assertEqual(fixes.check(), sorted(p.stem for p in fixes.DIR.glob('*.json')))
+        self.assertLessEqual(fixes.ANCHORED, set(fixes.check()))
 
     def test_valid_shapes(self):
         fixes.validate(fix(), 'demo')

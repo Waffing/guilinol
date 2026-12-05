@@ -36,3 +36,14 @@ test('other tiles are untouched', () => {
   assert.equal(out.paths, paths)
   assert.equal(out.decor, decor)
 })
+
+test('packs with the fix baked in are left alone', async () => {
+  const {setBakedFixes} = await import('../web/src/baked-fixes.ts')
+  const [c] = ALIGNED_CROSSINGS
+  const paths = [[2, [[0, 0], [100, 0], [100, 100]]]], decor = [[5, 0, 0, 0, 40]]
+  setBakedFixes(['aligned-crossings'])
+  try {
+    const out = alignCrossings({x: c.tile[0], z: c.tile[1]}, paths, decor)
+    assert.equal(out.paths, paths); assert.equal(out.decor, decor)
+  } finally { setBakedFixes([]) }
+})

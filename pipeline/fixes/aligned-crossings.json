@@ -1,0 +1,26 @@
+{
+  "fix": "aligned-crossings",
+  "class": "B",
+  "step": "aligned_crossings",
+  "summary": "冻结旧城区块里偏离 OSM 人行横道的斑马线：把斑马线平移到 OSM 横道节点，在南侧绿化带和护栏上开出 4.1 m 的口。",
+  "crs": "world",
+  "params": {"direction": [0.9838, 0.1792], "halfOpening": 2.05},
+  "places": [
+    {
+      "id": "lijun-xinyi-east",
+      "issue": "IDOK-681",
+      "note": "丽君路 × 信义路东侧横道（way/702246389）：只有北幅共用节点标了 highway=crossing，冻结区块把南幅斑马线烤偏了 11 m，南侧绿化带和护栏在 OSM 横道上没开口。这一侧是驶离方向，烤错的停车线删掉。",
+      "osm": "way/702246389",
+      "tiles": ["98_38"],
+      "params": {"tile": [-1792, -256], "median": [-1766.4, -225.7], "verge": [-1767.7, -217.4], "baked": [-1778.2, -223.2], "node": [-1766.9, -221.7], "stop": [-1776.1, -221.6], "keepStop": false}
+    },
+    {
+      "id": "lijun-xinyi-west",
+      "issue": "IDOK-681",
+      "note": "同一路口西侧横道（way/702246387），问题相同；这一侧是驶入方向，停车线随斑马线一起平移。",
+      "osm": "way/702246387",
+      "tiles": ["97_38"],
+      "params": {"tile": [-2048, -256], "median": [-1813.6, -234.6], "verge": [-1814.8, -226], "baked": [-1803, -228.4], "node": [-1814, -230.5], "stop": [-1805.1, -230.6], "keepStop": true}
+    }
+  ]
+}
