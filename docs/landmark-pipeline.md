@@ -99,31 +99,34 @@ npm run test:fixes                                             # check + 格式�
 
 ### 运行时补丁的迁移
 
-`web/src/` 根目录还有一批历史上的运行时补丁（客户端加载分块后再修）。它们按下表迁到 `pipeline/fixes/`，迁完删除客户端文件，并从本表删除对应行。C 类保留在客户端，原因写在表里。
+`web/src/` 根目录还有一批历史上的运行时补丁（客户端加载分块后再修）。它们按下表的编号顺序迁到 `pipeline/fixes/`，删除客户端代码后从本表删除对应行。C 类保留在客户端，原因写在表里。
 
-| 客户端文件 | 修什么 | 类 | 迁移去向 |
+状态：**已烘焙**＝管线已有修补，客户端在含它的包上自动跳过，含它的世界包上线后删除客户端代码；**待迁**＝还在客户端执行，按表中顺序迁。
+
+| 客户端文件 | 修什么 | 类 | 状态 / 迁移去向 |
 |---|---|---|---|
-| `ground-repair.ts` | 人行横道 U 形缺口、路面碎条、桥面缝、悬空桥台（规则，每块都跑）；人民路、王城、解放东路 103_38 四块的手工坡度 | A＋B | 规则拆成通用步骤；四块的坡度做成数据文件 |
-| `merge-gaps.ts` | 南环路双幅并单幅处的裸地（99_42） | B | 并入 `ground-repair` 迁移 |
-| `tree-thinning.ts`、`tree-keep.json` | 按树冠间距疏伐行道树，保留 460 棵 OSM 实测树 | A | 疏伐步骤，`tree-keep` 转为例外数据 |
-| `side-road-mouths.ts`、`.json` | OSM 支路差几米没接上主路，路沿和绿篱把路口堵死（29 处） | A | 通用步骤，扫描结果作为数据 |
-| `corner-pits.ts` | 路口 `clear` 圆咬掉人行道转角 | A | 通用步骤 |
-| `seam-crossings.ts` | 分块边界上的斑马线被切成两半 | A | 烘焙进路面标线 |
-| `rail-bike-clearance.ts` | 铁路限界里的共享单车 | A | 并入 `railway_parking.py` 过滤 |
-| `verge-pinches.ts` | 翠竹路建筑把非机动车道挤到 0.36 m（93_45） | B | 数据文件 |
-| `verge-notches.ts` | 中山中路 101_39 绿化带缺口 | B | 已迁到 `fixes/verge-notches.json`；含它的世界包上线后删除客户端文件 |
-| `aligned-crossings.ts` | 丽君路 × 信义路斑马线偏 11 m | B | 数据文件 |
-| `jiefang-stairs.ts` | 解放桥东头台阶被打成平板、人行道伸进临江路 | B | 数据文件 |
-| `lize-median.ts` | 丽泽桥西桥头中央护栏断开 | B | 数据文件 |
-| `ximen-bridge.ts`、`xinyi-bridge.ts`、`nanzhou-bridge.ts` | 桥面铺装、桥上的树和桥口障碍 | B | 数据文件 |
-| `yangqiao-deck.ts` | 阳桥桥面坡度和河道切口（数据已在 `pipeline/data/landmarks/`） | B | 改为烘焙几何 |
-| `yueya-slope.ts` | 月牙山下龙隐路路肩和树 | B | 数据文件 |
-| `minzu-underpass.ts` | 民主路铁路箱涵的墙、顶和洞口 | B | 数据文件或地标模型 |
-| `shizijie-kerb.ts`、`.json`、`shizijie-zone.ts` | 十字街四角的非机动车道残段、多余的斑马线和信号灯 | B | 数据文件（JSON 已由 `shizijie_kerb.py` 生成） |
-| `legacy-hidden.ts`、`.json` | 冻结后新增地标里残留的普通建筑 | B | 烘焙时直接去掉这些建筑 |
-| `zhongshan-north.ts`（树的部分） | 中山中学北校区里的普通行道树 | B | 数据文件；校园范围仍供无人机返航使用 |
-| `outer-osmanthus.ts` | 解放东路、中山中路人行道外沿多出的一排桂花 | B | 重新烘焙两条路的树后删除 |
-| `landmark-additions.ts` | 世界包打包后才建模的地标 | B | 下一次打包写进清单后删除 |
+| `verge-notches.ts` | 中山中路 101_39 绿化带缺口 | B | 已烘焙 `verge-notches` |
+| `aligned-crossings.ts` | 丽君路 × 信义路斑马线偏 11 m | B | 已烘焙 `aligned-crossings`（分块部分）；`median` 开口表留给 `road-markings.ts`，斑马线烘焙后一起删 |
+| `jiefang-stairs.ts` | 解放桥东头台阶被打成平板、人行道伸进临江路；西头匝道口人行道碎片 | B | 已烘焙 `jiefang-stairs` |
+| `ximen-bridge.ts`、`xinyi-bridge.ts` | 桥面车行道沥青；桥上的树 | B | 沥青已烘焙 `bridge-asphalt`；去树和 `tree-thinning` 一起迁（桥上的树参与疏伐计算，先删会改变邻树的疏伐结果） |
+| `ground-repair.ts` | 人行横道 U 形缺口、路面碎条、桥面缝、悬空桥台（规则，每块都跑）；人民路、王城、解放东路 103_38 的手工坡度 | A＋B | 待迁 1：规则拆成通用步骤，坡度做成数据；街道 worker 里的补丁要先把 `bakedFixes` 传进 worker |
+| `merge-gaps.ts` | 南环路双幅并单幅处的裸地（99_42） | B | 待迁 1：随 `ground-repair` |
+| `tree-thinning.ts`、`tree-keep.json` | 按树冠间距疏伐行道树，保留 460 棵 OSM 实测树 | A | 待迁 2：疏伐步骤改写 `.trees` 和树池；同批迁西门桥、信义桥、南洲桥、中山中学北校区、外沿桂花的去树 |
+| `outer-osmanthus.ts` | 解放东路、中山中路人行道外沿多出的一排桂花 | B | 待迁 2：随疏伐 |
+| `zhongshan-north.ts`（树的部分） | 中山中学北校区里的普通行道树 | B | 待迁 2：随疏伐；校园范围仍供无人机返航使用 |
+| `side-road-mouths.ts`、`.json` | OSM 支路差几米没接上主路，路沿和绿篱把路口堵死（29 处） | A | 待迁 3：通用步骤（街道 worker 补丁） |
+| `corner-pits.ts` | 路口 `clear` 圆咬掉人行道转角 | A | 待迁 3：通用步骤（街道 worker 补丁） |
+| `verge-pinches.ts` | 翠竹路建筑把非机动车道挤到 0.36 m（93_45） | B | 待迁 3：数据文件（街道 worker 补丁） |
+| `nanzhou-bridge.ts` | 桥口的花池、树池、单车 | B | 待迁 4：数据文件；去树随疏伐 |
+| `minzu-underpass.ts` | 民主路铁路箱涵：清掉桥下杂物；箱涵墙、顶、洞口 | B | 待迁 4：清理做数据文件；箱涵几何改地标模型 |
+| `shizijie-kerb.ts`、`.json`、`shizijie-zone.ts` | 十字街四角的非机动车道残段、多余的斑马线和信号灯 | B | 待迁 4：数据文件（JSON 已由 `shizijie_kerb.py` 生成） |
+| `legacy-hidden.ts`、`.json` | 冻结后新增地标里残留的普通建筑 | B | 待迁 4：烘焙时直接去掉这些建筑 |
+| `lize-median.ts` | 丽泽桥西桥头中央护栏断开 | B | 待迁 5：护栏可烘焙进装饰，但街道 worker 还用它的支撑线算护栏底高，要一起改 |
+| `yangqiao-deck.ts` | 阳桥桥面坡度和河道切口（数据已在 `pipeline/data/landmarks/`） | B | 待迁 5：改为烘焙几何 |
+| `yueya-slope.ts` | 月牙山下龙隐路路肩和树 | B | 待迁 5：改山体和地形数据（山体在 `peaks` worker 里改） |
+| `seam-crossings.ts` | 分块边界上的斑马线被切成两半 | A | 待迁 6：斑马线烘焙进路面标线后删除 |
+| `rail-bike-clearance.ts` | 铁路限界里的共享单车 | A | 待迁 6：并入 `railway_parking.py` 过滤 |
+| `landmark-additions.ts` | 世界包打包后才建模的地标 | B | 待迁 6：下一次把地标写进清单后删除 |
 | `crossing-openings.ts` | 斑马线穿过的中央隔离带开口 | C | 斑马线位置仍由客户端 `road-markings.ts` 决定；斑马线烘焙后改为 A |
 | `wall-occlusion.ts`、`static-freeze.ts`、`river-bridge-paving.ts` | 按相机剔除、矩阵冻结、合并绘制 | C | 依赖相机或属于渲染优化，不是数据修补 |
 | `station-*.ts`、`platform-*.ts`、`curb-returns.ts`、`crossing-panels.ts`、`crossing-profile.ts`、`roadbed-clearance.ts` | 按管线输出的车站、站台、路口坡度数据生成几何 | C | 输入已是管线数据，不是补丁 |
