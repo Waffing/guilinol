@@ -60,6 +60,8 @@ export interface Manifest {
   builtArea?:{type:'Polygon';coordinates:[number,number][][]}
   distantBuildings?:Asset
   landmarks?:import('./landmarks').Landmark[]
+  /** 世界包格式版本（IDOK-933）；旧包没有，按 1。见 world-format.ts。 */
+  formatVersion?:number
   version:number; bbox:[number,number,number,number]; extent:[number,number,number,number]; grid:number; chunkSize:number; chunks:Tile[];
   peaks:Peaks; atlas:Asset; vehicles?:Asset; overview:{step:number; heights:Asset; underlay:Asset; packedUnderlay?:Asset; texture:Asset; waterMask?:string}
 }

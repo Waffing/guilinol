@@ -21,6 +21,7 @@ import {createWebGLContextGuard,isRendererContextLost,landingWarmBudget,shouldWa
 import {vehicleModel} from './walk/vehicle-model'
 import {bytes, fetchAsset, measureFirstWorldBytes, openingTerrain, startOverview, type Manifest} from './world'
 import {registerWorldHashes} from './world-url'
+import {assertWorldFormat} from './world-format'
 import {Stream} from './stream'
 import {flightFocus} from './flight-focus'
 import {flight} from './flight'
@@ -210,6 +211,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     })
     identifyWorld(manifestBytes)
     const manifest:Manifest = JSON.parse(new TextDecoder().decode(manifestBytes))
+    // IDOK-933：格式版本不在支持范围就带着给玩家看的文案退出（entry-failure 原样显示），不往下解码。
+    try{assertWorldFormat(manifest)}catch(error){record('failure',{category:'world-format'});captureError(error,{stage:'world-format'});throw error}
     registerWorldHashes(manifest)
     if(manifest.version!==4 || manifest.chunkSize!==256 || manifest.grid!==4) throw Error('Unsupported world format')
     addLandmarks(manifest)

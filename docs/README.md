@@ -23,7 +23,7 @@
 | [chunk-format.md](chunk-format.md) | 世界分块二进制格式 | 现行 |
 | [game-loop.md](game-loop.md) | 固定步长调度器：注册、顺序、读写边界与计时 | 现行 |
 | [play-modules.md](play-modules.md) | 副玩法统一接口：进入、退出、每帧更新、释放资源与泄漏检查 | 现行 |
-| [entry.md](entry.md) | 进场加载阶段、失败文案六档与重试 | 现行 |
+| [entry.md](entry.md) | 进场加载阶段、失败文案分档与重试 | 现行 |
 | [graphics.md](graphics.md) | 主相机渲染管线、色调映射、后处理 | 现行 |
 | [multiplayer.md](multiplayer.md) | 联机服务、共乘、视野裁剪 | 现行 |
 | [world-time.md](world-time.md) | 全服统一时间 | 现行 |
@@ -38,6 +38,7 @@
 
 | 文档 | 内容 | 状态 |
 |---|---|---|
+| [world-pack.md](world-pack.md) | 世界包怎么构建、步骤登记、版本号、改动对比与回退 | 现行 |
 | [landmark-pipeline.md](landmark-pipeline.md) | 地标和街道生成约定 | 现行 |
 | [landmarks.md](landmarks.md) | 地标精模清单 | 记录 |
 | [landmark-roadmap-open-world.md](landmark-roadmap-open-world.md) | 全域地标梳理与建模优先级 | 记录 |

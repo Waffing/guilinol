@@ -2,10 +2,10 @@
 
 > 状态：现行
 > 负责范围：世界发布包的二进制/JSON 格式：manifest、GL04 分块、树木、PK02 山体、开场包、区域地图与远景建筑。
-> 代码入口：`pipeline/world.py`、`web/src/world.ts`、`web/src/peaks.ts`、`web/src/forest.ts`
-> 最后核对：2026-12-05
+> 代码入口：`pipeline/world.py`、`pipeline/world_format.py`、`lib/world-format.json`、`web/src/world.ts`、`web/src/world-format.ts`、`web/src/peaks.ts`、`web/src/forest.ts`
+> 最后核对：2026-12-06
 
-静态入口 `world/manifest.json`，version = 4。`bbox` 为请求的南、西、北、东 WGS84 度数；`origin` 为纬经度。沿用 `pipeline/common.py`：原点 (25.280, 110.300)，x 东、z 南，y 为绝对高程，米。`extent` 是向外对齐到 256 m 的 `[minX,minZ,width,depth]`；块列表按 z、x 递增，条目含左上角世界坐标 `x,z`、相对 manifest 的 `file`、落盘 `bytes`。
+静态入口 `world/manifest.json`，version = 4，`formatVersion` 见下节。`bbox` 为请求的南、西、北、东 WGS84 度数；`origin` 为纬经度。沿用 `pipeline/common.py`：原点 (25.280, 110.300)，x 东、z 南，y 为绝对高程，米。`extent` 是向外对齐到 256 m 的 `[minX,minZ,width,depth]`；块列表按 z、x 递增，条目含左上角世界坐标 `x,z`、相对 manifest 的 `file`、落盘 `bytes`。
 
 可选 `bakedFixes` 为字符串数组，列出已烘焙进本包的世界数据修补名（`pipeline/fixes/<名字>.json`，见[地标和街道生成约定](landmark-pipeline.md)「世界数据修补」），由 `pipeline/fixes.py apply` 追加。客户端里正在退役的运行时补丁看到自己的名字就跳过。
 
@@ -73,3 +73,25 @@
 扩区 manifest 可带 `peaks.sectorSize`。首帧地形显示后，浏览器读 `peaks-far.bin` 的全域远景，接近后读 `peaks-{x}_{z}.bin`，x/z 是山体中心世界坐标除以 sectorSize 向下取整的索引。每个文件的头部按清单中的程序峰顺序列出两级 LOD，每级两个小端 uint32（索引偏移、顶点偏移），接着是 gzip PK02，偏移相对于解压数据。远景包两级都引用远景顶点。构建与审计可继续读完整的 `peaks.bin`。可选 `overview.packedUnderlay` 为原 underlay 的 gzip 副本，解析后网格相同。
 
 `distantBuildings` 为可选 gzip 数据，每条记录 7 个小端 int16（中心 x/z 米、底/顶分米、宽/深米、建筑分类）。每个 256 m 块的 48 m 网格各取体积最大的可见建筑片段；浏览器以同一实例批次绘制近景已加载块之外的体块。
+
+## 格式版本（formatVersion）
+
+`version = 4` 是 manifest 的大结构，保持不变；**`formatVersion`** 是整个世界包（manifest 字段、GL04 分块、树木、PK02 等所有客户端要解码的东西）的兼容版本号，整数，紧跟在 `version` 后面。
+
+- 唯一来源 `lib/world-format.json`：`current` 是管线写进 manifest 的值；`clientMin`..`clientMax` 是这份客户端能读的范围。
+- 管线：`pipeline/world.py` 全量构建时写入；已发布的包由世界步骤 `pipeline/world-steps/0001-format-version.json`（`pipeline/world_format.py`）补写，见 [世界包](world-pack.md)。
+- 客户端：`web/src/world-format.ts` 的 `assertWorldFormat` 在读到 manifest 后立即检查。没有该字段的旧包按 1。超出范围抛 `WorldFormatError`，进场页显示「世界数据已经更新，当前页面版本太旧读不了。请刷新页面…」（包比客户端新）或「世界数据版本比游戏旧…」（包比客户端旧），不会继续解码到一半白屏；同时上报遥测 `failure{category:'world-format'}` 和 Sentry。
+- 构建前检查：`npm run check:world-format [public/world]`，不兼容退出 1。
+
+### 什么时候加版本
+
+改了下面任一项就在**同一个 PR** 里把 `current` 加 1，并决定客户端范围：
+
+1. 新客户端能读新旧两种包（只加可选字段/段）：`clientMax` 跟着加 1，`clientMin` 不动。
+2. 新客户端只能读新包（改了已有字段含义或二进制布局）：`clientMin = clientMax = current`。这种变更要等新世界包和新客户端同一次发版上线。
+
+在下表追加一行，写清改了什么、旧客户端遇到新包会怎样。
+
+| formatVersion | 日期 | 变更 | 客户端范围 |
+|---:|---|---|---|
+| 1 | 2026-12-06 | 起点：本页描述的 GL04 / PK02 / 树木 / OV1 格式（IDOK-933 之前发布的包都按 1） | 1..1 |

@@ -1,0 +1,6 @@
+{
+  "issue": "IDOK-933",
+  "note": "manifest 写入 formatVersion（lib/world-format.json 的 current）",
+  "script": "pipeline/world_format.py",
+  "args": ["{world}"]
+}

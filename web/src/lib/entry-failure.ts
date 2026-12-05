@@ -1,6 +1,7 @@
 import {isChunkLoadError} from './chunk-recovery'
 import {JsonError} from './json'
 import {isTransportFailure} from './rapier-wasm'
+import {WorldFormatError} from '../world-format'
 
 /** three throws this when the browser refuses a context, e.g. right after a GPU process crash. */
 export const isWebGLUnavailable = (error: unknown) =>
@@ -39,6 +40,7 @@ export function isSceneResourceFailure(error: unknown): boolean {
 export function landingFailureMessage(error: unknown): string {
   if (isChunkLoadError(error)) return CHUNK_FAILURE_MESSAGE
   if (isWebGLUnavailable(error)) return WEBGL_FAILURE_MESSAGE
+  if (error instanceof WorldFormatError) return error.message
   const message = error instanceof Error ? error.message : ''
   if (message.includes('街区')) return message
   // JsonError 自带 4xx/5xx 文案（504 就是「网关超时（504）」），先于超时判定：那是服务端回的错误，不是等太久。
