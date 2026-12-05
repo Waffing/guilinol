@@ -42,6 +42,5 @@ export function hideGraphicsLost() {
   card = undefined
 }
 
-/** three throws this when the browser refuses a context, e.g. right after a GPU process crash. */
-export const isWebGLUnavailable = (error: unknown) =>
-  error instanceof Error && /creating WebGL context/i.test(error.message)
+// 定义挪到 lib/entry-failure.ts（进场失败文案要用同一份判据，且那边能脱离 DOM 单测），这里保留 re-export 不破现有引用。
+export {isWebGLUnavailable} from '../lib/entry-failure'

@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as THREE from 'three'
 import { WS_MALFORMED_CLOSE_CODE, isValidClientCloseCode, parseWsFrame } from '../web/src/lib/ws-frame.ts'
+import { JsonError } from '../web/src/lib/json.ts'
+import { GENERIC_FAILURE_MESSAGE, NETWORK_FAILURE_MESSAGE, TIMEOUT_FAILURE_MESSAGE, landingFailureMessage } from '../web/src/lib/entry-failure.ts'
 
 test('parseWsFrame handles corrupted proxy frames, non-strings, and missing type cleanly', () => {
   const valid = parseWsFrame('{"t":"online","online":12}')
@@ -125,4 +127,44 @@ test('ChunkBatcher skips corrupt/NaN/oversized tile geometry without throwing Ra
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('landingFailureMessage only blames the network for real network or resource failures (IDOK-352)', () => {
+  // 传输层失败（措辞复用 lib/rapier-wasm.ts 的 isTransportFailure）
+  for (const e of [
+    new Error('Failed to fetch'),
+    new Error('Load failed'),
+    new TypeError('NetworkError when attempting to fetch resource.'),
+    new Error('network request failed'),
+    new Error('net::ERR_CONNECTION_RESET'),
+  ]) assert.equal(landingFailureMessage(e), NETWORK_FAILURE_MESSAGE, String(e))
+
+  // 资源取回来了但不是资源：错误码 / HTML 兜底页 / 截断 / 空负载 / 二进制头不对 / JsonError
+  for (const e of [
+    new Error('world/chunk.glc: HTTP 503'),
+    new Error('WASM HTTP 404 (basis.wasm)'),
+    new Error('WASM returned HTML'),
+    new Error('basis_transcoder.js: unexpected HTML response'),
+    new Error('grid.bin: truncated response'),
+    new Error('overview.bin: empty response payload'),
+    new Error('peaks.bin: payload too small'),
+    new Error('tiles.bin: unexpected binary header'),
+    new JsonError(504, '网关超时'),
+  ]) assert.equal(landingFailureMessage(e), NETWORK_FAILURE_MESSAGE, String(e))
+
+  // 反例：真正的超时仍走超时文案，不被网络档吃掉
+  assert.equal(landingFailureMessage(new Error('Landing timed out (default, -588,-212, stream)')), TIMEOUT_FAILURE_MESSAGE)
+  assert.equal(landingFailureMessage(new Error('加载超时')), TIMEOUT_FAILURE_MESSAGE)
+
+  // 模块过期仍走 chunk 说法（同一条消息里也含 Failed to fetch）
+  assert.ok(landingFailureMessage(new Error('Failed to fetch dynamically imported module: /assets/a.js')).includes('页面已更新'))
+
+  // 显卡不可用 / 街区数据
+  assert.ok(landingFailureMessage(new Error('Error creating WebGL context.')).includes('WebGL'))
+  assert.equal(landingFailureMessage(new Error('这个街区还没有数据')), '这个街区还没有数据')
+
+  // 内部错误（TDZ 等）走通用文案；通用文案不再指向被加载遮罩挡住的「反馈」
+  assert.equal(landingFailureMessage(new Error("Cannot access 'active' before initialization")), GENERIC_FAILURE_MESSAGE)
+  assert.equal(landingFailureMessage('boom'), GENERIC_FAILURE_MESSAGE)
+  assert.equal(GENERIC_FAILURE_MESSAGE.includes('反馈'), false)
 })
