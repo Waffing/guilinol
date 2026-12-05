@@ -122,6 +122,23 @@ test('manual tick can continue from the displayed interpolation phase', () => {
   assert.equal(clock.steps, 1); assert.equal(clock.alpha, 0)
 })
 
+test('weather advances once before fixed steps; environment presents once after stream', () => {
+  let weather = 0, time = 0
+  const events = []
+  const loop = createGameLoop({
+    physics: {fixedUpdate() { events.push('physics:' + weather) }},
+    stream: {update() { events.push('stream') }},
+    env: {beginFrame() { weather++; time += 2 }, update() { events.push('env'); time += 3 }},
+    render: {update() { events.push('render'); time++ }},
+  }, () => time)
+  for (const dt of [0, fixedStep * 2]) {
+    loop.beginFrame(dt); loop.updateThrough('env'); loop.updateThrough('ui')
+    assert.equal(loop.systemMs('env'), 5)
+    assert.equal(loop.systemMs('render'), 1)
+  }
+  assert.deepEqual(events, ['stream','env','render','physics:2','physics:2','stream','env','render'])
+})
+
 test('caps catchup without replaying dropped time; reset discards remainder', () => {
   let count = 0
   const loop = createGameLoop({physics:{fixedUpdate: () => count++}})

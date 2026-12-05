@@ -551,8 +551,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const timer=window.setTimeout(resolve,timeout)
     frameWaiters.push(()=>{clearTimeout(timer);resolve()})
   })
-  function updateAtmosphere(now:number,elapsed:number){
+  function advanceWeather(elapsed:number){
     clock.tick(elapsed/1000); evaluate(clock.hour,clock.weather,1-Math.exp(-elapsed/clock.blendMs))
+  }
+  function presentAtmosphere(now:number,elapsed:number){
     atmo.uTime.value = now/1000
     light.position.copy(light.target.position).addScaledVector(env.sunDir,240); light.color.copy(env.sunColor); light.intensity = env.sunPower
     hemi.color.copy(env.hemiSky); hemi.groundColor.copy(env.hemiGround); hemi.intensity = env.hemiPower
@@ -581,7 +583,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         const elapsed=previous?now-previous:0
         previous=now
         controls(elapsed/1000)
-        updateAtmosphere(now,elapsed)
+        advanceWeather(elapsed);presentAtmosphere(now,elapsed)
         openingStream?.updateBatches(camera.position)
         renderer.info.reset()
         try{
@@ -1776,6 +1778,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     cameraSolve=solve
     try{gameLoop.presentCameraBeforeReaders()}finally{cameraSolve=undefined}
   }
+  let frameNow=0
   const gameLoop=createGameLoop({
     player:{
       beginFrame(dt,alpha,steps){stepMsBefore=readWorldStepMs();safeWalkerTick(()=>walker!.frame.begin(dt,alpha,steps,presentWalkerCamera))},
@@ -1801,11 +1804,25 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       stream.updateLandmarks?.(target,undefined,heli.phase==='cruise')
       if(!walkModPromise && !stream.pending.size && camera.position.y<260) void prefetchWalk()
     }},
-    env:{update:()=>tickFarProps(camera.position)},
+    env:{
+      beginFrame(dt){
+        gfx.frame(dt*1000)
+        advanceWeather(dt*1000)
+      },
+      update(dt){
+        flagTick(dt);screenTick()
+        const showGrass=outdoorFrame&&gfx.quality!=='low'
+        if(stats.readyMs&&showGrass)grassTick??=lawnGrass(scene,manifest.chunks)
+        grassTick?.(walker?.active?walker.position:camera.position,frameNow/1000,showGrass)
+        presentAtmosphere(frameNow,dt*1000)
+        ambient?.step(Math.min(.1,dt))
+        tickFarProps(camera.position)
+      },
+    },
     render:{update:draw},
   })
-  let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0,lastCameraMs=0,lastStreamMs=0
-  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,camera:lastCameraMs,stream:lastStreamMs,main:lastMainMs})}})
+  let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0,lastCameraMs=0,lastStreamMs=0,lastEnvMs=0
+  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,camera:lastCameraMs,stream:lastStreamMs,env:lastEnvMs,main:lastMainMs})}})
 
   function animate(now:number){
     if(glGuard.lost)return
@@ -1822,15 +1839,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
     if(!previous)gameLoop.reset()
     const elapsed = previous?now-previous:0;previous=now
-    gfx.frame(elapsed)
+    frameNow=now
     leaveIndoorIfMoved()
-    flagTick(elapsed/1000)
-    screenTick()
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()
     outdoorFrame=!anyIndoor
-    const showGrass=!anyIndoor && gfx.quality!=='low'
-    if(stats.readyMs && showGrass)grassTick??=lawnGrass(scene,manifest.chunks)
-    grassTick?.(walker?.active?walker.position:camera.position,now/1000,showGrass)
     walkerEnabled=Boolean(!switching&&!anyIndoor&&walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)
     trafficFrame=frame>0&&!switching&&!anyIndoor
     showTraffic=trafficFrame&&trafficEnabled(getPlayMode(),trafficOverride)
@@ -1867,7 +1879,6 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       }
       gameLoop.updateThrough('traffic')
     }
-    updateAtmosphere(now,elapsed)
     const stepDt = Math.min(0.1, elapsed/1000)
     // IDOK-643: 成就引擎每帧喂一次 —— 步行/飞行坐标、时辰天气、摔倒状态、无人机/直升机身姿。
     const achWalker = walker, achPos = achWalker?.active ? achWalker.position : camera.position
@@ -1902,7 +1913,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       if(!xxg.isIndoor()&&!aptHall.isIndoor())szj.step(stepDt)
       if(!xxg.isIndoor()&&!szj.isIndoor())aptHall.step(stepDt)
     }
-    ambient?.step(stepDt)
+    gameLoop.updateThrough('env')
     persistView?.()
     const renderStart=profiling?performance.now():0
     gameLoop.updateThrough('ui')
@@ -1939,6 +1950,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       lastPhysicsMs=walkerPhysicsMs
       lastCameraMs=gameLoop.systemMs('camera')
       lastStreamMs=streamMs
+      lastEnvMs=gameLoop.systemMs('env')
       lastPlayerMs=walkerEnabled?Math.max(0,gameLoop.systemMs('player')+gameLoop.systemMs('physics')-walkerPhysicsMs):0
       lastMainMs=performance.now()-start
     }

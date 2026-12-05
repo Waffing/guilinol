@@ -9,7 +9,7 @@
 
 `player.beginFrame(dt, alpha, steps)` 每帧准备一次输入。每个 1/60 秒子步先由 `player.fixedUpdate` 写运动目标，再由 `physics.fixedUpdate` 执行 Rapier 步进。车辆空间细分时须先提交中间姿态，再继续碰撞查询；本步完成才轮到交通系统。`player.update` 只在整批结束后展示一次，包括零步帧。静止子步可合并。单帧最多追赶 0.1 秒。手动 `walk.tick(dt)` 使用独立的同规格时钟并同步执行相同的步进请求；出生、上下车等一次性位置同步仍立即生效。
 
-展示回调中的 `env.update` 每 250 ms 按相机位置检查远景小物件的可见性，随后由 `render.update` 绘制。
+`env.beginFrame` 处理画质采样、城市时钟和天气混合，使本帧固定步、成就和执勤能读取本帧天气。`env.update` 在分块和室内更新后、渲染前执行，按当前角色和相机位置更新旗帜、屏幕、草、大气光照、环境声及远景物件（远景可见性仍每 250 ms 检查一次）。草和着色器使用浏览器帧时间戳；环境声的单帧增量仍最多 0.1 秒。开场预览独立推进时钟和大气，不启动整个游戏循环；暂停早退不推进环境。
 
 `camera.update` 负责日常自由飞行控制与边界、角色跟随（含载具、船、楼梯过渡）、商店展台镜头。迁移期间这是展示顺序的一个例外：角色展示、钓鱼和分块等旧代码同帧读相机，故 `presentCameraBeforeReaders()` 可在首个读者之前同步执行此注册回调。它不推进其他系统或固定步，也不会在经过 `camera` 槽时再次执行。角色内调用时，镜头 CPU 时间只归 `camera`，不归 `player`。等早期读者迁入顺序正确的系统后，应删除这个提前执行入口。
 
@@ -55,7 +55,7 @@ Walker 落点或控制权重置时，会丢弃本帧未执行的子步，同时�
 - 每步 `fixedStep = 1/60` 秒，每帧最多 `maxSteps = 6` 步。单帧超过 0.1 秒的增量不计入模拟，不在后续帧追赶。不要在迁移后的系统里用第二个累加器再推一次物理。
 - `update` 收到的是实际帧间隔（秒），不是固定步长。`alpha` 是剩余时间除以步长；用它从上一步快照插值到当前快照，不要用插值结果覆盖模拟位置。
 - 在 `frame()` 返回后读 `loop.systems()`：键为已注册的系统名，值为该帧全部固定步和展示回调的 CPU 耗时之和（毫秒），不是 GPU 耗时。每帧重新计数，未注册的键不存在。热路径可用 `loop.systemMs(name)` 免分配读取单个键（未注册返回 0）。
-- `window.__glolPerf.systems()` 返回最近一个可见、帧间隔大于零的正常帧的 `{player, physics, traffic, npc, camera, stream, render, main}`，单位毫秒。`physics` 只计本次 walker 回调内的 Rapier `world.step()`；`player` 扣除这段时间，暂不含公交等未迁移子系统。`traffic` 和 `npc` 分别计时，不相互扣减。`render` 是渲染提交；`main` 是整帧耗时。暂停早退与恢复补画不覆盖样本。该接口不是遥测窗口 p95。
+- `window.__glolPerf.systems()` 返回最近一个可见、帧间隔大于零的正常帧的 `{player, physics, traffic, npc, camera, stream, env, render, main}`，单位毫秒。`physics` 只计本次 walker 回调内的 Rapier `world.step()`；`player` 扣除这段时间，暂不含公交等未迁移子系统。`traffic` 和 `npc` 分别计时，不相互扣减。`env` 合计帧首和展示两个阶段的 CPU 时间，不含异步资源加载；`render` 是渲染提交；`main` 是整帧耗时。暂停早退与恢复补画不覆盖样本。该接口不是遥测窗口 p95。
 
 ## 验收
 
