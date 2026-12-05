@@ -395,7 +395,8 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
         const blending=Math.abs(view.walkWeight-prevWeight)>1e-4
         if(distSq>2025&&!blending){
           view.animAcc+=dt
-          if(view.animAcc>=.04){view.mixer?.update(view.animAcc);view.animAcc=0}
+          const interval=active.size>=8 ? .1 : .04
+          if(view.animAcc>=interval){view.mixer?.update(view.animAcc);view.animAcc=0}
         }else{
           view.mixer?.update(dt+view.animAcc)
           view.animAcc=0

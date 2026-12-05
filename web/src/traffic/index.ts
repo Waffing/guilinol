@@ -354,6 +354,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
         for(let index=0;index<actors.length;index++){
           const actor=actors[index]
           if(actor.kind==='person'||actor.speed<=.05||actor.knock||walking.has(actor)||ridden.has(actor))continue
+          // The far vehicle LOD keeps its 20 Hz simulation pose in busy scenes.
+          if(actors.length>=8 && (actor.x-camera.position.x)**2+(actor.z-camera.position.z)**2>FAR)continue
           const entry=variants.get(actor);if(!entry)continue
           const ex=actor.x+Math.sin(actor.yaw)*actor.speed*lag
           const ez=actor.z+Math.cos(actor.yaw)*actor.speed*lag

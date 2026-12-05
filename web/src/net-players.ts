@@ -66,7 +66,7 @@ function visual(player:Player) {
   registerNameplate(name)
   root.position.set(player.x,player.y,player.z); root.add(name); bike.visible=false
   root.rotation.order='YXZ'
-  return {root,name,bike,craft:'',phase:0,fall:0,rig:undefined as AvatarRig|undefined,posed:false,sampled:false,wasSeated:false,over:undefined as HTMLElement|undefined,played:-1,emote:undefined as ReturnType<typeof emotePlayback>|undefined,smoke:new RemoteSmoke(),kit:undefined as ReturnType<typeof smokeVisual>|undefined,mixer:undefined as THREE.AnimationMixer|undefined,action:undefined as THREE.AnimationAction|undefined,key:'',loco:undefined as LocomotionAnimator|undefined,locoFeed:undefined as ReturnType<typeof createRemoteLocomotionFeed>|undefined}
+  return {root,name,bike,mixerElapsed:0,craft:'',phase:0,fall:0,rig:undefined as AvatarRig|undefined,posed:false,sampled:false,wasSeated:false,over:undefined as HTMLElement|undefined,played:-1,emote:undefined as ReturnType<typeof emotePlayback>|undefined,smoke:new RemoteSmoke(),kit:undefined as ReturnType<typeof smokeVisual>|undefined,mixer:undefined as THREE.AnimationMixer|undefined,action:undefined as THREE.AnimationAction|undefined,key:'',loco:undefined as LocomotionAnimator|undefined,locoFeed:undefined as ReturnType<typeof createRemoteLocomotionFeed>|undefined}
 }
 
 export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THREE.Camera) {
@@ -254,13 +254,20 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       const name=seated||onBus?'sit':player.bu?'walk':kind||player.kd?'idle':!player.gr?'jump':player.cr?(speed>.12?'crouchWalk':'crouchIdle'):speed>3?'run':speed>.12?'walk':'idle'
       const clip=clips.find(item=>item.name===figure.clips[name])??clips.find(item=>item.name===figure.clips.idle)
       if(clip&&view.mixer){const action=view.mixer.clipAction(clip)
-        if(!view.action||!view.action.isRunning()||!view.action.enabled){
+        const restart=!view.action?.isRunning() || !view.action.enabled
+        const actionChanged=restart || action!==view.action
+        if(restart){
           view.mixer.stopAllAction()
           action.reset().setEffectiveWeight(1).play();view.action=action
         }else if(action!==view.action){
-          view.action.fadeOut(.12);action.reset().setEffectiveWeight(1).fadeIn(.12).play();view.action=action
+          view.action?.fadeOut(.12);action.reset().setEffectiveWeight(1).fadeIn(.12).play();view.action=action
         }
-        view.mixer.update(dt)}
+        view.mixerElapsed=actionChanged ? dt : view.mixerElapsed+dt
+        if(visible.size<8 || away<80 || actionChanged || view.mixerElapsed>=.1){
+          view.mixer.update(view.mixerElapsed)
+          view.mixerElapsed=0
+        }
+      }
       // Procedural run/jump: vy and touchdown come from the smoothed root height and gr. No protocol change.
       view.locoFeed?.(dt,pos.y,player.y,!!player.gr,speed,view.root.rotation.y,!seated&&!onBus&&!player.bu&&!kind&&!player.kd&&!player.cr&&player.foot!==false&&!!view.mixer&&away<70)
       view.emote?.tick(dt,speed>.12)
