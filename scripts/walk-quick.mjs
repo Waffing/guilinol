@@ -408,7 +408,7 @@ try {
   await mobile.evaluate(async()=>{for(let i=0;i<4;i++)await new Promise(requestAnimationFrame)})
 
   const hud=await mobile.evaluate(()=>{
-    const selectors=['.walk-ui .joystick','.walk-ui .btn-hail','.walk-ui .btn-crouch','.walk-ui .btn-jump','.walk-ui .btn-view','.hotbar','.dock .minimap','.dock-buttons','.sky-ui','output','.hud-me']
+    const selectors=['.walk-ui .joystick','.walk-ui .btn-hail','.walk-ui .btn-crouch','.walk-ui .btn-jump','.walk-ui .btn-view','.hotbar','.dock .minimap','.dock-more','.sky-ui','output','.hud-me']
     const expected=document.createElement('span').style
     const boxes=selectors.map(sel=>{
       const el=document.querySelector(sel)
@@ -444,10 +444,11 @@ try {
     const more=document.querySelector('.dock-more'), menu=document.querySelector('.dock-buttons'), wasHidden=menu.hidden
     if(wasHidden)more.click()
     const st=getComputedStyle(btn), r=btn.getBoundingClientRect(), host=menu.getBoundingClientRect()
+    const visible=wasHidden && more.getAttribute('aria-expanded')==='true' && st.display!=='none' && r.width>0 && !btn.hidden
     if(wasHidden)more.click()
-    return {missing:false,visible:st.display!=='none'&&!btn.hidden,text:btn.textContent.trim(),label:btn.getAttribute('aria-label'),
+    return {missing:false,visible,text:btn.textContent.trim(),label:btn.getAttribute('aria-label'),
       inside:r.left>=-.5&&r.top>=-.5&&r.right<=390.5&&r.bottom<=844.5,
-      aligned:Math.abs(host.right-r.right)<=1.5&&r.height>=30,
+      aligned:r.left>=host.left&&r.right<=host.right&&r.top>=host.top&&r.bottom<=host.bottom&&r.height>=30,
       gate:(()=>{const gate=document.querySelector('.rotate-gate');return gate?getComputedStyle(gate).display:'absent'})()}
   })
   assert(!rotateEntry.missing&&rotateEntry.visible&&rotateEntry.text==='横屏'&&rotateEntry.label==='横屏游玩'&&rotateEntry.inside&&rotateEntry.aligned,
@@ -526,7 +527,7 @@ try {
     const v=document.querySelector('.walk-ui .btn-view').getBoundingClientRect()
     return {stick:!!document.querySelector('.look-stick'),corner:drag(w-corner[0],h-corner[1],20),blocked:drag(v.left+v.width/2,v.top-blocked,21)}
   },{w,h,corner,blocked})
-  const lookTest=await cornerDrag(mobile,390,844,[60,70],8)
+  const lookTest=await cornerDrag(mobile,390,844,[12,12],8)
   assert(!lookTest.stick&&lookTest.corner.onCanvas&&lookTest.corner.turn>.2&&lookTest.blocked.onCanvas&&lookTest.blocked.turn===0,`lookTest: ${JSON.stringify(lookTest)}`)
 
   // Also verify 390x844 coexistence when standing next to a parked e-bike AND next to a boat dock (.vehicle-action visible).
@@ -595,7 +596,7 @@ try {
   assert(land.sticks===1&&!land.overlaps.length&&!land.outOfBounds.length,`landscape HUD: ${JSON.stringify(land)}`)
   assert.equal(land.rotate,'none','landscape should not offer the rotate entry')
   await mobile.screenshot({path:`${outDir}/mobile-844x390.png`,timeout:90000})
-  const landLook=await cornerDrag(mobile,844,390,[55,55],8)
+  const landLook=await cornerDrag(mobile,844,390,[130,110],8)
   assert(!landLook.stick&&landLook.corner.onCanvas&&landLook.corner.turn>.2&&landLook.blocked.onCanvas&&landLook.blocked.turn===0,`landscape look: ${JSON.stringify(landLook)}`)
   // IDOK-158 landscape phone: the sky panel folds down to the clock, stays hittable, remembers the
   // choice, and the fold control looks like a control (chip background + drawn chevron).
@@ -613,7 +614,7 @@ try {
   // IDOK-468: the panel starts folded down to the clock; only an explicit 展开 is remembered.
   const skyStart=await skyFold()
   assert.equal(skyStart.folded,true,'sky panel starts folded')
-  assert.equal(skyStart.groups,'none,none','folded panel hides both groups')
+  assert.equal(skyStart.groups,'none,none,none','folded panel hides all three groups')
   assert.equal(skyStart.expanded,'false')
   assert.equal(skyStart.hittable,true,'fold button must be hittable in landscape')
   assert.notEqual(skyStart.chip,'rgba(0, 0, 0, 0)','fold control needs a visible chip, or it reads as decoration')
@@ -628,7 +629,7 @@ try {
   await skyTap()
   const skyOpen=await skyFold()
   assert.equal(skyOpen.folded,false,'tap unfolds the sky panel')
-  assert.equal(skyOpen.groups,'flex,flex')
+  assert.equal(skyOpen.groups,'flex,flex,flex')
   assert.equal(skyOpen.expanded,'true')
   assert(skyStart.width<skyOpen.width*0.6,`folded sky panel must be compact: ${skyStart.width} vs ${skyOpen.width}`)
   assert(skyStart.right<=skyOpen.right,'folded panel must not reach further right than the open one')

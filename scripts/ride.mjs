@@ -30,7 +30,7 @@ try{
     const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:800,height:450},hasTouch:mobile,isMobile:mobile})
     page.on('pageerror',error=>{errors.push(error.message);console.error(error)})
     if(process.env.TRACE_BRIDGE)page.on('console',message=>{if(message.text().startsWith('bridge-trace'))console.log(mobile?'mobile':'desktop',message.text())})
-    await page.route('**/world/vehicles.bin',route=>route.fulfill({body:rideVehicles}))
+    await page.route(/\/world\/vehicles(?:\.[0-9a-f]{8})?\.bin$/,route=>route.fulfill({body:rideVehicles}))
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?mode=walk&verify&radius=480`)
     await page.waitForFunction(()=>window.viewer?.walk?.active && ![1,2].includes(window.__loading?.level),null,{timeout:90000})
     if(mobile)await page.getByRole('button',{name:'竖屏继续'}).tap()
