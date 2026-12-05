@@ -4,6 +4,7 @@
  * 只改画面，不碰牌局状态；系统开了「减少动态效果」时全部跳过。
  */
 import type {GameState} from './types'
+import {playModules, type PlayModule} from '../play-module'
 
 interface Shot {
   roundId: string
@@ -28,9 +29,20 @@ const POP = 'cubic-bezier(.3, 1.5, .5, 1)'
 export const DEAL_SECONDS = 1.1
 
 let last: Shot | null = null
-/** 正在滚的数字（合计和金额会同时滚），离桌时一起停。 */
-const countUps = new Set<number>()
-const stopCounts = (): void => { for (const id of countUps) cancelAnimationFrame(id); countUps.clear() }
+/** 正在滚的数字（合计和金额会同时滚），离桌时一起停。帧由主循环经 playModules 驱动（IDOK-930）。 */
+const countUps = new Set<(now: number) => boolean>()
+const countModule: PlayModule = {
+  name: 'cards-countup',
+  runsWhileCityPaused: true,
+  resources: {owner: 'module', renderer: 'none'},
+  update() {
+    const now = performance.now()
+    for (const step of countUps) if (!step(now)) countUps.delete(step)
+    if (!countUps.size) playModules.exit(countModule)
+  },
+  dispose() { countUps.clear() },
+}
+const stopCounts = (): void => { playModules.exit(countModule); countUps.clear() }
 /** 胡牌后延时放的鞭炮；离桌或开新局时撤掉。 */
 let confettiTimer = 0
 
@@ -263,15 +275,14 @@ function count(node: HTMLElement, delay: number, ms: number): void {
   const at = (k: number): string => final.slice(0, match.index) + Math.round(target * (1 - (1 - k) ** 3)) + final.slice(match.index + match[0].length)
   text.data = at(0)
   const start = performance.now() + delay
-  let id = 0
-  const step = (now: number): void => {
-    countUps.delete(id)
-    if (!node.isConnected) return
+  // 返回 false 表示滚完或节点已离开页面。
+  countUps.add((now: number): boolean => {
+    if (!node.isConnected) return false
     const k = Math.min(1, Math.max(0, (now - start) / ms))
     text.data = k >= 1 ? final : at(k)
-    if (k < 1) countUps.add(id = requestAnimationFrame(step))
-  }
-  countUps.add(id = requestAnimationFrame(step))
+    return k < 1
+  })
+  playModules.enter(countModule, undefined)
 }
 
 /** 结算：遮罩淡入、标题砸下、番种一枚枚盖章、合计和金额滚动、赢了撒铜钱。wait 留给先播的「胡」字。 */

@@ -1,3 +1,4 @@
+import {playModules, type PlayModule} from '../../play-module.ts'
 import {bindingLabel, hits} from '../../input/keymap.ts'
 import {generateSimulatedQrMatrix} from '../handover/receipt-model.ts'
 import {ALL_ACTIVE_VIOLATIONS, VIOLATION_LABELS, type ActiveViolation} from '../types.ts'
@@ -575,35 +576,33 @@ export function mountFineTerminalOverlay(
   doc.addEventListener('keydown', onKeyDown, true)
   renderPhase(true)
 
-  let rafId = 0
-  let lastMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
   let cleaned = false
-
-  const tick = (nowMs: number) => {
-    if (cleaned) return
-    const dt = Math.max(0, Math.min(0.1, (nowMs - lastMs) / 1000))
-    lastMs = nowMs
-    session.step(dt)
-    renderPhase(false)
-    const ph = session.getPhase()
-    if (ph !== 'done' && ph !== 'cancelled') {
-      rafId = requestAnimationFrame(tick)
-    }
+  // 帧由主循环经 playModules 驱动（IDOK-930）；session 进入 done / cancelled 后不再推进。
+  const terminalModule: PlayModule = {
+    name: 'fine-terminal',
+    runsWhileCityPaused: true,
+    resources: {owner: 'module', renderer: 'main', models: ['终端模型（cleanup 时 dispose）']},
+    update(dt) {
+      if (cleaned) return
+      const ph = session.getPhase()
+      if (ph === 'done' || ph === 'cancelled') return
+      session.step(Math.max(0, Math.min(0.1, dt)))
+      renderPhase(false)
+    },
+    dispose: teardown,
   }
-  if (typeof requestAnimationFrame === 'function') {
-    rafId = requestAnimationFrame(tick)
-  }
+  playModules.enter(terminalModule, undefined)
 
-  const cleanup = () => {
+  function teardown(): void {
     if (cleaned) return
     cleaned = true
-    if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
     doc.removeEventListener('keydown', onKeyDown, true)
     delete doc.body.dataset.tdTerminalOpen
     root.remove()
     model?.dispose()
     model = null
   }
+  const cleanup = () => { if (!playModules.exit(terminalModule)) teardown() }
 
   void session.result.finally(() => cleanup())
 

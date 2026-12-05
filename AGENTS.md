@@ -29,6 +29,7 @@
 | 你要做的事 | 先读 |
 |---|---|
 | 任何改动 | 本文件、`docs/README.md`、相关模块文档的"代码入口"一节 |
+| 副玩法（进入/退出、每帧更新、资源释放） | `docs/play-modules.md` |
 | 主循环、每帧逻辑、系统间调用 | `docs/game-loop.md`（主循环重构中，合并前沿用现有循环，但仍不得新增动画循环） |
 | 性能相关、加新物体/新特效 | `docs/perf-budget.md`、`docs/telemetry.md`、`docs/perf-audit.md` |
 | 世界数据、地标、道路、地面 | `docs/chunk-format.md`、`docs/landmark-pipeline.md`、`docs/landmarks.md` |
@@ -62,7 +63,7 @@ uv sync --locked             # 管线 Python 依赖
 6. **大文件先拆再加。** 单文件超过 1500 行时，不要继续往里加新功能，先按"系统 + 它拥有的状态"拆出去。
 7. **钱和物品不在客户端说了算。** 新增或修改涉及金额、物品、奖励、成就的功能，结算走服务端接口，客户端只提交行为。
 8. **模拟里的随机要可复现。** 新写的模拟逻辑（交通、NPC、任务）用带种子的随机数，不用 `Math.random()`；纯视觉抖动除外。
-9. **副玩法实现统一接口。** 进入、退出、每帧更新、释放资源，退出后 three.js 资源要释放干净。
+9. **副玩法实现统一接口。** 实现 `PlayModule`（`enter` / `exit` / `fixedUpdate` / `update` / `dispose`），进入和退出都经 `playModules`，帧由主循环给，不自己起循环；真正的清理写在 `dispose`，退出后 three.js 资源和自建 WebGL 上下文要释放干净。非副玩法确需的 `requestAnimationFrame` 在 `scripts/check-raf.mjs` 登记理由（`npm run check:raf`）。见 [副玩法模块](docs/play-modules.md)。
 
 ## 仓库边界
 

@@ -5,6 +5,7 @@ import {inventory} from './inventory'
 import {species} from './config'
 import {buildFish,looks} from './fish-model'
 import {isRendererContextLost} from '../shader-warmup'
+import {playModules,type PlayModule} from '../play-module'
 import './fishing.css'
 
 const intro:Record<string,string>={
@@ -45,19 +46,26 @@ export async function inspect(id:string){
     controls.update()
     try{renderer.render(scene,camera)}catch(error){if(!isRendererContextLost(renderer))throw error}
   }
-  const onContextLost=(event:Event)=>{event.preventDefault();contextLost=true;renderer.setAnimationLoop(null)}
-  const onContextRestored=()=>{contextLost=false;if(!closed&&!isRendererContextLost(renderer))renderer.setAnimationLoop(renderLoop)}
+  // 帧由主循环经 playModules 驱动（IDOK-930）；鱼模型来自 buildFish 的缓存克隆，几何与材质共享，不在这里释放。
+  const onContextLost=(event:Event)=>{event.preventDefault();contextLost=true}
+  const onContextRestored=()=>{contextLost=false}
   renderer.domElement.addEventListener('webglcontextlost',onContextLost)
   renderer.domElement.addEventListener('webglcontextrestored',onContextRestored)
   dialog.querySelector('.fi-close')!.addEventListener('click',()=>dialog.close())
   dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close()})
   safeShowModal(dialog)
-  if(!contextLost)renderer.setAnimationLoop(renderLoop)
-  dialog.addEventListener('close',()=>{
-    closed=true
-    renderer.domElement.removeEventListener('webglcontextlost',onContextLost)
-    renderer.domElement.removeEventListener('webglcontextrestored',onContextRestored)
-    renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();renderer.dispose();renderer.forceContextLoss();dialog.remove()
-  },{once:true})
+  const module:PlayModule={
+    name:'fishing-inspect',runsWhileCityPaused:true,
+    resources:{owner:'module',renderer:'own',models:['buildFish 缓存克隆（共享）']},
+    update:renderLoop,
+    dispose(){
+      closed=true
+      renderer.domElement.removeEventListener('webglcontextlost',onContextLost)
+      renderer.domElement.removeEventListener('webglcontextrestored',onContextRestored)
+      observer.disconnect();controls.dispose();renderer.dispose();renderer.forceContextLoss();dialog.remove()
+    },
+  }
+  playModules.enter(module,undefined)
+  dialog.addEventListener('close',()=>playModules.exit(module),{once:true})
   return info
 }

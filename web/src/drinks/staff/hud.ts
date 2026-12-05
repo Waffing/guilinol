@@ -1,3 +1,4 @@
+import { playModules, type PlayModule } from '../../play-module.ts'
 import type { CraftBenchSnapshot, CraftStage } from './craft.ts'
 import type { ShiftSummaryData } from './economy.ts'
 import { iceShortLabel, sugarShortLabel, type CraftDrinkRecipe, type CraftIconId, type PrepSlotSpec } from './recipes.ts'
@@ -426,7 +427,6 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
   let dumpPointer: number | null = null
   let lastBeatsDone = 0
   let beatActive = false
-  let rafId = 0
 
   interface SlotRefs {
     readonly btn: HTMLButtonElement
@@ -585,9 +585,7 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
   dumpBtn.addEventListener('pointerleave', onDumpPointerEnd as EventListener)
   dumpBtn.addEventListener('contextmenu', preventDefault)
 
-  /* ---------- 116 BPM 节拍环（rAF 读 getBeatPhase） ---------- */
-  const hasRaf = (): boolean => typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
-
+  /* ---------- 116 BPM 节拍环（主循环经 playModules 每帧读 getBeatPhase，IDOK-930） ---------- */
   function paintBeat(): void {
     let phase = 0
     try {
@@ -600,29 +598,19 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
     setClass(beat, 'is-beat', Math.min(phase, 1 - phase) < 0.085)
   }
 
-  function beatFrame(): void {
-    rafId = 0
-    if (disposed || !beatActive) return
-    paintBeat()
-    rafId = window.requestAnimationFrame(beatFrame)
+  const beatModule: PlayModule = {
+    name: 'drinks-staff-beat',
+    resources: {owner: 'module', renderer: 'none'},
+    runsWhileCityPaused: true,
+    update() { if (!disposed && beatActive) paintBeat() },
   }
 
   function setBeatActive(on: boolean): void {
-    if (on === beatActive) {
-      if (on && !hasRaf()) paintBeat()
-      return
-    }
+    if (on) paintBeat()
+    if (on === beatActive) return
     beatActive = on
-    if (on) {
-      if (hasRaf()) {
-        if (!rafId) rafId = window.requestAnimationFrame(beatFrame)
-      } else {
-        paintBeat()
-      }
-    } else if (rafId) {
-      if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(rafId)
-      rafId = 0
-    }
+    if (on) playModules.enter(beatModule, undefined)
+    else playModules.exit(beatModule)
   }
 
   /* ---------- A. 值班匾 ---------- */

@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：钓鱼玩法：岸点与落点判定、蓄力抛竿到上岸的阶段、饵料与品级抽鱼、渔利背包与存档子块、事件与验收
-> 代码入口：`web/src/fishing/`、`scripts/verify-fishing.mjs`、`scripts/fishing-shores.py`
+> 代码入口：`web/src/fishing/`、`web/src/fishing/inspect.ts`、`scripts/verify-fishing.mjs`、`scripts/fishing-shores.py`
 > 最后核对：2026-12-04
 
 ## 饵料
@@ -66,3 +66,7 @@
 
 - 鱼模：`web/src/fishing/fish-model.ts` 按物种参数（体高、体宽、头型、斑纹、鳍形、尾型、须）程序化生成，每条约 6.3k–7.1k 三角形，不依赖外部模型文件；检视和图鉴 / 背包缩略图共用同一套参数。新增鱼种时在 `looks` 里加一行。
 - 鱼竿（软木握把、轮座、纺车轮、导环）、浮标、下垂鱼线在 `session.ts`；HUD 与渔利面板样式在 `fishing.css`。场景内 HUD 用青玉玻璃 + 宋体，渔利抽屉沿用商店的沥青抽屉 + 黑体；稀有度色 常见灰 / 稀有青 / 典藏金，分区色红 / 蓝 / 绿只用于钓鱼地图。
+
+## 检视窗口的生命周期
+
+高级、传说渔获的 3D 检视（`web/src/fishing/inspect.ts`）是副玩法模块 `fishing-inspect`（[副玩法模块](play-modules.md)）：对话框打开时 `playModules.enter`，每帧由主循环调用 `update` 转动并渲染（城市暂停时也继续），对话框 `close` 时 `playModules.exit`。`dispose` 断开监听、`renderer.dispose()` + `forceContextLoss()` 并移除对话框；鱼模型来自 `buildFish` 缓存克隆，几何与材质共享，不在退出时释放。验收见 `scripts/verify-play-modules.mjs`。

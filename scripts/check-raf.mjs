@@ -1,6 +1,7 @@
 // 动画循环白名单（IDOK-928/1005）：游戏每帧逻辑只能挂在 main.ts 的 createGameLoop 上。
 // 这里列出 web/src 里仍允许直接调用 requestAnimationFrame / setAnimationLoop 的文件和次数上限。
 // 新文件出现调用、或已登记文件的调用次数增加时失败；次数减少时提醒收紧上限。规则见 docs/game-loop.md「动画循环白名单」。
+// 副玩法不登记在这里：实现 PlayModule 交给 playModules，帧由主循环给（docs/play-modules.md）。
 import {readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -8,16 +9,12 @@ import {fileURLToPath} from 'node:url'
 /** kind：main 主循环本身；screen 独立画布、主循环暂停或不渲染城市时运行；bounded 有时长或队列上限的短循环；once 只等一两帧（加 class、聚焦、量布局、合并重绘）。 */
 export const allowed = {
   'shader-warmup.ts': {max: 5, kind: 'main', why: 'glGuard 持有主循环 setAnimationLoop；另有着色器按 8 ms 切片编译，队列空即停'},
-  'main.ts': {max: 1, kind: 'once', why: '?verify 的 freeze() 等一帧后停主循环'},
+  'main.ts': {max: 3, kind: 'main', why: '?verify 的 freeze() 等一帧后停主循环；主画布丢上下文时驱动 playModules 的兜底帧（自带画布的副玩法不能跟着停）'},
   'ui/cover/index.ts': {max: 2, kind: 'screen', why: '封面独立画布，进城前运行，隐藏页面时停'},
   'intro/index.ts': {max: 4, kind: 'screen', why: '开场影片约 53 s，结束或跳过即停；另有音量淡出和加 class'},
   'ui/creator-stage.ts': {max: 8, kind: 'screen', why: '捏人台独立画布，关闭即停；另有 220 ms 颜色过渡'},
-  'cards/table3d.ts': {max: 3, kind: 'screen', why: '牌桌独立渲染器，牌局面板盖住城市、主循环不画城时运行'},
-  'fishing/inspect.ts': {max: 4, kind: 'screen', why: '看鱼弹窗独立渲染器，弹窗关闭即停'},
-  'traffic-duty/fine-terminal/ui.ts': {max: 2, kind: 'bounded', why: '罚单终端会话，完成或取消即停'},
-  'drinks/staff/hud.ts': {max: 2, kind: 'bounded', why: '摇杯节拍圈，只在摇杯面板打开时跑'},
   'ui/compensation-banner.ts': {max: 2, kind: 'bounded', why: '420 ms 金额滚动'},
-  'cards/anim.ts': {max: 3, kind: 'bounded', why: '数字滚动有时长；指针倾斜合并为每帧一次'},
+  'cards/anim.ts': {max: 1, kind: 'once', why: '指针倾斜合并为每帧一次（数字滚动已改由 playModules 驱动）'},
   'play/index.ts': {max: 3, kind: 'bounded', why: 'flyCamera 定时镜头过渡（待迁入 camera）；另两处加 class'},
   'traffic/parking-bay-audit.ts': {max: 2, kind: 'bounded', why: '验收脚本数 30 帧绘制'},
   'landmarks.ts': {max: 1, kind: 'bounded', why: '地标解码队列每帧取一个，队列空即停'},

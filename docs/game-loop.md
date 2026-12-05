@@ -46,7 +46,7 @@ Walker 落点或控制权重置时，会丢弃本帧未执行的子步，同时�
 | `player` | 玩家命令、角色或载具状态 | 控制目标；通过物理接口施力；直升机、公交、出租车、拼车 |
 | `physics` | 控制目标、碰撞世界 | 物理状态、前后两步的位置快照 |
 | `traffic` | 道路、物理快照 | 交通车辆、信号状态 |
-| `gameplay` | 本帧已完成的模拟状态 | 玩法计时、任务状态、HUD 标记、发给控制器的命令（下一帧生效） |
+| `gameplay` | 本帧已完成的模拟状态 | 玩法计时、任务状态、HUD 标记、发给控制器的命令（下一帧生效）；先推进已进入的副玩法模块 `playModules.system`（[副玩法模块](play-modules.md)） |
 | `npc` | 道路、车辆与角色快照 | 行人、骑手与执勤警员状态 |
 | `camera` | 跟随目标快照、视角输入 | 展示相机 |
 | `stream` | 相机、目标位置 | 分块请求与加载队列 |
@@ -76,8 +76,8 @@ Walker 落点或控制权重置时，会丢弃本帧未执行的子步，同时�
 
 `npm run check:raf` 统计 `web/src` 中直接调用 `requestAnimationFrame` 或 `setAnimationLoop` 的文件和次数，与 `scripts/check-raf.mjs` 的白名单比对。新文件出现调用、或已登记文件的次数增加时失败；次数减少时提醒收紧上限。白名单分四类：
 
-- `main`：只有 `shader-warmup.ts` 的 `glGuard` 持有主循环的 `setAnimationLoop`。
-- `screen`：封面、开场影片、捏人台、牌桌、看鱼弹窗。它们用独立画布或渲染器，只在主循环不画城市或弹窗打开时运行，关闭即停。
+- `main`：`shader-warmup.ts` 的 `glGuard` 持有主循环的 `setAnimationLoop`；`main.ts` 在主画布丢上下文、主循环停摆时起一条兜底帧，只调用 `playModules.pausedFrame`，恢复即停。
+- `screen`：封面、开场影片、捏人台。它们用独立画布或渲染器，在进城前或主循环不画城市时运行，关闭即停。牌桌、看鱼弹窗、罚单终端、摇杯节拍圈、牌局数字滚动已改为副玩法模块，由主循环经 `playModules` 给帧，不再登记（[副玩法模块](play-modules.md)）。
 - `bounded`：有时长或队列上限的短循环，例如金额滚动、地标解码队列、分块时间切片。`play/index.ts` 的 `flyCamera` 镜头过渡会写主相机，待迁入 `camera`。
 - `once`：只等一两帧，用于加 class、聚焦、量布局或合并重绘。
 

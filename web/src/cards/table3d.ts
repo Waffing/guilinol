@@ -16,6 +16,7 @@ import {createComic, type Pow} from './comic'
 import {FLOOR_Y, HEAD_TOP_M, PER_M, SEAT_R, createPeople} from './people'
 import type {CardGameId} from './save-block'
 import type {CardView, GameState} from './types'
+import {playModules, type PlayModule} from '../play-module'
 
 type Pose = {pos: THREE.Vector3; quat: THREE.Quaternion; scale: number}
 /** 落桌特效：牌河/出牌扬尘，吃碰杠闪金。 */
@@ -1976,22 +1977,23 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     anchors()
   }
 
-  let raf = 0, lastDraw = 0, onScreen = true
+  // 帧由主循环经 playModules 驱动（IDOK-930）；wanted 表示下一帧需要再画。
+  let wanted = false, lastDraw = 0, onScreen = true
   function frame(now: number): void {
-    raf = 0
+    wanted = false
     if (disposed || !canvas.isConnected || document.hidden || !onScreen || !width) return
     // 静止 9 秒后只留灯笼呼吸和浮尘，手机降到 15 帧省电。
     const fps = now - activeAt > 9000 ? Math.min(small ? 15 : 30, tier.fps) : tier.fps
-    if (lastDraw && now - lastDraw < 1000 / fps - 2) { raf = requestAnimationFrame(frame); return }
+    if (lastDraw && now - lastDraw < 1000 / fps - 2) { wanted = true; return }
     const gap = lastDraw ? now - lastDraw : 16
     lastDraw = now
     const moving = step(now, Math.min(.1, gap / 1000))
     if (moving) activeAt = now
     draw()
     watch(gap, fps)
-    if (!lazy || moving) raf = requestAnimationFrame(frame)
+    if (!lazy || moving) wanted = true
   }
-  function kick(): void { if (!raf && !disposed) raf = requestAnimationFrame(frame) }
+  function kick(): void { if (!disposed) wanted = true }
   const seen = new IntersectionObserver(entries => {
     onScreen = entries.at(-1)?.isIntersecting ?? true
     if (onScreen) kick()
@@ -2188,7 +2190,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     kick()
   }
 
-  return {
+  const api: Table3D = {
     canvas, update, resize, finish,
     redrawFaces() {
       for (const mat of faceMats.values()) { mat.map?.dispose(); mat.dispose() }
@@ -2211,30 +2213,41 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     setView,
     view: () => mode,
     busy: () => [...pieces.values()].filter(p => performance.now() < p.start + p.ms).length,
-    dispose() {
-      disposed = true
-      later.length = streams.length = 0
-      people.dispose()
-      comic.dispose()
-      cancelAnimationFrame(raf)
-      seen.disconnect()
-      document.removeEventListener('visibilitychange', onVisible)
-      canvas.removeEventListener('pointerdown', onDown)
-      canvas.removeEventListener('pointermove', onMove)
-      canvas.removeEventListener('pointerup', onUp)
-      canvas.removeEventListener('pointercancel', onUp)
-      canvas.removeEventListener('lostpointercapture', onUp)
-      canvas.removeEventListener('pointerleave', onLeave)
-      canvas.removeEventListener('wheel', onWheel)
-      canvas.removeEventListener('dblclick', onDouble)
-      for (const mat of faceMats.values()) { mat.map?.dispose(); mat.dispose() }
-      for (const item of owned) item.dispose()
-      for (const pass of passes) pass.dispose()
-      composer?.dispose()
-      pieces.clear()
-      renderer.dispose()
-      renderer.forceContextLoss()
-      canvas.remove()
-    },
+    dispose() { playModules.exit(cardsTableModule) },
   }
+  function teardown(): void {
+    disposed = true
+    later.length = streams.length = 0
+    people.dispose()
+    comic.dispose()
+    wanted = false
+    seen.disconnect()
+    document.removeEventListener('visibilitychange', onVisible)
+    canvas.removeEventListener('pointerdown', onDown)
+    canvas.removeEventListener('pointermove', onMove)
+    canvas.removeEventListener('pointerup', onUp)
+    canvas.removeEventListener('pointercancel', onUp)
+    canvas.removeEventListener('lostpointercapture', onUp)
+    canvas.removeEventListener('pointerleave', onLeave)
+    canvas.removeEventListener('wheel', onWheel)
+    canvas.removeEventListener('dblclick', onDouble)
+    for (const mat of faceMats.values()) { mat.map?.dispose(); mat.dispose() }
+    for (const item of owned) item.dispose()
+    for (const pass of passes) pass.dispose()
+    composer?.dispose()
+    pieces.clear()
+    renderer.dispose()
+    renderer.forceContextLoss()
+    canvas.remove()
+  }
+  const cardsTableModule: PlayModule = {
+    name: 'cards-table',
+    group: 'cards',
+    runsWhileCityPaused: true,
+    resources: {owner: 'module', renderer: 'own'},
+    update() { if (wanted) frame(performance.now()) },
+    dispose: teardown,
+  }
+  playModules.enter(cardsTableModule, undefined)
+  return api
 }

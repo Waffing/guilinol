@@ -1,6 +1,7 @@
 import {airportArrival} from './intro/arrival'
 import {tickFarProps} from './far-props'
 import {createGameLoop} from './game-loop'
+import {playModules} from './play-module'
 import {addLandmarks} from './landmark-additions'
 import {hideLegacyBuildings} from './legacy-hidden'
 import {existingCityAudio,prepareCityAudioDuringLoad,resumeCityAudio} from './city-audio'
@@ -312,6 +313,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     hideContextLostBanner()
     notifyToast?.('画面已恢复', 2400)
   }
+  // 主画布丢上下文时主循环停摆；自带画布的副玩法（牌桌、鱼类检视）由这一帧兜底继续驱动，恢复后自动停（docs/play-modules.md）。
+  let playLostFrame=0
+  const keepPlayModulesAlive=(now:number)=>{playLostFrame=0;if(!glGuard.lost)return;playModules.pausedFrame(now);playLostFrame=requestAnimationFrame(keepPlayModulesAlive)}
   const glGuard = createWebGLContextGuard(renderer, {
     onLoopStopped: confirmRestoredFrame,
     onLost() {
@@ -319,6 +323,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       walkProgramsReady = false
       showContextLostBanner()
       webglWatchdog.onLost()
+      if(!playLostFrame)playLostFrame=requestAnimationFrame(keepPlayModulesAlive)
       console.warn('[webgl] context lost; rendering paused until restored')
     },
     onRestored(hasLoop) {
@@ -1524,7 +1529,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       getStats: () => ({ ...getCityUpgradeStats(), mountedPropGroups: cityUpgradeProps.mountedCount() }),
       setEnabled: (on: boolean) => { if (setCityUpgradeEnabled(on)) applyCityUpgradeState() },
     },
-    get drinks(){return (import.meta.env.DEV || params.has('verify')) ? (drinks?.getProbe() ?? null) : null},trafficDuty,dutyTraffic,jiefangRailings,dutyOfficers,shizijieSignals,knockdown,openFineTerminal,getActiveFineTerminalSession,
+    get drinks(){return (import.meta.env.DEV || params.has('verify')) ? (drinks?.getProbe() ?? null) : null},trafficDuty,dutyTraffic,jiefangRailings,playModules,dutyOfficers,shizijieSignals,knockdown,openFineTerminal,getActiveFineTerminalSession,
     get trafficCount(){return (scene.getObjectByName('G2 traffic') as THREE.InstancedMesh|undefined)?.count??0},
     get trafficProbe(){return scene.getObjectByName('G2 traffic')?.userData},
     async trafficPixels(){return (await import('./traffic/visibility-probe')).pixelVisible(renderer,scene,camera)},
@@ -1834,7 +1839,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         shizijieSignals.update(walker?.active?walker.position:camera.position,stepDt)
       },
     },
-    gameplay:{update(dt){
+    gameplay:{
+      // 已进入的副玩法模块（docs/play-modules.md）随 gameplay 推进。
+      fixedUpdate(dt){playModules.system.fixedUpdate!(dt)},
+      update(dt,alpha,steps){
+      playModules.system.update!(dt,alpha,steps)
       const stepDt=Math.min(.1,dt)
       newcomer.tick(dt)
       // IDOK-643: 成就引擎每帧喂一次 —— 步行/飞行坐标、时辰天气、摔倒状态、无人机/直升机身姿。
@@ -1906,6 +1915,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0,lastCameraMs=0,lastStreamMs=0,lastEnvMs=0,lastGameplayMs=0,lastUiMs=0
   Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,camera:lastCameraMs,stream:lastStreamMs,env:lastEnvMs,gameplay:lastGameplayMs,ui:lastUiMs,main:lastMainMs})}})
 
+  playModules.configure({memory:()=>({geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,heapBytes:(performance as Performance&{memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize})})
   function animate(now:number){
     if(glGuard.lost)return
     const start=performance.now()
@@ -1913,12 +1923,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     geoTick()
     // Resizing clears the canvas, so a resized frame still renders while paused.
     const resized=viewport.sync()
-    if(getPlayMode()==='solo'&&!walker?.active){if(cityBus.active)cityBus.abort();taxiRide.abort();if(awaitingRestoredFrame)draw();return}
+    if(getPlayMode()==='solo'&&!walker?.active){playModules.pausedFrame(now);if(cityBus.active)cityBus.abort();taxiRide.abort();if(awaitingRestoredFrame)draw();return}
     // 牌局面板盖住整座城时不画城，GPU 留给 3D 牌桌。
     // IDOK-852：大地图不再盖住全屏，四周露着城、开着也能走，所以地图打开时照常画、照常跑。
     if((paused||document.body.dataset.cardsOpen==='1')&&frame>2){
       previous=0
-      if(!resized){if(awaitingRestoredFrame)draw();return}
+      if(!resized){playModules.pausedFrame(now);if(awaitingRestoredFrame)draw();return}
     }
     if(!previous)gameLoop.reset()
     const elapsed = previous?now-previous:0;previous=now
