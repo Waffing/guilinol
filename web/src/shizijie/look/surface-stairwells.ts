@@ -1,3 +1,4 @@
+import {registerFarProp} from '../../far-props'
 /**
  * 十字街四个地面楼梯井的地面版：和 B1 室内同一份楼梯几何（stairwell-geometry.ts），
  * 室内坐标生成后按各井口地面高平移，挂在世界场景里。底部平台尽头是关着的卷帘门，换场就在门前完成。
@@ -74,6 +75,7 @@ export function createSurfaceStairwells(pack: ShizijieMaterialPack = createShizi
   }
   const signs = perWell.flatMap(w => w.b.safetyExit.map(g => g.translate(0, w.dy, 0)))
   if (signs.length) add('szj-surface-safetyExit', mergeBufferGeometries(signs).geom, pack.signAtlasMat)
+  const unregister = registerFarProp(group, {hideBeyond: 260, showWithin: 220})
   group.updateMatrixWorld(true)
 
   return {
@@ -81,6 +83,7 @@ export function createSurfaceStairwells(pack: ShizijieMaterialPack = createShizi
     drawCalls: group.children.length,
     triangles: Math.round(triangles),
     dispose() {
+      unregister()
       group.removeFromParent()
       for (const g of geometries) g.dispose()
       nosing.dispose()

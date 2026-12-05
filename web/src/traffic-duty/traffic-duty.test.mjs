@@ -510,6 +510,8 @@ test('Shizijie 4-gantry dynamic signal overlay & dual NPC officers: synced with 
   try {
     assert.equal(SHIZIJIE_GANTRIES.length, 4)
     assert.equal(overlay.gantryGroups.length, 4)
+    const batches = overlay.group.children.filter(child => child.isMesh)
+    assert.deepEqual(batches.map(batch => batch.count), [16, 48])
     // Zero PointLight / SpotLight / DirectionalLight anywhere in overlay or dual officers,
     // and #318 compatibility: all street-level detail meshes sit on MAIN_DETAIL_LAYER (skipped by water reflection camera).
     let dynamicLights = 0

@@ -1,3 +1,4 @@
+import {registerFarProp} from '../far-props'
 import * as THREE from 'three'
 import './helicopter.css'
 import {soloServices,getPlayMode} from '../game/play-mode'
@@ -28,7 +29,8 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
   // IDOK-527: 无人机的小地图/雷达要在场景里认出这架直升机（飞行物），给它名字和类型标签。
   craft.name='helicopter'
   craft.userData.aircraft='直升机'
-  scene.add(craft,pad);craft.position.set(helipad.x,helipad.y,helipad.z);craft.rotation.order='YXZ';pad.position.copy(craft.position);pad.position.y-=.0125
+  const craftRange = new THREE.Group()
+  craftRange.add(craft);scene.add(craftRange,pad);craft.position.set(helipad.x,helipad.y,helipad.z);craft.rotation.order='YXZ';pad.position.copy(craft.position);pad.position.y-=.0125
   const wash=padDownwash(),sound=rotorSound();wash.root.position.copy(craft.position);wash.root.visible=false;scene.add(wash.root)
   const point=(name:string,out:THREE.Vector3)=>model.anchor(name).getWorldPosition(out)
   const hint=document.createElement('button'),notice=document.createElement('span'),panel=document.createElement('dialog')
@@ -42,6 +44,9 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
     `<div class="heli-foot"><div class="heli-meta"><p class="heli-price"></p></div><div class="heli-actions"><button class="heli-confirm">确认旅行</button></div><p role="status"></p></div>`
   document.body.append(hint,notice,panel)
   let phase:Phase='idle',clock=0,mode:TourMode='low',route:ReturnType<typeof tourRoute>|undefined,first=false,near=false,fare=0,heading=0
+  let remoteFlying = false
+  const range = {hideBeyond:450, showWithin:400, keepIf:()=>phase!=='idle'||remoteFlying}
+  registerFarProp(craftRange,{...range,anchor:craft.position});registerFarProp(pad,range)
   const replica=flightReplica();let verificationClock:number|undefined,verificationAzimuth:number|undefined,verificationPitch:number|undefined,savedNear:number|undefined
   let queue:QueueState|undefined,lastPoll=-Infinity,busy=false,sessionFlight:QueueState['flight']=null
   const status=document.createElement('p'),leave=document.createElement('button'),alert=document.createElement('output');status.className='heli-queue-status';leave.className='heli-queue-leave';leave.textContent='退出排队';alert.className='heli-queue-notice';document.body.append(alert);panel.querySelector('.heli-meta')!.append(status);panel.querySelector('.heli-actions')!.prepend(leave)
@@ -96,6 +101,8 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
   alert.onclick=()=>{if(queue?.mine&&!panel.open)show()}
   function tick(dt:number){const player=walker();if(soloServices()&&performance.now()-lastPoll>2500&&!busy){lastPoll=performance.now();void command('ping')}
     const flight=sessionFlight??(soloServices()?queue?.flight:null),pose=verify&&verificationClock!==undefined&&flight?aircraftPose(verificationClock,flight.t0,flight.mode):replica.pose(Date.now(),flight)
+    remoteFlying=!!flight||!!pose
+    if(remoteFlying || phase!=='idle') craftRange.visible=pad.visible=true
     craft.position.set(pose?.x??helipad.x,pose?.y??helipad.y,pose?.z??helipad.z);craft.rotation.set(pose?.pitch??0,pose?.yaw??0,-(pose?.roll??0),'YXZ');craft.visible=!flight||!!sessionFlight||mpEnabled()
     const cabin=cabins.find(candidate=>candidate.number===flight?.seat)??cabins[0]
     remoteSeat.uid=pose&&flight&&model.loaded&&mpEnabled()?flight.passengerUid:0
@@ -113,7 +120,7 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
       const nextHintText=queue?.mine?'查看排队':flight?'直升机执飞中 · 排队':'观光直升机'
       if(hint.textContent!==nextHintText)hint.textContent=nextHintText
       if(panel.open&&(!near&&!queue?.mine||!soloServices()))panel.close()
-      model.animate(dt,pose?.rpm??0,pose?.phase==='board'?ease((pose.clock/4-.23)/.18)*(1-ease((pose.clock/4-.77)/.2)):0,camera.position.distanceTo(craft.position),pose?'cruise':'idle',false,cabin.door,pose?.load??0)
+      model.animate(dt,pose?.rpm??0,pose?.phase==='board'?ease((pose.clock/4-.23)/.18)*(1-ease((pose.clock/4-.77)/.2)):0,camera.position.distanceTo(craft.position),pose?'cruise':'idle',false,cabin.door,pose?.load??0,!remoteFlying)
       return
     }
     if(!player||!route)return

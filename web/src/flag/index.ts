@@ -1,3 +1,4 @@
+import {registerFarProp} from '../far-props'
 import * as THREE from 'three'
 import {hits} from '../input/keymap'
 import {shareAtmosphere} from '../look/atmosphere'
@@ -7,7 +8,7 @@ import {ceremonyButton} from './dock'
 import {ANTHEM, BUTTON_RANGE, FLAG_HEIGHT, FLAG_UP, FLAG_WIDTH, POLE, STARS, flagHeight, raiseAt, starPoints} from './layout'
 
 /** Beyond this the flag isn't worth drawing; the anthem fades out on the way and the ceremony ends quietly. */
-const DRAW_RANGE = 700, SOUND_NEAR = 25, SOUND_FAR = 160
+const SOUND_NEAR = 25, SOUND_FAR = 160
 
 function flagTexture() {
   const canvas = document.createElement('canvas')
@@ -80,6 +81,7 @@ export function centralSquareFlag(scene: THREE.Scene, verify = false) {
   const ball = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 10), new THREE.MeshLambertMaterial({color: 0xd9a63a}))
   ball.position.y = POLE.top + 0.16
   group.add(rope, ball)
+  registerFarProp(group, {hideBeyond: 300, showWithin: 260})
   scene.add(group)
 
   let raising = false, clock = 0, started = 0, distance = Infinity, player: {x: number; y: number; z: number} | undefined
@@ -125,11 +127,10 @@ export function centralSquareFlag(scene: THREE.Scene, verify = false) {
   })
 
   return {
-    tick(dt: number, at: {x: number; y: number; z: number} | undefined, eye: THREE.Vector3, onFoot: boolean) {
+    tick(dt: number, at: {x: number; y: number; z: number} | undefined, _eye: THREE.Vector3, onFoot: boolean) {
       player = at
       const step = Math.min(0.1, Math.max(0, dt))
       clock += step
-      group.visible = Math.hypot(eye.x - POLE.x, eye.z - POLE.z) < DRAW_RANGE
       distance = player ? Math.hypot(player.x - POLE.x, player.z - POLE.z) : Infinity
       const near = !!player && onFoot && distance < BUTTON_RANGE && Math.abs(player.y - POLE.foot) < 4
       button.show(near && !isModalOrOverlayOpen())

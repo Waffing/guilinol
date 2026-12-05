@@ -1,4 +1,5 @@
 import {airportArrival} from './intro/arrival'
+import {tickFarProps} from './far-props'
 import {createGameLoop} from './game-loop'
 import {addLandmarks} from './landmark-additions'
 import {hideLegacyBuildings} from './legacy-hidden'
@@ -1221,7 +1222,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const v = walker?.active ? (car ? walker.carSupportAt(x, z, refY) : walker.supportAt(x, z, refY))?.y : sampleMissionGroundY(x, z)
     return typeof v === 'number' && Number.isFinite(v) ? v : undefined
   }
-  const dutyOfficers = mountAllDutyOfficers(scene, dutyGroundAt)
+  let dutyKeepsOfficers = false
+  const dutyOfficers = mountAllDutyOfficers(scene, dutyGroundAt, {keepIf: () => dutyKeepsOfficers})
   const jiefangRailings = createJiefangRailingsVisual()
   scene.add(jiefangRailings.group)
   const dutyTraffic = createDutyTraffic({ scene, camera, sampleGround: dutyGroundAt })
@@ -1269,7 +1271,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         visible: dutyProjVec.z >= -1 && dutyProjVec.z <= 1 && Math.abs(dutyProjVec.x) <= 1 && Math.abs(dutyProjVec.y) <= 1,
       }
     },
-    onOfficerStateChange: state => dutyOfficers.setJiefangState(state),
+    onOfficerStateChange: state => { dutyKeepsOfficers = state !== 'available'; dutyOfficers.setJiefangState(state) },
     onOfficerExpression: expr => dutyOfficers.officers.jiefang.setExpression(expr),
     onOfficerLookTarget: pos => dutyOfficers.officers.jiefang.setLookTarget(pos),
     onDutyStateChange: active => {
@@ -1776,6 +1778,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       safeWalkerTick(dt,steps,alpha)
       walkerPhysicsMs=readWorldStepMs()-before
     }},
+    env:{update:()=>tickFarProps(camera.position)},
     render:{update:draw},
   })
   let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0

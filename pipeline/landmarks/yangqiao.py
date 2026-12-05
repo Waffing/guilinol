@@ -52,10 +52,9 @@ def pedestrian_wings(builder, anchor):
             for along in ([start, end] if bay == 13 else [start]):
                 x, level, z = station(along, side + inward / 2, 0)
                 builder.box(x, level, z, .32, 1.15, .32, 'stone', collide=True)
-            bank = 'west' if inward > 0 else 'east'
             builder.named_solids.setdefault('yangqiao_rail', []).extend(builder.solid[solid_start:])
             del builder.solid[solid_start:]
-            builder.named_parts[f'yangqiao_rail_{bank}_{bay:02d}'] = (builder.visible[first:], 'yangqiao_rail', [211,211,211,255])
+            builder.named_parts.setdefault('yangqiao_rail', ([], 'yangqiao_rail', [211,211,211,255]))[0].extend(builder.visible[first:])
             del builder.visible[first:], builder.uv[first:]
         for along in (.025, .32, .68, .975):
             x, level, z = station(along, side + 3 * inward, 0)

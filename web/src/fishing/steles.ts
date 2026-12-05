@@ -1,3 +1,5 @@
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
+import {registerFarProp} from '../far-props'
 import * as THREE from 'three'
 import shores from './shores.json'
 import type {ObstacleVolumeSpec} from '../walk/obstacle-volumes'
@@ -39,22 +41,29 @@ export function drawBoard(canvas:HTMLCanvasElement,title:string,section?:Section
   g.fillStyle='rgba(32,214,193,.18)';g.fillRect(0,H-40,W,40);text('网上桂林 · 钓鱼排行 · 每 5 分钟刷新',W/2,H-20,20,'rgba(246,244,239,.75)','600','center')
 }
 
-let frameMat:THREE.MeshStandardMaterial|undefined,metalMat:THREE.MeshStandardMaterial|undefined,glowMat:THREE.MeshBasicMaterial|undefined
-/** 现代电子看板：两根金属立柱 + 深灰外框 + 自发光屏幕 + 顶部灯条 + 底座；屏幕在正面（+z）。 */
+let chassis: THREE.Mesh | undefined, accents: THREE.Mesh | undefined
+function steleHardware() {
+  const frame: THREE.BufferGeometry[] = [], lights: THREE.BufferGeometry[] = []
+  const painted = (geometry: THREE.BufferGeometry, hex: number) => {
+    const color = new THREE.Color(hex), count = geometry.attributes.position.count
+    const rgb = new Float32Array(count * 3)
+    for (let index = 0; index < count; index++) color.toArray(rgb, index * 3)
+    geometry.setAttribute('color', new THREE.BufferAttribute(rgb, 3)); frame.push(geometry)
+  }
+  painted(new THREE.BoxGeometry(1.5,.16,.6).translate(0,.08,0),0x2a3134)
+  painted(new THREE.BoxGeometry(1.3,2,.12).translate(0,1.5,0),0x2a3134)
+  for (const x of [-.62,.62]) painted(new THREE.CylinderGeometry(.045,.05,2.45,12).translate(x,1.3,0),0x9aa4a8)
+  lights.push(new THREE.BoxGeometry(1.3,.05,.14).translate(0,2.52,0))
+  for (const x of [-.66,.66]) lights.push(new THREE.BoxGeometry(.02,1.9,.02).translate(x,1.5,.065))
+  chassis = new THREE.Mesh(mergeGeometries(frame),new THREE.MeshStandardMaterial({vertexColors:true,roughness:.45,metalness:.6}))
+  accents = new THREE.Mesh(mergeGeometries(lights),new THREE.MeshBasicMaterial({color:0x7ff5e6,toneMapped:false}))
+}
 export function steleModel(texture:THREE.Texture){
-  frameMat??=new THREE.MeshStandardMaterial({color:0x2a3134,roughness:.45,metalness:.6})
-  metalMat??=new THREE.MeshStandardMaterial({color:0x9aa4a8,roughness:.3,metalness:.85})
-  glowMat??=new THREE.MeshBasicMaterial({color:0x7ff5e6,toneMapped:false})
+  if (!chassis) steleHardware()
   const group=new THREE.Group()
-  const add=(geo:THREE.BufferGeometry,mat:THREE.Material,x:number,y:number,z=0)=>{const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);group.add(m);return m}
-  add(new THREE.BoxGeometry(1.5,.16,.6),frameMat,0,.08)
-  for(const x of [-.62,.62])add(new THREE.CylinderGeometry(.045,.05,2.45,12),metalMat,x,1.3)
-  add(new THREE.BoxGeometry(1.3,2.0,.12),frameMat,0,1.5)
+  group.add(chassis!.clone(), accents!.clone())
   // 屏幕：自发光贴图（MeshBasic 不受光照，夜里一样亮）
   const screen=new THREE.Mesh(new THREE.PlaneGeometry(1.2,1.9),new THREE.MeshBasicMaterial({map:texture,toneMapped:false}));screen.position.set(0,1.5,.061);group.add(screen)
-  // 顶部灯条 + 侧边细灯
-  add(new THREE.BoxGeometry(1.3,.05,.14),glowMat,0,2.52)
-  for(const x of [-.66,.66])add(new THREE.BoxGeometry(.02,1.9,.02),glowMat,x,1.5,.065)
   return group
 }
 
@@ -64,7 +73,9 @@ export function createSteles(scene:THREE.Scene,addCollider?:(spec:ObstacleVolume
     const signs=zone.steles.map(({kind,x,y,z,yaw})=>{
       const title=kind==='zone'?zone.name+'榜':'全服榜',canvas=document.createElement('canvas');canvas.width=canvas.height=1
       const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace
-      const mesh=steleModel(texture);mesh.name=`stele-${zone.id}-${kind}`;mesh.position.set(x,y,z);mesh.rotation.y=yaw;scene.add(mesh)
+      const mesh=steleModel(texture);mesh.name=`stele-${zone.id}-${kind}`;mesh.rotation.y=yaw
+      const range = new THREE.Group();range.position.set(x,y,z);range.add(mesh);scene.add(range)
+      registerFarProp(range,{hideBeyond:HIDE,showWithin:SHOW})
       addCollider?.({id:mesh.name,origin:[x,y,z],rotationY:yaw,boxes:[{minX:-.6,maxX:.6,minZ:-.2,maxZ:.2,minY:0,maxY:2.2}]})
       // Twelve 512×810 canvases plus their textures are ~45 MB: only boards someone can read hold pixels (IDOK-481).
       let shown=false,section:Section|undefined
@@ -80,10 +91,10 @@ export function createSteles(scene:THREE.Scene,addCollider?:(spec:ObstacleVolume
       }
       const reach=(distanceSq:number)=>{if(distanceSq<SHOW**2)near(true);else if(distanceSq>HIDE**2)near(false)}
       {const g=canvas.getContext('2d')!;g.fillStyle='#0a1519';g.fillRect(0,0,1,1)}
-      return {x,z,mesh,update,reach}
+      return {x,z,mesh,range,update,reach}
     });return {zone:zone.id,signs,next:0}
   })
-  return {aerialView(eye?:THREE.Vector3){for(const group of groups)for(const sign of group.signs)sign.mesh.visible=!eye||sign.mesh.position.distanceToSquared(eye)<160**2},tick(x:number,z:number){const now=performance.now();for(const group of groups){
+  return {aerialView(eye?:THREE.Vector3){for(const group of groups)for(const sign of group.signs)sign.mesh.visible=!eye||sign.range.position.distanceToSquared(eye)<160**2},tick(x:number,z:number){const now=performance.now();for(const group of groups){
     for(const sign of group.signs)sign.reach((sign.x-x)**2+(sign.z-z)**2)
     if(now<group.next||!group.signs.some(sign=>(sign.x-x)**2+(sign.z-z)**2<=3600))continue
     group.next=now+300000;void fetch(`/api/fishing/boards?zone=${group.zone}`).then(async response=>{

@@ -1,3 +1,4 @@
+import {registerFarProp} from '../far-props'
 import * as THREE from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import type {Avatar} from '../../../lib/avatar'
@@ -64,6 +65,7 @@ export const SHIZIJIE_OFFICER_SPOT = {
 export type GroundSampler = (x: number, z: number, reference?: number, car?: boolean) => number | undefined
 
 export interface JiefangOfficerOptions {
+  keepIf?: () => boolean
   x?: number
   y?: number
   z?: number
@@ -797,6 +799,7 @@ export function mountJiefangOfficer(
   signGroup.rotation.set(0, signYaw, 0)
   group.add(signGroup)
 
+  const unregister = registerFarProp(group, {anchor: {x: ox, z: oz}, hideBeyond: 180, showWithin: 150, keepIf: opts?.keepIf})
   scene.add(group)
   mainDetail(group)
 
@@ -1080,6 +1083,7 @@ export function mountJiefangOfficer(
       disposed = true
       idleMixer?.stopAllAction()
       idleMixer = null
+      unregister()
       lookHandle?.dispose()
       lookHandle = null
       outfitCtrl?.dispose()
@@ -1132,7 +1136,7 @@ export function mountDutyOfficer(
 export function mountAllDutyOfficers(
   scene: THREE.Scene,
   groundAt?: GroundSampler,
-  opts?: Pick<JiefangOfficerOptions, 'proceduralOnly'>,
+  opts?: Pick<JiefangOfficerOptions, 'proceduralOnly' | 'keepIf'>,
 ): AllDutyOfficersHandle {
   const jiefang = mountDutyOfficer(scene, 'jiefang', groundAt, opts)
   const shizijie = mountDutyOfficer(scene, 'shizijie', groundAt, opts)
