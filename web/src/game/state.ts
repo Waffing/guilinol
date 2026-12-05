@@ -63,6 +63,8 @@ export interface ActiveMissionState {
   stepIndex?: number
   stepCount?: number
   rewardPreview?: number
+  /** 米粉外卖：骑电动车/步行送达的预览赏金（骑手补贴） */
+  riderRewardPreview?: number
   canAbandon?: boolean
   frozen?: boolean
 }

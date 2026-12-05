@@ -178,7 +178,8 @@ const runMissionToEnd = (missionId: string, opts?: {freezeMidway?: boolean}) => 
       dt: 0.05,
       x: st.at[0],
       z: st.at[1],
-      mode: missionId === 'errand-01' ? 'foot' : 'ebike',
+      // IDOK-1006: ebike/foot deliveries earn the rider bonus; this economy curve pins base prices, so ride by car (bonus covered in §7)
+      mode: missionId === 'errand-01' ? 'foot' : 'car',
       speedMs: 5,
       braking: false,
       parkLocked: false,
@@ -434,4 +435,28 @@ for (const speedMs of [40 / 3.6, 1]) {
   assert.equal(runner.getSnapshot().lastOutcome?.payout, repeatBase + Math.floor(fare))
 }
 console.log('[OK] 6. Per-leg taxi distance and time caps on repeat fares')
+
+// 7. IDOK-1006 骑手补贴：米粉外卖骑车/步行送达 ×1.3，开车送达基础价，taxi/race 不受影响
+{
+  const noodle = MISSIONS.find(def => def.line === 'noodle')!
+  const base = commerce.computeMissionPayout(noodle, 1.0, true)
+  assert.equal(commerce.computeMissionPayout(noodle, 1.0, true, 0, true), Math.round(base * 1.3))
+  assert.ok(commerce.computeMissionPayout(noodle, 1.0, true, 0, true) > base)
+  const taxi = MISSIONS.find(def => def.line === 'taxi')!
+  assert.equal(commerce.computeMissionPayout(taxi, 1.0, true, 0, true), commerce.computeMissionPayout(taxi, 1.0, true, 0, false))
+  for (const [mode, expectBonus] of [['ebike', true], ['foot', true], ['car', false]] as const) {
+    memStorage.clear()
+    saveMod.reloadSaveFromStorage()
+    const runner = new MissionRunnerEngine()
+    const frame = {dt: 0.1, speedMs: 0, braking: false, parkLocked: false, crashPhase: 'none', mode} as const
+    assert.equal(runner.start(noodle.id, {x: noodle.giver[0], z: noodle.giver[1]}).ok, true)
+    for (const step of noodle.steps) {
+      runner.step({...frame, x: step.at[0], z: step.at[1]})
+    }
+    const out = runner.getSnapshot().lastOutcome
+    assert.equal(out?.outcome, 'completed', `${mode} noodle must complete`)
+    assert.equal(out?.payout, expectBonus ? Math.round(base * 1.3) : base, `${mode} payout`)
+  }
+}
+console.log('[OK] 7. Rider bonus: ebike/foot x1.3, car base, taxi unchanged')
 console.log('ALL MISSION & ECONOMY TESTS PASSED')

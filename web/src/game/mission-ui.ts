@@ -105,13 +105,16 @@ export function mountMissionUi(
       : ''
     const spotTip = `<div class="mb-spots-tip">景册打卡赏金：已领 <b>${claimedSpots}</b> / ${spots.length} 处（每处首次打卡/拍照 +¥120）</div>`
     const cardsHtml = items
-      .map(({def, firstClearDone, completions, firstClearReward, repeatReward}) => {
+      .map(({def, firstClearDone, completions, firstClearReward, repeatReward, riderFirstClearReward, riderRepeatReward}) => {
         const isCurrent = s.mission?.id === def.id
         const tagClass = def.line === 'errand' ? 'errand' : 'noodle'
         const tagText = ({errand: '商圈跑腿', noodle: '米粉外卖', taxi: '出租', race: '环城夜赛'})[def.line]
         const rewardText = firstClearDone
           ? `日常 ¥${repeatReward}（已首通）`
           : `首通 ¥${firstClearReward} · 复刷 ¥${repeatReward}`
+        const riderText = riderFirstClearReward !== undefined
+          ? (firstClearDone ? ` · 骑手补贴 ¥${riderRepeatReward}` : ` · 骑手补贴 ¥${riderFirstClearReward}`)
+          : ''
         const metaText = firstClearDone ? `已完成 ${completions} 次` : '未首通 · 全额赏金'
         const btnHtml = isCurrent
           ? `<button type="button" class="mb-btn abandon" data-abandon="1">放弃任务</button>`
@@ -120,9 +123,9 @@ export function mountMissionUi(
           <article class="mb-card">
             <div class="mb-card-top">
               <div class="mb-card-title"><span class="mb-tag ${tagClass}">${tagText}</span><span>${def.title}</span></div>
-              <span class="mb-reward">${rewardText}${def.line === 'taxi' ? ' + 计价器' : ''}</span>
+              <span class="mb-reward">${rewardText}${riderText}${def.line === 'taxi' ? ' + 计价器' : ''}</span>
             </div>
-            <p class="mb-desc">${def.summary ?? ''}</p>
+            <p class="mb-desc">${def.summary ?? ''}${def.line === 'noodle' ? '<br><small>骑电动车/步行送达有骑手补贴 ×1.3，开车送达没有。</small>' : ''}</p>
             <div class="mb-card-foot">
               <span class="mb-meta">${metaText} · ${def.steps.length} 步</span>
               ${btnHtml}

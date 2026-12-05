@@ -926,7 +926,10 @@ export function claimSpotBounty(spotId: string, idempotencyKey = `spot_bounty:${
   })
 }
 
-export function computeMissionPayout(mission: MissionPayoutShape, soupRatio: number, isFirstClear: boolean, taxiFare = 0): number {
+/** IDOK-1006 骑手补贴：米粉外卖以电动车/自行车/步行送达时赏金 ×1.3，开车送达拿基础价。 */
+export const RIDER_BONUS_MULTIPLIER = 1.3
+
+export function computeMissionPayout(mission: MissionPayoutShape, soupRatio: number, isFirstClear: boolean, taxiFare = 0, riderBonus = false): number {
   if (mission.line !== 'noodle') {
     const base = isFirstClear ? mission.reward : (mission.repeatReward ?? Math.round(mission.reward * 0.45))
     return base + (mission.line === 'taxi' ? Math.floor(taxiFare) : 0)
@@ -943,18 +946,20 @@ export function computeMissionPayout(mission: MissionPayoutShape, soupRatio: num
   const spillSteps = Math.floor(spilledPct / 10)
   const penalty = spillSteps * 20
   const bonus = clampedSoup >= 0.90 ? fullBonus : 0
-  return Math.max(floor, base + bonus - penalty)
+  const payout = Math.max(floor, base + bonus - penalty)
+  return riderBonus ? Math.round(payout * RIDER_BONUS_MULTIPLIER) : payout
 }
 
 export function settleMissionReward(params: {
   mission: MissionPayoutShape
   taxiFare?: number
+  riderBonus?: boolean
   soupRatio: number
   attemptNonce: string
-}): RewardResult & {isFirstClear: boolean} {
+}): RewardResult & {isFirstClear: boolean; riderBonusApplied: boolean} {
   const {mission, soupRatio, attemptNonce} = params
   const isFirstClear = !hasClaimedMissionFirstClear(mission.id)
-  const payout = computeMissionPayout(mission, soupRatio, isFirstClear, params.taxiFare)
+  const payout = computeMissionPayout(mission, soupRatio, isFirstClear, params.taxiFare, params.riderBonus === true)
   const source: RewardRequest['source'] = isFirstClear
     ? 'mission_first_clear'
     : mission.line === 'noodle'
@@ -967,7 +972,7 @@ export function settleMissionReward(params: {
     firstClearOnly: isFirstClear,
     idempotencyKey: `mission:${mission.id}:${attemptNonce}`,
   })
-  return {...res, isFirstClear}
+  return {...res, isFirstClear, riderBonusApplied: params.riderBonus === true && mission.line === 'noodle'}
 }
 
 const sharedUnlockInFlight = new Set<string>()
