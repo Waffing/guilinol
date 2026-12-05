@@ -117,6 +117,8 @@ firstFrame 和 playable 从导航起点开始计时，包含玩家停在封面�
 
 | 字段名 | 系统 | 包含（以现有 `main.ts` 的 `animate()` 为参照） |
 | --- | --- | --- |
+| `input` | 输入 | 采样按键、触控和一次性输入指令 |
+| `camera` | 相机 | 读取目标快照、插值和更新展示相机 |
 | `render` | 渲染提交 | `draw()`：后期、阴影、场景提交 |
 | `physics` | 物理 | Rapier `world.step()`（`web/src/walk/rapier-guard.ts`） |
 | `player` | 角色/载具 | 步行/开车/直升机/公交/出租车/拼车 tick（不含 `physics`） |
@@ -126,7 +128,7 @@ firstFrame 和 playable 从导航起点开始计时，包含玩家停在封面�
 | `gameplay` | 玩法 | 成就、单机、米粉、饮品、执勤、室内场景、存档节流 |
 | `ui` | HUD/界面 | 玩法 HUD tick、调试状态行与其它每帧 DOM 写入 |
 | `env` | 环境 | 画质调度、旗帜、屏幕、草、天气光照、环境声 |
-| `main` | 合计 | 整个每帧回调的耗时 |
+| `main` | 合计 | 非注册系统；接入主循环后由调度器单独统计整个帧回调的耗时 |
 
 - 单位：毫秒，`performance.now()` 计时。
 - **独占时间**：嵌套的子系统（如 `player` 内的 `physics`、`traffic` 内的 `npc`）从父系统扣除，各系统之和 ≈ `main`，差值为未归类的胶水代码。
@@ -136,9 +138,9 @@ firstFrame 和 playable 从导航起点开始计时，包含玩家停在封面�
 
 ### 4.2 遥测
 
-- 新事件 `kind=systems`，与 `window` 同一个 10 秒窗口各发一条，字段为 4.1 的十个字段名，值为窗口内各系统每帧耗时的 p95（ms，保留 1 位小数）。外加通用的 `mode`、`grid`。
+- 新事件 `kind=systems`，与 `window` 同一个 10 秒窗口各发一条，字段为 4.1 的十二个字段名，值为窗口内各系统每帧耗时的 p95（ms，保留 1 位小数）。外加通用的 `mode`、`grid`。
 - **单独成批上报**（和进城阶段 funnel 同理）：前端先于后端上线时，后端只拒收这一批，不连累 window/session 等事件。
-- 服务端 `server/telemetry.mjs`：`kind` 白名单加 `systems`，十个字段加入数值字段和 `eventFields.systems`，`metrics` 增加 `system.<字段名>` → `['systems', 字段名]`，使 `/api/admin/perf?metric=system.render` 和 timeseries/breakdown 的 `system.render.p95` 可查。
+- 服务端 `server/telemetry.mjs`：`kind` 白名单加 `systems`，十二个字段加入数值字段和 `eventFields.systems`，`metrics` 增加 `system.<字段名>` → `['systems', 字段名]`，使 `/api/admin/perf?metric=system.render` 和 timeseries/breakdown 的 `system.render.p95` 可查。
 - 同一 PR 更新 `docs/telemetry.md` 的事件表。
 
 ### 4.3 调试显示
@@ -148,7 +150,7 @@ firstFrame 和 playable 从导航起点开始计时，包含玩家停在封面�
 
 ### 4.4 验收（IDOK-928）
 
-- 单测：`systems` 行的十个字段能通过 `validate()`；未知字段、负数，以及在 `window` 行里混入这些字段时都会被拒收。
+- 单测：`systems` 行的十二个字段能通过 `validate()`；未知字段、负数，以及在 `window` 行里混入这些字段时都会被拒收。
 - 浏览器：`?debug` 能看到面板；拦截 `/api/t` 后，各视口都能收到 `systems` 行，且它们不和其它事件同批。各系统之和与 `main` 相差 < 1%。
 - IDOK-925 已用一版原型实现验证过上述设计（未合并）：桌面和 iPhone 13 视口各收到 32 条 `systems` 行，全部通过服务端校验；各系统之和 1494.9 ms，`main` 为 1497.6 ms（SwiftShader）。
 

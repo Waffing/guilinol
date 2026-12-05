@@ -21,6 +21,7 @@
 | 文档 | 内容 | 状态 |
 |---|---|---|
 | [chunk-format.md](chunk-format.md) | 世界分块二进制格式 | 现行 |
+| [game-loop.md](game-loop.md) | 固定步长调度器：注册、顺序、读写边界与计时 | 现行 |
 | [graphics.md](graphics.md) | 主相机渲染管线、色调映射、后处理 | 现行 |
 | [multiplayer.md](multiplayer.md) | 联机服务、共乘、视野裁剪 | 现行 |
 | [world-time.md](world-time.md) | 全服统一时间 | 现行 |
@@ -113,6 +114,4 @@
 
 ## 规划中的文档
 
-以下文档会随"地基"重构建立，建立后移到上面对应分类：
-
-- `game-loop.md`：主循环、系统顺序、固定步长、状态所有权表
+暂无。新增"地基"文档建立后直接登记到上面对应分类。

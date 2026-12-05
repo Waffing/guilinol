@@ -54,8 +54,8 @@ uv sync --locked             # 管线 Python 依赖
 
 ## 架构规则（硬性）
 
-1. **不新增动画循环。** 不要新写 `requestAnimationFrame` / `setAnimationLoop`。每帧逻辑注册为系统，按 `docs/game-loop.md` 的顺序运行；纯 UI 小动画用 CSS。
-2. **物理和模拟用固定步长。** 依赖 `dt` 的玩法逻辑放在 `fixedUpdate`，渲染只做插值。不要写依赖帧率的逻辑。
+1. **不新增动画循环。** 系统交给主循环的 `createGameLoop(systems)`，不要自行调用 `requestAnimationFrame` / `setAnimationLoop` 或另建调度器。注册键与执行顺序见 [主循环](docs/game-loop.md)，计时字段与[预算表 §4](docs/perf-budget.md) 同名；`main` 是整帧合计，不注册；纯 UI 小动画用 CSS。
+2. **物理和模拟用固定步长。** 在 `fixedUpdate(dt)` 推进模拟，`dt` 为 1/60 秒，每帧最多 6 步。展示在 `update(dt, alpha)` 读取快照并插值，不回写模拟状态。
 3. **状态有唯一拥有者。** 不直接改别的系统的字段；通过拥有者提供的命令接口改（所有权表见 `docs/game-loop.md`）。
 4. **数据问题在管线修。** 地面、路沿、桥面、地标位置等错误改 `pipeline/` 或其数据文件，不再在 `web/src/` 新增按地点修补的运行时文件。确实只能在运行时处理的，PR 里写明原因。
 5. **守住帧预算。** 新增物体、特效、玩法前对照 `docs/perf-budget.md`；PR 附与 main 的性能对比，变差要说明原因。手机优先，iOS 内存最紧。
