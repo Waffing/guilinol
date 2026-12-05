@@ -76,6 +76,23 @@ test('dispatches all registered systems in budget order regardless of insertion 
   assert.deepEqual(Object.keys(loop.systems()), expected)
 })
 
+test('a same-frame camera reader sees the new pose without double dispatch or nested CPU charges', () => {
+  for (const phase of ['beginFrame', 'update']) {
+    let time = 0, pose = 0
+    const seen = []
+    const loop = createGameLoop({
+      player: {[phase]() { time += 2; loop.presentCameraBeforeReaders(); seen.push(pose); time++ }},
+      camera: {update() { time += 5; pose++ }},
+      stream: {update() { seen.push(pose) }},
+    }, () => time)
+    for (const dt of [0, 1 / 120, 1 / 30]) {
+      loop.beginFrame(dt); loop.updateThrough('player'); loop.presentCameraBeforeReaders(); loop.updateThrough('ui')
+      assert.deepEqual(loop.systems(), {player:3, camera:5, stream:0})
+    }
+    assert.deepEqual(seen, [1,1,2,2,3,3])
+  }
+})
+
 test('30 and 120 Hz both advance 600 ticks in ten seconds', () => {
   for (const hz of [30,120]) {
     let count = 0

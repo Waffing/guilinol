@@ -26,23 +26,42 @@ export function createGameLoop(systems: Partial<Record<SystemName, GameSystem>>,
   const entries = systemOrder.flatMap((name, order) => systems[name] ? [{name, order, system: systems[name]!, ms: 0}] : [])
   const byName = new Map(entries.map(entry => [entry.name, entry]))
   const clock = createStepClock()
-  let dt = 0, cursor = 0
+  let dt = 0, cursor = 0, cameraPresented = false
+  const camera = byName.get('camera')
+  let activeEntry: typeof camera
+  function presentCameraBeforeReaders() {
+    if (cameraPresented || !camera?.system.update) return
+    cameraPresented = true
+    const start = now()
+    try { camera.system.update(dt, clock.alpha, clock.steps) }
+    finally {
+      const elapsed = now() - start
+      camera.ms += elapsed
+      if (activeEntry) activeEntry.ms -= elapsed
+    }
+  }
   function beginFrame(elapsed: number) {
     dt = Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0
     cursor = 0
+    cameraPresented = false
+    activeEntry = undefined
     clock.advance(dt)
     for (const entry of entries) entry.ms = 0
     for (const entry of entries) {
       if (!entry.system.beginFrame) continue
       const start = now()
+      activeEntry = entry
       entry.system.beginFrame(dt, clock.alpha, clock.steps)
+      activeEntry = undefined
       entry.ms += now() - start
     }
     for (let step = 0; step < clock.steps; step++) {
       for (const entry of entries) {
         if (!entry.system.fixedUpdate) continue
         const start = now()
+        activeEntry = entry
         entry.system.fixedUpdate(fixedStep)
+        activeEntry = undefined
         entry.ms += now() - start
       }
     }
@@ -51,14 +70,17 @@ export function createGameLoop(systems: Partial<Record<SystemName, GameSystem>>,
     const limit = systemOrder.indexOf(name)
     while (cursor < entries.length && entries[cursor].order <= limit) {
       const entry = entries[cursor++]
+      if (entry === camera) { presentCameraBeforeReaders(); continue }
       if (!entry.system.update) continue
       const start = now()
+      activeEntry = entry
       entry.system.update(dt, clock.alpha, clock.steps)
+      activeEntry = undefined
       entry.ms += now() - start
     }
   }
   return {
-    beginFrame, updateThrough,
+    beginFrame, updateThrough, presentCameraBeforeReaders,
     reset() { clock.reset() },
     frame(elapsed: number) { beginFrame(elapsed); updateThrough('ui') },
     systemMs(name: SystemName) { return byName.get(name)?.ms ?? 0 },

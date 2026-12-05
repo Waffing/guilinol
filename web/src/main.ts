@@ -1771,9 +1771,14 @@ async function start(loader:FullLoader,creatorSpawn=false) {
 
   let walkerEnabled=false,stepMsBefore=0,trafficFrame=false,showTraffic=false,outdoorFrame=false
   const trafficBlocker=()=>walker?.active&&walker.vehicle!=='foot'?walker.roadBlocker:taxiRide.blocker
+  let cameraSolve:(()=>void)|undefined
+  function presentWalkerCamera(solve:()=>void){
+    cameraSolve=solve
+    try{gameLoop.presentCameraBeforeReaders()}finally{cameraSolve=undefined}
+  }
   const gameLoop=createGameLoop({
     player:{
-      beginFrame(dt,alpha,steps){stepMsBefore=readWorldStepMs();safeWalkerTick(()=>walker!.frame.begin(dt,alpha,steps))},
+      beginFrame(dt,alpha,steps){stepMsBefore=readWorldStepMs();safeWalkerTick(()=>walker!.frame.begin(dt,alpha,steps,presentWalkerCamera))},
       fixedUpdate(){safeWalkerTick(()=>walker!.frame.control())},
       update(){safeWalkerTick(()=>walker!.frame.present())},
     },
@@ -1786,11 +1791,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       if(trafficFrame)trafficTick?.presentNpcs(dt)
       if(outdoorFrame)dutyOfficers.update(Math.min(.1,dt))
     }},
+    camera:{update(dt){if(cameraSolve)cameraSolve();else if(outdoorFrame&&!switching&&!walker?.active){controls(dt);clampOpening()}}},
     env:{update:()=>tickFarProps(camera.position)},
     render:{update:draw},
   })
-  let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0
-  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,main:lastMainMs})}})
+  let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0,lastCameraMs=0
+  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,camera:lastCameraMs,main:lastMainMs})}})
 
   function animate(now:number){
     if(glGuard.lost)return
@@ -1823,7 +1829,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     gameLoop.beginFrame(elapsed/1000)
     gameLoop.updateThrough('player')
     const walkerPhysicsMs=readWorldStepMs()-stepMsBefore
-    if(!switching&&!anyIndoor){if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000);cityBus.tick(elapsed/1000);taxiRide.tick(elapsed/1000);carpool.tick(elapsed/1000)}
+    gameLoop.presentCameraBeforeReaders()
+    if(!switching&&!anyIndoor){heli.tick(elapsed/1000);cityBus.tick(elapsed/1000);taxiRide.tick(elapsed/1000);carpool.tick(elapsed/1000)}
     newcomer.tick(elapsed/1000)
     cabinCruise=heli.first&&heli.phase==='cruise'
     if(frame===1) {
@@ -1929,6 +1936,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       lastTrafficMs=trafficFrame&&trafficTick?gameLoop.systemMs('traffic'):0
       lastNpcMs=outdoorFrame?gameLoop.systemMs('npc'):0
       lastPhysicsMs=walkerPhysicsMs
+      lastCameraMs=gameLoop.systemMs('camera')
       lastPlayerMs=walkerEnabled?Math.max(0,gameLoop.systemMs('player')+gameLoop.systemMs('physics')-walkerPhysicsMs):0
       lastMainMs=performance.now()-start
     }

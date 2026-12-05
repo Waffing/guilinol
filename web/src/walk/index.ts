@@ -2669,7 +2669,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const bikeGround=createTwoWheelGround(),bikeHeightAt=(x:number,z:number,refY:number)=>supportAt(x,z,refY)?.y
   let bikeGroundMesh:THREE.Object3D|null=null
   let carStepMesh:THREE.Object3D|null=null,carStepX=0,carStepBase=0,carStepZ=0,carStepLift=0
-  function follow(dt=0,snap=false){if(sim.locked)return;const rawPos=sim.body.translation(),rawHeading=(rides?.car||rides?.bike)?rides.heading:undefined
+  type CameraPass=(solve:()=>void)=>void
+  function follow(dt=0,snap=false,presentCamera?:CameraPass){if(sim.locked)return;const rawPos=sim.body.translation(),rawHeading=(rides?.car||rides?.bike)?rides.heading:undefined
     const alpha=(snap||document.body.dataset.drone==='rc')?1:poseAlpha
     const pos=poseInterp.sample(alpha,rawPos.x,rawPos.y,rawPos.z,rawHeading,snap,visPoseOut),footY=pos.y-cfg.height/2
     const visHeading=rawHeading!==undefined?pos.yaw:0
@@ -2988,6 +2989,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         }
       }
     }
+    if(presentCamera)presentCamera(()=>followCamera(dt,snap,poseLift))
+    else followCamera(dt,snap,poseLift)
+  }
+  function followCamera(dt:number,snap:boolean,poseLift:number){
     if(dt>0&&knockdown.cameraShake>.005)dutyKnockdownShakePhase+=Math.min(.12,dt)*42
     if(dt>0&&bikeTipShake>.002){bikeTipShake=Math.max(0,bikeTipShake-2.4*Math.min(.12,dt));bikeTipShakePhase+=Math.min(.12,dt)*38}
     const kdShake=knockdown.cameraShake
@@ -3137,7 +3142,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(phase==='walk:tick'||phase==='vehicle:tick')sim.safeStep(phase)
     }
   },undefined)}
-  function* tickWalk(dt:number,plannedSteps:number|undefined,alpha:number):Generator<WalkPhase,void,boolean|undefined>{wheel.sync();if(!active)return
+  function* tickWalk(dt:number,plannedSteps:number|undefined,alpha:number,presentCamera?:CameraPass):Generator<WalkPhase,void,boolean|undefined>{wheel.sync();if(!active)return
     if(document.body.dataset.carpool)return // 搭车中：人物和镜头由 carpool 接管
     if(sim.locked){vx=vz=velocity=0;resetWalkClock();return}
     const stuck=held||mpJoining()
@@ -3161,7 +3166,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       smoking?.tick(dt,cigarette.view(),false)
       selectSlot('hand')
     }
-    if(shopOverlay?.isOpen()){emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));combat.hide();net?.tick(dt);smoking?.setFirstPerson(false);smokeMeter?.hide();updateShopShowcaseCamera();return}
+    if(shopOverlay?.isOpen()){emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));combat.hide();net?.tick(dt);smoking?.setFirstPerson(false);smokeMeter?.hide();if(presentCamera)presentCamera(updateShopShowcaseCamera);else updateShopShowcaseCamera();return}
     updateTrafficActorVelocities()
     // Test-ride 90s timer & 350m / quiet-zone boundary watchdog (with 1.5s gentle decel when >15 km/h)
     const activeTr=getGameState().garage.activeTestRide
@@ -3223,9 +3228,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       sim.body.setNextKinematicTranslation(boatBody)
       sim.syncCachedBodyPose(boatBody)
       emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}))
-      wasBoat=true;follow(dt,false);combat.hide();net?.tick(dt);return
+      wasBoat=true;follow(dt,false,presentCamera);combat.hide();net?.tick(dt);return
     }
-    if(rides?.boat){emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));releaseDynamicBike();input.syncRideHud(null,'boat');input.vehicleControls.consumePulses();if(!stuck)rides.advance(Math.min(.25,dt));boatHudBox.probe=null;boatHudBox.heading=rides.heading;boatHudBox.speed=null;boatHudBox.freeKind=null;boatHudBox.isTourBoat=true;boatHudBox.lightOn=readBoatLightLit(!wasBoat);input.syncBoatHud(boatHudBox);if(!wasBoat){if(wasCar||wasBike){applyFootController();wasCar=wasBike=false;driverPose.reset(active)}yaw=rides.heading+.95;sit()}wasBoat=!!rides.boat;follow(dt);combat.hide();net?.tick(dt);return}
+    if(rides?.boat){emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));releaseDynamicBike();input.syncRideHud(null,'boat');input.vehicleControls.consumePulses();if(!stuck)rides.advance(Math.min(.25,dt));boatHudBox.probe=null;boatHudBox.heading=rides.heading;boatHudBox.speed=null;boatHudBox.freeKind=null;boatHudBox.isTourBoat=true;boatHudBox.lightOn=readBoatLightLit(!wasBoat);input.syncBoatHud(boatHudBox);if(!wasBoat){if(wasCar||wasBike){applyFootController();wasCar=wasBike=false;driverPose.reset(active)}yaw=rides.heading+.95;sit()}wasBoat=!!rides.boat;follow(dt,false,presentCamera);combat.hide();net?.tick(dt);return}
     if(wasBoat){wasBoat=false;clearAvatarPose(figure);restoreFootLocomotion(avatar.clips.idle)}
     if((rides?.car||rides?.bike)&&!vehicleCollisionReady(start.x,start.y,start.z)){
       rides.stop();vx=vz=0;resetWalkClock();bikeObstacle='streaming'
@@ -4369,7 +4374,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       lf.speed=visualSpeed;lf.vy=velocity;lf.grounded=grounded;lf.moving=visualSpeed>.14||inputMag>.06
       lf.crouching=crouching;lf.facing=facing;lf.jumped=jumpStage==='start';locomotion.update(clampedFrameDt)}
     applyCameraHold(dt)
-    follow(dt)
+    follow(dt,false,presentCamera)
     fishing?.tick(dt)
     if(cigarette.active&&!smoking)smoking=smokeVisual(scene,figure,camera)
     if(smoking){
@@ -4475,7 +4480,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       return {corner:(north-tile.z)/4*65+(west-tile.x)/4,water:data.water,bed:data.underlay,ground:index=>heights.getY(index)}
     },(...args:Parameters<typeof sim.coveredWater>)=>guarded('walk:coveredWater',()=>sim.coveredWater(...args),false)),
     frame:{
-      begin:(dt:number,alpha:number,steps:number)=>sim.guardTrap('walk:tick',()=>physicsFrame.begin(tickWalk(dt,steps,alpha)),undefined),
+      begin:(dt:number,alpha:number,steps:number,presentCamera?:CameraPass)=>sim.guardTrap('walk:tick',()=>physicsFrame.begin(tickWalk(dt,steps,alpha,presentCamera)),undefined),
       control:()=>sim.guardTrap('walk:tick',physicsFrame.control,undefined),
       physics:()=>sim.guardTrap('walk:tick',physicsFrame.physics,undefined),
       present:()=>sim.guardTrap('walk:tick',physicsFrame.present,undefined),
