@@ -416,6 +416,17 @@ body>.photo-exit:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);o
   .dock-bar>button,.dock-buttons>button{height:36px;font-size:13px}
   .dock .dock-bar>.dock-fs{width:36px}
 }
+/* IDOK-987 竖屏手机：起飞 + 全屏 + 工具横排要 70+36+71+10 ≈ 187px（IDOK-635 只算了全屏和工具），390 宽时 dock 外框左缘到
+   191px，压住左上匾（右缘 230px）和调试读数条。改成小地图正下方一列、每块与小地图同宽，dock 整列只占右侧 96px，
+   列底约 260px，远在屏幕中线和右下拇指区之上；工具册页仍从「工具」下方展开。 */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (orientation:portrait) and (max-width:600px) and (min-height:501px){
+  .dock-bar{flex-direction:column;align-items:stretch;width:96px}
+  .dock .dock-bar>:is(.btn-mode,.dock-fs,.dock-more){width:auto;justify-content:center}
+}
+@media (pointer:coarse) and (not (any-pointer:fine)) and (orientation:portrait) and (max-width:359px) and (min-height:501px){
+  .dock-bar{width:68px}
+  .dock .dock-bar>:is(.btn-mode,.dock-more){padding:0 6px;gap:4px}
+}
 @media (max-width:520px){.book ol{grid-template-columns:1fr}.spot-card{width:calc(100vw - 20px)}}
 /* Short landscape phones (IDOK-146: 770x265 with browser bars, 844x390 iPhone): a column of five dock buttons
    ran into the thumb cluster (跃/远近/跑). Lay the buttons out as one row along the top edge, shrink the minimap so it

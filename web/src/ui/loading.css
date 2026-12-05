@@ -157,9 +157,9 @@
 @media (pointer:coarse) and (not (any-pointer:fine)){
   .ld-corner{right:auto;bottom:auto;left:calc(12px + env(safe-area-inset-left));top:calc(192px + env(safe-area-inset-top))}
 }
-/* 竖屏：钱包「接活」牌占着左侧 188–218，角标站到它右边（IDOK-616） */
+/* 竖屏：钱包「接活」牌占着左侧 188–218，角标站到它右边（IDOK-616）；右侧让开 96px 宽的 dock 整列（IDOK-987，列左缘 282px） */
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:560px) and (min-height:501px){
-  .ld-corner{left:auto;right:calc(100px + env(safe-area-inset-right));padding:6px 10px 6px 8px;letter-spacing:.02em}
+  .ld-corner{left:auto;right:calc(112px + env(safe-area-inset-right));padding:6px 10px 6px 8px;letter-spacing:.02em}
 }
 @media (max-width:600px){
   .ld-veil.travel .ld-place{font-size:26px}

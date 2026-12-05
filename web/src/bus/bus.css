@@ -151,9 +151,9 @@ body[data-bus] :is(.joystick,.btn-jump,.btn-view,.walk-ui,.vehicle-action,.hotba
   .bus-platform{max-width:calc(100vw - 388px - env(safe-area-inset-left) - env(safe-area-inset-right))}
   .bus-dock{right:calc(12px + env(safe-area-inset-right));bottom:calc(12px + env(safe-area-inset-bottom));padding:4px}
 }
-/* 竖屏（390×844）：报站签落到右上小地图 + 工具条之下整行铺开，工具牌底部居中 */
+/* 竖屏（390×844）：报站签落到右上小地图 + 工具列之下整行铺开（IDOK-987 起工具列底约 259px），工具牌底部居中 */
 @media (orientation:portrait) and (max-width:600px){
-  .bus-banner{top:calc(206px + env(safe-area-inset-top));max-width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))}
+  .bus-banner{top:calc(268px + env(safe-area-inset-top));max-width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))}
   .bus-dock{left:0;right:0;width:max-content;max-width:calc(100vw - 16px);margin:0 auto;bottom:calc(16px + env(safe-area-inset-bottom))}
 }
 /* 窄屏乘车：读数条站到工具牌上方左侧（工具牌顶沿：桌面 64 / 触屏 68）。html:root 抬高权重，
