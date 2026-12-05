@@ -1501,7 +1501,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     get trafficProbe(){return scene.getObjectByName('G2 traffic')?.userData},
     async trafficPixels(){return (await import('./traffic/visibility-probe')).pixelVisible(renderer,scene,camera)},
     async motorPixelCounts(){return (await import('./traffic/visibility-probe')).motorPixelCounts(renderer,scene,camera)},
-    stepStreetTraffic(){if(!params.has('verify')||walker?.active||!trafficTick)throw Error('Street traffic probe unavailable');for(let tick=0;tick<3;tick++)trafficTick.fixedUpdate();trafficTick.update(.05,0)},
+    stepStreetTraffic(){if(!params.has('verify')||walker?.active||!trafficTick)throw Error('Street traffic probe unavailable');for(let tick=0;tick<3;tick++)trafficTick.fixedUpdate();trafficTick.update(.05,0);trafficTick.presentNpcs(.05)},
     get renderRange(){return rangeStore.getConfig()},
     get rangeMetrics(){return rangeStore.getMetrics()},
     setRenderRange(next:unknown, persist=false){return stream.setRenderRange(next as number|string,{persist})},
@@ -1769,7 +1769,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
   }
 
-  let walkerEnabled=false,stepMsBefore=0,trafficFrame=false,showTraffic=false
+  let walkerEnabled=false,stepMsBefore=0,trafficFrame=false,showTraffic=false,outdoorFrame=false
   const trafficBlocker=()=>walker?.active&&walker.vehicle!=='foot'?walker.roadBlocker:taxiRide.blocker
   const gameLoop=createGameLoop({
     player:{
@@ -1782,11 +1782,15 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       fixedUpdate(){if(trafficFrame&&showTraffic)trafficTick?.fixedUpdate(trafficBlocker(),walker?.active?walker.position:undefined)},
       update(dt,alpha){if(trafficFrame)trafficTick?.update(dt,alpha,walker?.active?walker.position:undefined,trafficBlocker(),showTraffic)},
     },
+    npc:{update(dt){
+      if(trafficFrame)trafficTick?.presentNpcs(dt)
+      if(outdoorFrame)dutyOfficers.update(Math.min(.1,dt))
+    }},
     env:{update:()=>tickFarProps(camera.position)},
     render:{update:draw},
   })
-  let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0
-  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,main:lastMainMs})}})
+  let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0
+  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,main:lastMainMs})}})
 
   function animate(now:number){
     if(glGuard.lost)return
@@ -1809,6 +1813,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     flagTick(elapsed/1000)
     screenTick()
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()
+    outdoorFrame=!anyIndoor
     const showGrass=!anyIndoor && gfx.quality!=='low'
     if(stats.readyMs && showGrass)grassTick??=lawnGrass(scene,manifest.chunks)
     grassTick?.(walker?.active?walker.position:camera.position,now/1000,showGrass)
@@ -1882,7 +1887,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         vehiclePos: walker?.active && walker.vehicle !== 'foot' ? (walkerFootPos() ?? undefined) : undefined,
       })
       trafficDuty?.step(stepDt)
-      dutyOfficers.update(stepDt)
+      gameLoop.updateThrough('npc')
       shizijieSignals.update(walker?.active ? walker.position : camera.position, stepDt)
     }
     if(!switching&&surfaceTransitCount===0){
@@ -1921,7 +1926,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
     if(elapsed>0&&!document.hidden){
       lastRenderMs=gameLoop.systemMs('render')
-      lastTrafficMs=trafficFrame&&trafficTick?Math.max(0,gameLoop.systemMs('traffic')-trafficTick.npcMs):0
+      lastTrafficMs=trafficFrame&&trafficTick?gameLoop.systemMs('traffic'):0
+      lastNpcMs=outdoorFrame?gameLoop.systemMs('npc'):0
       lastPhysicsMs=walkerPhysicsMs
       lastPlayerMs=walkerEnabled?Math.max(0,gameLoop.systemMs('player')+gameLoop.systemMs('physics')-walkerPhysicsMs):0
       lastMainMs=performance.now()-start

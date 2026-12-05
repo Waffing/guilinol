@@ -226,7 +226,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     }).catch(error=>{if(target===parkKey){parkKey='';cache.clear()}console.warn('Parking cell unavailable',error)})
   }
   const cadence=trafficCadence()
-  let stepped=0,npcMs=0
+  let stepped=0,npcLag:number|undefined
   const signalDriver=citySignalClock.driver(SIGNAL_DRIVER_RANK.street)
   const signalProbe={clock:()=>citySignalClock.now,count:()=>citySignals.size,nodes:()=>[...citySignals.nodeIds()],state:(node:number)=>{const state=citySignalState(node,{phase:0,color:'green',remaining:0,cycle:0});return state&&{...state,lanes:citySignals.spec(node)!.phases.map(phase=>phase.lanes)}},color:(node:number,lane:number)=>citySignalColor(node,lane),sim:(node:number,lane:number)=>sim?.getSignalPhase(lane,node)??null,ped:(node:number,dx:number,dz:number)=>sim?.getPedestrianSignalPhase(node,dx,dz)??null}
   if(verify)mesh.userData.signals=signalProbe
@@ -330,13 +330,15 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     if(key!==`${Math.floor(center.x/512)}_${Math.floor(center.z/512)}`)return
     if(cadence.advance())advance(center,vehicle)
   }
-  function animateActors(dt:number,lag:number){
-    const start=performance.now()
+  function presentNpcs(dt:number){
+    const lag=npcLag
+    if(lag===undefined)return
+    npcLag=undefined
     people.animate(dt,lag);showThrown(dt);riders.animate(dt,lag,syncRiddenVehicle)
-    npcMs=performance.now()-start
+    if(verify&&mesh.userData.cityFlow)Object.assign(mesh.userData.cityFlow,{crowdCount:people.count,crowdVisible:people.visibleCount,crowdPooled:people.pooledCount})
   }
   function update(dt:number,alpha:number,player?:THREE.Vector3,vehicle?:Blocker,enabled=true){
-    npcMs=0
+    npcLag=undefined
     const dutyActive=Boolean(getActiveDutyTraffic())
     useKnockableRiders(enabled&&sim?nearKnockable:undefined)
     if(enabled){useTrafficSolids(near);useTrafficPedestrians(nearPeds)}
@@ -373,6 +375,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     if (warming && sim.time >= 3) { mesh.userData.routeReady = true; return }
     if(warming)for(let tick=0;tick<5;tick++)advance(center)
     const accumulator=warming?0:cadence.lag(alpha)
+    npcLag=accumulator
     const elapsed=stepped*trafficStep+accumulator
     const advanced=stepped>0;stepped=0
     // Lights follow the one city clock: this sim's signal time is `citySignalClock.now` minus the unstepped remainder.
@@ -396,7 +399,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
           show(index,entry.full,ex,ey,ez,actor.yaw,actor.scale,false,ep,er,undefined,true)
         }
       }
-      animateActors(dt,accumulator);return
+      return
     }
     mesh.count=sim.actors.length
     walking=people.select(sim.actors)
@@ -473,7 +476,6 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       const sz=stepLag?actor.z+Math.cos(actor.yaw)*actor.speed*stepLag:actor.z
       show(index,activeVariant,sx,actor.y,sz,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind,false,actor.lean??0,!!(actor.track?.floor||actor.track?.layerUnsure),actor,actor.track)
     })
-    animateActors(dt,accumulator)
     effects.tick(sim.actors,sim.time,elapsed,player,!!vehicle,actor=>variants.get(actor)?.full.geometry??0)
     hide(sim.actors.length,STATIC)
     if(verify){
@@ -481,9 +483,6 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
         motors,pedestrians,queued,redStops,
         cityFlow:{
           ...sim.getCityFlowDiagnostics(),
-          crowdCount:people.count,
-          crowdVisible:people.visibleCount,
-          crowdPooled:people.pooledCount,
         },
         ruleStats:{
           totalNpc,compliantNpc,
@@ -498,5 +497,5 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       })
     }
   }
-  return {fixedUpdate,update,get npcMs(){return npcMs}}
+  return {fixedUpdate,update,presentNpcs}
 }
