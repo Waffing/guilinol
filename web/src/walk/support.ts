@@ -4,6 +4,9 @@ import {walkConfig as cfg} from './config'
 /** IDOK-883: how far above or below a traffic lane's height a road is still taken before the ground under the lane (m). */
 export const TRAFFIC_ROAD_REACH=2.5
 
+/** IDOK-984: how far above a bus's baked route height a bridge deck is still the surface it drives on (m). */
+export const BUS_DECK_REACH=2.6
+
 export function playerSupport(sim:Awaited<ReturnType<typeof createPhysics>>){
   function supportAt(x:number,z:number,refY:number){
     const deck=sim.surface(x,z,'deck',refY+.35,1.4)
@@ -62,11 +65,20 @@ export function playerSupport(sim:Awaited<ReturnType<typeof createPhysics>>){
     }
     return road??ground??sim.surface(x,z,'sidewalk')
   }
+  /**
+   * IDOK-984: support under a city bus's wheels. Route heights are baked from the lane beneath a bridge approach, up to
+   * ~2.3 m below the walkable deck the bus is drawn driving on, so a deck within `BUS_DECK_REACH` above the baked height
+   * wins (a bus is 3 m tall, so no passable road runs under a deck that close); everything else is `carSupportAt`.
+   */
+  function busSupportAt(x:number,z:number,refY:number){
+    const deck=sim.surface(x,z,'deck',refY+BUS_DECK_REACH,2*BUS_DECK_REACH)
+    return deck&&deck.y<=refY+BUS_DECK_REACH?deck:carSupportAt(x,z,refY)
+  }
   // The player's car also drives on pavements, squares and slabs, so the highest one within a kerb's
   // reach wins over the carriageway or terrain under it. Traffic keeps carSupportAt.
   function carTreadAt(x:number,z:number,refY:number){
     const base=carSupportAt(x,z,refY),walk=sim.surface(x,z,'sidewalk',refY+.55,1.8)
     return walk&&walk.slope<=cfg.slope&&(!base||walk.y>base.y)?walk:base
   }
-  return {supportAt,carSupportAt,carTreadAt,trafficSupportAt}
+  return {supportAt,carSupportAt,carTreadAt,trafficSupportAt,busSupportAt}
 }

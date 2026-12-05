@@ -76,6 +76,8 @@ export interface CityBusOptions {
   camera: THREE.PerspectiveCamera
   walker: () => Walker | undefined
   sampleGround?: BusGroundSampler
+  /** Wheel support for the baked-route chassis (IDOK-984): tolerates a lane baked below the deck it drives on. */
+  sampleWheelGround?: BusGroundSampler
   surfaceAt?: BusScheduleEnv['surfaceAt']
   walkTo?: (
     x: number,
@@ -133,6 +135,7 @@ function seatById(id: BusSeatId): BusSeatSpec {
 
 export function createCityBusSystem(options: CityBusOptions) {
   const { scene, camera, walker, sampleGround, walkTo, verify = false } = options
+  const sampleWheelGround = options.sampleWheelGround ?? sampleGround
   const busGroup = new THREE.Group()
   busGroup.name = 'guilin-city-buses'
   scene.add(busGroup)
@@ -755,7 +758,7 @@ export function createCityBusSystem(options: CityBusOptions) {
         agent.pose.y,
         dt,
         near,
-        near ? sampleGround : undefined,
+        near ? sampleWheelGround : undefined,
         ground,
       )
 
