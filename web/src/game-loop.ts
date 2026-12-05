@@ -1,6 +1,7 @@
 export const systemOrder = ['input', 'gameplay', 'player', 'physics', 'traffic', 'npc', 'camera', 'stream', 'env', 'render', 'ui'] as const
 export type SystemName = typeof systemOrder[number]
 export interface GameSystem {
+  beginFrame?(dt: number, alpha: number, steps: number): void
   fixedUpdate?(dt: number): void
   update?(dt: number, alpha: number, steps: number): void
 }
@@ -31,6 +32,12 @@ export function createGameLoop(systems: Partial<Record<SystemName, GameSystem>>,
     cursor = 0
     clock.advance(dt)
     for (const entry of entries) entry.ms = 0
+    for (const entry of entries) {
+      if (!entry.system.beginFrame) continue
+      const start = now()
+      entry.system.beginFrame(dt, clock.alpha, clock.steps)
+      entry.ms += now() - start
+    }
     for (let step = 0; step < clock.steps; step++) {
       for (const entry of entries) {
         if (!entry.system.fixedUpdate) continue

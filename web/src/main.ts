@@ -1744,10 +1744,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // IDOK-715 F-Y：物理 trap 从 walker.tick() 抛出后，three 的 rAF 循环是「先回调、再订阅下一帧」，
   // 异常逃出去就再也不会订阅 → 画面永久停住、没有提示。这里只拦 Rapier 两类错误，其它照旧抛出。
   let physicsTrapReported = false
-  function safeWalkerTick(dt:number,steps:number,alpha:number){
-    if(!walker) return
+  function safeWalkerTick(run:()=>void){
+    if(!walkerEnabled) return
     if(physicsTrapReported) return
-    try{ walker.tick(dt,steps,alpha) }
+    try{ run() }
     catch(error){
       if(!isRapierOomError(error) && !isRapierWorldLockedError(error)) throw error
       physicsTrapReported = true
@@ -1769,15 +1769,14 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
   }
 
-  let walkerEnabled=false,walkerPhysicsMs=0
+  let walkerEnabled=false,stepMsBefore=0
   const gameLoop=createGameLoop({
-    player:{update(dt,alpha,steps){
-      walkerPhysicsMs=0
-      if(!walkerEnabled)return
-      const before=readWorldStepMs()
-      safeWalkerTick(dt,steps,alpha)
-      walkerPhysicsMs=readWorldStepMs()-before
-    }},
+    player:{
+      beginFrame(dt,alpha,steps){stepMsBefore=readWorldStepMs();safeWalkerTick(()=>walker!.frame.begin(dt,alpha,steps))},
+      fixedUpdate(){safeWalkerTick(()=>walker!.frame.control())},
+      update(){safeWalkerTick(()=>walker!.frame.present())},
+    },
+    physics:{fixedUpdate(){safeWalkerTick(()=>walker!.frame.physics())}},
     env:{update:()=>tickFarProps(camera.position)},
     render:{update:draw},
   })
@@ -1811,6 +1810,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     walkerEnabled=Boolean(!switching&&!anyIndoor&&walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)
     gameLoop.beginFrame(elapsed/1000)
     gameLoop.updateThrough('player')
+    const walkerPhysicsMs=readWorldStepMs()-stepMsBefore
     if(!switching&&!anyIndoor){if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000);cityBus.tick(elapsed/1000);taxiRide.tick(elapsed/1000);carpool.tick(elapsed/1000)}
     newcomer.tick(elapsed/1000)
     cabinCruise=heli.first&&heli.phase==='cruise'
@@ -1917,7 +1917,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(elapsed>0&&!document.hidden){
       lastRenderMs=gameLoop.systemMs('render')
       lastPhysicsMs=walkerPhysicsMs
-      lastPlayerMs=walkerEnabled?Math.max(0,gameLoop.systemMs('player')-walkerPhysicsMs):0
+      lastPlayerMs=walkerEnabled?Math.max(0,gameLoop.systemMs('player')+gameLoop.systemMs('physics')-walkerPhysicsMs):0
       lastMainMs=performance.now()-start
     }
   }

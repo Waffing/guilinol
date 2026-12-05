@@ -26,7 +26,7 @@ function replay(hz, clock) {
     const mover = world.createCharacterController(0.01)
     world.step()
     let input = tape[0], count = 0, remainder = 0
-    function advance(dt) {
+    function control(dt) {
       count++
       const pedal = gearbox.pedals(input.forward, car.speed, dt)
       car.steer(pedal.forward, input.right, dt, true, {handbrake: pedal.holdBrake})
@@ -35,11 +35,9 @@ function replay(hz, clock) {
       const move = mover.computedMovement()
       body.setNextKinematicTranslation({x: pos.x + move.x, y: pos.y + move.y, z: pos.z + move.z})
       world.timestep = dt
-      world.step()
     }
-    const loop = createGameLoop({player: {update(_dt, _alpha, steps) {
-      for (let substep = 0; substep < steps; substep++) advance(1 / 60)
-    }}})
+    function advance(dt) { control(dt); world.step() }
+    const loop = createGameLoop({player: {fixedUpdate: control}, physics: {fixedUpdate: () => world.step()}})
     for (input of tape) {
       for (let frame = 0; frame < input.seconds * hz; frame++) {
         const dt = 1 / hz
