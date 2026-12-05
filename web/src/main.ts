@@ -103,6 +103,8 @@ export function setPaused(on:boolean){paused=on}
 import {mountDevHud} from './ui/hud-dev'
 import {armOrientationGate} from './ui/orientation'
 import {countStatsFrame, mountStats} from './ui/stats'
+import {createSystemFrame} from './system-times'
+import {mountSystemPanel} from './ui/system-panel'
 import {mountHotkeys} from './ui/hotkeys'
 import {mountLazyTianyuanMifen} from './mifen/entry'
 import {mountLazyXiaoxianggang} from './xiaoxianggang/entry'
@@ -1915,6 +1917,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       }
     }},
   })
+  const systemFrame=createSystemFrame()
+  const systemPanel=params.has('debug')&&!params.has('verify')?mountSystemPanel():undefined
   let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0,lastCameraMs=0,lastStreamMs=0,lastEnvMs=0,lastGameplayMs=0,lastUiMs=0
   Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,camera:lastCameraMs,stream:lastStreamMs,env:lastEnvMs,gameplay:lastGameplayMs,ui:lastUiMs,main:lastMainMs})}})
 
@@ -1973,7 +1977,6 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(frameWaiters.length)for(const wake of frameWaiters.splice(0))wake()
     const renderMs=profiling?gameLoop.systemMs('render')+gameLoop.systemMs('ui'):0
     if(staticAudit && frame%30===0)staticAudit.check()
-    sampleFrame(elapsed)
     if(!frame)record('firstFrame',{ms:first||performance.now()})
     // IDOK-495: playable = #boot gone and the ground under the player is real (inner ring + collision landmarks), not
     // the whole render radius — with an 8 s post-boot safety bound so a broken edge tile never holds weakHold forever.
@@ -2003,7 +2006,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       lastUiMs=gameLoop.systemMs('ui')
       lastPlayerMs=Math.max(0,gameLoop.systemMs('player')+gameLoop.systemMs('physics')-walkerPhysicsMs)
       lastMainMs=performance.now()-start
+      // perf-budget §4: same order as systemFields; input is not registered yet and reports 0.
+      systemFrame[1]=lastPlayerMs;systemFrame[2]=lastPhysicsMs;systemFrame[3]=lastTrafficMs;systemFrame[4]=lastGameplayMs;systemFrame[5]=lastNpcMs
+      systemFrame[6]=lastCameraMs;systemFrame[7]=lastStreamMs;systemFrame[8]=lastEnvMs;systemFrame[9]=lastRenderMs;systemFrame[10]=lastUiMs;systemFrame[11]=lastMainMs
+      systemPanel?.(systemFrame)
     }
+    sampleFrame(elapsed,systemFrame)
   }
   // IDOK-904: a new character arrives by air — the film ends at Liangjiang's arrivals door, so that is where they stand.
   spawnCreatedCharacter=async()=>{const fresh=!isDeepLink(openParams),gate=fresh?airportArrival:walkConfig.gate

@@ -113,7 +113,7 @@ FPS 角标不再自开循环：主循环每次回调先调用 `countStatsFrame()
 - 每步 `fixedStep = 1/60` 秒，每帧最多 `maxSteps = 6` 步。单帧超过 0.1 秒的增量不计入模拟，不在后续帧追赶。不要在迁移后的系统里用第二个累加器再推一次物理。
 - `update` 收到的是实际帧间隔（秒），不是固定步长。`alpha` 是剩余时间除以步长；用它从上一步快照插值到当前快照，不要用插值结果覆盖模拟位置。
 - 在 `frame()` 返回后读 `loop.systems()`：键为已注册的系统名，值为该帧全部固定步和展示回调的 CPU 耗时之和（毫秒），不是 GPU 耗时。每帧重新计数，未注册的键不存在。热路径可用 `loop.systemMs(name)` 免分配读取单个键（未注册返回 0）。
-- `window.__glolPerf.systems()` 返回最近一个可见、帧间隔大于零的正常帧的 `{player, physics, traffic, npc, camera, stream, env, gameplay, ui, render, main}`，单位毫秒。`physics` 只计本次 walker 回调内的 Rapier `world.step()`；`player` 扣除这段时间，包含直升机、公交、出租车和拼车，室内或载具接管时也照常上报。`traffic` 和 `npc` 分别计时，不相互扣减。`env` 合计帧首和展示两个阶段的 CPU 时间，不含异步资源加载；`render` 是渲染提交；`main` 是整帧耗时。暂停早退与恢复补画不覆盖样本。该接口不是遥测窗口 p95。
+- `window.__glolPerf.systems()` 返回最近一个可见、帧间隔大于零的正常帧的 `{player, physics, traffic, npc, camera, stream, env, gameplay, ui, render, main}`，单位毫秒。`physics` 只计本次 walker 回调内的 Rapier `world.step()`；`player` 扣除这段时间，包含直升机、公交、出租车和拼车，室内或载具接管时也照常上报。`traffic` 和 `npc` 分别计时，不相互扣减。`env` 合计帧首和展示两个阶段的 CPU 时间，不含异步资源加载；`render` 是渲染提交；`main` 是整帧耗时。暂停早退与恢复补画不覆盖样本。该接口不是遥测窗口 p95；同一组逐帧数值另外送进 10 秒遥测窗口（`kind=systems`，各系统 p95）和 `?debug` 左缘面板，见 `docs/perf-budget.md` §4.2–4.3。
 
 ## 验收
 

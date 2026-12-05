@@ -6,6 +6,7 @@ import {describeRejectionReason, installExpectedAbortGuard, isCrossOriginScriptE
 import type {WebGLRenderer} from 'three'
 import {breadcrumb, captureSignal, setSentryState} from './sentry'
 import {isRendererContextLost} from './shader-warmup'
+import {createSystemWindow, type SystemFrame} from './system-times'
 
 // Idempotent fallback if telemetry is loaded outside entry.ts/sentry-boot.ts.
 installExpectedAbortGuard()
@@ -67,6 +68,8 @@ export function operation(kind: string, start: number, completed=true) {
 }
 
 const LOADING_FUNNEL_STEPS = new Set(['manifestReady', 'landmarkReady', 'firstChunk'])
+// 分系统耗时（kind=systems，perf-budget §4.2）也单独成批：后端未上线时只丢这一批。
+const batchGroup = (event: Fields) => isLoadingFunnel(event) ? 1 : event.kind === 'systems' ? 2 : 0
 const isLoadingFunnel = (event: Fields) =>
   event.kind === 'funnel' && typeof event.step === 'string' && LOADING_FUNNEL_STEPS.has(event.step)
 
@@ -85,7 +88,7 @@ function flush() {
   // 灰度兼容：新增进城阶段 funnel（manifestReady/landmarkReady/firstChunk）独立分批上报，
   // 避免前端先于旧版后端灰度时 rows.every(...) 拒收整批而丢失 playable / vitals / session。
   // 身份不同的行也分开成批：同一批只能有一份 context，否则会跨账号串数据。
-  for (const loadingBatch of [false, true]) {
+  for (const group of [0, 1, 2]) {
     while (true) {
       const indices: number[] = []
       const rows: Fields[] = []
@@ -93,7 +96,7 @@ function flush() {
       let batchIdentity: string | null = null
       for (let i = 0; i < queue.length; i++) {
         const line = queue[i]
-        if (isLoadingFunnel(line.event) !== loadingBatch) continue
+        if (batchGroup(line.event) !== group) continue
         const key = identityKey(line.id)
         if (batchIdentity === null) batchIdentity = key
         else if (key !== batchIdentity) continue
@@ -230,6 +233,7 @@ export function instrument(renderer: WebGLRenderer, state:()=>State) {
     if(ext) context.gpu=String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)).replace(/[^\p{L}\p{N} (),.:_+/@\[\]-]/gu,' ').slice(0,160)
   }
   let frames:number[]=[]
+  const systems=createSystemWindow()
   setInterval(()=>{
     const s=state()
     const sum=frames.reduce((a,b)=>a+b,0)
@@ -238,7 +242,11 @@ export function instrument(renderer: WebGLRenderer, state:()=>State) {
     record('window',{fps:sum?frames.length*1000/sum:0,frameP95:percentile(frames.sort((a,b)=>a-b),.95),
       longFrames:frames.filter(ms=>ms>50).length,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,
       ...renderer.info.memory,chunks:s.chunks,...(heap===undefined?{}:{heap})})
+    const p95=systems.summary()
+    if(p95)record('systems',p95)
     frames=[]
   },10000)
-  return (ms:number)=>{if(ms>0&&!document.hidden&&frames.length<10000)frames.push(ms)}
+  return (ms:number,frame?:SystemFrame)=>{
+    if(ms>0&&!document.hidden&&frames.length<10000){frames.push(ms);if(frame)systems.push(frame)}
+  }
 }

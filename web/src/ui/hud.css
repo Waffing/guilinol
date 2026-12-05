@@ -243,3 +243,16 @@ body[data-aboard] .btn-jump{display:none}
 @media (pointer:coarse) and (not (any-pointer:fine)){.hud-me>.btn-unstuck.armed~.btn-feedback{display:none}}
 /* Keyboard hint is meaningless on narrow screens and its nowrap line widened the mobile layout viewport (IDOK-109). */
 @media (max-width:560px){.hint{display:none}}
+/* ?debug 分系统耗时（perf-budget §4.3）：贴左缘、不挡中央。桌面在左上按钮列下方，手机竖屏在左上整列下方，手机横屏在调试状态行右侧。 */
+.sys-times{position:fixed;left:10px;top:180px;z-index:5;display:grid;gap:1px;min-width:104px;padding:5px 8px;pointer-events:none;
+  background:var(--ui-glass);color:var(--ui-paper);border-radius:var(--ui-r-xs);font:10px/1.35 ui-monospace,monospace;letter-spacing:.02em}
+.sys-times>div{display:flex;justify-content:space-between;gap:10px}
+.sys-times span{opacity:.72}
+.sys-times b{font-weight:500;font-variant-numeric:tabular-nums}
+.sys-times .sys-total{margin-top:2px;padding-top:2px;border-top:1px solid var(--ui-glass-line-soft)}
+@media (pointer:coarse) and (not (any-pointer:fine)){
+  .sys-times{left:calc(12px + env(safe-area-inset-left));top:calc(236px + env(safe-area-inset-top));font-size:9px;min-width:92px;padding:4px 7px}
+}
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
+  .sys-times{left:calc(258px + env(safe-area-inset-left));top:calc(83px + env(safe-area-inset-top))}
+}

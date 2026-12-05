@@ -18,6 +18,7 @@
 | firstFrame / playable | 首帧提交、角色或相机可操作且附近目标瓦片均已加入场景的时间，距导航起点 ms |
 | resource | 分类 manifest、chunk、landmark、basis、other。count 为请求数、bytes 为传输字节总和、cache 为 transferSize 等于 0 的比例、p50/p95 为批内请求耗时 ms。能读到响应头时按 cfCache 单列 |
 | window | 10 秒窗口的 fps、frameP95（ms）、longFrames（大于 50 ms）、calls、triangles、geometries、textures、chunks、heap（字节） |
+| systems | 与 window 同一个 10 秒窗口：input、player、physics、traffic、gameplay、npc、camera、stream、env、render、ui、main 十二个系统各自每帧 CPU 耗时的 p95（ms，保留 1 位小数），定义见 `docs/perf-budget.md` §4。只统计可见、帧间隔大于零的正常帧；input 尚未注册，固定为 0。客户端单独成批上报，旧后端只拒收这一批 |
 | chunk / teleport / switch / mapOpen / api | 请求至瓦片加入场景、传送、切换模式、地图首次绘制、API 资源请求耗时 ms。api 标记 login、feedback 或 other |
 | error / contextLost | JS 错误或未处理的拒绝、WebGL context 丢失事件数 |
 | mode / grid | walk、drive、fly、map、menu；地图投影的 x、z 各除以 250 m 向下取整，拼为两个整数。chunk 使用瓦片位置 |
@@ -31,7 +32,7 @@
 
 | GET 路径 | 参数与结果 |
 | --- | --- |
-| /api/admin/perf | group 为 region、isp、device、gpu、build、world、mode，默认 device。metric 默认 fps，支持 frameP95、chunk、playable、firstFrame、teleport、switch、mapOpen、api、resource、dns、tcp、tls、ttfb、dcl、load、calls、triangles、geometries、textures、chunks、heap、longFrames、error、contextLost。resource.p50/p95/cache/bytes/count 查询各类资源批内值，api.login/feedback/other 按操作查询耗时。返回 label、samples、p50、p75、p95。样本是事件，resource 的样本是批内 p95 |
+| /api/admin/perf | group 为 region、isp、device、gpu、build、world、mode，默认 device。metric 默认 fps，支持 frameP95、chunk、playable、firstFrame、teleport、switch、mapOpen、api、resource、dns、tcp、tls、ttfb、dcl、load、calls、triangles、geometries、textures、chunks、heap、longFrames、error、contextLost，以及 system.input、system.player 等十二个 `system.<系统>`（取 systems 行的对应字段）。resource.p50/p95/cache/bytes/count 查询各类资源批内值，api.login/feedback/other 按操作查询耗时。返回 label、samples、p50、p75、p95。样本是事件，resource 的样本是批内 p95 |
 | /api/admin/perf/grid | 可按 world 精确筛选。返回 grid、visits（去重会话数）、fps_p50、chunk_p95（ms） |
 | /api/admin/perf/server | 返回 minute 与 sample。routes 分路由模板和状态码记录 count、errors（HTTP ≥400）、p50/p95/p99（ms，直方图近似）。cpuCores 为进程占用核数，rss、heap、cgroupMemory 为字节，cgroupCpuUsec 为累计微秒，loopP99、pgP95、poolWaitP95 为 ms，poolWaiting 为采样时等待数，load 为 1/5/15 分钟负载，nginx 为当前连接数和累计请求数 |
 

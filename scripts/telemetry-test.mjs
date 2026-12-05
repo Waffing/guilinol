@@ -336,3 +336,16 @@ test('loading deep-link whitelist, no-fake-verify guard, and SW .glc/.glb trunca
   assert.equal(await validWorldBytes(glb,'/landmarks/a.glb'),true)
   assert.equal(await validWorldBytes(glb.slice(0,16),'/landmarks/a.glb'),false)
 })
+test('systems rows carry the twelve per-system p95 fields and nothing else',async()=>{
+  const {systemKeys,metrics}=await import('../server/telemetry.mjs')
+  assert.equal(systemKeys.length,12)
+  const row={kind:'systems',mode:'walk',grid:'-3,2',...Object.fromEntries(systemKeys.map((k,i)=>[k,i/10]))}
+  const ok=batch();ok.rows=[row]
+  assert.equal(validate(ok),true)
+  for(const bad of [{...row,unknown:1},{...row,render:-0.1},{...row,fps:60},{kind:'systems',mode:'walk'}]){
+    const b=batch();b.rows=[bad];assert.equal(validate(b),false,JSON.stringify(bad))
+  }
+  const mixed=batch();mixed.rows=[{kind:'window',fps:60,render:3}]
+  assert.equal(validate(mixed),false)
+  assert.deepEqual(metrics['system.render'],['systems','render'])
+})
