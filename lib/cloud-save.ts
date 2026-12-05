@@ -34,7 +34,7 @@ export async function cloudSave(request:Request,env:Env) {
   const reply=(data:unknown)=>Response.json(data,{headers:{'Cache-Control':'no-store'}})
   if(method==='GET')return reply({save,revision:row?.revision??0})
   if(request.headers.get('If-Match')!==`"${row?.revision??0}"`)throw new Problem(409,'conflict','请重新读取存档')
-  const next=await readSave(request)
+  let next=await readSave(request)
   if(checkSaveV2(next))invalid()
   if(save && save.updatedAt>=next.updatedAt)return reply({save,revision:row!.revision})
   const confirmed=save?.economy?.helicopterTours??0
@@ -43,6 +43,8 @@ export async function cloudSave(request:Request,env:Env) {
     invalid()
   }
   if(wallet)next.money=wallet.balance
+  // 新出现的服装、车辆、改装要有已入账的购买；原有的保留（IDOK-934，server/ownership.mjs）。
+  if(wallet&&env.ownership)next=(await env.ownership(user.id,current,next)).save
   delete next[AVATAR_KEY]
   if(existing?.[AVATAR_KEY]){
     next[AVATAR_KEY]=existing[AVATAR_KEY]

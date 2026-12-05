@@ -9,6 +9,8 @@ import pg from 'pg'
 import {database} from '../server/postgres.mjs'
 import {economyStore, loadMissions} from '../server/economy.mjs'
 import {helicopterStore} from '../server/helicopter.mjs'
+import {ownershipCatalog, ownershipStore} from '../server/ownership.mjs'
+import * as catalogModule from '../web/src/game/catalog.ts'
 import {onRequest} from '../functions/api/[[path]].ts'
 import {hash} from '../lib/auth.ts'
 import {fareForTour} from '../lib/helicopter-clock.ts'
@@ -48,7 +50,7 @@ test('server-authoritative economy', async () => withDatabase(async pool => {
 
   let now = T0
   const store = economyStore(pool, {clock: () => now})
-  const env = {DB: database(pool), economy: store}
+  const env = {DB: database(pool), economy: store, ownership: ownershipStore(pool, ownershipCatalog(catalogModule))}
   const cookies = {}
   for (const id of ['A', 'B', 'C']) { const token = randomBytes(32).toString('hex'); cookies[id] = token; await pool.query('INSERT INTO sessions VALUES($1,$2,$3)', [await hash(token), id, 4_000_000_000]) }
   const call = async (user, method, path, body, headers = {}) => {
@@ -139,6 +141,42 @@ test('server-authoritative economy', async () => withDatabase(async pool => {
   assert.equal((await store.adjust('ADMIN', 'A', 10, '')).code, 'NOTE_REQUIRED')
   assert.equal((await store.adjust('ADMIN', 'A', 10, '补偿')).balance, expected - 110)
   assert.ok((await store.ledger('A')).txs.find(t => t.txId === bounty.txId).reversed)
+
+  // 7. 物品所有权：没买的服装、套装、电动车、改装等级上传后被去掉；买过的（流水里有）和原有的保留
+  {
+    const {OUTFIT_ITEMS_BY_ID, OUTFIT_PRESETS_BY_ID, PERSONAL_EBIKE_MODELS, DEFAULT_OWNED_OUTFIT_ITEMS} = catalogModule
+    const paid = Object.values(OUTFIT_ITEMS_BY_ID).filter(i => !DEFAULT_OWNED_OUTFIT_ITEMS.includes(i.id) && i.price > 0)
+    const [bought, forgedItem] = [paid[0].id, paid[1].id]
+    const forgedPreset = Object.values(OUTFIT_PRESETS_BY_ID).find(p => !p.defaultOwned).id
+    const [model, forgedModel] = Object.keys(PERSONAL_EBIKE_MODELS)
+    now += 1000
+    const buy = await call('A', 'POST', 'economy/settle', {txs: [
+      {key: 'own1', kind: 'purchase', delta: -1, refId: `outfit_item:${bought}`, at: now},
+      {key: 'own2', kind: 'purchase', delta: -1, refId: `ebike_model:${model}`, at: now},
+      {key: 'own3', kind: 'purchase', delta: -1, refId: 'ebike_upgrade:motor:1', at: now},
+    ]})
+    assert.ok(buy.body.results.every(r => r.status === 'ok'))
+    const before = await call('A', 'GET', 'me/save')
+    const bike = (id, modelId, motorLevel) => ({id, modelId, purchasedAt: now, batteryPct: 100, durabilityPct: 100, odometerKm: 0, upgrades: {motorLevel, controllerLevel: 2, batteryLevel: 0}, visual: {}})
+    const upload = save(0, {updatedAt: now,
+      wardrobe: {ownedItemIds: [...DEFAULT_OWNED_OUTFIT_ITEMS, bought, forgedItem], ownedPresetIds: [forgedPreset], equipped: {top: forgedItem}},
+      garage: {activeVehicleId: 'v2', vehicles: {v1: bike('v1', model, 3), v2: bike('v2', forgedModel, 0), v3: bike('v3', model, 0)}},
+      owned: [model, forgedModel]})
+    const put = await call('A', 'PUT', 'me/save', upload, {'If-Match': `"${before.body.revision}"`})
+    assert.equal(put.status, 200, JSON.stringify(put.body))
+    const w = put.body.save.wardrobe, g = put.body.save.garage
+    assert.ok(w.ownedItemIds.includes(bought))
+    assert.ok(!w.ownedItemIds.includes(forgedItem))
+    assert.deepEqual(w.ownedPresetIds, [])
+    assert.notEqual(w.equipped.top, forgedItem)
+    assert.deepEqual(Object.keys(g.vehicles), ['v1'], '只买了一辆，第二辆同车型和没买的车型都去掉')
+    assert.deepEqual(g.vehicles.v1.upgrades, {motorLevel: 1, controllerLevel: 0, batteryLevel: 0}, '改装等级不超过买过的')
+    assert.equal(g.activeVehicleId, null)
+    assert.deepEqual(put.body.save.owned, [model])
+    // 承认的物品已经写进云存档，再读仍在
+    const again = await call('A', 'GET', 'me/save')
+    assert.ok(again.body.save.wardrobe.ownedItemIds.includes(bought))
+  }
 
   // 6. 直升机票从钱包扣：B 的存档只有头像、没有 money，也能按钱包余额买票（先送一次免费首飞，第二次付费）
   await pool.query("UPDATE player_saves SET payload_json=$1 WHERE user_id='B'", [JSON.stringify({'glol.avatar.v1': {}, economy: {helicopterTours: 1}})])

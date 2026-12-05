@@ -22,6 +22,7 @@ import {createPerfCache} from './perf-cache.mjs'
 import {fishingStore} from './fishing.mjs'
 import {helicopterStore} from './helicopter.mjs'
 import {createEconomy} from './economy.mjs'
+import {ownershipCatalog,ownershipStore} from './ownership.mjs'
 import {traceRoutes} from './trace-routes.mjs'
 import {createWeatherService, createZoneService, zonesPayload} from './weather.mjs'
 
@@ -156,6 +157,9 @@ async function enableEconomy(){
   if(!store)return false
   env.economy=store
   env.economyAdmin=economyAdmin(store)
+  // 物品所有权要用商品目录；镜像里没有目录时只核对钱，不核对物品。
+  const catalog=await import('../web/src/game/catalog.ts').catch(error=>{console.error('ownership check disabled: catalog not found',error.code??error.message);return null})
+  if(catalog)env.ownership=ownershipStore(connections,ownershipCatalog(catalog))
   return true
 }
 if(!await enableEconomy()){const retry=setInterval(()=>void enableEconomy().then(ok=>{if(ok)clearInterval(retry)}),60000);retry.unref()}

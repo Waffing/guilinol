@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：钱、物品所有权、任务奖励、成就奖励由谁裁定，结算规则、结算接口和金额流水
-> 代码入口：`lib/economy.ts`、`server/economy.mjs`、`lib/cloud-save.ts`、`server/helicopter.mjs`、`web/src/game/economy-sync.ts`、`web/src/game/cloud-session.ts`、`web/src/admin-economy.ts`、`deploy/postgres/040-economy.sql`、`scripts/test-economy.mjs`、`scripts/test-economy-server.mjs`
+> 代码入口：`lib/economy.ts`、`server/economy.mjs`、`lib/cloud-save.ts`、`server/helicopter.mjs`、`server/ownership.mjs`、`web/src/game/economy-sync.ts`、`web/src/game/cloud-session.ts`、`web/src/admin-economy.ts`、`deploy/postgres/040-economy.sql`、`scripts/test-economy.mjs`、`scripts/test-economy-server.mjs`
 > 最后核对：2026-12-05
 
 网上桂林的钱由服务端说了算：客户端照常本地记账保证手感，但只"报告行为"，服务端按规则裁定后入账，云存档里的余额以服务端钱包为准。本文档给改动经济、商店、任务奖励、成就的开发者用。
@@ -13,7 +13,7 @@
 |---|---|
 | 余额、每笔金额变动（已上线） | 位置、动画、镜头 |
 | 任务奖励与首通、成就奖励、观景点赏金（按金额裁定，已上线） | 任务过程（计时、洒汤、导航）、成就进度展示 |
-| 背包物品、车辆、服装所有权（IDOK-934 下一步：按购买流水核对） | 装备搭配、显示设置 |
+| 服装、套装、电动车、改装等级的所有权（按购买流水核对，已上线） | 装备搭配、显示设置 |
 
 ## 怎么用
 
@@ -104,6 +104,21 @@ sequenceDiagram
 
 迁移 `deploy/postgres/040-economy.sql` 可重复执行。API 服务运行时要能读到 `web/src/missions/*.json`（任务表），读不到时结算不启用。
 
+### 物品所有权
+
+云存档上传时（`PUT /api/me/save`），`server/ownership.mjs` 按购买流水过滤：
+
+| 条目 | 承认的范围 |
+|---|---|
+| `wardrobe.ownedPresetIds` | 默认套装 + 原云存档里有的 + 流水里 `outfit_preset:<id>` |
+| `wardrobe.ownedItemIds` | 默认单品 + 原有的 + 流水里 `outfit_item:<id>` + 上面承认的套装所含单品 |
+| `wardrobe.equipped` | 穿着未承认单品的槽位换回默认穿搭 |
+| `garage.vehicles` | 原有车辆（按车辆 id）保留；新车辆每辆要对应一笔同车型的 `ebike_model:<车型>` 购买 |
+| 车辆 `upgrades` 各项等级 | 不超过该车原有等级与流水里买过的最高等级（`ebike_upgrade:<种类>:<等级>`）中较大者 |
+| `owned`、`garage.activeVehicleId` | 跟随保留下来的车辆 |
+
+被冲正的购买不再承认，但已经存进云存档的物品不追回。服装、车辆以外的物品（香烟包、称号、成就装饰）仍由客户端记录。服务端读不到商品目录 `web/src/game/catalog.ts` 时只核对钱、不核对物品。
+
 ### 游客与期初余额
 
 - 游客的钱只在本地。登录合并时，本地比起始资金（200 元）多出来的部分按 `guestMergeCredit` 折算入账，最多 2000 元，每个账号一次。
@@ -114,7 +129,8 @@ sequenceDiagram
 - 不改经济数值（价格、奖励多少）；上表上限按现有玩法的最大单笔留余量，不影响正常收入。
 - 一次 settle 最多 32 笔（`SETTLE_BATCH_MAX`）。
 
-- 被拒绝的交易不会自动重交；客户端下次拉存档时余额回到服务端值。
+- 被拒绝的交易不会自动重交；客户端下次拉存档时余额回到服务端值，没有入账的购买对应的物品也会在上传时去掉。
+- 游客期间买的服装和车辆在第一次登录合并时不带入（没有服务端购买记录）；游客余额按上面的规则折算。
 - 账本环最多 64 笔：离线期间超过 64 笔，最早的会丢，丢的钱不会入账。
 
 ## 验收
@@ -124,4 +140,4 @@ npm run test:economy          # 规则单测，约 1 s
 npm run test:economy-server   # 真实 Postgres（docker）+ 真实 API 处理函数，约 15 s
 ```
 
-通过标准：两项全部通过。`test:economy-server` 覆盖：迁移导入期初余额且可重复执行；提交 99,999,999 元的存档、伪造 9 种结算请求（未登记来源、超上限、无扣款退款、正数购买、重复领观景点、瞬间完成任务、缺证据、不存在的任务），服务端余额只因合法的那一笔变化；米粉 ×2、出租、夜赛按客户端算法结算后，余额 = 流水求和，每笔 `balance_after` 链条一致；游客合并最多 2000 元且只一次；后台按 UID 查到全部流水和 8 笔被拒提交，冲正、重复冲正、调整余额；直升机票从钱包扣。
+通过标准：两项全部通过。`test:economy-server` 覆盖：迁移导入期初余额且可重复执行；提交 99,999,999 元的存档、伪造 9 种结算请求（未登记来源、超上限、无扣款退款、正数购买、重复领观景点、瞬间完成任务、缺证据、不存在的任务），服务端余额只因合法的那一笔变化；米粉 ×2、出租、夜赛按客户端算法结算后，余额 = 流水求和，每笔 `balance_after` 链条一致；游客合并最多 2000 元且只一次；后台按 UID 查到全部流水和 8 笔被拒提交，冲正、重复冲正、调整余额；直升机票从钱包扣；没买的服装、套装、电动车被去掉，改装等级被压回买过的等级，买过的保留。
