@@ -1,6 +1,8 @@
 // Xinyi Bridge (OSM way/121981951, IDOK-683). The packed world draws the 229 m way as one paved slab and
 // plants trees where the landmark's footways and bank stairs stand.
 
+import {bakedFix} from './baked-fixes'
+
 // World metres: model origin, unit vector north along the deck, unit vector to its east side.
 const ORIGIN=[-1879.63,276.89] as const
 const ALONG=[.12627,-.991996] as const
@@ -20,6 +22,8 @@ export function onXinyiBridge(x:number,z:number){
 /** Adds the faces of this deck to the asphalt list; the street at both ends is asphalt already. */
 export function xinyiAsphalt(tileX:number,tileZ:number,deck:Float32Array,asphalt:number[]){
   if(tileX!==-2048&&tileX!==-1792||tileZ!==0&&tileZ!==256)return asphalt
+  // Baked by pipeline/fixes/bridge-asphalt.json (IDOK-931) on newer packs.
+  if(bakedFix('bridge-asphalt'))return asphalt
   const faces=new Set(asphalt)
   for(let at=0;at<deck.length;at+=9)if([0,3,6].every(corner=>{
     const [along,across]=local(tileX+deck[at+corner],tileZ+deck[at+corner+2])

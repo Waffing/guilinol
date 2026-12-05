@@ -1,6 +1,8 @@
 // Ximen Bridge (OSM way/129250764, IDOK-684). The packed world draws the way as one paved slab and
 // plants trees where the landmark's footways stand.
 
+import {bakedFix} from './baked-fixes'
+
 // World metres: model origin, unit vector east along the deck, unit vector to its south side.
 const ORIGIN=[-1938.583,694.996] as const
 const ALONG=[.92764,-.37347] as const
@@ -19,6 +21,8 @@ export function onXimenBridge(x:number,z:number){
 /** Adds the faces of this deck to the asphalt list; the street at both ends is asphalt already. */
 export function ximenAsphalt(tileX:number,tileZ:number,deck:Float32Array,asphalt:number[]){
   if(tileX!==-2048||tileZ!==512)return asphalt
+  // Baked by pipeline/fixes/bridge-asphalt.json (IDOK-931) on newer packs.
+  if(bakedFix('bridge-asphalt'))return asphalt
   const faces=new Set(asphalt)
   for(let at=0;at<deck.length;at+=9)if([0,3,6].every(corner=>{
     const [along,across]=local(tileX+deck[at+corner],tileZ+deck[at+corner+2])

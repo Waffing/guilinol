@@ -1,0 +1,27 @@
+{
+  "fix": "bridge-asphalt",
+  "class": "B",
+  "step": "bridge_asphalt",
+  "summary": "冻结旧城区块里整块铺成人行道的桥面：把车行道那一条桥面三角形登记为沥青，与两端街道一致。",
+  "crs": "world",
+  "places": [
+    {
+      "id": "ximen-bridge",
+      "issue": "IDOK-684",
+      "note": "西门桥：世界包把整座桥画成一块铺装板。桥面是向东下降的单一平面，车行道宽 12.4 m。",
+      "osm": "way/129250764",
+      "tiles": ["97_41"],
+      "params": {"origin": [-1938.583, 694.996], "along": [0.92764, -0.37347], "across": [0.37347, 0.92764],
+                 "alongRange": [-43.4, 43.4], "halfWidth": 6.2, "level": 155.529, "grade": -0.0363772, "tolerance": 0.1}
+    },
+    {
+      "id": "xinyi-bridge",
+      "issue": "IDOK-683",
+      "note": "信义桥：229 m 的桥被画成一块铺装板。引桥是单一平面，南端 156.55 m、北端 152.27 m，车行道宽 12.8 m。",
+      "osm": "way/121981951",
+      "tiles": ["97_39", "98_39", "97_40", "98_40"],
+      "params": {"origin": [-1879.63, 276.89], "along": [0.12627, -0.991996], "across": [0.991996, 0.12627],
+                 "alongRange": [-110, 130], "halfWidth": 6.4, "level": 154.596, "grade": -0.018605, "tolerance": 0.15}
+    }
+  ]
+}
