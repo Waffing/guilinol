@@ -219,6 +219,31 @@ def _underground_portal(m: Builder, cx, cz, yaw):
     m.pose = (0.0, 0.0, 0.0, 0.0)
 
 
+def _water_column(m: Builder, x, y0, z, h, r_base, r_top):
+    """Tapering translucent jet: wide at the nozzle, thinner at the crest."""
+    segs = 5 if m.detail else 3
+    for k in range(segs):
+        t0, t1 = k / segs, (k + 1) / segs
+        ra = r_base + (r_top - r_base) * t0
+        rb = r_base + (r_top - r_base) * t1
+        m.beam([x, y0 + h * t0, z], [x, y0 + h * t1, z], (ra + rb) / 2, 'water_jet', sections=7 if m.detail else 4)
+
+
+def _water_arc(m: Builder, x, y0, z, yaw, peak, reach):
+    """Parabolic water stream that leaves the nozzle slanting outward and lands back in the basin."""
+    n = 8
+    dx, dz = math.cos(yaw), math.sin(yaw)
+    pts = []
+    for k in range(n + 1):
+        t = k / n
+        out = reach * t
+        up = peak * 4.0 * t * (1.0 - t)
+        pts.append([x + dx * out, y0 + up, z + dz * out])
+    for k in range(n):
+        r = 0.045 + 0.03 * (1.0 - abs(2.0 * (k + 0.5) / n - 1.0))
+        m.beam(pts[k], pts[k + 1], r, 'water_jet', sections=5)
+
+
 def _lattice_floodlight_mast(m: Builder, cx, cz):
     """18 m white steel lattice plaza floodlight tower."""
     m.box(cx, 0.0, cz, 1.6, 0.75, 1.6, 'beige', collide=True)
@@ -352,17 +377,23 @@ def build_central_square(m: Builder):
     fcx, fcz = _ax_pt(22.0, 0.0)
     m.cylinder_y(fcx, 0.06, 0.04, fcz, 39.5, 'beige', sections=32 if m.detail else 14)
     m.cylinder_y(fcx, 0.10, 0.03, fcz, 35.5, 'pave', sections=32 if m.detail else 14)
+    # Dry-deck nozzle field + shallow basin: the water is translucent liquid (arched
+    # streams, a rising centre column, spray mist), never a solid pillar.
     m.cylinder_y(fcx, 0.13, 0.08, fcz, 12.5, 'dark', sections=24 if m.detail else 10)
-    m.cylinder_y(fcx, 0.21, 0.06, fcz, 9.2, 'glass', sections=20 if m.detail else 10)
-    m.cylinder_y(fcx, 0.25, 3.8, fcz, 0.09, 'white_lit', sections=8 if m.detail else 5)
+    m.cylinder_y(fcx, 0.21, 0.04, fcz, 9.2, 'water', sections=20 if m.detail else 10)
+    _water_column(m, fcx, 0.25, fcz, 4.6, 0.24, 0.11)
     if m.detail:
         for ring_r, jet_h, count in ((3.6, 2.3, 8), (7.4, 1.35, 14)):
             for i in range(count):
                 ang = i * (2 * math.pi / count)
                 jx = fcx + math.cos(ang) * ring_r
                 jz = fcz + math.sin(ang) * ring_r
-                m.cylinder_y(jx, 0.24, jet_h, jz, 0.055, 'white_lit', sections=6)
                 m.cylinder_y(jx, 0.21, 0.08, jz, 0.22, 'bronze', sections=6)
+                _water_arc(m, jx, 0.29, jz, ang, jet_h, 0.9 + jet_h * 0.55)
+    else:
+        for i in range(6):
+            ang = i * math.pi / 3.0
+            _water_arc(m, fcx + math.cos(ang) * 5.0, 0.29, fcz + math.sin(ang) * 5.0, ang, 1.8, 1.6)
 
     for side in (-1, 1):
         crescent = []

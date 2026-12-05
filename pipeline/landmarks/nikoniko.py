@@ -570,6 +570,8 @@ class Builder:
         self.shop_sign_uv = []
         self.shop_glass_tris = []
         self.shop_glass_uv = []
+        self.water_tris = {'water': [], 'water_jet': []}
+        self.water_uv = {'water': [], 'water_jet': []}
         self.shop_lit_tris = []
         self.shop_lit_uv = []
         self.lit_tris = []
@@ -722,6 +724,13 @@ class Builder:
             span = np.maximum(coords.max(axis=1, keepdims=True) - cmin, 1e-6)
             self.shop_glass_tris.append(tris)
             self.shop_glass_uv.append((coords - cmin) / span)
+            return
+
+        if mat in self.water_tris:
+            cmin = coords.min(axis=1, keepdims=True)
+            span = np.maximum(coords.max(axis=1, keepdims=True) - cmin, 1e-6)
+            self.water_tris[mat].append(tris)
+            self.water_uv[mat].append((coords - cmin) / span)
             return
 
         if mat in self.tiled:
@@ -963,6 +972,28 @@ def export_landmark(name, build_fn, *, reuse_atlas=False):
         metallicFactor=0.18,
         doubleSided=True,
     )
+    # Pool water reads as deep teal over the dark basin; jets are paler aerated
+    # streams with a faint self-glow so they stay legible against the paving.
+    water_mats = {
+        'water': trimesh.visual.material.PBRMaterial(
+            name='nikoniko_fountain_water',
+            baseColorFactor=[64, 128, 150, 190],
+            emissiveFactor=[0.01, 0.03, 0.04],
+            alphaMode='BLEND',
+            roughnessFactor=0.06,
+            metallicFactor=0.15,
+            doubleSided=True,
+        ),
+        'water_jet': trimesh.visual.material.PBRMaterial(
+            name='nikoniko_fountain_jet',
+            baseColorFactor=[226, 240, 248, 165],
+            emissiveFactor=[0.10, 0.12, 0.14],
+            alphaMode='BLEND',
+            roughnessFactor=0.1,
+            metallicFactor=0.0,
+            doubleSided=True,
+        ),
+    }
     tiled_mats = {
         'glass': trimesh.visual.material.PBRMaterial(
             name='B_curtain_glass',
@@ -1044,6 +1075,14 @@ def export_landmark(name, build_fn, *, reuse_atlas=False):
             uv = np.concatenate(builder.shop_glass_uv, axis=0).reshape(-1, 2)
             mesh.visual = trimesh.visual.TextureVisuals(uv=uv, material=mat_shop_glass)
             scene.add_geometry(mesh, node_name=f'{layer}_shop_glass', parent_node_name=layer)
+
+        for kind, water_mat in water_mats.items():
+            if not builder.water_tris[kind]:
+                continue
+            mesh = pack_tris(builder.water_tris[kind])
+            uv = np.concatenate(builder.water_uv[kind], axis=0).reshape(-1, 2)
+            mesh.visual = trimesh.visual.TextureVisuals(uv=uv, material=water_mat)
+            scene.add_geometry(mesh, node_name=f'{layer}_{kind}', parent_node_name=layer)
 
         if builder.lit_tris:
             mesh = pack_tris(builder.lit_tris)
