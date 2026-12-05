@@ -2337,10 +2337,15 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
                 }
               }
             }
+            // IDOK-848: 联机 setback 也可能在物理 World 锁死期间到达。锁死时整条校正路径都不执行：
+            // 写刚体会重复触发 recursive-use 锁错误（#696 之后帧循环与 tick 以外不得再调 Rapier），
+            // 而只搬船/车的视觉位置会让骑手与载具错位、把服务端坐标写进 safe。锁解除（自动重载）后由服务端重新校正。
+            if(sim.locked)return
             const r=rides,fb=r?.freeBoat
             if(r&&fb){
               // 位置校正时自由船同步复位，人物与刚体跟到船座
               sim.sync(x,z,true)
+              if(sim.locked)return
               if(r.relocateBoat(x,z)){
                 const bpos=fb.position,bp=r.boatProbe(),wy=bp?bp.y:bpos.y,dest={x:bpos.x,y:wy+cfg.height/2,z:bpos.z}
                 sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.syncCachedBodyPose(dest);safe.set(dest.x,dest.y,dest.z)
@@ -2353,6 +2358,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
             if(r&&(r.car||r.bike)){
               // 位置校正时车辆与速度状态同步复位
               sim.sync(x,z,true)
+              if(sim.locked)return
               const sup=r.car?carTreadAt(x,z,y):supportAt(x,z,y)
               const gy=sup?sup.y:y,dest={x,y:gy+cfg.height/2+.055,z}
               sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.syncCachedBodyPose(dest)
@@ -2364,7 +2370,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
             }
             // 路线船由航线脚本驱动，位置校正时不搬动船体；步行保持原逻辑
             const footY=y-combat.drop,dest={x,y:footY+cfg.height/2,z}
-            sim.sync(x,z);sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.safeStep('mp:setback')
+            sim.sync(x,z)
+            if(sim.locked)return
+            sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest)
+            // safeStep 自己可能当场锁死（settle:* 各处同写法）：那样就不再写 safe。
+            if(!sim.safeStep('mp:setback')&&sim.locked)return
             safe.set(x,dest.y,z);figure.position.set(x,footY,z)
             external=null;vx=0;vz=0;velocity=0;resetWalkClock();coyoteTimer=0;jumpTimer=0;grounded=false;wasLandmarkHit=false;jumpStage='none'
             crashSession=null;standUpSession=null;pickupSession=null;bikeObstacle='';knockdown.reset();syncKnockdownDomState(false);resetAirTracker(footY)
