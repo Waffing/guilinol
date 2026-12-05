@@ -1,0 +1,6 @@
+{
+  "issue": "IDOK-931",
+  "note": "按 pipeline/fixes.py 的 STEPS 顺序烘焙世界数据修补（pipeline/fixes/*.json）；锚点包里已有的修补只记入 bakedFixes，已记入的跳过。",
+  "script": "pipeline/fixes.py",
+  "args": ["apply", "{world}"]
+}

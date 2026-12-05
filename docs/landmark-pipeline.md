@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：地标 GLB 生成、打包、配置字段、承重底面审计，以及世界数据修补（`pipeline/fixes/`）的格式与迁移规则
-> 代码入口：`pipeline/landmarks.json`、`pipeline/landmarks/`、`pipeline/pack_landmarks.py`、`pipeline/audit_grounding.py`、`pipeline/fixes.py`、`pipeline/fixes/`
-> 最后核对：2026-12-05
+> 代码入口：`pipeline/landmarks.json`、`pipeline/landmarks/`、`pipeline/pack_landmarks.py`、`pipeline/audit_grounding.py`、`pipeline/fixes.py`、`pipeline/fixes/`、`pipeline/verge_notches.py`、`pipeline/world-steps/0002-fixes.json`、`web/src/baked-fixes.ts`
+> 最后核对：2026-12-06
 
 `pipeline/landmarks.json` 管运行时资源，`pipeline/landmark-refs.json` 只管照片参考。`anchor` 使用 `[经度,纬度]` 或 `node/123`、`way/123`、`relation/123`；模型本地坐标 x 向东、y 向上、z 向南，单位米，原点落在地面。`rotation` 单位度，绕 y 轴。`replace` 接受 Overture UUID / OSM 要素键数组，或 `{"polygon":[[经度,纬度],…]}`。`replacePolygons` 是额外的经纬度环，用来清掉模型实际占住、但对应 OSM 面比模型大的房子。线状的桥写进 `replace` 后不再生成程序化桥面。`flatten` 为 `{"polygon":[…],"elevation":绝对高程米}`。
 
@@ -46,6 +46,10 @@ npm run test:fixes                                             # check + 格式�
 ```
 
 `apply` 每执行完一类，就把名字追加到清单的 `bakedFixes`（见[分块格式](chunk-format.md)）。已登记的修补再次执行会跳过，同一个包不会被修两次。
+
+线上世界包由世界步骤 `pipeline/world-steps/0002-fixes.json` 自动执行 `fixes.py apply {world}`（构建方式见 IDOK-933 的世界包文档）。锚点包 `af68aa42c802` 已含 `block-lifts`、`bridge-landings`（`fixes.py` 的 `ANCHORED`）：不带 `--only` 时只记入 `bakedFixes`，不重跑；新加的修补都会真正执行。新增一类修补只需加数据文件、处理步骤并登记到 `STEPS`，不用再登记世界步骤。
+
+客户端用 `web/src/baked-fixes.ts` 的 `bakedFix(名字)` 判断当前包是否已含某个修补（`world.ts` 读清单时调用 `setBakedFixes`）。
 
 ### 数据文件格式
 
@@ -95,6 +99,7 @@ npm run test:fixes                                             # check + 格式�
 |---|---|---|---|
 | `block-lifts` | B | `block_lifts.py` | 街块内部比四周人行道低时，抬到街面高度（IDOK-892） |
 | `bridge-landings` | B | `bridge_landings.py` | 冻结旧城区块里桥头悬空的步行桥，两端落到步行面（IDOK-1019） |
+| `verge-notches` | B | `verge_notches.py` | 中山中路 101_39 绿化带和非机动车道的矩形缺口，补齐绿篱（IDOK-698） |
 
 ### 运行时补丁的迁移
 
@@ -110,7 +115,7 @@ npm run test:fixes                                             # check + 格式�
 | `seam-crossings.ts` | 分块边界上的斑马线被切成两半 | A | 烘焙进路面标线 |
 | `rail-bike-clearance.ts` | 铁路限界里的共享单车 | A | 并入 `railway_parking.py` 过滤 |
 | `verge-pinches.ts` | 翠竹路建筑把非机动车道挤到 0.36 m（93_45） | B | 数据文件 |
-| `verge-notches.ts` | 中山中路 101_39 绿化带缺口 | B | 数据文件 |
+| `verge-notches.ts` | 中山中路 101_39 绿化带缺口 | B | 已迁到 `fixes/verge-notches.json`；含它的世界包上线后删除客户端文件 |
 | `aligned-crossings.ts` | 丽君路 × 信义路斑马线偏 11 m | B | 数据文件 |
 | `jiefang-stairs.ts` | 解放桥东头台阶被打成平板、人行道伸进临江路 | B | 数据文件 |
 | `lize-median.ts` | 丽泽桥西桥头中央护栏断开 | B | 数据文件 |

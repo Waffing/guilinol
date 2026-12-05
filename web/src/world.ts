@@ -14,6 +14,7 @@ import {bridgeGeometry} from './look/bridge'
 import {alignCrossings} from './aligned-crossings'
 import {thinBeds,thinTrees} from './tree-thinning'
 import {closeVergeNotches} from './verge-notches'
+import {setBakedFixes} from './baked-fixes'
 import {widenShizijieCorners} from './shizijie-kerb'
 import {approachDecor,openYangqiaoChannel,yangqiaoDeck} from './yangqiao-deck'
 import {dropMouthFootways,dropRoadFootways,dropStairSlabs,isJiefangMouthTile,isJiefangStairTile} from './jiefang-stairs'
@@ -49,6 +50,7 @@ export function physicalBuildingRings(tile:Tile, rendered:Building[]):Building[]
     ? rings.filter((part,index)=>!hidden.has(index) && !isLegacyKuiguangSliver(tile.x,tile.z,part)) : rings
 }
 export interface Manifest {
+  bakedFixes?:string[]
   airportProps?:Asset
   airportMarkings?:Asset
   hashes?:Record<string,string>
@@ -283,6 +285,7 @@ export function startOverview(manifest:Manifest) {
   const [left,top,width,depth] = manifest.extent
   if(manifest.region)setupCountryside(manifest.region,manifest.extent,step,manifest.chunkSize)
   setBridgeRepairKeepouts(manifest.landmarks)
+  setBakedFixes(manifest.bakedFixes)
   const elevations = packedUnderlay
     ? fetchAsset(packedUnderlay.file).then(data=>new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
     : fetchAsset(underlay.file)

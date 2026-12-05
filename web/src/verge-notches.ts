@@ -1,6 +1,9 @@
 // IDOK-698: the frozen downtown tile 101_39 bakes a 10.75 m rectangular bite out of the roadside verge and the
 // cycle lane of 中山中路 beside 中心广场. OSM (way/258911170) has no junction, crossing or stop there.
 // Applied to the decoded tile, so surfaces, kerbs, hedge and collision all close together.
+// Moved to pipeline/fixes/verge-notches.json (IDOK-931): skipped on packs that list it in bakedFixes; delete this
+// file once such a pack is live.
+import {bakedFix} from './baked-fixes'
 
 type Pt = [number, number]
 type Path = [number, ...Pt[][]]
@@ -32,6 +35,7 @@ const without = (ring: readonly Pt[], points: readonly Pt[]) => ring.filter(q =>
 
 /** Returns replacement paths and decor for the tile, or the originals when the tile has no listed bite. */
 export function closeVergeNotches(tile: {x: number; z: number}, paths: Path[], decor: number[][] | undefined): {paths: Path[]; decor: number[][] | undefined} {
+  if (bakedFix('verge-notches')) return {paths, decor}
   for (const notch of VERGE_NOTCHES) {
     if (tile.x !== notch.tile[0] || tile.z !== notch.tile[1]) continue
     const hasBite = (path: Path, drop: readonly Pt[]) => !!path[1] && matches(path[1], [...notch.ends, ...drop])

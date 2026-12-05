@@ -61,5 +61,23 @@ class FixFilesTest(unittest.TestCase):
         self.assertEqual(twice.replace(',"bakedFixes":["block-lifts","bridge-landings"]', ''), text)
 
 
+class VergeNotchTest(unittest.TestCase):
+    def test_close_once(self):
+        import verge_notches
+        notch = fixes.load('verge-notches')['places'][0]['params']
+        verge = [4, [[4616, 18665], [3927, 21035], [4139, 21096], notch['ends'][1], notch['verge'][1],
+                     notch['verge'][0], notch['ends'][0], [4827, 18727]]]
+        cycle = [5, [notch['ends'][0], notch['cycle'][0], notch['cycle'][1], notch['ends'][1],
+                     [4139, 21096], [4422, 21196], [5051, 19031], [4827, 18727]]]
+        rows = [[1, 0, 0, 0, 30]]
+        paths, decor, changed = verge_notches.close([verge, cycle], rows, notch)
+        self.assertTrue(changed)
+        self.assertEqual([len(p[1]) for p in paths], [6, 6])
+        self.assertEqual([d[0] for d in decor[1:]], [5, 5, 5, 5])
+        again = verge_notches.close(paths, decor, notch)
+        self.assertEqual(again, (paths, decor, False))
+        self.assertEqual(verge_notches.close([verge], rows, notch), ([verge], rows, False))
+
+
 if __name__ == '__main__':
     unittest.main()

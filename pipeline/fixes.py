@@ -30,7 +30,13 @@ DIR = Path(__file__).with_name('fixes')
 STEPS = [
     ('block-lifts', 'block_lifts'),
     ('bridge-landings', 'bridge_landings'),
+    ('verge-notches', 'verge_notches'),
 ]
+# Fixes already contained in the world-build anchor (world-af68aa42c802, see
+# docs/world-pack.md). A plain `apply` only records them in bakedFixes, because
+# re-running them would apply them twice and bridge-landings needs raw OSM;
+# `--only` still runs them on an older pack.
+ANCHORED = {'block-lifts', 'bridge-landings'}
 
 NAME = re.compile(r'^[a-z0-9]+(?:-[a-z0-9]+)*$')
 ISSUE = re.compile(r'^IDOK-\d+$')
@@ -200,6 +206,10 @@ def apply(world, only=None):
             continue
         if name in done:
             print(f'{name}: already baked, skipped')
+            continue
+        if name in ANCHORED and not only:
+            manifest_path.write_text(mark_baked(manifest_path.read_text(), name))
+            print(f'{name}: contained in the anchor pack, recorded')
             continue
         fix = load(name)
         summary = importlib.import_module(module).apply(world, fix)

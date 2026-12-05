@@ -39,3 +39,10 @@ test('second pass, one-sided data and other tiles are left alone', () => {
   assert.deepEqual(closeVergeNotches(tile, [verge], rows), {paths: [verge], decor: rows})
   assert.deepEqual(closeVergeNotches({x: 0, z: 0}, [verge, cycle], rows), {paths: [verge, cycle], decor: rows})
 })
+
+test('packs with the fix baked in are left alone', async () => {
+  const {setBakedFixes} = await import('../web/src/baked-fixes.ts')
+  setBakedFixes(['verge-notches'])
+  try { assert.deepEqual(closeVergeNotches(tile, [verge, cycle], rows), {paths: [verge, cycle], decor: rows}) }
+  finally { setBakedFixes([]) }
+})
