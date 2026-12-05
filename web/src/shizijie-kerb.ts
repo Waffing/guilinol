@@ -2,6 +2,7 @@
 // kerb rail. The frozen downtown tile still bakes cycle-lane and verge stubs there, so they become
 // pavement when the tile is decoded. Geometry comes from pipeline/shizijie_kerb.py (Shizijie-local metres).
 import data from './shizijie-kerb.json' with {type: 'json'}
+import {bakedFix} from './baked-fixes'
 
 type Pt = [number, number]
 type Path = [number, ...Pt[][]]
@@ -25,7 +26,8 @@ function inside(x: number, z: number, ring: readonly Pt[]) {
 /** Turns the baked cycle and verge stubs at the four corners into pavement and fills the rest up to the kerb. */
 export function widenShizijieCorners(tile: {x: number; z: number}, paths: Path[]): {paths: Path[]; stubs: ReadonlySet<number>} {
   const stubs = new Set<number>()
-  if (tile.x !== TILE[0] || tile.z !== TILE[1]) return {paths, stubs}
+  // Baked by pipeline/fixes/shizijie-corners.json (IDOK-931) on newer packs; rails and core stay here.
+  if (tile.x !== TILE[0] || tile.z !== TILE[1] || bakedFix('shizijie-corners')) return {paths, stubs}
   const dx = ORIGIN[0] - TILE[0], dz = ORIGIN[1] - TILE[1]
   const stub = ([kind, ring]: Path) => {
     if ((kind !== 4 && kind !== 5) || !ring) return false

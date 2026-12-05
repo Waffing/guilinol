@@ -1,0 +1,17 @@
+{
+  "fix": "shizijie-corners",
+  "class": "B",
+  "step": "shizijie_corners",
+  "summary": "十字街四角从立面铺到车行道、一条连续路沿：冻结区块残留的非机动车道和绿化带残段改为人行道，并补齐铺装、路面和绿化带。",
+  "crs": "world",
+  "places": [
+    {
+      "id": "shizijie-four-corners",
+      "issue": "IDOK-701",
+      "note": "十字街路口 101_38：冻结区块还烤着四角的非机动车道和绿化带残段。几何由 pipeline/shizijie_kerb.py 生成到 web/src/shizijie-kerb.json（十字街局部坐标，米）；客户端还要用其中的路沿护栏和核心范围。",
+      "tiles": ["101_38"],
+      "geometry": {"type": "Point", "coordinates": [-879.75, -169.63]},
+      "params": {"origin": [-879.7502021582604, -169.62604470000713], "tile": [-1024, -256], "source": "web/src/shizijie-kerb.json"}
+    }
+  ]
+}
