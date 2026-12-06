@@ -8,7 +8,7 @@ import {HALL_DOORS, doorLanding} from '../airport-hall/frame'
 export const airportArrival = doorLanding(HALL_DOORS[2]!)
 
 /**
- * IDOK-898: the arrival flow (film → T2 hall → newcomer guide) is switched off for players until the reworked
- * real-time version is accepted. `?intro=1` still runs the whole flow on test pages.
+ * The arrival flow (film → T2 hall → newcomer guide) for new characters. Switched off for players by IDOK-898 and back
+ * on after Rock accepted the live film (IDOK-1060, 2026-12-06). Kept as a switch for a quick roll-back.
  */
-export const arrivalFlowOn = typeof location !== 'undefined' && new URLSearchParams(location.search).get('intro') === '1'
+export const arrivalFlowOn = true

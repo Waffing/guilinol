@@ -86,9 +86,9 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
     // The title camera dives on the press; let it play before the loader covers it (~0.8 s, 0 without a live cover).
     await title.launch()
     const creator=consumeCreatorSpawn()
-    // IDOK-904/1076: a freshly created character watches the arrival film, shot live in the booted city (only with
-    // ?intro=1 until the rework is accepted). The T2 hall and the newcomer guide wait for its hand-over.
-    const film=params.get('intro')==='1'&&(creator&&!harness||initial)
+    // IDOK-904/1076: a freshly created character watches the arrival film, shot live in the booted city (?intro=1 forces
+    // it on test pages). The T2 hall and the newcomer guide wait for its hand-over.
+    const film=creator&&!harness||params.get('intro')==='1'&&initial
     if(initial){
       // IDOK-495: four real stages (清单 · 地标 · 首瓦片 · 可操作). The resource layer reports through loading-phase;
       // this card only listens, so the ink bar never moves on a timer.
