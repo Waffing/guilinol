@@ -1,0 +1,7 @@
+{
+  "fix": "worker-2-corner-pits",
+  "class": "A",
+  "step": "street_repair",
+  "summary": "路口转角补铺（原街道 worker 的 corner-pits）：路口清障圆在人行道转角咬出的凹坑，按圆角路沿补人行道、外侧补沥青。结果写进分块，worker 不再计算。",
+  "places": []
+}

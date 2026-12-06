@@ -1,0 +1,7 @@
+{
+  "fix": "worker-1-ground-repair",
+  "class": "A",
+  "step": "street_repair",
+  "summary": "街道路径修补（原街道 worker 的 ground-repair）：人行横道切出的 U 形缺口收口、被斑马线切断的非机动车道/绿化带/人行道接上、路口裸地补沥青、解放东路 103_38 中央隔离带、南环路 99_42 双幅并单幅处的裸地。结果写进分块，worker 不再计算。",
+  "places": []
+}

@@ -47,6 +47,8 @@ npm run test:fixes                                             # check + 格式�
 
 `apply` 每执行完一类，就把名字追加到清单的 `bakedFixes`（见[分块格式](chunk-format.md)）。已登记的修补再次执行会跳过，同一个包不会被修两次。
 
+街道 worker 里的补丁按 worker 的执行顺序迁，数据文件名用 `worker-<序号>-<名字>`，保证排在其他修补之后、彼此按序执行。这些修补共用处理步骤 `street_repair.py`：它调 Node（≥ 22.6）通过 `street_repair.mjs` 直接运行客户端原来的 TypeScript（如 `repairStreetPaths`、`findCornerPits`、`openSideRoadMouths`；不需要 `node_modules`，JSON 和不带扩展名的导入由 `street_repair.mjs` 自己解析），不另写一份 Python，烘焙结果与 worker 原来算的逐字节相同。
+
 线上世界包由世界步骤 `pipeline/world-steps/0002-fixes.json` 自动执行 `fixes.py apply {world}`（构建方式见 IDOK-933 的世界包文档）。锚点包 `af68aa42c802` 已含 `block-lifts`、`bridge-landings`（`fixes.py` 的 `ANCHORED`）：不带 `--only` 时只记入 `bakedFixes`，不重跑；新加的修补都会真正执行。新增一类修补只需加数据文件和处理步骤，不用再登记世界步骤。
 
 客户端用 `web/src/baked-fixes.ts` 的 `bakedFix(名字)` 判断当前包是否已含某个修补（`world.ts` 读清单时调用 `setBakedFixes`）。街道几何 worker（`street-worker.ts`）有自己的一份模块状态：`street-loader.ts` 每次请求都带上 `baked`（`bakedFixList()`），worker 收到后调用 `setBakedFixes`，所以 worker 里的补丁同样用 `bakedFix(名字)` 判断。
@@ -109,14 +111,15 @@ npm run test:fixes                                             # check + 格式�
 | `aligned-crossings.ts` | 丽君路 × 信义路斑马线偏 11 m | B＋C | 已烘焙 `aligned-crossings`（分块部分）。`median` 开口表和 `CROSSING_DIR` 为 C：中央隔离带开口要跟着 `road-markings.ts` 在运行时画出的斑马线走，管线里没有画好的斑马线位置；斑马线生成搬进管线后再迁 |
 | `jiefang-stairs.ts` | 解放桥东头台阶被打成平板、人行道伸进临江路；西头匝道口人行道碎片 | B | 已烘焙 `jiefang-stairs` |
 | `ximen-bridge.ts`、`xinyi-bridge.ts` | 桥面车行道沥青；桥上的树 | B | 已烘焙 `bridge-asphalt`、`tree-removals`（坡地树仍由客户端过滤） |
-| `ground-repair.ts` | 人行横道 U 形缺口、路面碎条、桥面缝、悬空桥台（规则，每块都跑）；人民路、王城、解放东路 103_38 的手工坡度 | A＋B | 待迁 1：规则拆成通用步骤，坡度做成数据；街道 worker 里的补丁要先把 `bakedFixes` 传进 worker |
-| `merge-gaps.ts` | 南环路双幅并单幅处的裸地（99_42） | B | 待迁 1：随 `ground-repair` |
-| `side-road-mouths.ts` 的去树、`verge-pinches.ts` 的去树 | 支路口、翠竹路挤占段上的树 | B | 待迁 1：随各自的街道 worker 补丁 |
+| `ground-repair.ts` 的 `repairStreetPaths` | 人行横道 U 形缺口、被斑马线切断的路带、路口裸地、解放东路 103_38 中央隔离带（规则，每块都跑） | A | 已烘焙 `worker-1-ground-repair`（结果写进街道列表段 21–23，worker 直接读） |
+| `merge-gaps.ts` | 南环路双幅并单幅处的裸地（99_42） | B | 已烘焙 `worker-1-ground-repair`（由 `repairStreetPaths` 调用） |
+| `ground-repair.ts` 的 `repairBridgeDeck`、`gradeRenminShoulder`、`gradeWangchengShoulder` | 桥面缝和悬空桥台（规则）；人民路、王城路肩坡度（改地形） | A＋B | 待迁 1：改的是桥面三角形和地形，不在街道 worker 里，单独迁 |
+| `verge-pinches.ts` 的去树 | 翠竹路挤占段上的树 | B | 待迁 1：随 `verge-pinches` |
 | `tree-thinning.ts`、`tree-keep.json` | 按树冠间距疏伐行道树，保留 460 棵 OSM 实测树 | A | 已烘焙 `tree-thinning`（`tree-keep.json` 仍是名单的唯一来源） |
 | `outer-osmanthus.ts` | 解放东路、中山中路人行道外沿多出的一排桂花 | B | 待迁 1：树和树池的剔除都在客户端（树池在街道 worker），随街道 worker 一批迁 |
 | `zhongshan-north.ts`、`guilin-seventeen.ts`（树的部分） | 两所学校校园里的普通行道树 | B | 已烘焙 `tree-removals`；校园范围仍供无人机返航等使用 |
-| `side-road-mouths.ts`、`.json` | OSM 支路差几米没接上主路，路沿和绿篱把路口堵死（29 处） | A | 待迁 3：通用步骤（街道 worker 补丁） |
-| `corner-pits.ts` | 路口 `clear` 圆咬掉人行道转角 | A | 待迁 3：通用步骤（街道 worker 补丁） |
+| `side-road-mouths.ts`、`.json` | OSM 支路差几米没接上主路，路沿和绿篱把路口堵死（29 处） | A | 已烘焙 `worker-3-side-road-mouths`（段 25；路口的绿篱、树池、路灯、行道树一起去掉，坡地树仍由客户端过滤）；地点表仍是 `side-road-mouths.json` |
+| `corner-pits.ts` | 路口 `clear` 圆咬掉人行道转角 | A | 已烘焙 `worker-2-corner-pits`（段 24） |
 | `verge-pinches.ts` | 翠竹路建筑把非机动车道挤到 0.36 m（93_45） | B | 待迁 3：数据文件（街道 worker 补丁） |
 | `nanzhou-bridge.ts` | 桥口的花池、树池、单车；桥上的树 | B | 已烘焙 `street-clearance`、`tree-removals` |
 | `minzu-underpass.ts` | 民主路铁路箱涵：清掉桥下杂物；箱涵墙、顶、洞口 | B | 清理已烘焙 `street-clearance`；箱涵几何待迁 5：改地标模型 |

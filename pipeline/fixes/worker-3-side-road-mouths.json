@@ -1,0 +1,7 @@
+{
+  "fix": "worker-3-side-road-mouths",
+  "class": "A",
+  "step": "street_repair",
+  "summary": "支路口打通（原街道 worker 的 side-road-mouths）：OSM 支路差几米没接上主路、路沿和绿篱把路口堵死的 29 处，切开路沿和绿化带、补铺路口，清掉路口里的绿篱、树池、路灯和行道树（坡地树仍由客户端过滤）。地点表仍是 web/src/side-road-mouths.json。",
+  "places": []
+}
