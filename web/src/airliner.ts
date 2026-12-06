@@ -197,7 +197,8 @@ export function createCabin() {
   const group = new T.Group()
   const g: T.BufferGeometry[] = []
   g.push(box(0.1, 2.2, 6, 1.6, 4.3, 0, '#ece9e2'))
-  g.push(box(3.4, 0.1, 6, 0, 5.82, 0, '#f4f2ec'))
+  // Ceiling narrower than the fuselage at that height, so it never shows through the skin in the outside window shot.
+  g.push(box(2.6, 0.1, 6, 0, 5.82, 0, '#f4f2ec'))
   g.push(box(0.1, 0.65, 6, -1.7, 3.45, 0, '#5d6a72'))
   const windowShape = (r: number) => {
     const p = new T.Path()

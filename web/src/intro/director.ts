@@ -132,13 +132,15 @@ export async function createDirector(options: Options): Promise<Director> {
     if (disposed) return
     seated = seatCharacter(model.scene)
     seated.position.set(SEAT.x, SEAT.y, SEAT.z)
-    // Facing the nose (the figure's front is local -z), shoulders a little toward the window, head the rest of the way.
-    seated.rotation.y = 0.45
+    // Facing the nose (the figure's front is local -z), shoulders turned toward the window, head the rest of the way: the face looks out of it.
+    seated.rotation.y = 0.7
     jet.root.add(seated)
   }).catch(error => console.warn('[intro] character', error))
 
   // Saved engine state, restored on hand-over.
-  const saved = {fov: camera.fov, near: camera.near, hour: clock.hour, weather: clock.weather, world: clock.world, flowing: clock.flowing, blendMs: clock.blendMs}
+  const saved = {fov: camera.fov, near: camera.near, hour: clock.hour, weather: clock.weather, world: clock.world, flowing: clock.flowing, blendMs: clock.blendMs, marks: camera.layers.isEnabled(2)}
+  // Landmark seals and fishing marks (camera layer 2) are game UI, not part of the film.
+  camera.layers.disable(2)
   const walker = host.walker()
   walker?.showFigure(false)
   setNameplatesHidden(true)
@@ -347,6 +349,7 @@ export async function createDirector(options: Options): Promise<Director> {
     jet.dispose()
     smoke.dispose()
     camera.fov = saved.fov; camera.near = saved.near; camera.updateProjectionMatrix()
+    if (saved.marks) camera.layers.enable(2)
     clock.blendMs = saved.blendMs
     clock.weather = saved.weather
     if (saved.world) clock.world = true
