@@ -47,7 +47,7 @@ npm run test:fixes                                             # check + 格式�
 
 `apply` 每执行完一类，就把名字追加到清单的 `bakedFixes`（见[分块格式](chunk-format.md)）。已登记的修补再次执行会跳过，同一个包不会被修两次。
 
-街道 worker 里的补丁按 worker 的执行顺序迁，数据文件名用 `worker-<序号>-<名字>`，保证排在其他修补之后、彼此按序执行。这些修补共用处理步骤 `street_repair.py`：它调 Node（≥ 22.6）通过 `street_repair.mjs` 直接运行客户端原来的 TypeScript（如 `repairStreetPaths`、`findCornerPits`、`openSideRoadMouths`、`openVergePinches`；不需要 `node_modules`，JSON 和不带扩展名的导入由 `street_repair.mjs` 自己解析），不另写一份 Python，烘焙结果与 worker 原来算的逐字节相同。
+街道 worker 里的补丁按 worker 的执行顺序迁，数据文件名用 `worker-<序号>-<名字>`，保证排在其他修补之后、彼此按序执行。这些修补共用处理步骤 `street_repair.py`：它调 Node（≥ 22.6）通过 `street_repair.mjs` 直接运行客户端原来的 TypeScript（如 `repairStreetPaths`、`findCornerPits`、`openSideRoadMouths`、`openVergePinches`、`isOuterOsmanthus`；不需要 `node_modules`，JSON 和不带扩展名的导入由 `street_repair.mjs` 自己解析），不另写一份 Python，烘焙结果与 worker 原来算的逐字节相同。
 
 线上世界包由世界步骤 `pipeline/world-steps/0002-fixes.json` 自动执行 `fixes.py apply {world}`（构建方式见 IDOK-933 的世界包文档）。锚点包 `af68aa42c802` 已含 `block-lifts`、`bridge-landings`（`fixes.py` 的 `ANCHORED`）：不带 `--only` 时只记入 `bakedFixes`，不重跑；新加的修补都会真正执行。新增一类修补只需加数据文件和处理步骤，不用再登记世界步骤。
 
@@ -115,14 +115,14 @@ npm run test:fixes                                             # check + 格式�
 | `merge-gaps.ts` | 南环路双幅并单幅处的裸地（99_42） | B | 已烘焙 `worker-1-ground-repair`（由 `repairStreetPaths` 调用） |
 | `ground-repair.ts` 的 `repairBridgeDeck`、`gradeRenminShoulder`、`gradeWangchengShoulder` | 桥面缝和悬空桥台（规则）；人民路、王城路肩坡度（改地形） | A＋B | 待迁 1：改的是桥面三角形和地形，不在街道 worker 里，单独迁 |
 | `tree-thinning.ts`、`tree-keep.json` | 按树冠间距疏伐行道树，保留 460 棵 OSM 实测树 | A | 已烘焙 `tree-thinning`（`tree-keep.json` 仍是名单的唯一来源） |
-| `outer-osmanthus.ts` | 解放东路、中山中路人行道外沿多出的一排桂花 | B | 待迁 1：树和树池的剔除都在客户端（树池在街道 worker），随街道 worker 一批迁 |
+| `outer-osmanthus.ts` | 解放东路、中山中路人行道外沿多出的一排桂花 | B | 已烘焙 `worker-5-outer-osmanthus`（树和树池；坡地树仍由客户端过滤） |
 | `zhongshan-north.ts`、`guilin-seventeen.ts`（树的部分） | 两所学校校园里的普通行道树 | B | 已烘焙 `tree-removals`；校园范围仍供无人机返航等使用 |
 | `side-road-mouths.ts`、`.json` | OSM 支路差几米没接上主路，路沿和绿篱把路口堵死（29 处） | A | 已烘焙 `worker-3-side-road-mouths`（段 25；路口的绿篱、树池、路灯、行道树一起去掉，坡地树仍由客户端过滤）；地点表仍是 `side-road-mouths.json` |
 | `corner-pits.ts` | 路口 `clear` 圆咬掉人行道转角 | A | 已烘焙 `worker-2-corner-pits`（段 24） |
 | `verge-pinches.ts` | 翠竹路建筑把非机动车道挤到 0.36 m（93_45） | B | 已烘焙 `worker-4-verge-pinches`（段 26；绿篱、树池、行道树一起去掉，坡地树仍由客户端过滤）；切线坐标仍在 `VERGE_PINCHES` |
 | `nanzhou-bridge.ts` | 桥口的花池、树池、单车；桥上的树 | B | 已烘焙 `street-clearance`、`tree-removals` |
 | `minzu-underpass.ts` | 民主路铁路箱涵：清掉桥下杂物；箱涵墙、顶、洞口 | B | 清理已烘焙 `street-clearance`；箱涵几何待迁 5：改地标模型 |
-| `shizijie-kerb.ts`、`.json`、`shizijie-zone.ts` | 十字街四角的非机动车道残段、多余的斑马线和信号灯 | B | 四角铺装已烘焙 `shizijie-corners`（路沿护栏、核心范围仍由客户端读 JSON）；`shizijie-zone.ts` 的斑马线和信号灯抑制在街道 worker，待迁 1 |
+| `shizijie-kerb.ts`、`.json`、`shizijie-zone.ts` | 十字街四角的非机动车道残段、多余的斑马线和信号灯 | B | 四角铺装已烘焙 `shizijie-corners`（路沿护栏、核心范围仍由客户端读 JSON）；`shizijie-zone.ts` 的斑马线、信号灯、装饰抑制留在客户端（C 类，见下行） |
 | `legacy-hidden.ts`、`.json` | 冻结后新增地标里残留的普通建筑 | B | 已烘焙 `legacy-hidden`：不删部件，在清单块条目写 `hiddenParts`（城建升级覆盖、`buildingColliderRings`、悬空基础、打包顶点区间都按部件序号对应，删掉会整体移位）；`pipeline/legacy_hidden.py` 同时生成客户端表和数据文件 |
 | `lize-median.ts` | 丽泽桥西桥头中央护栏断开 | B | 待迁 5：护栏可烘焙进装饰，但街道 worker 还用它的支撑线算护栏底高，要一起改 |
 | `yangqiao-deck.ts` | 阳桥桥面坡度和河道切口（数据已在 `pipeline/data/landmarks/`） | B | 待迁 5：改为烘焙几何 |
@@ -130,6 +130,7 @@ npm run test:fixes                                             # check + 格式�
 | `seam-crossings.ts` | 分块边界上的斑马线被切成两半 | C | 斑马线由 `road-markings.ts` 在每块里各自聚类、画线，跨块要靠这张整城表补齐中心和条数。改到包里也只是把表搬进分块，`joinSeamCrossings` 照样在客户端跑；真正的修法是在管线里跨块聚类斑马线，需要把整套斑马线生成（约 3000 行）搬进管线，不值得单独做 |
 | `rail-bike-clearance.ts` | 铁路限界里的共享单车 | C | `railway_parking.py` 已在管线里记下每个车位碰到的铁轨高度；剔除要比较的是单车实际落脚的路面高度（街道 worker 的 `baseLevel`，含 `ground-repair` 等运行时改动），管线里没有。`ground-repair` 烘焙、路面高度进包之后可改为在 `railway_parking.py` 直接过滤 |
 | `landmark-additions.ts` | 世界包打包后才建模的地标 | B | 已烘焙 `landmark-additions`（写进清单） |
+| `shizijie-zone.ts`（街道 worker 里的抑制） | 十字街范围内不画旧斑马线、信号灯和部分装饰 | C | 十字街范围是运行时的区域定义（交通、人群、新手引导、护栏都在用）；斑马线抑制要作用于客户端按路网画的斑马线，装饰在画斑马线之后才判断（`buildRoadMarkings` 要读完整的装饰表），烘焙会改变斑马线的输入。斑马线烘焙后再改 |
 | `crossing-openings.ts` | 斑马线穿过的中央隔离带开口 | C | 开口位置取自 `road-markings.ts` 在运行时画出的斑马线（含 `aligned-crossings` 的 `median` 表和 `seam-crossings`），管线里没有；斑马线生成搬进管线后改为 A |
 | `wall-occlusion.ts`、`static-freeze.ts`、`river-bridge-paving.ts` | 按相机剔除、矩阵冻结、合并绘制 | C | 依赖相机或属于渲染优化，不是数据修补 |
 | `station-*.ts`、`platform-*.ts`、`curb-returns.ts`、`crossing-panels.ts`、`crossing-profile.ts`、`roadbed-clearance.ts` | 按管线输出的车站、站台、路口坡度数据生成几何 | C | 输入已是管线数据，不是补丁 |

@@ -20,6 +20,7 @@ const {curbEdgeKeyCm, repairStreetPaths} = await import('../web/src/ground-repai
 const {findCornerPits} = await import('../web/src/corner-pits.ts')
 const mouths = await import('../web/src/side-road-mouths.ts')
 const pinches = await import('../web/src/verge-pinches.ts')
+const osmanthus = await import('../web/src/outer-osmanthus.ts')
 
 const edge = key => key.split(/[|,]/).map(Number)
 
@@ -65,6 +66,14 @@ const STAGES = {
       pinchAdded: pinched.added,
       decor: (streets[9] ?? []).filter(([kind, east, south]) => kind !== 5 || !pinches.inVergePinch(origin, east / 10, south / 10)),
       beds: (streets[7] ?? []).filter(([east, south]) => !pinches.inVergePinch(origin, east / 10, south / 10))}
+  },
+  // worker-5-outer-osmanthus: the outer row of osmanthus (trees) and their square beds (section 7, unless arterial).
+  'outer-osmanthus'({origin, streets, trees = []}) {
+    const dropTrees = trees.flatMap(([x, z, slope, kind, scale], i) =>
+      !slope && osmanthus.isOuterOsmanthus(origin[0] + x / 100, origin[1] + z / 100, kind, scale) ? [i] : [])
+    const beds = streets[7] ?? []
+    const kept = beds.filter(([east, south, heading, arterial]) => arterial || !osmanthus.isOuterOsmanthusBed(origin[0] + east / 10, origin[1] + south / 10, heading / 100))
+    return kept.length === beds.length ? {dropTrees} : {dropTrees, beds: kept}
   },
 }
 

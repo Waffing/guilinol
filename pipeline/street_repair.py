@@ -17,6 +17,8 @@ the pack gets exactly what the street worker used to compute. File names keep th
   hedges, tree pits, lamps (sections 9, 7, 1) and street trees (`.trees`, except slope trees) in the mouths go.
 - `worker-4-verge-pinches`: `openVergePinches` (web/src/verge-pinches.ts): where a building squeezes the cycle
   lane shut (翠竹路 93_45) the planter strip gives way to the lane; its hedges, tree pits and trees go.
+- `worker-5-outer-osmanthus`: `isOuterOsmanthus` / `isOuterOsmanthusBed` (web/src/outer-osmanthus.ts): the
+  outer row of osmanthus along 解放东路 / 中山中路 sidewalks and their square beds go.
 
 Street list sections written (collision JSON, second element):
 - `[0]` the repaired paths, same count and order (road beds, lower and platform ranges address them by index);
@@ -120,6 +122,14 @@ def _verge_pinches(streets, result):
     return lists
 
 
+def _outer_osmanthus(streets, result):
+    if 'beds' not in result:
+        return None
+    lists = list(streets)
+    lists[7] = result['beds']
+    return lists
+
+
 def _tree_records(world, name):
     path = world/f'{name}.trees'
     if not path.exists():
@@ -131,7 +141,7 @@ def _tree_input(rec):
     xs = rec[:, 0:2].copy().view('<u2')[:, 0]
     zs = rec[:, 2:4].copy().view('<u2')[:, 0]
     slope = (rec[:, 10] != 0) | (rec[:, 11] != 0)
-    return {'trees': [[int(x), int(z), int(s)] for x, z, s in zip(xs, zs, slope)]}
+    return {'trees': [[int(x), int(z), int(s), int(k), int(p)] for x, z, s, k, p in zip(xs, zs, slope, rec[:, 6], rec[:, 7])]}
 
 
 # fix name -> (runner stage, section the fix must not find filled yet, merge(streets, result) -> lists or None)
@@ -140,8 +150,9 @@ STAGES = {
     'worker-2-corner-pits': ('corner-pits', PITS, _corner_pits),
     'worker-3-side-road-mouths': ('side-road-mouths', MOUTHS, _side_road_mouths),
     'worker-4-verge-pinches': ('verge-pinches', PINCHES, _verge_pinches),
+    'worker-5-outer-osmanthus': ('outer-osmanthus', 99, _outer_osmanthus),
 }
-TREE_STAGES = {'side-road-mouths', 'verge-pinches'}
+TREE_STAGES = {'side-road-mouths', 'verge-pinches', 'outer-osmanthus'}
 
 
 def apply(world, fix):

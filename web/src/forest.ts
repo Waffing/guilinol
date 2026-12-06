@@ -74,7 +74,7 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
   const grade=await treeGroundGrade(tile,signal)
   const thinned=thinTrees(data,tile.x,tile.z)
   const treeRemovalsBaked=bakedFix('tree-removals')
-  const sideRoadMouthsBaked=bakedFix('worker-3-side-road-mouths'),vergePinchesBaked=bakedFix('worker-4-verge-pinches')
+  const sideRoadMouthsBaked=bakedFix('worker-3-side-road-mouths'),vergePinchesBaked=bakedFix('worker-4-verge-pinches'),outerOsmanthusBaked=bakedFix('worker-5-outer-osmanthus')
   const trees:Tree[]=[],up=new THREE.Vector3(0,1,0),nVec=new THREE.Vector3()
   // Two matrices and two RGB triples per tree, packed directly at GPU
   // precision. Physics keeps lightweight tree identities for trunk colliders.
@@ -105,7 +105,7 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
     // Baked by pipeline/fixes/worker-3-side-road-mouths.json except for slope trees.
     if((slopeTree||!sideRoadMouthsBaked)&&inSideRoadMouth(x,z,.8))continue
     if((slopeTree||!vergePinchesBaked)&&inVergePinch([tile.x,tile.z],x-tile.x,z-tile.z))continue
-    if(isOuterOsmanthus(x,z,data.getUint8(i+6),data.getUint8(i+7)))continue
+    if((slopeTree||!outerOsmanthusBaked)&&isOuterOsmanthus(x,z,data.getUint8(i+6),data.getUint8(i+7)))continue
     // Clear Sanduo Rd Tianyuan Mifen storefront, Lv3 expansion lot, and front viewing corridor
     if(placeFilters&&x>=-1154&&x<=-1135&&z>=-65&&z<=-36)continue
     // Clear Wangcheng Mall Mixue-Lincheng drinks storefront & patio apron (wangcheng_drinks_shop)

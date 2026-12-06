@@ -514,9 +514,11 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     panel(.58,2.5,width/10-.15,.12,1.1,awnings[variant]);panel(.12,2.84,width/10-.12,.53,.12,awnings[arterial?2:(variant+1)%4])
     if(variant%2===0){panel(.09,1.25,width/10-.34,2.32,.06,shutter);for(const level of [.48,1.0,1.52,2.04])panel(.14,level,width/10-.38,.035,.03,stoneMid)}
   }
+  const outerOsmanthusBaked=bakedFix('worker-5-outer-osmanthus')
   for(const [east,south,heading,arterial] of beds){
     const x=east/10,z=south/10,y=baseLevel(x,z)+.195,angle=-heading/100
-    if(!arterial&&!(origin&&isOuterOsmanthusBed(origin[0]+x,origin[1]+z,heading/100))){
+    // worker-5-outer-osmanthus: the pack no longer has these beds.
+    if(!arterial&&!(origin&&!outerOsmanthusBaked&&isOuterOsmanthusBed(origin[0]+x,origin[1]+z,heading/100))){
       for(const side of [-1,1]){
         box(x+side*.45*Math.sin(angle),y+.1,z+side*.45*Math.cos(angle),1,.2,.1,angle,stoneMid)
         box(x+side*.45*Math.cos(angle),y+.1,z-side*.45*Math.sin(angle),.1,.2,.8,angle,stoneMid)

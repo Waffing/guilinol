@@ -1,0 +1,40 @@
+{
+  "fix": "worker-5-outer-osmanthus",
+  "class": "B",
+  "step": "street_repair",
+  "summary": "解放东路、中山中路人行道外沿多出的一排桂花（原客户端 outer-osmanthus）：树和方形树池一起去掉，绿化分隔带的行道树不动（坡地树仍由客户端过滤）。路线折线仍在 web/src/outer-osmanthus.ts。",
+  "places": [
+    {
+      "id": "jiefang-zhongshan-outer-row",
+      "issue": "IDOK-399",
+      "note": "pipeline/vegetation.json 的 doubleRowSidewalkOsmanthus 在外沿方形树池里多种了一排桂花，与城建 v1+ 的门头、雨棚、刀旗、围墙挤在同一条临街带，2026-11-26 判为错树。几何是 outer-osmanthus.ts 检查范围（BOX）的外框，实际按路线折线两侧 9.5–14.5 m 判断。",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              110.28402,
+              25.2881
+            ],
+            [
+              110.29717,
+              25.2881
+            ],
+            [
+              110.29717,
+              25.27178
+            ],
+            [
+              110.28402,
+              25.27178
+            ],
+            [
+              110.28402,
+              25.2881
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}
