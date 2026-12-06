@@ -14,8 +14,15 @@ const crossroadsBike=[-537,156.5,-76,-1.83,0]
 const slopeBike=[-322,146.4,94,-Math.PI/2,0]
 // These three route fixtures start at exact poses. Give the synthetic bays
 // matching sidewalk cells so real-world roadside snapping does not move them.
+// Height-guard fixture (IDOK-1109): a bicycle parked 2.5 m above the road at the
+// fixture spot. Older world packs had two such floating bicycles here by mistake and
+// the test leaned on them; current packs set them on the road. Inject the bicycle
+// ourselves and drop the real ones nearby so only the guard decides.
+const highDiff=[-743.45,-1833.01]
+const highDiffBike=[-743.5,161.5,-1829.6,-3.1,3]
+const awayFromHighDiff=list=>list.filter(([x,,z])=>Math.hypot(x-highDiff[0],z-highDiff[1])>8)
 const bays=[jiefangBike,crossroadsBike,slopeBike]
-const rideVehicles=gzipSync(JSON.stringify({...withFixtureBays(data,bays),bikes:[...data.bikes,...bays]}))
+const rideVehicles=gzipSync(JSON.stringify({...withFixtureBays(data,[...bays,highDiffBike]),bikes:[...awayFromHighDiff(data.bikes),...bays],bicycles:[...awayFromHighDiff(data.bicycles),highDiffBike]}))
 const atlas=JSON.parse(gunzipSync(await readFile('dist/world/atlas.bin')))
 const output='captures/ride';await mkdir(output,{recursive:true})
 const server=await preview({root:'web',configFile:'web/vite.config.ts',preview:{host:'127.0.0.1',port:0}})
@@ -317,18 +324,20 @@ try{
         return {vehicle:w.vehicle,pitch:p.bikePitch,ground:Math.asin((front-rear)/1.28),bikeY:p.bikeY,bikeRenderY,renderY:p.renderY,inHouse:p.inHouse}
       },[bikeSpotRenderY,parkedSlope])
       console.log('slope park',slopePark);assert(slopePark.vehicle==='foot'&&slopePark.pitch>.01&&Math.abs(slopePark.pitch-slopePark.ground)<.012&&Math.abs(slopePark.bikeY-slopePark.bikeRenderY)<.05&&!slopePark.inHouse,`slope bike pitch/height bad: ${JSON.stringify(slopePark)}`)
-      await fixture(-743.45,-1833.01);await page.evaluate(()=>window.viewer.walk.tick(1/60))
-      const highDiffBlocked=await page.evaluate(async()=>{
+      await fixture(...highDiff);await page.evaluate(()=>window.viewer.walk.tick(1/60))
+      const highDiffBlocked=await page.evaluate(async([hx,hz])=>{
         const {walk}=window.viewer
         await new Promise(r=>setTimeout(r,30))
+        const foot=walk.probe().foot,near=walk.parked('bicycle').filter(([x,,z])=>Math.hypot(x-hx,z-hz)<5)
+        const fixtureGap=near.length===1?near[0][1]-foot:null
         const btn=document.querySelector('.vehicle-action')
         const visible=!!btn&&!btn.hidden&&/^骑(电动车|单车)$/.test(btn.textContent??'')
         window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyF'}))
         walk.tick(1/60)
         window.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyF'}))
-        return {visible,vehicle:walk.vehicle}
-      })
-      console.log('high-diff mount blocked',highDiffBlocked);assert(!highDiffBlocked.visible&&highDiffBlocked.vehicle==='foot',`should reject >1.5m vertical bike mount: ${JSON.stringify(highDiffBlocked)}`)
+        return {visible,vehicle:walk.vehicle,fixtureGap}
+      },highDiff)
+      console.log('high-diff mount blocked',highDiffBlocked);assert(highDiffBlocked.fixtureGap>1.5,`high-diff fixture bicycle missing: ${JSON.stringify(highDiffBlocked)}`);assert(!highDiffBlocked.visible&&highDiffBlocked.vehicle==='foot',`should reject >1.5m vertical bike mount: ${JSON.stringify(highDiffBlocked)}`)
 
       // --- 新增单车 (bicycle) 专项验收：walk.parked('bicycle') 寻车 + F 上下车 + 平路峰速 4.5–5.1 m/s + 踩踏循环 + 同坡慢于电动车 ---
       const bicycleCount=await page.evaluate(()=>window.viewer.walk.parked('bicycle').length)

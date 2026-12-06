@@ -15,7 +15,10 @@ export async function stationWalk(page) {
       back, ramp, platformSide, platform, platformSide, stairSide,
       stairs, landing, bridge, landing, stairs, stairSide, platformSide,
       ramp, back, exit, [-2143.95, 1768.37],
-      [-2098.646, 1799.15], [-2079, 1802.9],
+      // End on the Zhongshan South Road west sidewalk. Since the rail sections
+      // (#437) the carriageway here climbs to the bridge over the railway and
+      // stands about 1.5 m above this sidewalk behind a retaining edge (IDOK-1109).
+      [-2098.646, 1799.15], [-2083.2, 1802.9],
     ]
     walk.leave()
     if (!(await walk.enter(...exit, 0, 'station')))
