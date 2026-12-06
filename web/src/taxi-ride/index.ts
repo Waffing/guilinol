@@ -179,7 +179,8 @@ export function createTaxiRide(options:TaxiOptions) {
     const mission = getState().mission
     if(mission&&!['available','completed','failed','abandoned'].includes(mission.status??'active')) return '任务进行中不能叫车'
     const set = document.body.dataset
-    if(!player.heli.available()||player.combat.f.down||player.combat.f.helping||set.mifenCooking||set.drinksStaff||set.drinksHold) return '先忙完手上的事再叫车'
+    // The shops leave these flags at '0' once their module has loaded, so only '1' means busy (IDOK-1060).
+    if(!player.heli.available()||player.combat.f.down||player.combat.f.helping||set.mifenCooking==='1'||set.drinksStaff==='1'||set.drinksHold==='1') return '先忙完手上的事再叫车'
     return ''
   }
   async function loadRoads() {
