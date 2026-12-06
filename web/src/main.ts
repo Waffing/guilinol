@@ -1,4 +1,4 @@
-import {airportArrival} from './intro/arrival'
+import {airportArrival,arrivalFlowOn} from './intro/arrival'
 import {tickFarProps} from './far-props'
 import {createGameLoop} from './game-loop'
 import {playModules} from './play-module'
@@ -649,7 +649,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // Where the boot is about to put the player — the same choice spawnCreatedCharacter / landSolo(true) / toggle(true) make.
   function plannedLanding():{x:number;z:number}|null{
     const fresh=!isDeepLink(openParams)
-    if(creatorSpawn)return fresh?airportArrival:walkConfig.gate
+    if(creatorSpawn)return fresh&&arrivalFlowOn?airportArrival:walkConfig.gate
     if(soloStart){
       const raw=fresh&&!mpEnabled()?readMpSpot(safeStore,Date.now(),SOLO_SPOT_KEY):null
       if(raw)return sanitizeResumeSpot(raw).spot
@@ -2022,7 +2022,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     sampleFrame(elapsed,systemFrame)
   }
   // IDOK-904: a new character arrives by air — the film ends at Liangjiang's arrivals door, so that is where they stand.
-  spawnCreatedCharacter=async()=>{const fresh=!isDeepLink(openParams),gate=fresh?airportArrival:walkConfig.gate
+  spawnCreatedCharacter=async()=>{const fresh=!isDeepLink(openParams)&&arrivalFlowOn,gate=fresh?airportArrival:walkConfig.gate
     if(!await walkTo(gate.x,gate.z,gate.yaw,'creator'))throw Error('出生点暂时无法进入')
     // IDOK-902: the walker waits at arrivals door 3; the player starts inside, beside carousel 2. A hall that fails to load leaves them on the kerb.
     if(fresh)await aptHall.enter('spawn').catch(error=>console.warn('Airport hall spawn failed',error))

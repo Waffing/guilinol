@@ -87,7 +87,7 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
     const creator=consumeCreatorSpawn()
     // IDOK-904: a freshly created character watches the arrival film while the city loads underneath (?intro=1 forces
     // it on local test pages). The film sits above the loader; if it ends first, the loader is simply still there.
-    const film=creator&&!harness||params.get('intro')==='1'&&initial?playIntro():undefined
+    const film=params.get('intro')==='1'&&(creator&&!harness||initial)?playIntro():undefined
     if(initial){
       // IDOK-495: four real stages (清单 · 地标 · 首瓦片 · 可操作). The resource layer reports through loading-phase;
       // this card only listens, so the ink bar never moves on a timer.

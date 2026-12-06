@@ -255,7 +255,7 @@ export function openGuide(tab: Tab = 'play') {
         <nav class="guide-tabs" role="tablist"><button type="button" role="tab" data-tab="play">${TAB_ICO}<span>玩法</span></button><button type="button" role="tab" data-tab="keys"></button></nav>
         <button type="button" class="about-close" aria-label="关闭">关闭</button></header>
       <div class="guide-body"></div>
-      <div class="guide-foot"><button type="button" class="ui-btn guide-replay">重看新手引导</button><button type="button" class="ui-btn guide-film">重看入场动画</button></div>
+      <div class="guide-foot"><button type="button" class="ui-btn guide-replay">重看新手引导</button>${new URLSearchParams(location.search).get('intro')==='1'?'<button type="button" class="ui-btn guide-film">重看入场动画</button>':''}</div>
     </div>`
     const close = () => { sheet!.hidden = true }
     sheet.querySelector('.about-close')!.addEventListener('click', close)
@@ -263,7 +263,7 @@ export function openGuide(tab: Tab = 'play') {
     addEventListener('keydown', event => { if (event.code === 'Escape' && !sheet!.hidden) { event.stopImmediatePropagation(); close() } }, true)
     sheet.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(button => button.onclick = () => renderSheet(button.dataset.tab as Tab))
     sheet.querySelector<HTMLButtonElement>('.guide-replay')!.onclick = () => { close(); void startTour(true) }
-    sheet.querySelector<HTMLButtonElement>('.guide-film')!.onclick = () => { close(); void import('../intro').then(m => m.playIntro({replay: true})) }
+    const film = sheet.querySelector<HTMLButtonElement>('.guide-film'); if (film) film.onclick = () => { close(); void import('../intro').then(m => m.playIntro({replay: true})) }
     document.body.append(sheet)
   }
   // 首页（还没进城）打开时没有 HUD 可以点亮，不给「重看新手引导」。
