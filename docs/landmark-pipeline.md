@@ -113,7 +113,8 @@ npm run test:fixes                                             # check + 格式�
 | `ximen-bridge.ts`、`xinyi-bridge.ts` | 桥面车行道沥青；桥上的树 | B | 已烘焙 `bridge-asphalt`、`tree-removals`（坡地树仍由客户端过滤） |
 | `ground-repair.ts` 的 `repairStreetPaths` | 人行横道 U 形缺口、被斑马线切断的路带、路口裸地、解放东路 103_38 中央隔离带（规则，每块都跑） | A | 已烘焙 `worker-1-ground-repair`（结果写进街道列表段 21–23，worker 直接读） |
 | `merge-gaps.ts` | 南环路双幅并单幅处的裸地（99_42） | B | 已烘焙 `worker-1-ground-repair`（由 `repairStreetPaths` 调用） |
-| `ground-repair.ts` 的 `repairBridgeDeck`、`gradeRenminShoulder`、`gradeWangchengShoulder` | 桥面缝和悬空桥台（规则）；人民路、王城路肩坡度（改地形） | A＋B | 待迁 1：改的是桥面三角形和地形，不在街道 worker 里，单独迁 |
+| `ground-repair.ts` 的 `gradeRenminShoulder`、`gradeWangchengShoulder` | 人民路（102_40）、王城（102_38、103_38）路肩坡度（改地形） | B | 已烘焙 `ground-shoulders`（段 3、段 11、道路控制面原样写入；`forest.ts` 的树根修正改为写回 `.trees` 的 y，分米，最多差 5 cm）。`pipeline/landmarks/world_surface.py` 在含它的包上不再重复抬王城地面 |
+| `ground-repair.ts` 的 `repairBridgeDeck` | 桥面缝和悬空桥台（规则，每个带桥面的块都跑） | A | 已烘焙 `worker-7-bridge-decks`（碰撞 JSON 第 8 项，厘米，最多差 5 mm）。runner 按 `world.ts` 复现地面网格和 `terrainLevel`（边缘插值、阳桥河道切口、铁路切口）；名字排在街道 worker 和 `ground-shoulders` 之后，因为它读修好的街道段 0、道路控制面和修坡后的地面。`yangqiao-deck` 在客户端仍接在它后面，烘焙阳桥时要读段 10 加第 8 项 |
 | `tree-thinning.ts`、`tree-keep.json` | 按树冠间距疏伐行道树，保留 460 棵 OSM 实测树 | A | 已烘焙 `tree-thinning`（`tree-keep.json` 仍是名单的唯一来源） |
 | `outer-osmanthus.ts` | 解放东路、中山中路人行道外沿多出的一排桂花 | B | 已烘焙 `worker-5-outer-osmanthus`（树和树池；坡地树仍由客户端过滤） |
 | `zhongshan-north.ts`、`guilin-seventeen.ts`（树的部分） | 两所学校校园里的普通行道树 | B | 已烘焙 `tree-removals`；校园范围仍供无人机返航等使用 |

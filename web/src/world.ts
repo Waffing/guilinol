@@ -457,6 +457,15 @@ async function readDetailBuffer(tile:Tile,signal:AbortSignal){
   }
 }
 
+/** The deck with the repair triangles the pack appends in collision element 8 (cm), or null without any. */
+function bakedDeckRepair(deck:Float32Array,thin:Set<number>,repair?:[number[],number[]]){
+  if(!repair?.[0].length)return null
+  const merged=new Float32Array(deck.length+repair[0].length),base=deck.length/9
+  merged.set(deck);repair[0].forEach((cm,at)=>{merged[deck.length+at]=cm/100})
+  const mergedThin=new Set(thin);for(const index of repair[1])mergedThin.add(base+index)
+  return {deck:merged,thin:mergedThin}
+}
+
 const shoulderGrades=new WeakMap<Tile,ReturnType<typeof gradeRenminShoulder>>()
 function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const view = new DataView(buffer)
@@ -468,7 +477,7 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const positions = new Int16Array(buffer,offset,vertices*3); offset+=vertices*6
   const normals = new Int8Array(buffer,offset,vertices*3); offset+=vertices*3
   const indices = new Uint32Array(buffer.slice(offset,offset+count*4)); offset+=count*4
-  const [solids,paths,thinIndices=[],packedAsphalt=[],rails=[],signs=[],railCuts=[],walkFloors=[]]:[Building[],Streets,number[]?,number[]?,import('./railways').RailSection[]?,import('./railways').CrossingSign[]?,[number,number][]?,Building[]?]=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,collision))); offset+=collision
+  const [solids,paths,thinIndices=[],packedAsphalt=[],rails=[],signs=[],railCuts=[],walkFloors=[],deckRepair]:[Building[],Streets,number[]?,number[]?,import('./railways').RailSection[]?,import('./railways').CrossingSign[]?,[number,number][]?,Building[]?,[number[],number[]]?]=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,collision))); offset+=collision
   const rings=Array.isArray(walkFloors) && walkFloors.length ? solids.concat(walkFloors) : solids
   const end = offset+imageBytes, tail = end+triangles*18, extra = buffer.byteLength-tail
   if(extra!==0 && extra!==8450) throw Error('Invalid GL04 sections')
@@ -491,13 +500,15 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   }
   const {deck,thin,asphalt}=stairTile?dropStairSlabs(packedDeck,new Set(thinIndices),packedAsphalt):{deck:packedDeck,thin:new Set(thinIndices),asphalt:xinyiAsphalt(tile.x,tile.z,packedDeck,ximenAsphalt(tile.x,tile.z,packedDeck,packedAsphalt))}
   const underlay = extra ? new Int16Array(buffer.slice(tail)) : terrain
-  if(isRenminTile(tile.x,tile.z))shoulderGrades.set(tile,gradeRenminShoulder(tile.x,tile.z,terrain,underlay,water,paths[5],solids))
-  if(isWangchengTerrainTile(tile.x,tile.z))shoulderGrades.set(tile,gradeWangchengShoulder(tile.x,tile.z,terrain,underlay,water))
-  return {vertices,terrain,underlay,water,paths,rings,thin,deck,deckLine:median?.line??paths[27],rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
+  // Baked by pipeline/fixes/ground-shoulders.json (IDOK-1056): terrain, underlay, road control and tree roots.
+  const shouldersBaked=bakedFix('ground-shoulders')
+  if(!shouldersBaked&&isRenminTile(tile.x,tile.z))shoulderGrades.set(tile,gradeRenminShoulder(tile.x,tile.z,terrain,underlay,water,paths[5],solids))
+  if(!shouldersBaked&&isWangchengTerrainTile(tile.x,tile.z))shoulderGrades.set(tile,gradeWangchengShoulder(tile.x,tile.z,terrain,underlay,water))
+  return {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair,deckLine:median?.line??paths[27],rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
 }
 
 export async function treeGroundGrade(tile:Tile,signal:AbortSignal){
-  if(!isRenminTile(tile.x,tile.z)&&!isWangchengTerrainTile(tile.x,tile.z))return
+  if(bakedFix('ground-shoulders')||(!isRenminTile(tile.x,tile.z)&&!isWangchengTerrainTile(tile.x,tile.z)))return
   if(!shoulderGrades.has(tile))unpackDetail(tile,await readDetailBuffer(tile,signal))
   return shoulderGrades.get(tile)
 }
@@ -527,7 +538,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     await evictCorruptWorldAsset(tile.file)
     throw error
   }
-  const {vertices,terrain,underlay,water,paths,rings,thin,deck,deckLine,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}=parsed
+  const {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair,deckLine,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}=parsed
   const sample = (col:number,row:number)=>{
     const index = row*65+col
     return underlay[index]/10
@@ -630,7 +641,9 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   const activeRings = hasUpgradeShard ? rings.map(b => [...b] as Building) : rings
   const walls = vertices ? buildingGeometry(positions,normals,indices,activeRings,tile.x,tile.z,foundations) : null
   for(const [,topLevel] of activeRings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
-  const repairedDeck = deck.length ? repairBridgeDeck(deck,thin,tile.x,tile.z,water,terrainLevel,paths[0],paths[5]) : null
+  // Baked by pipeline/fixes/worker-7-bridge-decks.json (IDOK-1056): the appended triangles come with the tile.
+  const repairedDeck = bakedFix('worker-7-bridge-decks') ? bakedDeckRepair(deck,thin,deckRepair)
+    : deck.length ? repairBridgeDeck(deck,thin,tile.x,tile.z,water,terrainLevel,paths[0],paths[5]) : null
   const {deck:activeDeck,thin:activeThin,asphalt:activeAsphalt,pavedTops,flushEnds}=yangqiaoDeck(tile,repairedDeck?.deck??deck,repairedDeck?.thin??thin,asphalt,streets,terrainLevel)
   const bridge = activeDeck.length ? bridgeGeometry(activeDeck,activeThin,activeAsphalt,pavedTops,flushEnds) : null
   const batch:TileBatchInput = {

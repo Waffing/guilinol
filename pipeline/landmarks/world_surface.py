@@ -104,6 +104,7 @@ class Surface:
         self.size = manifest['chunkSize']
         self.dev_source = manifest.get('source_world', {}) if 'dev_bbox' in manifest else {}
         self.grid = manifest['grid']
+        self.shoulders_baked = 'ground-shoulders' in manifest.get('bakedFixes', [])
         self.files = {(c['x'], c['z']): c['file'] for c in manifest['chunks']}
         self.entries = {p['id']: p for p in manifest['landmarks']}
 
@@ -136,7 +137,8 @@ class Surface:
                     ground[row,column] = min(ground[row,column], level/10)
                     if ground[row,column] < channel['waterDm']/10:
                         water[row,column] = channel['waterDm']
-        if origin in ((-768, -256), (-512, -256)):
+        # The pack already holds the grading once pipeline/fixes/ground-shoulders.json is baked (IDOK-1056).
+        if origin in ((-768, -256), (-512, -256)) and not self.shoulders_baked:
             ground = _apply_wangcheng_grade(origin, ground, water, self.grid)
         # world.ts stitches dry chunk edges to the 32 m overview grid.
         for edge, wet in ((ground[0], water[0]), (ground[-1], water[-1]),

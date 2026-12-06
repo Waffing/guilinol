@@ -1,0 +1,6 @@
+{
+  "fix": "worker-7-bridge-decks",
+  "class": "A",
+  "step": "bridge_decks",
+  "summary": "桥面修补（原 world.ts 解码时对每个带桥面的块调用 ground-repair.ts 的 repairBridgeDeck）：缝合水面上平行的两幅桥面，悬空桥台延到岸上或路面。只追加三角形，写进碰撞数据第 8 项（厘米），原桥面段不变。排在街道 worker 修补和 ground-shoulders 之后，因为它读修好的街道段 0、道路控制面和修坡后的地面。"
+}

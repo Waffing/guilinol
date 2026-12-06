@@ -1,0 +1,23 @@
+{
+  "fix": "ground-shoulders",
+  "class": "B",
+  "step": "ground_shoulders",
+  "crs": "world",
+  "summary": "人民路、王城路肩坡度（原 world.ts 解码时调用 ground-repair.ts 的 gradeRenminShoulder / gradeWangchengShoulder）：地形、拔高前地形和道路控制面原样烘焙，三块里的树根高度改写成修坡后的地面（分米）。",
+  "places": [
+    {
+      "id": "renmin-frontage-shoulder",
+      "issue": "IDOK-547",
+      "note": "人民路 102_40 三栋临街楼（OSM 4042625074、1145105554、435677566）门前地面高出楼底：把楼外 44 m 内的地面压到楼底高度、每离开 8 m 外放 7.5%，道路控制面同步压低 10 cm。几何是检查范围（整块）。",
+      "tiles": ["102_40"],
+      "geometry": {"type": "Polygon", "coordinates": [[[-768, 256], [-512, 256], [-512, 512], [-768, 512], [-768, 256]]]}
+    },
+    {
+      "id": "wangcheng-south-shoulder",
+      "issue": "IDOK-609",
+      "note": "解放东路南侧王城商厦一带 DEM 凹陷：-602.5 < x < -436、-88 < z < -2 范围内把干地抬到道路纵断面（wangchengGradedHeightDm），只抬不压。",
+      "tiles": ["102_38", "103_38"],
+      "geometry": {"type": "Polygon", "coordinates": [[[-602.5, -88], [-436, -88], [-436, -2], [-602.5, -2], [-602.5, -88]]]}
+    }
+  ]
+}
