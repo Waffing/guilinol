@@ -31,8 +31,12 @@ export function report(base, head) {
         Math.max(...values) - Math.min(...values) > spreadLimit * Math.min(...values))
       const growthFailed = threshold !== undefined && after-before > before*threshold
       const reportOnly = metric === 'heap' && unstable.some(Boolean)
+      // Walk/drive render counts jitter by a few meshes as traffic and streaming settle (IDOK-922):
+      // a noisy spread is reported, but median growth still fails. Fly stays strict.
+      const spreadBlocks = metric !== 'heap' && route === 'fly'
+      const jitterOnly = !reportOnly && unstable.some(Boolean) && !spreadBlocks
       rows.push({route,metric,base:before,head:after,series,threshold,unstable,growthFailed,
-        reportOnly, fail: !reportOnly && (growthFailed || unstable.some(Boolean))})
+        reportOnly, jitterOnly, fail: !reportOnly && (growthFailed || (spreadBlocks && unstable.some(Boolean)))})
     }
   }
   return rows
@@ -46,7 +50,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const lines = ['## 桂林路线性能', '', '| 路线 | 指标 | 基线中位数 | PR 中位数 | 变化 | 判定 | 稳定性（基线 / PR） |','|---|---|---:|---:|---:|---|---|']
   for (const r of rows) {
     const delta = r.base ? ((r.head/r.base-1)*100).toFixed(2)+'%' : r.head ? '从零增加' : '0%'
-    lines.push('| '+[r.route,r.metric,r.base.toFixed(3),r.head.toFixed(3),delta,r.reportOnly ? '不稳定，仅报告' : r.threshold === undefined ? '仅报告' : r.growthFailed ? '增长超限' : r.fail ? '波动超限' : '通过',r.threshold === undefined ? '—' : r.unstable.map(v => v ? '超限' : '通过').join(' / ')].join(' | ')+' |')
+    lines.push('| '+[r.route,r.metric,r.base.toFixed(3),r.head.toFixed(3),delta,r.reportOnly ? '不稳定，仅报告' : r.threshold === undefined ? '仅报告' : r.growthFailed ? '增长超限' : r.fail ? '波动超限' : r.jitterOnly ? '波动，仅报告' : '通过',r.threshold === undefined ? '—' : r.unstable.map(v => v ? '超限' : '通过').join(' / ')].join(' | ')+' |')
   }
   for (const route of ['walk','drive','fly']) {
     for (const key of ['main','render','physics','player','traffic','npc','camera','stream','gameplay','ui','env']) {

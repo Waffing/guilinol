@@ -59,3 +59,18 @@ test('only stable heap regressions block, independent of render failures', () =>
   const rows = report(samples([100,100,100]),samples([120,120,140],300))
   assert(rows.some(r => r.metric === 'calls' && r.fail))
 })
+
+test('walk/drive render-count jitter is report-only but median growth still fails', () => {
+  function samples(geoms, calls = [100,100,100]) {
+    return geoms.map((g, i) => {
+      const route = {counts:{calls:calls[i],triangles:100,geometries:g,textures:100},heap:100,fps:60,frameP95:18,longFramePct:0}
+      return {sha:'a', routes:{walk:route,drive:route,fly:structuredClone(route)}}
+    })
+  }
+  const geo = (b, h, r = 'drive') => report(samples(b), samples(h)).find(x => x.route === r && x.metric === 'geometries')
+  const jitter = geo([127,129,130],[129,126,130])
+  assert(jitter.unstable[1] && jitter.jitterOnly && !jitter.fail)
+  assert(geo([127,129,130],[129,126,130],'fly').fail)
+  assert(geo([100,100,100],[110,104,112]).fail)
+  assert(report(samples([100,100,100]), samples([100,100,100],[300,301,320])).some(r => r.metric === 'calls' && r.fail))
+})
