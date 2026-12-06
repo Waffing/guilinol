@@ -129,6 +129,9 @@ export interface MissionLike {
 export const MISSION_SOURCES = ['mission_delivery', 'mission_errand', 'mission_taxi', 'mission_race', 'mission_first_clear'] as const
 /** 骑手补贴倍数，与 web/src/game/commerce.ts `RIDER_BONUS_MULTIPLIER` 一致。 */
 export const RIDER_BONUS = 1.3
+/** 出租计价上限，与 web/src/game/missions.ts 每段 `maxMeters`、`maxSeconds` 一致。 */
+export const TAXI_METER_SLACK = 1.3
+export const TAXI_MIN_SPEED_MPS = 40 / 3.6
 
 function pathMeters(m: MissionLike): number {
   let total = 0
@@ -147,10 +150,11 @@ export function missionPayoutCap(m: MissionLike, firstClear: boolean): number {
     return Math.round((base + bonus) * RIDER_BONUS)
   }
   if (m.line === 'taxi') {
-    // 计价：每米 0.08 元 + 每秒 0.1 元（web/src/game/missions.ts taxiFare）。里程取登记值或直线 ×2，时间取各段限时。
-    const meters = m.steps.reduce((s, st) => s + (st.meterM ?? 0), 0) || pathMeters(m) * 2
-    const seconds = m.steps.reduce((s, st) => s + (st.timer ?? 0), 0) || 900
-    return base + Math.floor(meters * 0.08 + seconds * 0.1)
+    // 计价：每米 0.08 元 + 每秒 0.1 元（web/src/game/missions.ts taxiFare）。客户端每段里程最多计登记里程的 1.3 倍，
+    // 时间最多计这段里程按 40 km/h 走完的秒数；这里按同样的上限算，没登记里程的任务用直线 ×2。
+    const registered = m.steps.reduce((s, st) => s + (st.meterM ?? 0), 0) || pathMeters(m) * 2
+    const meters = registered * TAXI_METER_SLACK
+    return base + Math.ceil(meters * 0.08 + (meters / TAXI_MIN_SPEED_MPS) * 0.1)
   }
   return base
 }

@@ -109,8 +109,12 @@ export function economyStore(pool, {missions = loadMissions(), rules, clock = Da
     return inTx(user, async client => {
       const now = clock()
       let {balance} = await ensureWallet(client, user, now)
+      // 期初之前记的账已经算进期初余额（导入时的云存档余额），再交上来按已处理返回，不重复入账。
+      // 典型情况：另一台设备上线前的账本随云存档拉到新设备，新设备把它当成未结算提交。
+      const opened = Number((await one(client, "SELECT server_at FROM player_ledger_txns WHERE user_id=$1 AND kind='opening'", [user]))?.server_at ?? 0)
       const results = []
       for (const tx of txs) {
+        if (tx.at < opened) { results.push({key: tx.key, status: 'replay', delta: 0}); continue }
         const done = await one(client, 'SELECT delta FROM player_ledger_txns WHERE user_id=$1 AND idempotency_key=$2', [user, tx.key])
         if (done) { results.push({key: tx.key, status: 'replay', delta: Number(done.delta)}); continue }
         const verdict = judgeTx(tx, await context(client, user, tx, now, balance))

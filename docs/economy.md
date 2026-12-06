@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：钱、物品所有权、任务奖励、成就奖励由谁裁定，结算规则、结算接口和金额流水
 > 代码入口：`lib/economy.ts`、`server/economy.mjs`、`lib/cloud-save.ts`、`server/helicopter.mjs`、`server/ownership.mjs`、`web/src/game/economy-sync.ts`、`web/src/game/cloud-session.ts`、`web/src/admin-economy.ts`、`deploy/postgres/040-economy.sql`、`scripts/test-economy.mjs`、`scripts/test-economy-server.mjs`
-> 最后核对：2026-12-05
+> 最后核对：2026-12-06
 
 网上桂林的钱由服务端说了算：客户端照常本地记账保证手感，但只"报告行为"，服务端按规则裁定后入账，云存档里的余额以服务端钱包为准。本文档给改动经济、商店、任务奖励、成就的开发者用。
 
@@ -60,7 +60,7 @@ sequenceDiagram
 - **扣款**（`purchase` / `service` / `fine`）：`delta` 必须为负。余额不够时，罚款扣到 0，购买和服务拒绝（`INSUFFICIENT_FUNDS`）。
 - **退款**（`refund`）：不能超过同一 `refId` 已扣、未退的金额（`NO_PURCHASE` / `OVER_TX_CAP`）。
 - **任务奖励**（来源 `mission_delivery` / `mission_errand` / `mission_taxi` / `mission_race` / `mission_first_clear`，引用为 `web/src/missions/*.json` 的任务 id）：
-  - 金额不超过 `missionPayoutCap`：首通或重复的基础赏金 + 满汤奖励；米粉含骑手补贴 ×1.3；出租加计价上限（登记里程 × 0.08 元/米 + 各段限时 × 0.1 元/秒）。
+  - 金额不超过 `missionPayoutCap`：首通或重复的基础赏金 + 满汤奖励；米粉含骑手补贴 ×1.3；出租加计价上限：与客户端每段计价的上限一致，里程按登记里程 × 1.3，时间按这段里程以 40 km/h 走完的秒数，再按 0.08 元/米 + 0.1 元/秒计。
   - 用时 `finishedAt - startedAt` 不少于 `missionMinDurationMs`：沿各步直线距离 ÷ 45 m/s（`TOO_FAST`）；同一任务两次入账间隔同样不少于此值（`TOO_SOON`）。
   - 首通每个账号一次（`ALREADY_CLAIMED`）。
 - **其它入账**：查 `REWARD_RULES`，键为 `来源` 或 `来源:引用`，更具体的优先：
@@ -122,6 +122,7 @@ sequenceDiagram
 ### 游客与期初余额
 
 - 游客的钱只在本地。登录合并时，本地比起始资金（200 元）多出来的部分按 `guestMergeCredit` 折算入账，最多 2000 元，每个账号一次。
+- 记账时间早于该账号期初的交易（例如另一台设备上线前的账本随云存档同步过来）已经算在期初余额里，再提交时按 `replay` 返回、不入账。
 - 现有云存档按 `openingBalance` 导入为期初余额：`040-economy.sql` 给有游戏存档的账号建钱包，`money` 截到 0–99,999,999，记一笔 `opening`；没有钱包的账号第一次访问时按同一规则懒建（没有游戏存档按 200 元）。
 
 ## 约束

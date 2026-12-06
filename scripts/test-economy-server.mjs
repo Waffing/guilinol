@@ -8,6 +8,7 @@ import {randomBytes} from 'node:crypto'
 import pg from 'pg'
 import {database} from '../server/postgres.mjs'
 import {economyStore, loadMissions} from '../server/economy.mjs'
+import {missionPayoutCap} from '../lib/economy.ts'
 import {helicopterStore} from '../server/helicopter.mjs'
 import {ownershipCatalog, ownershipStore} from '../server/ownership.mjs'
 import * as catalogModule from '../web/src/game/catalog.ts'
@@ -18,7 +19,7 @@ import {computeMissionPayout} from '../web/src/game/commerce.ts'
 
 pg.types.setTypeParser(20, Number)
 const ORIGIN = 'http://glol.test'
-const T0 = Date.UTC(2026, 11, 5, 4, 0, 0)
+const T0 = Date.now() - 3_600_000
 
 async function withDatabase(run) {
   const password = randomBytes(18).toString('hex')
@@ -45,6 +46,8 @@ test('server-authoritative economy', async () => withDatabase(async pool => {
   await pool.query('INSERT INTO player_saves(user_id,payload_json,client_updated_at,updated_at) VALUES($1,$2,0,0),($3,$4,0,0)', ['A', JSON.stringify(save(1234)), 'B', JSON.stringify({'glol.avatar.v1': {}})])
   const sql = await readFile('deploy/postgres/040-economy.sql', 'utf8')
   await pool.query(sql); await pool.query(sql) // 可重复执行
+  // 迁移按真实时间记期初；测试时钟早一小时，把期初挪到测试时钟之前（期初之前的账会按已处理返回）
+  await pool.query("UPDATE player_ledger_txns SET server_at=$1 WHERE kind='opening'", [T0 - 86_400_000])
   assert.deepEqual((await pool.query('SELECT user_id, balance FROM player_wallets ORDER BY user_id')).rows, [{user_id: 'A', balance: 1234}])
   assert.deepEqual((await pool.query("SELECT user_id, kind, delta FROM player_ledger_txns")).rows, [{user_id: 'A', kind: 'opening', delta: 1234}])
 
@@ -141,6 +144,17 @@ test('server-authoritative economy', async () => withDatabase(async pool => {
   assert.equal((await store.adjust('ADMIN', 'A', 10, '')).code, 'NOTE_REQUIRED')
   assert.equal((await store.adjust('ADMIN', 'A', 10, '补偿')).balance, expected - 110)
   assert.ok((await store.ledger('A')).txs.find(t => t.txId === bounty.txId).reversed)
+
+  // 8. 期初之前记的账（另一台设备上线前的账本随云存档拉过来）按已处理返回，不重复入账；线上 taxi-01 首通 282 元可以入账
+  {
+    const opened = (await pool.query("SELECT server_at FROM player_ledger_txns WHERE user_id='A' AND kind='opening'")).rows[0].server_at
+    const before = await balance('A')
+    const old = await call('A', 'POST', 'economy/settle', {txs: [{key: 'pre1', kind: 'reward', delta: 500, refId: 'fishing:sale', at: opened - 60_000}]})
+    assert.deepEqual(old.body.results[0], {key: 'pre1', status: 'replay', delta: 0})
+    assert.equal(old.body.balance, before)
+    const taxi = loadMissions().get('taxi-01')
+    assert.ok(missionPayoutCap(taxi, true) >= 282, `taxi-01 cap ${missionPayoutCap(taxi, true)}`)
+  }
 
   // 7. 物品所有权：没买的服装、套装、电动车、改装等级上传后被去掉；买过的（流水里有）和原有的保留
   {

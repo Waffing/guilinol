@@ -77,7 +77,8 @@ test('mission payout cap covers every legitimate client payout', () => {
   assert.ok(missions.length >= 10)
   for (const m of missions) for (const first of [true, false]) {
     const cap = missionPayoutCap(m, first)
-    const taxiMax = m.line === 'taxi' ? m.steps.reduce((s, st) => s + (st.meterM ?? 0), 0) * 0.08 + m.steps.reduce((s, st) => s + (st.timer ?? 0), 0) * 0.1 : 0
+    // 与 web/src/game/missions.ts 一致：每段里程最多 1.3 × meterM，时间最多这段里程按 40 km/h 的秒数
+    const taxiMax = m.line === 'taxi' ? m.steps.reduce((s, st) => { const meters = 1.3 * (st.meterM ?? 0); return s + meters * 0.08 + meters / (40 / 3.6) * 0.1 }, 0) : 0
     for (const soup of [0, 0.5, 0.95, 1]) for (const rider of [false, true]) {
       const pay = computeMissionPayout(m, soup, first, taxiMax, rider)
       assert.ok(pay <= cap, `${m.id} first=${first} soup=${soup} rider=${rider}: ${pay} > ${cap}`)
