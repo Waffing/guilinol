@@ -4,6 +4,7 @@ import json
 import unittest
 
 import fixes
+from test_peak_setbacks import PeakSetbacksTest  # noqa: F401 (discovered by unittest)
 
 
 def place(**extra):
