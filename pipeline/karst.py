@@ -134,7 +134,7 @@ def generate(original, terrain, left, top, bbox, output, wet, mountain_trees=Non
     dem = original.copy()
     centers = {peak['name']:ll2xz(peak['lat'],peak['lon']) for peak in catalog}
     saddles = [('仙鹤峰','四望山'),('四望山','于越山'),('于越山','明月峰'),
-               ('普陀山','辅星山'),('辅星山','月牙山')]
+               ('辅星山','月牙山')]
     def sampler(field):
         def sample(xs,zs):
             return map_coordinates(field, [(zs-top)/GRID,(xs-left)/GRID], order=1,mode='nearest')/10
