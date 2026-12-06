@@ -57,12 +57,20 @@ def check(fix):
     """Validate peak-setbacks params beyond fixes.py's generic schema."""
     from fixes import FixError
 
+    catalog = json.loads(Path(__file__).with_name('peaks.json').read_text())
+    procedural = {p['name'] for p in catalog if not p.get('model')}
+    models = {p['name'] for p in catalog if p.get('model')}
     base = fix.get('params', {})
     for place in fix.get('places', []):
         params = {**base, **place.get('params', {})}
         where = f'fixes/{fix["fix"]}.json {place["id"]}'
-        if not isinstance(params.get('peak'), str) or not params['peak'].strip():
+        peak = params.get('peak')
+        if not isinstance(peak, str) or not peak.strip():
             raise FixError(f'{where}: params.peak must be a non-empty peak name')
+        if peak in models:
+            raise FixError(f'{where}: params.peak {peak!r} is a model peak, not a procedural PK02 peak')
+        if peak not in procedural:
+            raise FixError(f'{where}: params.peak {peak!r} is not a procedural peak in pipeline/peaks.json')
         clearance = params.get('clearance', DEFAULT_CLEARANCE)
         if not isinstance(clearance, (int, float)) or isinstance(clearance, bool) or clearance <= 0:
             raise FixError(f'{where}: params.clearance must be a positive number (metres)')
@@ -94,10 +102,20 @@ def keepout_shape(geometry, crs, clearance):
         rings = [_to_world_coords(ring, crs) for ring in coords]
         geom = Polygon(rings[0], rings[1:])
     elif kind == 'MultiPolygon':
-        geom = MultiPolygon([Polygon(*[_to_world_coords(r, crs) for r in poly]) for poly in coords])
+        parts = []
+        for poly in coords:
+            rings = [_to_world_coords(ring, crs) for ring in poly]
+            parts.append(Polygon(rings[0], rings[1:]))
+        geom = MultiPolygon(parts)
     else:
         raise ValueError(f'Unsupported geometry type: {kind}')
     return geom.buffer(float(clearance))
+
+
+def moved_faces(faces, shade_cols, apex):
+    """Mask of LOD0 faces referencing a shaded column (excluding the shared summit apex)."""
+    col_count = len(shade_cols)
+    return np.where(faces < apex, shade_cols[faces % col_count], False).any(axis=1)
 
 
 def lod_positions(entry, lod, data):
@@ -372,7 +390,7 @@ def apply(world, fix):
             if not far:
                 near_shaded, shade_cols = shaded, shade
 
-        moved_face_mask = shade_cols[faces0 % ((len(old_lod0) - 1)//LEVELS[False])].any(axis=1)
+        moved_face_mask = moved_faces(faces0, shade_cols, len(old_lod0) - 1)
         moved_records.append((place['id'], name, {
             'entry': entry,
             'seed': seed,
@@ -390,17 +408,15 @@ def apply(world, fix):
 
     final_peaks = bytes(data)
     packed = gzip.compress(final_peaks, compresslevel=6, mtime=0)
-    peaks_path.write_bytes(packed)
-    _sync_peak_sectors(world, manifest, [info['entry'] for _, _, info in active], final_peaks)
-
     old_meta = f'"file":"{peaks_meta["file"]}","bytes":{peaks_meta["bytes"]}'
     new_meta = f'"file":"{peaks_meta["file"]}","bytes":{len(packed)}'
     manifest_text = manifest_path.read_text()
     if manifest_text.count(old_meta) != 1:
         raise ValueError('Cannot locate the peaks entry in the manifest')
-    manifest_path.write_text(manifest_text.replace(old_meta, new_meta))
 
-    # Phase 2: update GL04 terrain, slope trees, and overview heights across all affected tiles.
+    # Phase 2: update GL04 terrain, slope trees, and overview heights across all affected tiles
+    # before committing peaks.bin / manifest.json, so an interrupted run retries cleanly instead
+    # of skipping as "already clear".
     all_old_tris = np.concatenate([info['was'][info['moved_mask']] for _, _, info in active], axis=0)
     minx, minz = float(all_old_tris[:, :, 0].min()), float(all_old_tris[:, :, 2].min())
     maxx, maxz = float(all_old_tris[:, :, 0].max()), float(all_old_tris[:, :, 2].max())
@@ -412,17 +428,21 @@ def apply(world, fix):
     rows = (max(t.origin[1] for t in tiles) - top + CHUNK)//GRID + 1
     ground = np.zeros((rows, cols), '<i2')
     terrain = np.zeros((rows, cols), '<i2')
+    dry = np.zeros((rows, cols), bool)
     for t in tiles:
         t.window = np.s_[(t.origin[1] - top)//GRID:(t.origin[1] - top)//GRID + 65,
                          (t.origin[0] - left)//GRID:(t.origin[0] - left)//GRID + 65]
         ground[t.window] = t.ground
         terrain[t.window] = t.terrain
+        dry[t.window] = (t.water == -32768)
 
     old_grid, new_grid = ground.copy(), ground.copy()
     for _, _, info in active:
         imprint(old_grid, left, top, info['was'])
         imprint(new_grid, left, top, info['now'][:, :, :3])
-    lowered = old_grid > new_grid
+    # Restrict lowering strictly to dry cells inside loaded tiles so wet cells keep their
+    # water surface elevation in both GL04 tiles and overview.i16 / opening.bin.
+    lowered = (old_grid > new_grid) & dry
 
     active_names = {name for _, name, _ in active}
     grid_box = box(left, top, left + (cols - 1)*GRID, top + (rows - 1)*GRID)
@@ -479,6 +499,11 @@ def apply(world, fix):
 
     xs, zs = left + GRID*np.arange(cols), top + GRID*np.arange(rows)
     _set_overview(world, manifest, {(int(xs[c]), int(zs[r])): int(terrain[r, c]) for r, c in np.argwhere(lowered)})
+
+    # Commit peak meshes and manifest bytes last so any earlier write failure stays retryable.
+    _sync_peak_sectors(world, manifest, [info['entry'] for _, _, info in active], final_peaks)
+    peaks_path.write_bytes(packed)
+    manifest_path.write_text(manifest_text.replace(old_meta, new_meta))
 
     parts = [f'{pid}({name}): {info["cols"]} cols' for pid, name, info in active]
     return f'{", ".join(parts)}; {int(np.count_nonzero(lowered))} cells lowered, trees -{trees_removed}/+{trees_added}, {tiles_written} tiles'
