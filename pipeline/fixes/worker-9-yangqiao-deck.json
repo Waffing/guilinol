@@ -1,0 +1,18 @@
+{
+  "fix": "worker-9-yangqiao-deck",
+  "class": "B",
+  "step": "yangqiao_deck",
+  "summary": "阳桥桥面（原 world.ts 解码时对 100_40、101_40 调用 yangqiao-deck.ts）：按阳桥轮廓切掉原桥面（段 10 加第 8 项修补），加上按 yangqiao-grade.json 生成的坡度桥面，整块桥面写进碰撞数据第 9 项（米，float32 最短小数，逐位一致）；桥头车道上的装饰（approachDecor）从段 9 去掉。排在 worker-7-bridge-decks 之后，因为它读第 8 项。河道切口和街道裁切、步行铺装、南端标线仍在客户端（C 类）。",
+  "places": [
+    {
+      "id": "yangqiao",
+      "issue": "IDOK-1077",
+      "note": "阳桥：OSM 桥面和两侧引道在桥上断开，客户端按实测坡度重建桥面、开出桥下河道。",
+      "osm": "way/701820462",
+      "tiles": [
+        "100_40",
+        "101_40"
+      ]
+    }
+  ]
+}

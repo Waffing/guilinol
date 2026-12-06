@@ -16,7 +16,7 @@ import {thinBeds,thinTrees} from './tree-thinning'
 import {closeVergeNotches} from './verge-notches'
 import {bakedFix,setBakedFixes} from './baked-fixes'
 import {widenShizijieCorners} from './shizijie-kerb'
-import {approachDecor,openYangqiaoChannel,yangqiaoDeck} from './yangqiao-deck'
+import {approachDecor,openYangqiaoChannel,yangqiaoDeck,type YangqiaoDeckBake} from './yangqiao-deck'
 import {dropMouthFootways,dropRoadFootways,dropStairSlabs,isJiefangMouthTile,isJiefangStairTile} from './jiefang-stairs'
 import {xinyiAsphalt} from './xinyi-bridge'
 import {ximenAsphalt} from './ximen-bridge'
@@ -477,7 +477,7 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const positions = new Int16Array(buffer,offset,vertices*3); offset+=vertices*6
   const normals = new Int8Array(buffer,offset,vertices*3); offset+=vertices*3
   const indices = new Uint32Array(buffer.slice(offset,offset+count*4)); offset+=count*4
-  const [solids,paths,thinIndices=[],packedAsphalt=[],rails=[],signs=[],railCuts=[],walkFloors=[],deckRepair]:[Building[],Streets,number[]?,number[]?,import('./railways').RailSection[]?,import('./railways').CrossingSign[]?,[number,number][]?,Building[]?,[number[],number[]]?]=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,collision))); offset+=collision
+  const [solids,paths,thinIndices=[],packedAsphalt=[],rails=[],signs=[],railCuts=[],walkFloors=[],deckRepair,yangqiaoBake]:[Building[],Streets,number[]?,number[]?,import('./railways').RailSection[]?,import('./railways').CrossingSign[]?,[number,number][]?,Building[]?,[number[],number[]]?,YangqiaoDeckBake?]=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,collision))); offset+=collision
   const rings=Array.isArray(walkFloors) && walkFloors.length ? solids.concat(walkFloors) : solids
   const end = offset+imageBytes, tail = end+triangles*18, extra = buffer.byteLength-tail
   if(extra!==0 && extra!==8450) throw Error('Invalid GL04 sections')
@@ -504,7 +504,7 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const shouldersBaked=bakedFix('ground-shoulders')
   if(!shouldersBaked&&isRenminTile(tile.x,tile.z))shoulderGrades.set(tile,gradeRenminShoulder(tile.x,tile.z,terrain,underlay,water,paths[5],solids))
   if(!shouldersBaked&&isWangchengTerrainTile(tile.x,tile.z))shoulderGrades.set(tile,gradeWangchengShoulder(tile.x,tile.z,terrain,underlay,water))
-  return {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair,deckLine:median?.line??paths[27],rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
+  return {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair,yangqiaoBake,deckLine:median?.line??paths[27],rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
 }
 
 export async function treeGroundGrade(tile:Tile,signal:AbortSignal){
@@ -538,7 +538,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     await evictCorruptWorldAsset(tile.file)
     throw error
   }
-  const {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair,deckLine,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}=parsed
+  const {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair,yangqiaoBake,deckLine,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}=parsed
   const sample = (col:number,row:number)=>{
     const index = row*65+col
     return underlay[index]/10
@@ -564,7 +564,8 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   const widened=widenShizijieCorners(tile,aligned.paths)
   paths[0]=widened.paths
   if(aligned.decor)paths[9]=aligned.decor
-  if(paths[9])paths[9]=approachDecor(tile,paths[9])
+  // Baked into section 9 by pipeline/fixes/worker-9-yangqiao-deck.json (IDOK-1077).
+  if(paths[9]&&!bakedFix('worker-9-yangqiao-deck'))paths[9]=approachDecor(tile,paths[9])
   if(paths[7]?.length)paths[7]=await plantedBeds(tile,paths[7],signal)
   const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,widened.stubs.size?tile.roadbeds?.filter(index=>!widened.stubs.has(index)):tile.roadbeds,[tile.x,tile.z],deckLine,deck)
   if(tunnels)joinPortalRoads(tile,tunnels,[streets.road,streets.sidewalk,...(streets.surface?[streets.surface.getAttribute('position').array as Float32Array]:[])])
@@ -644,7 +645,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   // Baked by pipeline/fixes/worker-7-bridge-decks.json (IDOK-1056): the appended triangles come with the tile.
   const repairedDeck = bakedFix('worker-7-bridge-decks') ? bakedDeckRepair(deck,thin,deckRepair)
     : deck.length ? repairBridgeDeck(deck,thin,tile.x,tile.z,water,terrainLevel,paths[0],paths[5]) : null
-  const {deck:activeDeck,thin:activeThin,asphalt:activeAsphalt,pavedTops,flushEnds}=yangqiaoDeck(tile,repairedDeck?.deck??deck,repairedDeck?.thin??thin,asphalt,streets,terrainLevel)
+  const {deck:activeDeck,thin:activeThin,asphalt:activeAsphalt,pavedTops,flushEnds}=yangqiaoDeck(tile,repairedDeck?.deck??deck,repairedDeck?.thin??thin,asphalt,streets,terrainLevel,yangqiaoBake)
   const bridge = activeDeck.length ? bridgeGeometry(activeDeck,activeThin,activeAsphalt,pavedTops,flushEnds) : null
   const batch:TileBatchInput = {
     tile, minY, maxY, midY:heights.getY(segments/2*(stride+1)),

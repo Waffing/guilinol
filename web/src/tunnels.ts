@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import type {Tile} from './world'
 
-export type Point=[number,number,number]
+import {carve,clip,fan,type Plane,type Point} from './polygon-carve'
+export {carve,fan,type Plane,type Point}
 import * as station from './station-tunnels'
 import {registerPartTunnels} from './world-parts'
 export type Tunnel=station.Tunnel
@@ -330,7 +331,6 @@ export function treeBlocked(x:number,y:number,z:number){
   return wells?.blocksTree(x,z)??false
 }
 
-export type Plane=(point:Point)=>number
 export function joinPortalRoads(tile:Tile,tunnels:Tunnel[],buffers:Float32Array[]){
   for(const tunnel of tunnels){
     if(tunnel.nodes)continue
@@ -349,21 +349,6 @@ export function joinPortalRoads(tile:Tile,tunnels:Tunnel[],buffers:Float32Array[
       }
     }
   }
-}
-/** Pieces of a polygon left outside every convex cut (planes >= 0 inside), or null when no cut touches it. */
-export function carve(poly:Point[],cuts:Plane[][]){
-  let pieces=[poly],changed=false
-  for(const planes of cuts){
-    const remaining:Point[][]=[]
-    for(const piece of pieces){
-      if(planes.some(plane=>piece.every(p=>plane(p)<=0))){remaining.push(piece);continue}
-      let inside=piece
-      for(const plane of planes){const outside=clip(inside,p=>-plane(p));if(outside.length>=3)remaining.push(outside);inside=clip(inside,plane)}
-      changed=true
-    }
-    pieces=remaining
-  }
-  return changed?pieces:null
 }
 /** Trim the surface street where it runs on past a Wuling portal. The terrain is open there and the street would
  * otherwise climb the old hillside as a shelf across the lane, up to 1.2 m over the tunnel floor (IDOK-855). */
@@ -396,16 +381,6 @@ export function cutPortalStreets(tile:Tile,tunnels:Tunnel[],streets:{road:Float3
 export function cutStairwellStreets(tile:Tile,streets:{road:Float32Array,sidewalk:Float32Array,surface:THREE.BufferGeometry|null}){
   wells?.cutStreets(tile,streets)
 }
-function clip(poly:Point[],plane:Plane){
-  const result:Point[]=[]
-  for(let index=0;index<poly.length;index++){
-    const a=poly[index],b=poly[(index+1)%poly.length],da=plane(a),db=plane(b)
-    if(da>=0)result.push(a)
-    if((da<0)!==(db<0))result.push(a.map((value,k)=>value+(b[k]-value)*da/(da-db)) as Point)
-  }
-  return result
-}
-export function fan(poly:Point[],out:number[]){for(let at=2;at<poly.length;at++)out.push(...poly[0],...poly[at-1],...poly[at])}
 
 export function carvePaving(surface:THREE.BufferGeometry,cuts:Plane[][],paint?:{planes:Plane[],height:(point:Point)=>number}[]){
   const flat=surface.index?surface.toNonIndexed():surface
