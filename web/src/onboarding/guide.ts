@@ -50,7 +50,9 @@ interface Me {uid?:number;nickname?:string}
 let me:Promise<Me>|undefined
 const readMe = ()=>me ??= fetch('/api/me',{cache:'no-store'}).then(r=>r.ok?r.json() as Promise<Me>:({} as Me)).catch(()=>({} as Me))
 
-export interface NewcomerGuide {tick(dt:number):void;arrived():void;preset():typeof CITY_PRESET|undefined;readonly step:GuideStep;readonly active:boolean;dispose():void}
+export interface NewcomerGuide {tick(dt:number):void;arrived():void;preset():typeof CITY_PRESET|undefined;readonly step:GuideStep;readonly active:boolean;dispose():void
+  /** 回落（换模式、回标题、被放回别处）：BGM 立刻停，引导结束，不留柜台提示。存档不动。 */
+  abort():void}
 
 export function createNewcomerGuide(host:NewcomerHost, mode:'guide'|'counter'):NewcomerGuide {
   let step:GuideStep = hasPass()?'door':'pass'
@@ -183,7 +185,7 @@ export function createNewcomerGuide(host:NewcomerHost, mode:'guide'|'counter'):N
     if(!music) return
     music.pause(); music.removeAttribute('src'); music.load()
   }
-  function finish(fade:boolean) {
+  function finish(fade:boolean, keepCounter = true) {
     setGuide(null)
     card.remove(); act.remove()
     removeEventListener('pointerdown',unlock,true); removeEventListener('keydown',unlock,true)
@@ -191,7 +193,7 @@ export function createNewcomerGuide(host:NewcomerHost, mode:'guide'|'counter'):N
     if(fade&&music&&!music.paused){fadeOut(); setTimeout(releaseMusic,FADE_S*1000)}
     else releaseMusic()
     // 卡还没领：留一个只在柜台出现的领取提示
-    if(mode==='guide'&&!hasPass()&&!disposed){disposed = true; removeEventListener('keydown',onKey,true); successor = createNewcomerGuide(host,'counter'); return}
+    if(keepCounter&&mode==='guide'&&!hasPass()&&!disposed){disposed = true; removeEventListener('keydown',onKey,true); successor = createNewcomerGuide(host,'counter'); return}
     disposed = true
     removeEventListener('keydown',onKey,true)
   }
@@ -206,6 +208,7 @@ export function createNewcomerGuide(host:NewcomerHost, mode:'guide'|'counter'):N
     get step():GuideStep{return successor?successor.step:mode==='guide'?step:'pass'},
     get active():boolean{return successor?successor.active:!disposed},
     dispose:()=>{successor?.dispose(); dispose()},
+    abort:()=>{successor?.abort(); successor = undefined; if(!disposed) finish(false,false)},
   }
 }
 

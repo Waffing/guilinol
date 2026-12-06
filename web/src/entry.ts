@@ -60,6 +60,8 @@ const title = home((mode,online) => {
   void enter(mode,true,online)
 })
 const openTitle = (resumed: boolean) => {
+  // IDOK-1075: back on the title screen the newcomer guide (and its music) ends.
+  window.dispatchEvent(new CustomEvent('glol:title-open'))
   dismissBoot()
   title.open(resumed)
 }

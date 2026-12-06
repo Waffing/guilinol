@@ -8,11 +8,12 @@ import type {NewcomerHost} from './guide'
  */
 export function mountNewcomer(host:NewcomerHost) {
   let guide:ReturnType<typeof import('./guide').createNewcomerGuide>|undefined
-  let loading = false
+  let loading = false, generation = 0
   function load(mode:'guide'|'counter') {
     if(guide?.active||loading) return
     loading = true
-    void import('./guide').then(m=>{guide = m.createNewcomerGuide(host,mode)})
+    const ticket = generation
+    void import('./guide').then(m=>{if(ticket===generation) guide = m.createNewcomerGuide(host,mode)})
       .catch(error=>console.warn('[newcomer] guide unavailable',error)).finally(()=>{loading = false})
   }
   const taxi:TaxiNewcomer = {
@@ -27,6 +28,13 @@ export function mountNewcomer(host:NewcomerHost) {
     taxi,
     /** 新角色出生（入场动画之后）：写入新手块并开始引导；老存档不会开始。 */
     start(){if(beginNewcomer()) load('guide')},
+    /** 回落路径（IDOK-1075）：停 BGM、结束引导；还在加载的引导也作废。返回是否真的结束了一个引导。 */
+    abort(){
+      generation++
+      const was = !!guide?.active||loading
+      guide?.abort(); guide = undefined; loading = false
+      return was
+    },
     tick(dt:number) {
       if(guide?.active){guide.tick(dt); return}
       // 以后再来机场：卡还没领，进了到达厅就挂上柜台提示

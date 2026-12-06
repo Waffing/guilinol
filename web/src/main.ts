@@ -31,7 +31,7 @@ import {installAtmosphere, outerGround, sky} from './look/atmosphere'
 import {createClouds, type CloudFieldWithFollow} from './look/clouds'
 import {startPeaks} from './peaks'
 import {presets,setPreset,pickSpawn,spawnPool} from './presets'
-import {enterLanding} from './mp-travel'
+import {cancelCreatorClaim,claimCreatorArrival,creatorVerdict,enterLanding} from './mp-travel'
 import {plazaSpawn} from './helicopter/site'
 import {trySoloLandings} from './lib/solo-landing'
 import {helicopter} from './helicopter/runtime'
@@ -1181,7 +1181,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     pushSpot('solo',exit)
   }
   modeSwitchBlocked=()=>heli.active?'直升机飞行中无法切换模式，请先下机':''
+  addEventListener('glol:title-open',()=>{newcomer.abort();cancelCreatorClaim()})
   leaveLocation=(remember=true)=>{
+    // IDOK-1075: switching mode ends the newcomer guide and its music.
+    newcomer.abort();cancelCreatorClaim()
     if(remember){if(getPlayMode()==='tour')tourCamera.copy(camera);else saveSolo(true)}
     cityBus.abort()
     taxiRide.abort()
@@ -2022,12 +2025,40 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     sampleFrame(elapsed,systemFrame)
   }
   // IDOK-904: a new character arrives by air — the film ends at Liangjiang's arrivals door, so that is where they stand.
-  spawnCreatedCharacter=async()=>{const fresh=!isDeepLink(openParams)&&arrivalFlowOn,gate=fresh?airportArrival:walkConfig.gate
+  spawnCreatedCharacter=async()=>{
+    const fresh=!isDeepLink(openParams)&&arrivalFlowOn,gate=walkConfig.gate
+    newcomer.abort()
+    if(fresh&&await arriveAtAirport()){showMode();return}
     if(!await walkTo(gate.x,gate.z,gate.yaw,'creator'))throw Error('出生点暂时无法进入')
-    // IDOK-902: the walker waits at arrivals door 3; the player starts inside, beside carousel 2. A hall that fails to load leaves them on the kerb.
-    if(fresh)await aptHall.enter('spawn').catch(error=>console.warn('Airport hall spawn failed',error))
-    if(fresh)newcomer.start()
     showMode()}
+  /**
+   * IDOK-1075: a new character lands at T2 arrivals door 3 and starts inside, beside carousel 2 (IDOK-902), in both
+   * modes. Online, the server has to accept the landing (a `creator` join claim, or a creator:airport travel grant
+   * when already connected) before the newcomer guide — and its looping music — begins. Every way out of that path
+   * ends the guide, leaves the save without an onboarding block and says why. False = not landed, use the gate.
+   */
+  async function arriveAtAirport():Promise<boolean>{
+    const claim=claimCreatorArrival(airportArrival.x,airportArrival.z)
+    if(!await walkTo(airportArrival.x,airportArrival.z,airportArrival.yaw,'creator')){
+      cancelCreatorClaim()
+      showToast('暂时无法降落到两江机场，已送你到中心广场',4200)
+      return false
+    }
+    const verdict=await creatorVerdict(claim,mpEnabled())
+    // Rejected: the server already put the player back on its spawn (net shows the toast). Late: carry on, no guide.
+    if(verdict===false)return true
+    if(verdict==='late'){
+      showToast('联机服务响应较慢，新手引导已跳过',4200)
+      void claim.promise.then(ok=>{if(ok&&!switching&&walker?.active&&Math.hypot(walker.position.x-airportArrival.x,walker.position.z-airportArrival.z)<40)newcomer.start()})
+      return true
+    }
+    if(!await aptHall.enter('spawn').catch(error=>{console.warn('Airport hall spawn failed',error);return false})){
+      showToast('到达厅暂时无法进入，新手引导已取消',4200)
+      return true
+    }
+    newcomer.start()
+    return true
+  }
   try{
     if(creatorSpawn)await spawnCreatedCharacter()
     else if(soloStart){await landSolo(true);showMode()}
