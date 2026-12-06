@@ -264,16 +264,31 @@ function paintFirNeedleSpray(colCtx: CanvasRenderingContext2D, hgtCtx: CanvasRen
 
   const drawShoot = (x0: number, y0: number, ang: number, len: number, needleMax: number) => {
     const x1 = x0 + Math.cos(ang) * len, y1 = y0 + Math.sin(ang) * len
+    // Soft inner foliage spine backing preserves mipmap alpha coverage at 64-340m without losing close-up bristles!
+    colCtx.save()
+    colCtx.lineCap = 'round'
+    colCtx.beginPath(); colCtx.moveTo(x0, y0); colCtx.lineTo(x0 + (x1 - x0) * 0.88, y0 + (y1 - y0) * 0.88)
+    colCtx.lineWidth = Math.max(7.5, needleMax * 0.46)
+    colCtx.strokeStyle = 'rgba(48, 76, 39, 0.82)'
+    colCtx.stroke()
+    hgtCtx.save()
+    hgtCtx.lineCap = 'round'
+    hgtCtx.beginPath(); hgtCtx.moveTo(x0, y0); hgtCtx.lineTo(x0 + (x1 - x0) * 0.88, y0 + (y1 - y0) * 0.88)
+    hgtCtx.lineWidth = Math.max(7.5, needleMax * 0.46)
+    hgtCtx.strokeStyle = 'rgba(118, 118, 118, 0.82)'
+    hgtCtx.stroke()
+    colCtx.restore(); hgtCtx.restore()
+
     colCtx.beginPath(); colCtx.moveTo(x0, y0); colCtx.lineTo(x1, y1)
     colCtx.lineWidth = 2.6; colCtx.strokeStyle = '#5c4636'; colCtx.stroke()
-    const steps = Math.round(len / 4.2)
+    const steps = Math.round(len / 3.5)
     for (let i = 1; i <= steps; i++) {
       const t = i / steps
       const px = x0 + (x1 - x0) * t, py = y0 + (y1 - y0) * t
       const env = Math.sin(Math.min(1, t * 1.05) * Math.PI * 0.92) * (1 - 0.16 * t)
-      const nLen = needleMax * (0.50 + 0.66 * env) * (0.86 + rng() * 0.28)
-      // Fine distinct separated radiating Cunninghamia lanceolate bristles (reads crisply in close-up!)
-      const nWid = 1.65 + rng() * 0.75
+      const nLen = needleMax * (0.54 + 0.66 * env) * (0.86 + rng() * 0.28)
+      // Radiating Cunninghamia lanceolate bristles (thick enough to hold mipmap alpha coverage at mid distance!)
+      const nWid = 2.25 + rng() * 0.95
       for (const side of [-1, 1]) {
         const nAng = ang + side * (0.46 + 0.42 * (1 - t) + (rng() - 0.5) * 0.20)
         const lit = Math.min(1, 0.20 + 0.54 * t + rng() * 0.28)

@@ -1,7 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {TREE_SPECIES_COUNT, builders, packTreeVariantAttr, treeNearAsset} from './trees.ts'
-import {inOsmanthusParkZone, inWaterfrontBanyanZone, resolveEcologicalKind} from './tree-distribution.ts'
+import {
+  TREE_SPECIES_COUNT,
+  buildTreeProxyMeshes,
+  builders,
+  disposeForkedGeometry,
+  forkInstancedGeometry,
+  packTreeVariantAttr,
+  treeNearAsset,
+  treeVariantCount,
+} from './trees.ts'
+import {
+  inMetasequoiaWaterfrontZone,
+  inOsmanthusParkZone,
+  inWaterfrontBanyanZone,
+  resolveEcologicalKind,
+  resolveTreeVariantIndex,
+} from './tree-distribution.ts'
 
 test('all 12 tree species emit valid finite near/mid/far geometries with UVs and tiles', () => {
   assert.equal(TREE_SPECIES_COUNT, 12)
@@ -94,4 +109,61 @@ test('ecological habitat distribution maps karst slopes, waterfronts, parks, and
     if (resolveEcologicalKind(x, 156, z, 7, 1.0, i, 0, 12) === 11) courtyardPagodas++
   }
   assert.ok(courtyardPagodas >= 60, `expected block-coherent pagoda groves, got ${courtyardPagodas}/200`)
+})
+
+test('habitat variant gating keeps karst slopes strictly evergreen Chinese fir and restricts bronze Metasequoia to Shanhu/Guihu waterfronts', () => {
+  const nVars = treeVariantCount(4)
+  assert.equal(nVars, 4)
+
+  // Karst mountain slope (slopeTree=1): ZERO bronze Metasequoia (v2 / bloom > 0.5), all 3 evergreen variants [0,1,3] present
+  const slopeSeen = new Set()
+  const out = new Float32Array(4)
+  for (let seed = 0; seed < 256; seed++) {
+    const vIdx = resolveTreeVariantIndex(4, seed, 1268, 572, 1, nVars)
+    assert.notEqual(vIdx, 2, `karst slope conifer seed=${seed} must never resolve to autumn bronze Metasequoia v2`)
+    slopeSeen.add(vIdx)
+    packTreeVariantAttr(4, seed, out, 0, vIdx)
+    const bloomAmt = 1.0 - out[2]
+    assert.ok(bloomAmt <= 0.01, `karst slope conifer must have bloom <= 0.01, got ${bloomAmt}`)
+  }
+  assert.deepEqual([...slopeSeen].sort(), [0, 1, 3])
+
+  // Even upland flat areas outside Shanhu/Guihu/Mulonghu stay evergreen Chinese fir
+  for (let seed = 0; seed < 64; seed++) {
+    assert.notEqual(resolveTreeVariantIndex(4, seed, 500, 600, 0, nVars), 2)
+  }
+
+  // Shanhu (杉湖 -1020, 450) & Guihu (桂湖 -1520, -280) lakeshores express autumn copper-bronze Metasequoia (v2, bloom=1.0)
+  assert.equal(inMetasequoiaWaterfrontZone(-1020, 450), true)
+  assert.equal(inMetasequoiaWaterfrontZone(-1520, -280), true)
+  assert.equal(inMetasequoiaWaterfrontZone(1268, 572), false)
+  let shanhuBronze = 0, shanhuGreen = 0
+  for (let seed = 0; seed < 64; seed++) {
+    const vIdx = resolveTreeVariantIndex(4, seed, -1020, 450, 0, nVars)
+    packTreeVariantAttr(4, seed, out, 0, vIdx)
+    const bloomAmt = 1.0 - out[2]
+    if (vIdx === 2 && bloomAmt > 0.5) shanhuBronze++
+    else shanhuGreen++
+  }
+  assert.ok(shanhuBronze >= 20 && shanhuGreen >= 20, `expected balanced bronze/green Shanhu Metasequoia, got ${shanhuBronze}/${shanhuGreen}`)
+})
+
+test('forkInstancedGeometry isolates per-batch aTreeVar without mutating or disposing shared mid templates', () => {
+  const mids = buildTreeProxyMeshes()
+  assert.equal(mids.length, 4)
+  for (const tpl of mids) {
+    assert.equal(tpl.getAttribute('aTreeVar'), undefined, 'mid proxy template must not carry mutable aTreeVar')
+    const forkA = forkInstancedGeometry(tpl, 32)
+    const forkB = forkInstancedGeometry(tpl, 64)
+    assert.equal(tpl.getAttribute('aTreeVar'), undefined, 'forking must not mutate template attributes')
+    assert.equal(forkA.getAttribute('position'), tpl.getAttribute('position'), 'static position buffer stays shared')
+    assert.notEqual(forkA.getAttribute('aTreeVar'), forkB.getAttribute('aTreeVar'), 'batches own isolated aTreeVar buffers')
+    assert.equal(forkA.getAttribute('aTreeVar').count, 32)
+    assert.equal(forkB.getAttribute('aTreeVar').count, 64)
+    disposeForkedGeometry(forkA)
+    assert.ok(tpl.getAttribute('position').count > 0, 'disposing forkA must preserve shared template static buffers')
+    assert.ok(forkB.getAttribute('position').count > 0, 'disposing forkA must preserve sibling forkB buffers')
+    disposeForkedGeometry(forkB)
+    tpl.dispose()
+  }
 })

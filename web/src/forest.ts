@@ -1,8 +1,8 @@
 import {TileGrid, streamBudget, tileEdgeDistance} from './tile-grid'
 import {createExpectedAbort} from './lib/error-normalize'
 import * as THREE from 'three'
-import {applyTreeVariant, packTreeVariantAttr, setTreeFar, sharedProxyAssets, TREE_SPECIES_COUNT, treeFar, treeNearAsset} from './look/trees'
-import {resolveEcologicalKind} from './look/tree-distribution'
+import {applyTreeVariant, disposeForkedGeometry, forkInstancedGeometry, packTreeVariantAttr, setTreeFar, sharedProxyAssets, TREE_SPECIES_COUNT, treeFar, treeNearAsset, treeVariantCount} from './look/trees'
+import {resolveEcologicalKind, resolveTreeVariantIndex} from './look/tree-distribution'
 import {look} from './look/config'
 import {fetchAsset,treeGroundGrade,type Tile} from './world'
 import {groundStairwellsReady,treeBlocked} from './tunnels'
@@ -149,11 +149,12 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
     // Trees grow towards the sky: keep at most look.treeLean of the slope normal.
     const angle=2*Math.acos(Math.min(1,Math.abs(lean.w)))
     slopeQ.identity().slerp(lean,angle>look.treeLean?look.treeLean/angle:1)
-    const proxyGroup=applyTreeVariant(kind,seed,scale,yaw,slopeQ,x,y,z,matrix,midMatrix,tint,proxyTint)
+    const variantIdx=resolveTreeVariantIndex(kind,seed,x,z,slopeTree,treeVariantCount(kind))
+    const proxyGroup=applyTreeVariant(kind,seed,scale,yaw,slopeQ,x,y,z,matrix,midMatrix,tint,proxyTint,variantIdx)
     const offset=i/12*42
     matrix.toArray(instances,offset);midMatrix.toArray(instances,offset+16)
     tint.toArray(instances,offset+32);proxyTint.toArray(instances,offset+35)
-    packTreeVariantAttr(kind,seed,instances,offset+38)
+    packTreeVariantAttr(kind,seed,instances,offset+38,variantIdx)
     trees.push({x,y,z,kind,scale,seed,instances,offset,proxyGroup})
   }
   if(trees.length){
@@ -308,7 +309,11 @@ export class Forest{
     for(let i=0;i<TOTAL_SLOTS;i++){
       const group=groups[i];let mesh=this.batches[i]
       if(group.length&&(!mesh||mesh.instanceMatrix.count<group.length)){
-        if(mesh){this.scene.remove(mesh);mesh.dispose()}
+        if(mesh){
+          this.scene.remove(mesh)
+          if(i<TREE_SPECIES_COUNT+4)disposeForkedGeometry(mesh.geometry)
+          mesh.dispose()
+        }
         const cap=Math.max(16,2**Math.ceil(Math.log2(group.length)))
         let asset=this.assets[i]
         if(!asset){
@@ -327,10 +332,8 @@ export class Forest{
           }
         }
         const {geometry,material}=asset
-        if(i<TREE_SPECIES_COUNT+4){
-          geometry.setAttribute('aTreeVar',new THREE.InstancedBufferAttribute(new Float32Array(cap*4),4))
-        }
-        mesh=new THREE.InstancedMesh(geometry,material,cap)
+        const batchGeo=i<TREE_SPECIES_COUNT+4?forkInstancedGeometry(geometry,cap):geometry
+        mesh=new THREE.InstancedMesh(batchGeo,material,cap)
         mesh.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(cap*3),3)
         mesh.raycast=()=>{}
         this.scene.add(mesh);this.batches[i]=freezeStatic(mesh);mesh.frustumCulled=false

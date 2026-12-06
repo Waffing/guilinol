@@ -85,6 +85,11 @@ class TreeGeneratorTests(unittest.TestCase):
         self.assertTrue(any(p['op'] == 'canopy' and p.get('tile') == [0, 2] for p in specs['osmanthus']['near']), 'osmanthus must include opposite-leaf blossom canopy')
         fir_tiers = sum(len(p['tiers']) for p in specs['conifer']['near'] if p['op'] == 'firtiers')
         self.assertGreaterEqual(fir_tiers, 12, 'conifer must have >=12 tiered needle-spray whorls')
+        mid_fir_tiers = [t for p in specs['conifer']['mid'] if p['op'] == 'firtiers' for t in p['tiers']]
+        self.assertGreaterEqual(len(mid_fir_tiers), 12, 'conifer mid-LOD must have >=12 dense overlapping tiers (no fishbone gaps)')
+        max_mid_gap = max(b[0] - a[0] for a, b in zip(mid_fir_tiers, mid_fir_tiers[1:]))
+        self.assertLessEqual(max_mid_gap, 1.15, f'conifer mid-LOD vertical tier gap {max_mid_gap:.2f}m > 1.15m')
+        self.assertTrue(any(p['op'] == 'blob' for p in specs['conifer']['mid']), 'conifer mid-LOD must include recessed conical core')
         self.assertGreaterEqual(sum(1 for p in specs['banyan']['near'] if p.get('fin')), 5, 'banyan must include sculpted buttress root fins')
         self.assertTrue(any(p['op'] == 'curtain' for p in specs['banyan']['near']), 'banyan must include hanging aerial-root curtains')
 

@@ -979,9 +979,14 @@ if (isAtlasCell) {
   atlasUv = cellOrigin + localUv * 0.25;
   vec4 tex = textureGrad(uTreeAtlas, atlasUv, dUdx, dUdy);
   if (tMat >= 0.5) {
-    // Mipmap coverage preservation: gently soften cutoff with distance so canopies stay full at mid-range
-    float baseCut = (tMat > 4.5) ? 0.30 : (tMat > 3.5 ? 0.36 : 0.42);
-    float aCut = baseCut * mix(1.0, 0.70, smoothstep(24.0, 75.0, vTreeDist));
+    // Mipmap coverage preservation: fine conifer needles relax more strongly at mid-range (64-340m)
+    // so mipmapped sprays hold a full conical silhouette instead of thinning to bare twigs!
+    bool isConifer = abs(tSp - 4.0) < 0.5;
+    float baseCut = (tMat > 4.5) ? 0.30 : (tMat > 3.5 ? 0.36 : (isConifer ? 0.36 : 0.42));
+    float distRelax = isConifer
+      ? mix(1.0, 0.42, smoothstep(32.0, 120.0, vTreeDist))
+      : mix(1.0, 0.70, smoothstep(24.0, 75.0, vTreeDist));
+    float aCut = baseCut * distRelax;
     if (tex.a < aCut) discard;
   }
   vec3 albedo = tex.rgb;
@@ -1023,9 +1028,12 @@ if (isAtlasCell) {
     tRough = 0.80; tSSS = 0.32;
   }
 } else {
-  // Legacy untextured species & solid dark inner canopy core
+  // Legacy untextured species & solid recessed inner canopy core (e.g., conifer mid-LOD conical core)
   float nVar = treeNoise3(vTreeLocal * 2.4 + vec3(vTreeVar.w * 9.0));
   diffuseColor.rgb *= mix(0.84, 1.14, nVar);
+  if (abs(tSp - 4.0) < 0.5 && tMat >= 0.5 && vTreeVar.z > 0.5) {
+    diffuseColor.rgb = mix(diffuseColor.rgb * vec3(1.18, 0.90, 0.52), vec3(0.20, 0.075, 0.025), 0.78);
+  }
   tRough = (tMat < 0.5) ? 0.90 : 0.82;
   tSSS = (tMat >= 0.5) ? 0.16 : 0.0;
 }`)
@@ -1189,9 +1197,40 @@ export function sharedProxyAssets() {
   return cachedShared ??= makeSharedProxies()
 }
 
-export function packTreeVariantAttr(species: number, seed: number, out: Float32Array, offset: number) {
+export function forkInstancedGeometry(base: THREE.BufferGeometry, cap: number): THREE.BufferGeometry {
+  // Lightweight wrapper sharing static vertex attributes (0 copy) while owning an isolated aTreeVar buffer
+  const g = new THREE.BufferGeometry()
+  for (const name in base.attributes) {
+    if (name !== 'aTreeVar') g.setAttribute(name, base.attributes[name])
+  }
+  if (base.index) g.setIndex(base.index)
+  if (base.boundingBox) g.boundingBox = base.boundingBox.clone()
+  if (base.boundingSphere) g.boundingSphere = base.boundingSphere.clone()
+  g.setAttribute('aTreeVar', new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4))
+  return g
+}
+
+export function disposeForkedGeometry(g: THREE.BufferGeometry) {
+  // Release only the per-batch wrapper & private aTreeVar; preserve shared static GPU buffers on template asset
+  g.deleteAttribute('aTreeVar')
+  g.attributes = {}
+  g.index = null
+  g.dispose()
+}
+
+export function treeVariantCount(species: number): number {
+  return (specs[species] ?? specs[0]).variants.length
+}
+
+export function packTreeVariantAttr(
+  species: number,
+  seed: number,
+  out: Float32Array,
+  offset: number,
+  variantIdx?: number,
+) {
   const sp = specs[species] ?? specs[0]
-  const vIdx = seed % sp.variants.length
+  const vIdx = variantIdx !== undefined ? (variantIdx % sp.variants.length) : (seed % sp.variants.length)
   const variant = sp.variants[vIdx]
   out[offset] = vIdx
   out[offset + 1] = (variant.spread ?? 1.0) - 1.0
@@ -1210,10 +1249,12 @@ export function applyTreeVariant(
   outMidMat: THREE.Matrix4,
   outNearTint: THREE.Color,
   outProxyTint: THREE.Color,
+  variantIdx?: number,
 ): 0 | 1 | 2 | 3 {
   const sp = specs[species] ?? specs[0]
   const meta = PROXY_META[species] ?? PROXY_META[0]
-  const variant = sp.variants[seed % sp.variants.length]
+  const vIdx = variantIdx !== undefined ? (variantIdx % sp.variants.length) : (seed % sp.variants.length)
+  const variant = sp.variants[vIdx]
   const j = look.trees.treeJitter
   const h = ((seed * 37) % 256) / 255 - 0.5
   const v = ((seed * 101) % 256) / 255 - 0.5

@@ -45,12 +45,51 @@ export function inOsmanthusParkZone(x: number, z: number): boolean {
     || (x >= -760 && x <= -420 && z >= -520 && z <= -180) // Wangcheng / historic osmanthus core
 }
 
+/** Shanhu (杉湖), Guihu (桂湖), and Mulonghu (木龙湖) wetland lakeshores where deciduous Metasequoia (水杉) grow. */
+export function inMetasequoiaWaterfrontZone(x: number, z: number): boolean {
+  // Shanhu Lake & Twin Pagodas (shores.json shanhu: x=[-1148,-908], z=[324,572] + 55m riparian buffer)
+  if (x >= -1205 && x <= -830 && z >= 285 && z <= 625) return true
+  // Guihu Lake (shores.json guihu: x=[-1636,-1420], z=[-408,-168] + 55m riparian buffer)
+  if (x >= -1690 && x <= -1365 && z >= -460 && z <= -115) return true
+  // Mulonghu Lake (shores.json mulonghu: x=[-596,-392], z=[-1656,-1476] + 50m riparian buffer)
+  if (x >= -645 && x <= -345 && z >= -1705 && z <= -1425) return true
+  return false
+}
+
+const EVERGREEN_FIR_VARIANTS = [0, 1, 3] as const
+
+/**
+ * Habitat-aware morphological & seasonal variant selector (IDOK-1038).
+ * - Karst mountain slopes (`slopeTree`) & upland conifers are evergreen Chinese Fir (*Cunninghamia lanceolata*):
+ *   strictly restricted to evergreen variants [0, 1, 3] (NEVER autumn copper-bronze Metasequoia v2).
+ * - Shanhu / Guihu / Mulonghu lakeside wetlands (`!slopeTree && inMetasequoiaWaterfrontZone`) express
+ *   authentic seasonal copper-bronze Metasequoia (v2) alongside lush green lakeside firs.
+ */
+export function resolveTreeVariantIndex(
+  species: number,
+  seed: number,
+  x: number,
+  z: number,
+  slopeTree: number,
+  variantCount: number,
+): number {
+  if (variantCount <= 1) return 0
+  if (species === CONIFER && variantCount >= 4) {
+    if (!slopeTree && inMetasequoiaWaterfrontZone(x, z)) {
+      const m = seed & 3
+      return m < 2 ? 2 : (m === 2 ? 0 : 3)
+    }
+    return EVERGREEN_FIR_VARIANTS[seed % EVERGREEN_FIR_VARIANTS.length]
+  }
+  return seed % variantCount
+}
+
 /** Protected signature corridors whose field-verified species must stay intact. */
 function inProtectedCorridor(x: number, z: number): boolean {
   // Yiwu Rd (翊武路 bischofia tunnel) & Xinyi Rd (信义路 osmanthus)
   if (x >= -1220 && x <= -940 && z >= -760 && z <= -220) return true
-  // Shanhu Lake (杉湖 conifers)
-  if (x >= -640 && x <= -280 && z >= 180 && z <= 560) return true
+  // Shanhu Lake (杉湖 conifers / Metasequoia)
+  if (x >= -1205 && x <= -830 && z >= 285 && z <= 625) return true
   return false
 }
 
