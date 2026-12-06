@@ -19,6 +19,7 @@ const {setBakedFixes} = await import('../web/src/baked-fixes.ts')
 const {curbEdgeKeyCm, repairStreetPaths} = await import('../web/src/ground-repair.ts')
 const {findCornerPits} = await import('../web/src/corner-pits.ts')
 const mouths = await import('../web/src/side-road-mouths.ts')
+const pinches = await import('../web/src/verge-pinches.ts')
 
 const edge = key => key.split(/[|,]/).map(Number)
 
@@ -51,6 +52,19 @@ const STAGES = {
       decor: mouths.openMouthDecor(streets[9] ?? [], frames),
       beds: (streets[7] ?? []).filter(([east, south]) => !mouths.inAnyMouth(frames, east / 10, south / 10, .5)),
       lamps: streets[1].filter(([east, south]) => !mouths.inAnyMouth(frames, east / 10, south / 10, .3))}
+  },
+  // worker-4-verge-pinches: input = the paths after the mouths (sections 0 + 21; mouth additions in 25 are
+  // appended later), decor and beds, and the tile's tree records.
+  'verge-pinches'({origin, streets, trees = []}) {
+    const paths = streets[0], added = streets[21] ?? []
+    const pinched = pinches.openVergePinches([...paths, ...added], origin)
+    const local = (x, z) => pinches.inVergePinch(origin, x / 100, z / 100)
+    const dropTrees = trees.flatMap(([x, z, slope], i) => !slope && local(x, z) ? [i] : [])
+    if (!pinched.added.length) return {dropTrees}
+    return {dropTrees, paths: pinched.paths.slice(0, paths.length), added: pinched.paths.slice(paths.length),
+      pinchAdded: pinched.added,
+      decor: (streets[9] ?? []).filter(([kind, east, south]) => kind !== 5 || !pinches.inVergePinch(origin, east / 10, south / 10)),
+      beds: (streets[7] ?? []).filter(([east, south]) => !pinches.inVergePinch(origin, east / 10, south / 10))}
   },
 }
 

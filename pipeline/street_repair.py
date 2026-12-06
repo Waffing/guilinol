@@ -15,6 +15,8 @@ the pack gets exactly what the street worker used to compute. File names keep th
 - `worker-3-side-road-mouths`: `openSideRoadMouths` (web/src/side-road-mouths.ts, places in
   side-road-mouths.json): kerbs and planter strips across 29 side-road mouths are cut and the mouth paved;
   hedges, tree pits, lamps (sections 9, 7, 1) and street trees (`.trees`, except slope trees) in the mouths go.
+- `worker-4-verge-pinches`: `openVergePinches` (web/src/verge-pinches.ts): where a building squeezes the cycle
+  lane shut (翠竹路 93_45) the planter strip gives way to the lane; its hedges, tree pits and trees go.
 
 Street list sections written (collision JSON, second element):
 - `[0]` the repaired paths, same count and order (road beds, lower and platform ranges address them by index);
@@ -22,7 +24,8 @@ Street list sections written (collision JSON, second element):
 - `[22]` flush paths (crossing aprons drawn without kerb walls);
 - `[23]` kerb edges to skip, `[x1, z1, x2, z2]` chunk-local cm (repair and corner-pit seams);
 - `[24]` corner pits, `[asphalt path, sidewalk path]` each;
-- `[25]` paths the side-road mouths add (cut-off strip pieces and mouth paving).
+- `[25]` paths the side-road mouths add (cut-off strip pieces and mouth paving);
+- `[26]` the strip pieces the verge pinches split off.
 Shorter lists are padded with each section's empty value. These classes have no params; `places` stays empty.
 """
 import gzip
@@ -36,7 +39,7 @@ import numpy as np
 import tile_json
 
 RUNNER = Path(__file__).with_name('street_repair.mjs')
-ADDED, FLUSH, SKIP, PITS, MOUTHS = 21, 22, 23, 24, 25
+ADDED, FLUSH, SKIP, PITS, MOUTHS, PINCHES = 21, 22, 23, 24, 25, 26
 # Empty value of each street section, as the client destructures them (defaults apply only to missing entries).
 EMPTY = {5: None, 11: None, 12: None, 14: None, 15: None}  # 14, 15: the worker tests them for truthiness
 
@@ -108,6 +111,15 @@ def _side_road_mouths(streets, result):
     return lists
 
 
+def _verge_pinches(streets, result):
+    if 'paths' not in result:
+        return None
+    lists = _padded(streets, PINCHES)
+    lists[0], lists[ADDED], lists[7], lists[9] = result['paths'], result['added'], result['beds'], result['decor']
+    lists[PINCHES] = result['pinchAdded']
+    return lists
+
+
 def _tree_records(world, name):
     path = world/f'{name}.trees'
     if not path.exists():
@@ -127,8 +139,9 @@ STAGES = {
     'worker-1-ground-repair': ('ground-repair', ADDED, _ground_repair),
     'worker-2-corner-pits': ('corner-pits', PITS, _corner_pits),
     'worker-3-side-road-mouths': ('side-road-mouths', MOUTHS, _side_road_mouths),
+    'worker-4-verge-pinches': ('verge-pinches', PINCHES, _verge_pinches),
 }
-TREE_STAGES = {'side-road-mouths'}
+TREE_STAGES = {'side-road-mouths', 'verge-pinches'}
 
 
 def apply(world, fix):

@@ -1,0 +1,15 @@
+{
+  "fix": "worker-4-verge-pinches",
+  "class": "B",
+  "step": "street_repair",
+  "summary": "翠竹路非机动车道挤占（原街道 worker 的 verge-pinches）：建筑把非机动车道挤到 0.36 m 的一段，绿化带让给车道，绿篱、树池和行道树一起去掉。切线坐标仍在 web/src/verge-pinches.ts 的 VERGE_PINCHES。",
+  "places": [
+    {
+      "id": "cuizhu-road-south",
+      "issue": "IDOK-777",
+      "note": "翠竹路南侧阿明手工小笼门前（way/265411001），建筑占进非机动车道，车道从 3.0 m 收到 0.36 m，绿篱把车夹住。",
+      "osm": "way/265411001",
+      "tiles": ["93_45"]
+    }
+  ]
+}
