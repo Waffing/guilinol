@@ -9,7 +9,15 @@ import {DEEP_LINK_KEYS} from './src/deeplink'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 let pwaBuildFailed = false
-const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version as string
+// 版本号 = package.json 的三段 + 构建时刻（北京时间 YYMMDDHH），例如 0.1.0.26121719。
+// 每次发版都是新构建，第四段随之自动变化；页面（首页角标、关于、错误页）显示的都是这个完整版本号。
+const builtAt = new Date()
+const buildStamp = (() => {
+  const part = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {timeZone: 'Asia/Shanghai', year: '2-digit', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23'})
+    .formatToParts(builtAt).map(({type, value}) => [type, value]))
+  return `${part.year}${part.month}${part.day}${part.hour}`
+})()
+const version = `${JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version as string}.${buildStamp}`
 const buildSha=()=>execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()
 
 // Source map 上传只在 CI 里做：有 SENTRY_AUTH_TOKEN 才开，避免把 .map 公开发到 dist/。
@@ -171,7 +179,7 @@ export default defineConfig(({command}) => ({
     server.middlewares.use('/version.json',(_request,response)=>{response.setHeader('Content-Type','application/json');response.end(JSON.stringify({sha:buildSha()}))})
   }, generateBundle(){
     const sha = buildSha()
-    this.emitFile({type:'asset',fileName:'version.json',source:JSON.stringify({sha})})
+    this.emitFile({type:'asset',fileName:'version.json',source:JSON.stringify({sha,version})})
   }}, {name:'pwa-precache',apply:'build',buildEnd(error){pwaBuildFailed=Boolean(error)},closeBundle(){
     // 打包完成后扫 dist 目录生成清单：HTML 页面在 Vite 的 generateBundle 之后才落盘，
     // 在 generateBundle 里扫 bundle 会漏掉所有 .html，导致离线时无页面可回落。
@@ -208,7 +216,7 @@ export default defineConfig(({command}) => ({
     // Edit via scripts/build-error-pages.mjs; the CDN copy is pushed from the ops repo.
     const dir=join(root,'web/errors')
     for(const file of readdirSync(dir).filter(name=>name.endsWith('.html')))
-      this.emitFile({type:'asset',fileName:'errors/'+file,source:readFileSync(join(dir,file),'utf8')})
+      this.emitFile({type:'asset',fileName:'errors/'+file,source:readFileSync(join(dir,file),'utf8').replace(/(网上桂林 · v)[0-9.]+(?=<\/footer>)/,'$1'+version)})
   }}, ...sentrySourcemaps()],
   optimizeDeps: {exclude: ['@dimforge/rapier3d-compat']},
   build: {outDir: '../dist', emptyOutDir: true, sourcemap: sentryUpload ? 'hidden' as const : false, rollupOptions: {input: {
@@ -218,7 +226,7 @@ export default defineConfig(({command}) => ({
   define: {
     __LANDMARK_HASHES__: JSON.stringify(command === 'build' ? landmarkHashes : {}),
     __APP_VERSION__: JSON.stringify(version),
-    __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+    __BUILD_TIME__: JSON.stringify(builtAt.toISOString()),
     // IDOK-204: the page compares this with /version.json to notice it is running a build that has since been replaced.
     __BUILD_SHA__: JSON.stringify((()=>{try{return buildSha()}catch{return ''}})()),
   },
