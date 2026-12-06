@@ -14,10 +14,16 @@ class TreeGeneratorTests(unittest.TestCase):
     def test_species_alignment_and_variants(self):
         specs = build_species_specs()
         self.assertEqual([s['name'] for s in specs], CONFIG['species'])
-        self.assertEqual(len(specs), 11)
+        self.assertEqual(len(specs), 12)
         for spec in specs:
             self.assertGreaterEqual(len(spec['variants']), 3)
+            if spec['name'] in ('banyan', 'conifer', 'osmanthus', 'pagoda'):
+                self.assertGreaterEqual(len(spec['variants']), 4, f"{spec['name']} needs >=4 distinct variants")
             for name, weights in CONFIG['weights'].items():
+                self.assertEqual(len(weights), len(specs), name)
+            for name, weights in CONFIG['classWeights'].items():
+                self.assertEqual(len(weights), len(specs), name)
+            for name, weights in CONFIG['roadSpecies'].items():
                 self.assertEqual(len(weights), len(specs), name)
 
     def test_three_lods_and_botanical_proportions(self):
@@ -40,7 +46,7 @@ class TreeGeneratorTests(unittest.TestCase):
 
         # Quantitative species shape invariants finalized in IDOK-71 review
         def crown_metrics(sp):
-            fol = [p for p in sp['near'] if p['op'] in ('blob', 'whorl', 'fronds', 'strands')]
+            fol = [p for p in sp['near'] if p['op'] in ('blob', 'whorl', 'fronds', 'strands', 'spray', 'blossom', 'canopy', 'firtiers', 'panicles')]
             fp, _, _ = build_lod_arrays(dict(sp, near=fol), 'near', variant_idx=0)
             p_all, _, _ = build_lod_arrays(sp, 'near', variant_idx=0)
             cy0, cy1 = float(fp[:, 1].min()), float(fp[:, 1].max())
@@ -69,6 +75,23 @@ class TreeGeneratorTests(unittest.TestCase):
 
         _, cy0, _, _, _ = crown_metrics(specs['willow'])
         self.assertTrue(1.0 <= cy0 <= 2.0, f'willow strand drop={cy0:.2f}')
+
+        # IDOK-1038 Round-2 botanical invariants for rebuilt 4 species (banyan / conifer / osmanthus / pagoda)
+        h, cy0, ch, cw, bd = crown_metrics(specs['pagoda'])
+        self.assertTrue(3.2 <= cy0 <= 6.2, f'pagoda clear trunk start={cy0:.2f}')
+        self.assertTrue(0.75 <= cw / h <= 1.05, f'pagoda broad umbrella W:H={cw / h:.2f}')
+        self.assertTrue(any(p['op'] == 'canopy' and p.get('tile') == [3, 1] for p in specs['pagoda']['near']), 'pagoda must include airy pinnate leaf-cluster canopy')
+        self.assertTrue(any(p['op'] == 'panicles' for p in specs['pagoda']['near']), 'pagoda must include terminal flower panicles')
+        self.assertTrue(any(p['op'] == 'canopy' and p.get('tile') == [0, 2] for p in specs['osmanthus']['near']), 'osmanthus must include opposite-leaf blossom canopy')
+        fir_tiers = sum(len(p['tiers']) for p in specs['conifer']['near'] if p['op'] == 'firtiers')
+        self.assertGreaterEqual(fir_tiers, 12, 'conifer must have >=12 tiered needle-spray whorls')
+        mid_fir_tiers = [t for p in specs['conifer']['mid'] if p['op'] == 'firtiers' for t in p['tiers']]
+        self.assertGreaterEqual(len(mid_fir_tiers), 12, 'conifer mid-LOD must have >=12 dense overlapping tiers (no fishbone gaps)')
+        max_mid_gap = max(b[0] - a[0] for a, b in zip(mid_fir_tiers, mid_fir_tiers[1:]))
+        self.assertLessEqual(max_mid_gap, 1.15, f'conifer mid-LOD vertical tier gap {max_mid_gap:.2f}m > 1.15m')
+        self.assertTrue(any(p['op'] == 'blob' for p in specs['conifer']['mid']), 'conifer mid-LOD must include recessed conical core')
+        self.assertGreaterEqual(sum(1 for p in specs['banyan']['near'] if p.get('fin')), 5, 'banyan must include sculpted buttress root fins')
+        self.assertTrue(any(p['op'] == 'curtain' for p in specs['banyan']['near']), 'banyan must include hanging aerial-root curtains')
 
     def test_runtime_street_crowns_raised_at_least_twice(self):
         # IDOK-227: runtime street trees must clear walking eye height.
@@ -105,6 +128,14 @@ class TreeGeneratorTests(unittest.TestCase):
         self.assertEqual(_bank_profile('榕湖', 'lake'), 'ronghu')
         self.assertEqual(_bank_profile('桂湖', 'lake'), 'guihu')
         self.assertEqual(_bank_profile('漓江', 'river'), 'river')
+        # IDOK-1038 Guilin ecological habitat distribution checks
+        self.assertGreaterEqual(CONFIG['weights']['peak'][4], 25, 'mountain slopes must plant fir/conifer')
+        self.assertGreaterEqual(CONFIG['weights']['wood'][4], 40, 'wooded hills must feature fir/conifer')
+        self.assertGreaterEqual(CONFIG['weights']['river'][1], 30, 'Li River banks must feature banyan')
+        self.assertGreaterEqual(CONFIG['weights']['ronghu'][1], 48, 'Ronghu banks must be banyan-dominant')
+        self.assertGreaterEqual(CONFIG['weights']['park'][2], 40, 'Guilin parks must be osmanthus-dominant')
+        self.assertGreaterEqual(CONFIG['weights']['courtyard'][11], 40, 'courtyards must feature pagoda trees')
+        self.assertGreaterEqual(CONFIG['classWeights']['local'][11], 20, 'local/old streets must feature pagoda trees')
 
     def test_street_tree_trunk_footprint_and_aerial_clearance(self):
         # IDOK-608: no street tree species may emit grounded prop roots or wide trunks
@@ -119,6 +150,8 @@ class TreeGeneratorTests(unittest.TestCase):
                 for part in spec[lod]:
                     if part['op'] == 'tube':
                         pts = part['pts']
+                        fin_mult = max(1.0, float(part['fin'][0])) if part.get('fin') else 1.0
+                        flute_mult = 1.0 + (float(part['flute'][1]) if part.get('flute') else 0.0)
                         for (x0, y0, z0, r0), (x1, y1, z1, r1) in zip(pts, pts[1:]):
                             for step in range(41):
                                 t = step / 40.0
@@ -126,7 +159,7 @@ class TreeGeneratorTests(unittest.TestCase):
                                 if -0.05 <= y <= 3.0:
                                     x = x0 + (x1 - x0) * t
                                     z = z0 + (z1 - z0) * t
-                                    r = r0 + (r1 - r0) * t
+                                    r = (r0 + (r1 - r0) * t) * fin_mult * flute_mult
                                     outer_r = math.hypot(x, z) + r
                                     self.assertLessEqual(
                                         outer_r,
@@ -139,6 +172,19 @@ class TreeGeneratorTests(unittest.TestCase):
                                         0.96,
                                         f'{name} {lod} scaled wood radius {outer_r * 1.24 * max_var_xz:.2f}m at y={y:.2f}m risks crossing verge/guardrail',
                                     )
+                    elif part['op'] == 'curtain':
+                        for x, top_y, z, w, drop in part['items']:
+                            tip_y = top_y - drop
+                            self.assertGreaterEqual(
+                                tip_y,
+                                4.0,
+                                f'{name} {lod} aerial curtain tip y={tip_y:.2f}m must stay >=4.0m at 1.0x scale',
+                            )
+                            self.assertGreaterEqual(
+                                tip_y * 0.82 * min_var_y,
+                                3.0,
+                                f'{name} {lod} min-scale aerial curtain clearance {tip_y * 0.82 * min_var_y:.2f}m < 3.0m',
+                            )
                     elif part['op'] == 'bundles':
                         for cl in part['clusters']:
                             tip_y = cl['p'][1] - max(cl['lengths'])

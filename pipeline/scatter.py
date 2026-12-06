@@ -316,7 +316,13 @@ def scatter(bounds, footprints, wet, peaks, elevation, mountain_trees, exclude, 
         if key is None or elem['type'] == 'node':
             continue
         distance = CONFIG['patchSpacing'][key]
-        prof_name = 'school' if key in ('school', 'university') else 'mixed'
+        prof_name = (
+            'school' if key in ('school', 'university')
+            else 'courtyard' if key == 'residential'
+            else 'park' if key == 'park'
+            else 'wood' if key == 'wood'
+            else 'mixed'
+        )
         for patch in polygons(area(elem).intersection(bounds)):
             left, top, right, bottom = patch.bounds
             for _ in range(math.ceil(patch.area / distance ** 2 * 3)):

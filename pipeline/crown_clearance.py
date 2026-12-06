@@ -13,7 +13,7 @@ from trees import build_lod_arrays
 @lru_cache(maxsize=64)
 def crown_vertices(kind, seed_variant):
     spec = json.loads(Path(__file__).with_name('tree-specs.json').read_bytes())['species'][kind]
-    foliage = [part for part in spec['near'] if part['op'] not in ('tube', 'bundles')]
+    foliage = [part for part in spec['near'] if part['op'] not in ('tube', 'bundles', 'curtain')]
     vertices = build_lod_arrays(dict(spec, near=foliage), 'near', seed_variant)[0]
     return np.unique(vertices, axis=0)
 
