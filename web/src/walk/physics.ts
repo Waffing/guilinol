@@ -15,6 +15,7 @@ import {probeCarDismount, probeCarMount} from './car'
 import {trafficPushGuard} from './traffic-push'
 import {probeLocalDismount, probeLocalMount} from './ride'
 import {onOldSouthSlope,yueyaShoulderHeight} from '../yueya-slope'
+import {bakedFix} from '../baked-fixes'
 import {CAR_SCALE} from '../drive/scale'
 import {ROAD_BARRIER_STRIDE} from '../road-barriers'
 import {fault} from '../telemetry'
@@ -89,7 +90,8 @@ function fineField(data:Awaited<ReturnType<typeof import('../world').detail>>){
   const geometry=data.groundMesh.geometry, positions=geometry.getAttribute('position')
   const stride=geometry.parameters.widthSegments+1
   const tile=data.group.position
-  const yueya=tile.x<=504&&tile.x+256>=167&&tile.z<=856&&tile.z+256>=536
+  // Baked into the dry terrain grid by pipeline/fixes/yueya-slope.json (IDOK-1054) on newer packs.
+  const yueya=!bakedFix('yueya-slope')&&tile.x<=504&&tile.x+256>=167&&tile.z<=856&&tile.z+256>=536
   return field(64,(col,row)=>{
     const at=row*65+col, coarse=(row>>1)*stride+(col>>1)
     const visible=stride===65?positions.getY(at):(col%2&&row%2)?(positions.getY(coarse+1)+positions.getY(coarse+stride))/2:

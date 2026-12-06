@@ -7,6 +7,8 @@ export interface PeakWorkerInput {
   bareFrom: number
   rockShare: number
   jitter: number
+  /** pipeline/fixes/yueya-slope.json is baked into the pack (IDOK-1054): the vertices already moved. */
+  yueyaBaked?: boolean
 }
 
 export interface BatchedPeakMeta {
@@ -84,7 +86,7 @@ const noise = (x: number, z: number, cell: number) => {
 }
 
 self.onmessage = async (event: MessageEvent<PeakWorkerInput>) => {
-  const {packed, entries, palette, bareFrom, rockShare, jitter} = event.data
+  const {packed, entries, palette, bareFrom, rockShare, jitter, yueyaBaked} = event.data
   const buffer = await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
   const view = new DataView(buffer)
   if (view.getUint32(0) !== 0x504b3032) throw Error('Invalid PK02 header')
@@ -223,7 +225,7 @@ self.onmessage = async (event: MessageEvent<PeakWorkerInput>) => {
     const riverCliff=entry.name==='伏波山'
     const radius = fillLevel(lod0, cx, cy, cz, pickVal, pos0, norm0, col0, height0, pick0, cursor0, true,riverCliff)
     if(!sharedLevel)fillLevel(lod1, cx, cy, cz, pickVal, pos1, norm1, col1, height1, pick1, cursor1, false,riverCliff)
-    if(entry.name==='月牙山') {
+    if(entry.name==='月牙山' && !yueyaBaked) {
       clearYueyaRoad(pos0,norm0,cursor0,lod0.vertices)
       if(!sharedLevel)clearYueyaRoad(pos1,norm1,cursor1,lod1.vertices)
     }

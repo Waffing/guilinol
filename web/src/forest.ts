@@ -73,7 +73,7 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
   if(tile.stationPaving?.tunnels)await tilePart(tile.stationPaving)
   const grade=await treeGroundGrade(tile,signal)
   const thinned=thinTrees(data,tile.x,tile.z)
-  const treeRemovalsBaked=bakedFix('tree-removals')
+  const treeRemovalsBaked=bakedFix('tree-removals'),yueyaBaked=bakedFix('yueya-slope')
   const sideRoadMouthsBaked=bakedFix('worker-3-side-road-mouths'),vergePinchesBaked=bakedFix('worker-4-verge-pinches'),outerOsmanthusBaked=bakedFix('worker-5-outer-osmanthus')
   const trees:Tree[]=[],up=new THREE.Vector3(0,1,0),nVec=new THREE.Vector3()
   // Two matrices and two RGB triples per tree, packed directly at GPU
@@ -89,8 +89,9 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
     let z=tile.z+data.getUint16(i+2,true)/100
     if(grade)y=grade.rootHeight(x-tile.x,z-tile.z,y)
     const slopeTree=data.getInt8(i+10)||data.getInt8(i+11)
-    if(slopeTree)y=yueyaShoulderHeight(x,y,z)
-    if(slopeTree&&onOldSouthSlope(x,z)){
+    // Baked by pipeline/fixes/yueya-slope.json (IDOK-1054) on newer packs.
+    if(slopeTree&&!yueyaBaked)y=yueyaShoulderHeight(x,y,z)
+    if(slopeTree&&!yueyaBaked&&onOldSouthSlope(x,z)){
       const start=slopeStart(x),distance=z-start
       z=start+distance*slopeRatio(distance)
     }

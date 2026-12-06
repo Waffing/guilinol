@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：地标 GLB 生成、打包、配置字段、承重底面审计，以及世界数据修补（`pipeline/fixes/`）的格式与迁移规则
-> 代码入口：`pipeline/landmarks.json`、`pipeline/landmarks/`、`pipeline/pack_landmarks.py`、`pipeline/audit_grounding.py`、`pipeline/fixes.py`、`pipeline/fixes/`、`pipeline/verge_notches.py`、`pipeline/legacy_hidden_parts.py`、`pipeline/world-steps/0002-fixes.json`、`web/src/baked-fixes.ts`
+> 代码入口：`pipeline/landmarks.json`、`pipeline/landmarks/`、`pipeline/pack_landmarks.py`、`pipeline/audit_grounding.py`、`pipeline/fixes.py`、`pipeline/fixes/`、`pipeline/verge_notches.py`、`pipeline/legacy_hidden_parts.py`、`pipeline/yueya_slope.py`、`pipeline/world-steps/0002-fixes.json`、`web/src/baked-fixes.ts`
 > 最后核对：2026-12-06
 
 `pipeline/landmarks.json` 管运行时资源，`pipeline/landmark-refs.json` 只管照片参考。`anchor` 使用 `[经度,纬度]` 或 `node/123`、`way/123`、`relation/123`；模型本地坐标 x 向东、y 向上、z 向南，单位米，原点落在地面。`rotation` 单位度，绕 y 轴。`replace` 接受 Overture UUID / OSM 要素键数组，或 `{"polygon":[[经度,纬度],…]}`。`replacePolygons` 是额外的经纬度环，用来清掉模型实际占住、但对应 OSM 面比模型大的房子。线状的桥写进 `replace` 后不再生成程序化桥面。`flatten` 为 `{"polygon":[…],"elevation":绝对高程米}`。
@@ -126,7 +126,7 @@ npm run test:fixes                                             # check + 格式�
 | `legacy-hidden.ts`、`.json` | 冻结后新增地标里残留的普通建筑 | B | 已烘焙 `legacy-hidden`：不删部件，在清单块条目写 `hiddenParts`（城建升级覆盖、`buildingColliderRings`、悬空基础、打包顶点区间都按部件序号对应，删掉会整体移位）；`pipeline/legacy_hidden.py` 同时生成客户端表和数据文件 |
 | `lize-median.ts` | 丽泽桥西桥头中央护栏断开 | B | 已烘焙 `worker-6-lize-median`（护栏进装饰段 9，支撑线进段 27，worker 直接读） |
 | `yangqiao-deck.ts` | 阳桥桥面坡度和河道切口（数据已在 `pipeline/data/landmarks/`） | B | 待迁 5：改为烘焙几何 |
-| `yueya-slope.ts` | 月牙山下龙隐路路肩和树 | B | 待迁 5：改山体和地形数据（山体在 `peaks` worker 里改） |
+| `yueya-slope.ts` | 月牙山下龙隐路路肩和树 | B | 已烘焙 `yueya-slope`：改 `peaks.bin`、`peaks-far.bin`、所在扇区包里月牙山的顶点和法线，坡上树的 `.trees`（越过块边的移到邻块），以及步行读取的干地 `terrain` 网格 |
 | `seam-crossings.ts` | 分块边界上的斑马线被切成两半 | C | 斑马线由 `road-markings.ts` 在每块里各自聚类、画线，跨块要靠这张整城表补齐中心和条数。改到包里也只是把表搬进分块，`joinSeamCrossings` 照样在客户端跑；真正的修法是在管线里跨块聚类斑马线，需要把整套斑马线生成（约 3000 行）搬进管线，不值得单独做 |
 | `rail-bike-clearance.ts` | 铁路限界里的共享单车 | C | `railway_parking.py` 已在管线里记下每个车位碰到的铁轨高度；剔除要比较的是单车实际落脚的路面高度（街道 worker 的 `baseLevel`，含 `ground-repair` 等运行时改动），管线里没有。`ground-repair` 烘焙、路面高度进包之后可改为在 `railway_parking.py` 直接过滤 |
 | `landmark-additions.ts` | 世界包打包后才建模的地标 | B | 已烘焙 `landmark-additions`（写进清单） |
