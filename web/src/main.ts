@@ -86,7 +86,6 @@ import type {FeedbackView} from '../../lib/feedback-contract'
 import {getPlayMode, onPlayMode, soloServices, trafficEnabled} from './game/play-mode'
 import {emit as emitGameEvent, getState} from './game/state'
 import {loadLocalSave} from './game/save'
-import {checkpointById} from './game/checkpoints'
 import * as achievements from './achievements'
 import {isGlobalHotkeyBlocked,isModalOrOverlayOpen} from './walk/input-guard'
 import {freezeStatic} from './static-freeze'
@@ -988,17 +987,6 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       }
     }
     titleTransition?.signal.throwIfAborted()
-    // IDOK-501 存档点：没有可恢复的上次位置时，优先落「活跃存档点」。
-    // 这里的条件不能带 `fresh`——正常打开页面走 landSolo(true)，fresh 恒为 true，
-    // 带上它等于存档点分支永远不进入（评审意见 2）。只在确实没有 resume 位时生效。
-    const activeCheckpoint = !rawResume && !mpEnabled()
-      ? checkpointById.get(loadLocalSave().save.checkpoints.activeId ?? '')
-      : undefined
-    if (activeCheckpoint) {
-      const yaw = activeCheckpoint.yaw ?? gate.yaw
-      if (await walkTo(activeCheckpoint.x, activeCheckpoint.z, yaw, 'solo-checkpoint', `存档点 · ${activeCheckpoint.name}`)) return
-      titleTransition?.signal.throwIfAborted()
-    }
     const primary = !initial||fresh||mpEnabled() ? plazaSpawn : gate
     // IDOK-792 A3：main 把候选点循环收进了 lib/solo-landing.ts，这里就地记下失败的那几次，
     // 让「全失败」时仍能看出是哪个落点、什么原因。
@@ -1121,22 +1109,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       if(preferred){
         landed=await walkTo(preferred.x,preferred.z,preferred.yaw,'unstuck','地面安全位置')
       }
-      // IDOK-501（二轮审核）：复位只在**存档点足够近**时才回它，且联机模式不走这条分支。
-      // 存档点走近就自动记录，几乎所有玩家都有一两个；不限制距离的话，在漓江边落水按复位
-      // 可能被甩到 30 km 外的机场。300 m 内才算「就近回存档点」，超出照旧回最近平地。
-      // IDOK-1036：复位先回最近的路面（路 / 人行道 / 桥面）；附近没有路面时才考虑存档点，再退回最近平地。
+      // IDOK-1036：复位先回最近的路面（路 / 人行道 / 桥面），再退回最近平地。
       const spot=!landed?player.findUnstuck():null
       const paved=!!spot&&spot.rule!=='unstuck-ground'
       if(!landed&&spot&&paved)landed=await walkTo(spot.x,spot.z,player.yaw,'unstuck','最近的路面')
-      if(!landed&&!preferred&&!mpEnabled()){
-        const activeId = loadLocalSave().save.checkpoints.activeId
-        const checkpoint = activeId ? checkpointById.get(activeId) : undefined
-        const near = !!checkpoint && Math.hypot(checkpoint.x-p.x,checkpoint.z-p.z)<=300
-        if(checkpoint&&near){
-          landed=await walkTo(checkpoint.x,checkpoint.z,checkpoint.yaw??player.yaw,'unstuck',`存档点 · ${checkpoint.name}`)
-          if(landed)showToast(`已回到存档点「${checkpoint.name}」`,3000)
-        }
-      }
       if(!landed){
         if(spot&&!paved)landed=await walkTo(spot.x,spot.z,player.yaw,'unstuck','最近的平地')
       }

@@ -28,7 +28,7 @@ v2 的顶层字段登记在 `SAVE_V2_FIELDS`（字段 → 加入时间与来源�
 | `achievements` | IDOK-643 | 成就，可缺省 |
 | `cards` | 牌局 | 可缺省 |
 | `onboarding` | IDOK-903 | 新手引导；没有这个块 = 老玩家 |
-| `checkpoints` | IDOK-501 | 存档点，可缺省 |
+| `checkpoints` | IDOK-501 | 存档点，可缺省；玩法已于 IDOK-1100 撤除，字段仅兼容保留 |
 
 各玩法块的细节结构由各自的 `read*` / `sanitize*` 函数定义（如 `web/src/fishing/save-block.ts`），`lib/save-schema.ts` 只约束共用骨架。
 

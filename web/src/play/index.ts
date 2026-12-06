@@ -8,7 +8,7 @@ import {photoMode} from './photo'
 import {mapView} from './map'
 import {isAdminUserFromDom, isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {getPlayMode,soloServices,onPlayMode} from '../game/play-mode'
-import {mpJoining,mpOnline,soloOffline} from '../ui/mp-pref'
+import {mpJoining,soloOffline} from '../ui/mp-pref'
 import {checkForUpdate} from '../ui/update-check'
 import {type ShopTriggerDef} from '../game/shops'
 import {getState, onState} from '../game/state'
@@ -27,10 +27,6 @@ import {fogAreaKm2,fogBoot,fogCount,fogRevealAt,fogWalk} from '../walk/fog'
 import {bindAchievementsEntry,openAchievements} from '../achievements'
 import {isNight,isSunriseSet} from '../achievements/catalog'
 import {nearestFishingShore} from '../fishing/zones'
-import {mountCheckpoints, type CheckpointWorld} from './checkpoint-world'
-import {mountCheckpointPanel} from './checkpoint-ui'
-import {getActiveSaveSnapshot, recordCheckpoint} from '../game/save'
-import {checkpointById, checkpointName} from '../game/checkpoints'
 
 const KEY = 'glol.stamps', ARRIVE = 12, REARM = 40, MARK_LAYER = 2
 const ease = (t:number)=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2
@@ -255,79 +251,6 @@ export function play(host:Host) {
     })
   }
   buttons.append(aboutEntry)
-  // IDOK-501 存档点：工具册页「存档」入口 + 世界层立碑 + 走近自动记录。
-  const checkpointPanel = mountCheckpointPanel({
-    playerPosition: () => {
-      const w = host.walker()
-      return w?.active ? {x: w.position.x, z: w.position.z} : null
-    },
-  })
-  const cpEntry = button('存档', '存档点：记录位置并随时回来', 'dock-checkpoint')
-  cpEntry.setAttribute('aria-keyshortcuts', 'K')
-  buttons.append(cpEntry)
-  cpEntry.onclick = () => (checkpointPanel.isOpen ? checkpointPanel.close() : checkpointPanel.open())
-  let checkpointWorld: CheckpointWorld | undefined
-  let lastCheckpointKey = ''
-  function syncCheckpointWorld() {
-    const snap = getActiveSaveSnapshot().checkpoints
-    const key = `${snap.records.map(r => `${r.id}:${r.at}`).join(',')}|${snap.activeId}`
-    if (key === lastCheckpointKey) return
-    lastCheckpointKey = key
-    for (const record of snap.records) checkpointWorld?.restamp(record.id)
-  }
-  checkpointWorld = mountCheckpoints(host, {
-    onArrive: (id, fresh) => {
-      if (recordCheckpoint(id)) {
-        window.dispatchEvent(
-          new CustomEvent('walk:toast', {
-            detail: {text: fresh ? `已记录存档点「${checkpointName(id)}」` : `已更新存档点「${checkpointName(id)}」`, ms: 2600},
-          }),
-        )
-      }
-      syncCheckpointWorld()
-    },
-    isRecorded: id => getActiveSaveSnapshot().checkpoints.records.some(r => r.id === id),
-    paused: () => photo.active || drone.active || document.body.dataset.photo === 'on' || checkpointPanel.isOpen,
-  })
-  // 「回」：从存档点面板出发，走 host.walkTo 的合法传送通道（联机中经 enterLanding/travel 协议，服务端裁决）。
-  window.addEventListener('glol:checkpoint-go', event => {
-    const id = (event as CustomEvent<{id?: string}>).detail?.id
-    const def = id ? checkpointById.get(id) : undefined
-    if (!def) return
-    void (async () => {
-      closeAll()
-      const yaw = def.yaw ?? (host.walker()?.active ? host.walker()!.yaw : 0)
-      const wasOnline = mpOnline()
-      const ok = await host.walkTo(def.x, def.z, yaw, `checkpoint:${def.id}`, def.name)
-      // 失败时不要统一盖一条「附近还在加载」：联机失败的原因（如「此位置不支持联机传送」）
-      // 已经由 rejectTravel 弹过了，再叠一条会把真正原因冲掉（三轮审核意见）。
-      if (ok) {
-        window.dispatchEvent(
-          new CustomEvent('walk:toast', {detail: {text: `已回到存档点「${def.name}」`, ms: 3000}}),
-        )
-      } else if (!wasOnline) {
-        window.dispatchEvent(
-          new CustomEvent('walk:toast', {detail: {text: '存档点附近还在加载，稍后再试', ms: 3000}}),
-        )
-      }
-    })()
-  })
-  addEventListener('keydown', event => {
-    if (event.repeat || event.code !== 'KeyK' || drone.active) return
-    // K 在载具上另有含义：开车时是点火、骑两轮时是撑/收脚撑（walk/index.ts、walk.ts）。
-    // 载具里一律不抢这个键，否则按 K 会和点火/脚撑一起触发（第二轮审核意见 2）。
-    if (riding() || document.body.hasAttribute('data-aboard')) return
-    if (isGlobalHotkeyBlocked(event.target)) return
-    if (checkpointPanel.isOpen) {
-      checkpointPanel.close()
-      event.preventDefault()
-      return
-    }
-    if (photo.active || document.body.dataset.photo === 'on') return
-    if (!host.walker()?.active) return
-    event.preventDefault()
-    checkpointPanel.open()
-  })
   bindRackGuard(on=>{const walker = host.walker(); if(!walker?.active) return; walker.hold(on); if(!on) walker.hold(false)})
   // 桂林牌局：字牌 / 桂柳麻将 / 斗地主，点开时才加载规则引擎与牌桌。
   const cardsEntry = button('牌局','桂林牌局：字牌 / 麻将 / 斗地主','dock-cards')
@@ -581,9 +504,6 @@ export function play(host:Host) {
     pulse += dt
     if(!mapRequested&&pulse>mapRetryAt){mapRequested = true; loadMap()}
     const walker = host.walker(), walking = !!walker?.active, p = walking?walker!.position:host.camera.position
-    // IDOK-501：存档点世界层（立碑贴地、走近 6 m 自动记录）与面板同步。
-    checkpointWorld?.tick(dt)
-    syncCheckpointWorld()
     // IDOK-588/629：个人模式全图直接开，不跑迷雾；其余走到哪儿开到哪儿，
     // 遥控无人机飞过的航线也算探索，按机身坐标记 20 m（步行 10 m）；地图上再向外亮 FOG_LIT 米（IDOK-652）。
     // 联机还没落到上次位置时不记，免得每次登录都把出生广场点亮。
@@ -640,8 +560,6 @@ export function play(host:Host) {
       guide:(to:{x:number,z:number,name:string})=>{if(nav.target) return; nav.set(to,{source:'map'}); map?.setNavTarget(to,false)},
       unguide:(to:{x:number,z:number})=>{if(nav.target&&Math.hypot(nav.target.x-to.x,nav.target.z-to.z)<1){nav.set(null,{source:'map'}); map?.setNavTarget(null,false)}}},
     // IDOK-643: 成就引擎读无人机飞行姿态（含高度），不直接依赖遥控模块。
-    get dronePose(){return drone.flightPose()},
-    // IDOK-501: 无头验收探针（记录态 + 6 m 内石碑）。
-    checkpoints:()=>checkpointWorld?.probe()??{recorded:[],near:null}}
+    get dronePose(){return drone.flightPose()}}
 }
 import {registerPageUI} from '../capture-page'

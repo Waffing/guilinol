@@ -49,15 +49,13 @@ body[data-mifen-indoor="1"] .dock .btn-mode{display:none!important}
   font-family:var(--ui-serif);font-size:var(--ui-fs-sm);letter-spacing:.14em;color:var(--ui-text);display:flex;align-items:center;justify-content:flex-start;gap:8px;
   cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
   transition:background var(--ui-fast),color var(--ui-fast),transform var(--ui-fast)}
-.dock-buttons>:is(.dock-book,.dock-photo,.dock-taxi,.dock-view,.dock-settings,.dock-gear,.dock-drone,.dock-rotate,.dock-about,.dock-checkpoint)::before{content:"";flex:none;width:var(--ui-ico);height:var(--ui-ico);
+.dock-buttons>:is(.dock-book,.dock-photo,.dock-taxi,.dock-view,.dock-settings,.dock-gear,.dock-drone,.dock-rotate,.dock-about)::before{content:"";flex:none;width:var(--ui-ico);height:var(--ui-ico);
   background:currentColor;-webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat}
 /* 景册 = 经折册页带小印、拍照 = 取景框框住象鼻山、视角 = 蓑笠翁背影看一峰、设置 = 算盘三档、
-   相机 = 相机、无人机 = 桨盘画成方孔钱、横屏 = 手卷横展、关于 = 一轴立轴（挂绳 + 题跋两行 + 落款小印，地杆两头出轴头，免得读成碑座）、
-   存档 = 圆首石碑（碑身 + 碑座 + 两道刻痕，IDOK-501） */
+   相机 = 相机、无人机 = 桨盘画成方孔钱、横屏 = 手卷横展、关于 = 一轴立轴（挂绳 + 题跋两行 + 落款小印，地杆两头出轴头，免得读成碑座） */
 .dock-book{--ico:url("../ui/ico-book.svg")}.dock-photo{--ico:url("../ui/ico-photo.svg")}.dock-taxi{--ico:url("../ui/ico-turtle.svg")}
 .dock-view{--ico:url("../ui/ico-view.svg")}.dock-settings{--ico:url("../ui/ico-settings.svg")}.dock-gear{--ico:url("../ui/ico-camera.svg")}
 .dock-drone{--ico:url("../ui/ico-drone.svg")}.dock-rotate{--ico:url("../ui/ico-rotate.svg")}
-.dock-checkpoint{--ico:url("../ui/ico-checkpoint.svg")}
 /* 关于永远排在册页最后（无人机、调键位是后挂进来的），DOM 顺序不动 */
 .dock-about{--ico:url("../ui/ico-about.svg");order:1}
 .dock-buttons>button:hover{background:var(--ui-wash-hover)}
@@ -290,14 +288,6 @@ body:not([data-hud=street]) .road-name{font:var(--ui-fs-xs)/1 var(--ui-serif);le
 .book-docks button:hover{background:var(--ui-paper-fill);border-color:var(--ui-ink-soft)}
 .book-docks button:active{transform:scale(var(--ui-press));transition-duration:var(--ui-press-t);transition-timing-function:var(--ui-ease-press)}
 .book-docks button:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:2px}
-
-/* IDOK-501 存档点面板：复用 .book 宣纸盒；行内「用 / 回 / ×」三枚小键，重生点行加一道朱线 */
-.checkpoint-book li.active{box-shadow:inset 2px 0 0 var(--ui-seal);padding-left:10px}
-.checkpoint-book li button[data-use]{color:var(--ui-seal)}
-.checkpoint-book li button[data-del]{width:34px;color:var(--ui-ink-soft)}
-.checkpoint-book li.none p{white-space:normal}
-.checkpoints-hint{color:var(--ui-ink-soft);font-size:var(--ui-fs-xs);letter-spacing:.04em}
-.checkpoints-hint span{line-height:1.7}
 
 /* Summit：山巅一块墨青匾 + 内衬印框，「下山」是残边朱印 */
 .summit-pill{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:10px;

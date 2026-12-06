@@ -115,9 +115,6 @@ import {
   emptyCheckpoints,
   mergeCheckpoints,
   sanitizeCheckpoints,
-  withActiveCheckpoint,
-  withClearedCheckpoints,
-  withRecordedCheckpoint,
   type CheckpointRecord,
   type CheckpointsSaveBlock,
 } from './checkpoints-state'
@@ -1008,37 +1005,6 @@ export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSav
     },
   }
   return sanitizeSave(merged, nowMs).save
-}
-
-/** IDOK-501：记录（或重记）存档点并置为活跃。 */
-export function recordCheckpoint(id: string, nowMs = Date.now()): boolean {
-  const current = getActiveSaveSnapshot()
-  const nextCheckpoints = withRecordedCheckpoint(current.checkpoints, id, nowMs)
-  if (nextCheckpoints === current.checkpoints) return false
-  const next = cloneSave(current)
-  next.checkpoints = nextCheckpoints
-  next.updatedAt = Math.max(next.updatedAt, Math.trunc(nowMs))
-  return persistSaveSync(next)
-}
-
-/** IDOK-501：切换活跃存档点（点必须已记录）。 */
-export function setActiveCheckpoint(id: string): boolean {
-  const current = getActiveSaveSnapshot()
-  const nextCheckpoints = withActiveCheckpoint(current.checkpoints, id)
-  if (nextCheckpoints === current.checkpoints) {
-    return current.checkpoints.activeId === id
-  }
-  const next = cloneSave(current)
-  next.checkpoints = nextCheckpoints
-  return persistSaveSync(next)
-}
-
-/** IDOK-501：删除存档点（留墓碑，防云端合并复活）；id 省略 = 清空全部。 */
-export function clearCheckpoints(id?: string, nowMs = Date.now()): boolean {
-  const current = getActiveSaveSnapshot()
-  const next = cloneSave(current)
-  next.checkpoints = withClearedCheckpoints(current.checkpoints, nowMs, id)
-  return persistSaveSync(next)
 }
 
 export function openPack(brand: string): boolean {

@@ -1,69 +1,6 @@
-// IDOK-501 存档点系统单测：目录单一数据源、消毒/合并（含删除墓碑）、记录/切换/删除 API。
+// IDOK-501 存档点存档字段单测（IDOK-1100 已撤掉玩法，只保留字段的消毒/合并，旧云存档照常往返）。
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-
-const store = () => {
-  const map = new Map()
-  return {
-    getItem: k => (map.has(k) ? map.get(k) : null),
-    setItem: (k, v) => map.set(k, String(v)),
-    removeItem: k => map.delete(k),
-  }
-}
-
-/** 极简 DOM stub：够 checkpoint-ui 的 render/open/close 走通。 */
-function installDom() {
-  class El {
-    constructor(tag) {
-      this.tag = tag
-      this.children = []
-      this.childNodes = []
-      this.attrs = {}
-      this.hidden = false
-      this.className = ''
-      this.innerHTML = ''
-      const classes = new Set()
-      this.classList = {
-        add: (...names) => names.forEach(n => classes.add(n)),
-        remove: (...names) => names.forEach(n => classes.delete(n)),
-        contains: name => classes.has(name),
-        toggle: name => (classes.has(name) ? (classes.delete(name), false) : (classes.add(name), true)),
-      }
-    }
-    setAttribute(k, v) { this.attrs[k] = v }
-    append(...kids) { this.children.push(...kids); this.childNodes.push(...kids) }
-    querySelector() { return new El('button') }
-    querySelectorAll() { return [] }
-    addEventListener() {}
-    get parentNode() { return this }
-    remove() {}
-  }
-  const doc = {
-    body: new El('body'),
-    head: new El('head'),
-    documentElement: new El('html'),
-    styleSheets: [],
-    createElement: tag => new El(tag),
-    querySelectorAll: () => [],
-    addEventListener: () => {},
-  }
-  Object.assign(globalThis, {
-    document: doc,
-    window: {dispatchEvent: () => {}, addEventListener: () => {}, document: doc, setTimeout: (...a) => setTimeout(...a), clearTimeout: id => clearTimeout(id)},
-    location: {search: ''},
-    requestAnimationFrame: fn => fn(),
-    CustomEvent: class { constructor(type, opts) { this.type = type; this.detail = opts?.detail } },
-    HTMLCanvasElement: class {},
-    HTMLElement: class {},
-    Text: class {},
-    Element: class {},
-    Node: class { constructor() { this.childNodes = [] } },
-    WebSocket: function WebSocket() {},
-    innerWidth: 1280,
-    addEventListener: () => {},
-  })
-  return doc
-}
 
 test('目录是单一数据源：id 唯一、白名单由目录生成、数量与地标对齐', async () => {
   const {checkpoints, CHECKPOINT_IDS} = await import('../web/src/game/checkpoints.ts')
@@ -152,27 +89,6 @@ test('消毒：丢弃未知 id / 非法时刻 / 已被删除的记录，容忍�
   assert.deepEqual(s.sanitizeCheckpoints(null), s.emptyCheckpoints())
 })
 
-test('save.ts 接线：recordCheckpoint / setActiveCheckpoint / clearCheckpoints 落到存档', async () => {
-  const save = await import('../web/src/game/save.ts')
-  save.setSaveStorageForTest(store())
-  save.loadLocalSave(undefined, 1000, false)
-  assert.ok(save.recordCheckpoint('plaza', 2000))
-  assert.ok(save.recordCheckpoint('bridge', 3000))
-  let snap = save.getActiveSaveSnapshot().checkpoints
-  assert.deepEqual(snap.records.map(r => r.id), ['plaza', 'bridge'])
-  assert.equal(snap.activeId, 'bridge')
-
-  assert.ok(save.setActiveCheckpoint('plaza'))
-  assert.equal(save.getActiveSaveSnapshot().checkpoints.activeId, 'plaza')
-  assert.equal(save.setActiveCheckpoint('nowhere'), false)
-
-  assert.ok(save.clearCheckpoints('plaza', 4000))
-  snap = save.getActiveSaveSnapshot().checkpoints
-  assert.deepEqual(snap.records.map(r => r.id), ['bridge'])
-  assert.equal(snap.activeId, 'bridge')
-  assert.equal(snap.removed.plaza, 4000)
-})
-
 test('云本地合并经 sanitizeSave 往返后仍不复活被删点', async () => {
   const save = await import('../web/src/game/save.ts')
   const base = {schemaVersion: 2, money: 100, updatedAt: 5000}
@@ -188,63 +104,4 @@ test('云本地合并经 sanitizeSave 往返后仍不复活被删点', async () 
   const merged = save.mergeCloudAndLocalSave(local, cloud)
   assert.deepEqual(merged.checkpoints.records.map(r => r.id), ['bridge'])
   assert.equal(merged.checkpoints.activeId, 'bridge')
-})
-
-test('面板：空态渲染、记录后列出、删除后移除', async () => {
-  const doc = installDom()
-  const save = await import('../web/src/game/save.ts')
-  save.setSaveStorageForTest(store())
-  save.loadLocalSave(undefined, 1000, false)
-  save.clearCheckpoints(undefined, 1100)
-
-  const {mountCheckpointPanel} = await import('../web/src/play/checkpoint-ui.ts')
-  const panel = mountCheckpointPanel()
-  assert.equal(panel.isOpen, false)
-  panel.open()
-  assert.equal(panel.isOpen, true, 'open() 后应为打开态')
-  const sheet = doc.body.children[doc.body.children.length - 1]
-  assert.match(sheet.innerHTML, /还没有存档点/, '空态应给引导文案')
-  panel.close()
-})
-
-test('联机面板：「回」按 200 m 距离置灰，个人模式全可点（三轮审核意见 4）', async () => {
-  const doc = installDom()
-  const save = await import('../web/src/game/save.ts')
-  save.setSaveStorageForTest(store())
-  save.loadLocalSave(undefined, 1000, false)
-  save.clearCheckpoints(undefined, 1100)
-  // 逍遥楼 (-255,-91) 与十字街 (-876,-159) 相距约 625 m，正好一近一远。
-  assert.ok(save.recordCheckpoint('xiaoyao', 2000))
-  assert.ok(save.recordCheckpoint('crossing', 2000))
-
-  const {mountCheckpointPanel} = await import('../web/src/play/checkpoint-ui.ts')
-
-  // 个人模式（无 mp）：两点都可回。
-  globalThis.location = {search: ''}
-  const soloPanel = mountCheckpointPanel({playerPosition: () => ({x: -255, z: -91})})
-  soloPanel.open()
-  let sheet = doc.body.children[doc.body.children.length - 1]
-  assert.doesNotMatch(sheet.innerHTML, /disabled/, '个人模式不应禁用任何「回」')
-  assert.doesNotMatch(sheet.innerHTML, /超出联机传送距离/)
-  soloPanel.close()
-
-  // 联机（mp=1）+ 站在逍遥楼：逍遥楼在 200 m 内可回，十字街在 625 m 外禁用。
-  globalThis.location = {search: '?mp=1'}
-  const onlinePanel = mountCheckpointPanel({playerPosition: () => ({x: -255, z: -91})})
-  onlinePanel.open()
-  sheet = doc.body.children[doc.body.children.length - 1]
-  const html = sheet.innerHTML
-  assert.match(html, /data-go="xiaoyao"/)
-  assert.match(html, /data-go="crossing"[^>]*disabled|disabled[^>]*data-go="crossing"/, '远点的「回」应禁用')
-  assert.match(html, /超出联机传送距离/, '应说明为什么不能回')
-  assert.match(html, /联机只能回 200 m 内的存档点/, '提示应写清距离限制')
-  onlinePanel.close()
-
-  // 回到个人模式，确认不受联机状态残留影响。
-  globalThis.location = {search: ''}
-  const again = mountCheckpointPanel({playerPosition: () => ({x: -255, z: -91})})
-  again.open()
-  sheet = doc.body.children[doc.body.children.length - 1]
-  assert.doesNotMatch(sheet.innerHTML, /超出联机传送距离/)
-  again.close()
 })
