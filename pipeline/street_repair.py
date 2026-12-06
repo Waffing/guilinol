@@ -19,6 +19,8 @@ the pack gets exactly what the street worker used to compute. File names keep th
   lane shut (翠竹路 93_45) the planter strip gives way to the lane; its hedges, tree pits and trees go.
 - `worker-5-outer-osmanthus`: `isOuterOsmanthus` / `isOuterOsmanthusBed` (web/src/outer-osmanthus.ts): the
   outer row of osmanthus along 解放东路 / 中山中路 sidewalks and their square beds go.
+- `worker-6-lize-median`: `lizeMedian` (web/src/lize-median.ts): the 丽泽桥 central rail past the west bridgehead
+  (IDOK-680) is appended to the decor (section 9) and its support line stored for the divider base level.
 
 Street list sections written (collision JSON, second element):
 - `[0]` the repaired paths, same count and order (road beds, lower and platform ranges address them by index);
@@ -27,12 +29,14 @@ Street list sections written (collision JSON, second element):
 - `[23]` kerb edges to skip, `[x1, z1, x2, z2]` chunk-local cm (repair and corner-pit seams);
 - `[24]` corner pits, `[asphalt path, sidewalk path]` each;
 - `[25]` paths the side-road mouths add (cut-off strip pieces and mouth paving);
-- `[26]` the strip pieces the verge pinches split off.
+- `[26]` the strip pieces the verge pinches split off;
+- `[27]` the 丽泽桥 divider support line, `[east m, south m, deck level m]` each.
 Shorter lists are padded with each section's empty value. These classes have no params; `places` stays empty.
 """
 import gzip
 import json
 import shutil
+import struct
 import subprocess
 from pathlib import Path
 
@@ -41,7 +45,7 @@ import numpy as np
 import tile_json
 
 RUNNER = Path(__file__).with_name('street_repair.mjs')
-ADDED, FLUSH, SKIP, PITS, MOUTHS, PINCHES = 21, 22, 23, 24, 25, 26
+ADDED, FLUSH, SKIP, PITS, MOUTHS, PINCHES, DECK_LINE = 21, 22, 23, 24, 25, 26, 27
 # Empty value of each street section, as the client destructures them (defaults apply only to missing entries).
 EMPTY = {5: None, 11: None, 12: None, 14: None, 15: None}  # 14, 15: the worker tests them for truthiness
 
@@ -130,6 +134,21 @@ def _outer_osmanthus(streets, result):
     return lists
 
 
+def _lize_median(streets, result):
+    if 'line' not in result:
+        return None
+    lists = _padded(streets, DECK_LINE)
+    lists[9], lists[DECK_LINE] = result['decor'], result['line']
+    return lists
+
+
+def _deck(data, start, size):
+    """The tile's deck section (B x 9 int16, cm) as a list, as world.ts reads it."""
+    image, triangles = struct.unpack_from('<2I', data, 16)
+    at = start + size + image
+    return list(struct.unpack_from(f'<{triangles*9}h', data, at))
+
+
 def _tree_records(world, name):
     path = world/f'{name}.trees'
     if not path.exists():
@@ -151,7 +170,10 @@ STAGES = {
     'worker-3-side-road-mouths': ('side-road-mouths', MOUTHS, _side_road_mouths),
     'worker-4-verge-pinches': ('verge-pinches', PINCHES, _verge_pinches),
     'worker-5-outer-osmanthus': ('outer-osmanthus', 99, _outer_osmanthus),
+    'worker-6-lize-median': ('lize-median', DECK_LINE, _lize_median),
 }
+# Stages that read the deck, limited to the tiles named in the fix's places.
+DECK_STAGES = {'lize-median'}
 TREE_STAGES = {'side-road-mouths', 'verge-pinches', 'outer-osmanthus'}
 
 
@@ -167,6 +189,8 @@ def apply(world, fix):
             raise SystemExit(f'{path.name}: street lists already have {len(collision[1])} sections')
         tiles[path.stem] = collision[1]
         read[path.stem] = (path, data, start, size, collision)
+        if stage in DECK_STAGES and path.stem in {t for p in fix.get('places', []) for t in p.get('tiles', [])}:
+            extra[path.stem] = {'deck': _deck(data, start, size)}
         if stage in TREE_STAGES:
             records[path.stem] = _tree_records(world, path.stem)
             if records[path.stem][1] is not None:

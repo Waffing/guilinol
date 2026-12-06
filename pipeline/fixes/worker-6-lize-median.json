@@ -1,0 +1,29 @@
+{
+  "fix": "worker-6-lize-median",
+  "class": "B",
+  "step": "street_repair",
+  "summary": "丽泽桥西桥头中央护栏（原客户端 lize-median）：OSM 把两幅车道画成两条桥，烘焙的中央护栏停在西桥头。按桥面高度补上护栏（写进装饰段 9），护栏底高的支撑线写进街道段 27，街道 worker 直接读。",
+  "places": [
+    {
+      "id": "lize-bridge-west-median",
+      "issue": "IDOK-680",
+      "note": "丽泽桥两幅车道之间的楔形空隙由地标铺上（IDOK-678），烘焙的中央护栏到西桥头就断了。护栏从烘焙护栏的终点画到义乌路口前，高度取两侧桥面边缘。",
+      "tiles": [
+        "98_38"
+      ],
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            110.28353,
+            25.28183
+          ],
+          [
+            110.28468,
+            25.28155
+          ]
+        ]
+      }
+    }
+  ]
+}

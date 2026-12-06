@@ -14,7 +14,7 @@ import {bridgeGeometry} from './look/bridge'
 import {alignCrossings} from './aligned-crossings'
 import {thinBeds,thinTrees} from './tree-thinning'
 import {closeVergeNotches} from './verge-notches'
-import {setBakedFixes} from './baked-fixes'
+import {bakedFix,setBakedFixes} from './baked-fixes'
 import {widenShizijieCorners} from './shizijie-kerb'
 import {approachDecor,openYangqiaoChannel,yangqiaoDeck} from './yangqiao-deck'
 import {dropMouthFootways,dropRoadFootways,dropStairSlabs,isJiefangMouthTile,isJiefangStairTile} from './jiefang-stairs'
@@ -476,7 +476,8 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const stairTile=isJiefangStairTile(tile.x,tile.z)
   if(stairTile)dropRoadFootways(paths[0],paths[11])
   if(isJiefangMouthTile(tile.x,tile.z))dropMouthFootways(paths[0],paths[11])
-  const median=isLizeMedianTile(tile.x,tile.z)&&paths[9]?lizeMedian(packedDeck):null
+  // worker-6-lize-median: the rail is in section 9 and its support line in section 27 of baked packs.
+  const median=!bakedFix('worker-6-lize-median')&&isLizeMedianTile(tile.x,tile.z)&&paths[9]?lizeMedian(packedDeck):null
   if(median)paths[9]=[...paths[9]!,...median.decor]
   if(isNanzhouTile(tile.x,tile.z)){
     paths[1]=openNanzhouMouths(paths[1],0)
@@ -492,7 +493,7 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const underlay = extra ? new Int16Array(buffer.slice(tail)) : terrain
   if(isRenminTile(tile.x,tile.z))shoulderGrades.set(tile,gradeRenminShoulder(tile.x,tile.z,terrain,underlay,water,paths[5],solids))
   if(isWangchengTerrainTile(tile.x,tile.z))shoulderGrades.set(tile,gradeWangchengShoulder(tile.x,tile.z,terrain,underlay,water))
-  return {vertices,terrain,underlay,water,paths,rings,thin,deck,deckLine:median?.line,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
+  return {vertices,terrain,underlay,water,paths,rings,thin,deck,deckLine:median?.line??paths[27],rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
 }
 
 export async function treeGroundGrade(tile:Tile,signal:AbortSignal){

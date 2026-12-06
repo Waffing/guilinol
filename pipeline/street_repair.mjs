@@ -21,6 +21,7 @@ const {findCornerPits} = await import('../web/src/corner-pits.ts')
 const mouths = await import('../web/src/side-road-mouths.ts')
 const pinches = await import('../web/src/verge-pinches.ts')
 const osmanthus = await import('../web/src/outer-osmanthus.ts')
+const lize = await import('../web/src/lize-median.ts')
 
 const edge = key => key.split(/[|,]/).map(Number)
 
@@ -74,6 +75,13 @@ const STAGES = {
     const beds = streets[7] ?? []
     const kept = beds.filter(([east, south, heading, arterial]) => arterial || !osmanthus.isOuterOsmanthusBed(origin[0] + east / 10, origin[1] + south / 10, heading / 100))
     return kept.length === beds.length ? {dropTrees} : {dropTrees, beds: kept}
+  },
+  // worker-6-lize-median: the 丽泽桥 median rail (decor appended to section 9) and its support line, both read
+  // from the packed deck (`deck`: the tile's deck section as int16, cm) exactly as world.ts decodes it.
+  'lize-median'({origin, streets, deck}) {
+    if (!deck || !lize.isLizeMedianTile(origin[0], origin[1]) || !streets[9]) return {}
+    const median = lize.lizeMedian(Float32Array.from(deck, value => value / 100))
+    return median ? {decor: [...streets[9], ...median.decor], line: median.line} : {}
   },
 }
 
