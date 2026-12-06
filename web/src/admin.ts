@@ -334,6 +334,7 @@ const views: View[] = [
   { key: 'smoke', label: '香烟', icon: '▥', domain: 'biz', group: '内容与玩法' },
   { key: 'gfx', label: '光影', icon: '☀', domain: 'biz', group: '内容与玩法' },
   { key: 'world', label: '世界编辑', icon: '⌖', domain: 'biz', group: '内容与玩法' },
+  { key: 'liuzhou', label: '柳州 Online', icon: '≈', domain: 'biz', group: '友商调研', ranged: true },
   // 运维侧：基础设施、联机引擎、网络探针、性能分布与故障排查
   { key: 'live', label: '实时监控', icon: '●', domain: 'ops', group: '服务监控' },
   { key: 'server', label: 'API 服务端', icon: '▣', domain: 'ops', group: '服务监控', ranged: true },
@@ -348,6 +349,7 @@ let params = new URLSearchParams(location.search)
 let pendingCount: number | null = null
 let lastStats: any = null
 let refreshTimer = 0
+let disposePage: (() => void) | undefined
 function currentView() {
   if (params.has('id')) return params.get('view') === 'users' ? 'users' : 'feedback'
   const view = params.get('view') ?? 'overview'
@@ -1331,6 +1333,8 @@ function render(opts: { scroll?: number; keepScroll?: boolean } = {}) {
   syncing = 0
   setSyncing(0)
   clearInterval(refreshTimer)
+  disposePage?.()
+  disposePage = undefined
   document.querySelectorAll('dialog.adm-dialog').forEach((d) => d.remove())
   const key = currentView(),
     view = views.find((v) => v.key === key)!
@@ -1361,6 +1365,18 @@ const pages: Record<string, (view: View) => void> = {
     economyPage({main, h, card, api, toast, emptyState, errorState, skeleton, query: params.get('q'),
       setQuery: (q) => { const href = hrefFor({q}, true); history.replaceState(history.state, '', href); params = new URLSearchParams(href) },
       userLink: (id, text) => navLink(text, {view: 'users', id}, {class: 'adm-link'})})
+  },
+  liuzhou() {
+    const host = h('div', { class: 'lz-report' }, skeleton())
+    main.append(host)
+    const range = rangeWindow()
+    import('./admin/liuzhou').then(({ mountLiuzhou }) => {
+      if (!host.isConnected) return
+      disposePage = mountLiuzhou(host, range, (points, format, gap) =>
+        lineChart([{ name: '柳州', points }], format, { height: 190, bucket: range.bucket, gap }))
+    }).catch((error) => {
+      if (host.isConnected) host.replaceChildren(errorState(error, () => render({ keepScroll: true })))
+    })
   },
   world() {
     // IDOK-932：地图编辑器单独成模块（docs/world-editor.md），本文件只挂入口。
