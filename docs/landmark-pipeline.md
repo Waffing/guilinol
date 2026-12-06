@@ -122,7 +122,7 @@ npm run test:fixes                                             # check + 格式�
 | `corner-pits.ts` | 路口 `clear` 圆咬掉人行道转角 | A | 已烘焙 `worker-2-corner-pits`（段 24） |
 | `verge-pinches.ts` | 翠竹路建筑把非机动车道挤到 0.36 m（93_45） | B | 已烘焙 `worker-4-verge-pinches`（段 26；绿篱、树池、行道树一起去掉，坡地树仍由客户端过滤）；切线坐标仍在 `VERGE_PINCHES` |
 | `nanzhou-bridge.ts` | 桥口的花池、树池、单车；桥上的树 | B | 已烘焙 `street-clearance`、`tree-removals` |
-| `minzu-underpass.ts` | 民主路铁路箱涵：清掉桥下杂物；箱涵墙、顶、洞口 | B | 清理已烘焙 `street-clearance`；箱涵几何待迁 5：改地标模型 |
+| `minzu-underpass.ts` | 民主路铁路箱涵：清掉桥下杂物；箱涵墙、顶、洞口；路堤端头 | B＋C | 清理已烘焙 `street-clearance`；箱涵几何已烘焙 `worker-8-minzu-underpass`（管线用客户端原代码生成一次，写进街道段 28，worker 照着画）。`retainEmbankment` 为 C：它裁的是客户端运行时生成的铁路路堤三角形，管线里没有 |
 | `shizijie-kerb.ts`、`.json`、`shizijie-zone.ts` | 十字街四角的非机动车道残段、多余的斑马线和信号灯 | B | 四角铺装已烘焙 `shizijie-corners`（路沿护栏、核心范围仍由客户端读 JSON）；`shizijie-zone.ts` 的斑马线、信号灯、装饰抑制留在客户端（C 类，见下行） |
 | `legacy-hidden.ts`、`.json` | 冻结后新增地标里残留的普通建筑 | B | 已烘焙 `legacy-hidden`：不删部件，在清单块条目写 `hiddenParts`（城建升级覆盖、`buildingColliderRings`、悬空基础、打包顶点区间都按部件序号对应，删掉会整体移位）；`pipeline/legacy_hidden.py` 同时生成客户端表和数据文件 |
 | `lize-median.ts` | 丽泽桥西桥头中央护栏断开 | B | 已烘焙 `worker-6-lize-median`（护栏进装饰段 9，支撑线进段 27，worker 直接读） |

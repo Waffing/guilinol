@@ -1,0 +1,24 @@
+{
+  "fix": "worker-8-minzu-underpass",
+  "class": "B",
+  "step": "street_repair",
+  "summary": "民主路铁路箱涵（原客户端 minzu-underpass 的几何部分）：墙、顶板、洞口梁、警示条、顶灯和端头挡土墙由管线按客户端原代码生成一次，写进街道段 28，街道 worker 照着画，不再计算。桥下杂物清理已是 street-clearance；路堤裁切仍在客户端。",
+  "places": [
+    {
+      "id": "minzu-road-rail-box",
+      "issue": "IDOK-689",
+      "note": "民主路从湘桂铁路下穿过的混凝土箱涵：OSM 只有两条单线铁路桥，世界包只画出两块光秃的桥面；箱涵的墙、顶和洞口原先由街道 worker 在 95_42 块里现算。",
+      "osm": "way/221882704",
+      "tiles": [
+        "95_42"
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          110.276386,
+          25.272105
+        ]
+      }
+    }
+  ]
+}

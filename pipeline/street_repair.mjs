@@ -9,7 +9,13 @@ import {register} from 'node:module'
 
 // The client modules import JSON without attributes and some TypeScript without extensions (Vite/tsx resolve
 // both); teach Node the same two things instead of requiring node_modules.
+// The 民主路 underpass module imports three.js for Vector3 and Color only; the world build has no node_modules,
+// so `three` resolves to a stand-in: a Vector3 that holds x, y, z and a Color that keeps its hex for the worker.
+const THREE_SHIM = 'data:text/javascript,' + encodeURIComponent(
+  'export class Vector3 { constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z } }\n' +
+  'export class Color { constructor(hex) { this.hex = hex } }\n')
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(specifier, context, next) {
+  if (specifier === 'three') return {url: ${JSON.stringify(THREE_SHIM)}, shortCircuit: true}
   let result
   try { result = await next(specifier, context) }
   catch (error) { if (error.code !== 'ERR_MODULE_NOT_FOUND' || /\\.[a-z]+$/.test(specifier)) throw error; result = await next(specifier + '.ts', context) }
@@ -22,6 +28,7 @@ const mouths = await import('../web/src/side-road-mouths.ts')
 const pinches = await import('../web/src/verge-pinches.ts')
 const osmanthus = await import('../web/src/outer-osmanthus.ts')
 const lize = await import('../web/src/lize-median.ts')
+const minzu = await import('../web/src/minzu-underpass.ts')
 
 const edge = key => key.split(/[|,]/).map(Number)
 
@@ -82,6 +89,17 @@ const STAGES = {
     if (!deck || !lize.isLizeMedianTile(origin[0], origin[1]) || !streets[9]) return {}
     const median = lize.lizeMedian(Float32Array.from(deck, value => value / 100))
     return median ? {decor: [...streets[9], ...median.decor], line: median.line} : {}
+  },
+  // worker-8-minzu-underpass: the box underpass walls, roof, portals and lights (web/src/minzu-underpass.ts) as
+  // the worker emitted them: rail-batch faces `[ax, ay, az, bx, by, bz, cx, cy, cz, hex]`, boxes
+  // `[x, y, z, w, h, d, yaw, pitch, hex]` (no hex: the worker's lamp-head tone) and collider cuboids.
+  'minzu-underpass'({origin}) {
+    if (!minzu.isMinzuUnderpassTile(origin[0], origin[1])) return {}
+    const lampHead = {}, faces = [], boxes = []
+    const bars = minzu.emitMinzuUnderpass((a, b, c, color) => faces.push([a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, color.hex]),
+      (x, y, z, w, h, d, yaw, tint, pitch = 0) => boxes.push(tint === lampHead ? [x, y, z, w, h, d, yaw, pitch] : [x, y, z, w, h, d, yaw, pitch, tint.hex]),
+      lampHead)
+    return {underpass: [faces, boxes, bars]}
   },
 }
 
