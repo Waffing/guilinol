@@ -14,8 +14,6 @@ import {bikeConfig, walkConfig as cfg} from './config'
 import {probeCarDismount, probeCarMount} from './car'
 import {trafficPushGuard} from './traffic-push'
 import {probeLocalDismount, probeLocalMount} from './ride'
-import {onOldSouthSlope,yueyaShoulderHeight} from '../yueya-slope'
-import {bakedFix} from '../baked-fixes'
 import {CAR_SCALE} from '../drive/scale'
 import {ROAD_BARRIER_STRIDE} from '../road-barriers'
 import {fault} from '../telemetry'
@@ -89,9 +87,6 @@ function field(cells:number,sample:(col:number,row:number)=>number){
 function fineField(data:Awaited<ReturnType<typeof import('../world').detail>>){
   const geometry=data.groundMesh.geometry, positions=geometry.getAttribute('position')
   const stride=geometry.parameters.widthSegments+1
-  const tile=data.group.position
-  // Baked into the dry terrain grid by pipeline/fixes/yueya-slope.json (IDOK-1054) on newer packs.
-  const yueya=!bakedFix('yueya-slope')&&tile.x<=504&&tile.x+256>=167&&tile.z<=856&&tile.z+256>=536
   return field(64,(col,row)=>{
     const at=row*65+col, coarse=(row>>1)*stride+(col>>1)
     const visible=stride===65?positions.getY(at):(col%2&&row%2)?(positions.getY(coarse+1)+positions.getY(coarse+stride))/2:
@@ -101,11 +96,6 @@ function fineField(data:Awaited<ReturnType<typeof import('../world').detail>>){
       if(stride===65 ? cuts.has(at) : (col%2 && row%2)
         ? cuts.has(coarse+1)||cuts.has(coarse+stride)
         : cuts.has(coarse)||cuts.has(coarse+(col%2)+(row%2)*stride))return visible
-    }
-    if(yueya&&data.water[at]===-32768){
-      const east=tile.x+col*4,south=tile.z+row*4
-      if(onOldSouthSlope(east,south))return visible
-      return Math.max(visible,yueyaShoulderHeight(east,data.terrain[at]/10,south))
     }
     return Math.max(visible,(data.water[at]===-32768?data.terrain[at]:data.water[at])/10)
   })

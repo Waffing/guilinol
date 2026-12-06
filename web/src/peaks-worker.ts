@@ -1,4 +1,3 @@
-import {northCyclewayGrade,slopeStart,slopeRatio,yueyaShoulderHeight} from './yueya-slope.ts'
 
 export interface PeakWorkerInput {
   packed: ArrayBuffer
@@ -7,8 +6,6 @@ export interface PeakWorkerInput {
   bareFrom: number
   rockShare: number
   jitter: number
-  /** pipeline/fixes/yueya-slope.json is baked into the pack (IDOK-1054): the vertices already moved. */
-  yueyaBaked?: boolean
 }
 
 export interface BatchedPeakMeta {
@@ -37,29 +34,6 @@ export interface PeakWorkerOutput {
 }
 
 const clamp = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi : x)
-function clearYueyaRoad(positions:Float32Array,normals:Int8Array,start:number,count:number) {
-  for(let vertex=start;vertex<start+count;vertex++) {
-    const at=vertex*3
-    const east=positions[at], south=positions[at+2], height=positions[at+1]
-    const adjusted=yueyaShoulderHeight(east,height,south)
-    if(adjusted!==height){
-      const gradX=yueyaShoulderHeight(east+.5,height,south)-yueyaShoulderHeight(east-.5,height,south)
-      const gradZ=yueyaShoulderHeight(east,height,south+.5)-yueyaShoulderHeight(east,height,south-.5)
-      const ny=normals[at+1]*(height-158)/(adjusted-158)
-      const nx=normals[at]-gradX*ny,nz=normals[at+2]-gradZ*ny
-      const scale=127/(Math.hypot(nx,ny,nz)||1)
-      normals.set([Math.round(nx*scale),Math.round(ny*scale),Math.round(nz*scale)],at)
-      positions[at+1]=adjusted
-    }
-    const from=slopeStart(positions[at]), distance=positions[at+2]-from
-    if(distance<=0)continue
-    const ratio=slopeRatio(distance), derivative=ratio*ratio
-    positions[at+2]=from+distance*ratio
-    const nz=normals[at+2]/derivative, nx=normals[at]-northCyclewayGrade*(1-derivative)*nz, ny=normals[at+1]
-    const scale=127/(Math.hypot(nx,ny,nz)||1)
-    normals[at]=Math.round(nx*scale);normals[at+1]=Math.round(ny*scale);normals[at+2]=Math.round(nz*scale)
-  }
-}
 const smooth = (a: number, b: number, x: number) => {
   const t = clamp((x - a) / (b - a), 0, 1)
   return t * t * (3 - 2 * t)
@@ -86,7 +60,7 @@ const noise = (x: number, z: number, cell: number) => {
 }
 
 self.onmessage = async (event: MessageEvent<PeakWorkerInput>) => {
-  const {packed, entries, palette, bareFrom, rockShare, jitter, yueyaBaked} = event.data
+  const {packed, entries, palette, bareFrom, rockShare, jitter} = event.data
   const buffer = await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
   const view = new DataView(buffer)
   if (view.getUint32(0) !== 0x504b3032) throw Error('Invalid PK02 header')
@@ -225,10 +199,6 @@ self.onmessage = async (event: MessageEvent<PeakWorkerInput>) => {
     const riverCliff=entry.name==='伏波山'
     const radius = fillLevel(lod0, cx, cy, cz, pickVal, pos0, norm0, col0, height0, pick0, cursor0, true,riverCliff)
     if(!sharedLevel)fillLevel(lod1, cx, cy, cz, pickVal, pos1, norm1, col1, height1, pick1, cursor1, false,riverCliff)
-    if(entry.name==='月牙山' && !yueyaBaked) {
-      clearYueyaRoad(pos0,norm0,cursor0,lod0.vertices)
-      if(!sharedLevel)clearYueyaRoad(pos1,norm1,cursor1,lod1.vertices)
-    }
 
     const template0 = getShared(lod0.indexOffset, lod0.indices)
     if (!localIdx0.length) localIdx0 = Uint32Array.from(template0)

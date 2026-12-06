@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {readFileSync,writeFileSync} from 'node:fs'
+import {existsSync,readFileSync,writeFileSync} from 'node:fs'
 import {gunzipSync} from 'node:zlib'
 import {gradeRenminShoulder} from '../web/src/ground-repair.ts'
 import {streetGeometry} from '../web/src/street-worker.ts'
 
+// The grading is baked into packs that list `ground-shoulders` (pipeline/ground_shoulders.py, IDOK-1056); grading such a
+// tile again finds nothing to lower. Point RENMIN_TILE / RENMIN_TREES at the anchor pack's 102_40 to run this test.
+const bakedPack=!process.env.RENMIN_TILE&&existsSync('public/world/manifest.json')&&(JSON.parse(readFileSync('public/world/manifest.json','utf8')).bakedFixes??[]).includes('ground-shoulders')
+if(bakedPack){test('人民路 shoulder grading',{skip:'public/world already has ground-shoulders baked; set RENMIN_TILE to an unbaked 102_40.glc'},()=>{});process.exit(0)}
 const raw=gunzipSync(readFileSync(process.env.RENMIN_TILE??'public/world/102_40.glc'))
 const start=16924+9*raw.readUInt32LE(4)+4*raw.readUInt32LE(8)
 const [buildings,streets]=JSON.parse(raw.subarray(start,start+raw.readUInt32LE(12)))

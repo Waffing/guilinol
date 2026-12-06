@@ -11,18 +11,8 @@ import {ensureShardForTile,hasShardForTile} from './city-upgrade/state'
 import {loadStreetGeometry} from './street-loader'
 import type {StationPavingStyle,Streets} from './street-worker'
 import {bridgeGeometry} from './look/bridge'
-import {alignCrossings} from './aligned-crossings'
-import {thinBeds,thinTrees} from './tree-thinning'
-import {closeVergeNotches} from './verge-notches'
-import {bakedFix,setBakedFixes} from './baked-fixes'
-import {widenShizijieCorners} from './shizijie-kerb'
-import {approachDecor,openYangqiaoChannel,yangqiaoDeck,type YangqiaoDeckBake} from './yangqiao-deck'
-import {dropMouthFootways,dropRoadFootways,dropStairSlabs,isJiefangMouthTile,isJiefangStairTile} from './jiefang-stairs'
-import {xinyiAsphalt} from './xinyi-bridge'
-import {ximenAsphalt} from './ximen-bridge'
-import {isNanzhouTile,openNanzhouMouths} from './nanzhou-bridge'
-import {clearMinzuUnderpass,isMinzuUnderpassTile} from './minzu-underpass'
-import {isLizeMedianTile,lizeMedian} from './lize-median'
+import {setBakedFixes} from './baked-fixes'
+import {openYangqiaoChannel,yangqiaoDeck,type YangqiaoDeckBake} from './yangqiao-deck'
 import {look} from './look/config'
 import {nightGround} from './look/night'
 import {countryside,setupCountryside,touchesCountryside} from './look/countryside'
@@ -31,7 +21,6 @@ import {chunkWater, farWater} from './look/water'
 import type {TileBatchInput} from './batch'
 import type {Peaks} from './peaks'
 import {cutPortalStreets,cutStairwellStreets,getRegisteredShizijieUnderground,groundStairwellsReady,joinPortalRoads,tunnelGeometry,type GroundCutout,type ShizijieUnderpass,type Tunnel} from './tunnels'
-import {gradeRenminShoulder,gradeWangchengShoulder,isRenminTile,isWangchengTerrainTile,repairBridgeDeck,setBridgeRepairKeepouts} from './ground-repair'
 import {freezeStatic} from './static-freeze'
 
 interface Asset {file:string; bytes:number}
@@ -284,7 +273,6 @@ export function startOverview(manifest:Manifest) {
   const {underlay,packedUnderlay,texture,step,waterMask} = manifest.overview
   const [left,top,width,depth] = manifest.extent
   if(manifest.region)setupCountryside(manifest.region,manifest.extent,step,manifest.chunkSize)
-  setBridgeRepairKeepouts(manifest.landmarks)
   setBakedFixes(manifest.bakedFixes)
   const elevations = packedUnderlay
     ? fetchAsset(packedUnderlay.file).then(data=>new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
@@ -466,7 +454,6 @@ function bakedDeckRepair(deck:Float32Array,thin:Set<number>,repair?:[number[],nu
   return {deck:merged,thin:mergedThin}
 }
 
-const shoulderGrades=new WeakMap<Tile,ReturnType<typeof gradeRenminShoulder>>()
 function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const view = new DataView(buffer)
   if(view.getUint32(0)!==0x474c3034) throw Error('Invalid GL04 tile')
@@ -482,49 +469,12 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const end = offset+imageBytes, tail = end+triangles*18, extra = buffer.byteLength-tail
   if(extra!==0 && extra!==8450) throw Error('Invalid GL04 sections')
   const packedDeck = Float32Array.from(new Int16Array(buffer.slice(end,tail)),value=>value/100)
-  const stairTile=isJiefangStairTile(tile.x,tile.z)
-  if(stairTile)dropRoadFootways(paths[0],paths[11])
-  if(isJiefangMouthTile(tile.x,tile.z))dropMouthFootways(paths[0],paths[11])
-  // worker-6-lize-median: the rail is in section 9 and its support line in section 27 of baked packs.
-  const median=!bakedFix('worker-6-lize-median')&&isLizeMedianTile(tile.x,tile.z)&&paths[9]?lizeMedian(packedDeck):null
-  if(median)paths[9]=[...paths[9]!,...median.decor]
-  if(isNanzhouTile(tile.x,tile.z)){
-    paths[1]=openNanzhouMouths(paths[1],0)
-    if(paths[7])paths[7]=openNanzhouMouths(paths[7],0)
-    if(paths[9])paths[9]=openNanzhouMouths(paths[9],1)
-  }
-  if(isMinzuUnderpassTile(tile.x,tile.z)){
-    paths[1]=clearMinzuUnderpass(paths[1],0,1)
-    if(paths[7])paths[7]=clearMinzuUnderpass(paths[7],0,1.6)
-    if(paths[9])paths[9]=clearMinzuUnderpass(paths[9],1,1.6)
-  }
-  const {deck,thin,asphalt}=stairTile?dropStairSlabs(packedDeck,new Set(thinIndices),packedAsphalt):{deck:packedDeck,thin:new Set(thinIndices),asphalt:xinyiAsphalt(tile.x,tile.z,packedDeck,ximenAsphalt(tile.x,tile.z,packedDeck,packedAsphalt))}
+  // World data fixes (pipeline/fixes/, IDOK-931/1052/1056) are baked into the pack; the client reads the results.
+  const deck=packedDeck,thin=new Set(thinIndices),asphalt=packedAsphalt
   const underlay = extra ? new Int16Array(buffer.slice(tail)) : terrain
-  // Baked by pipeline/fixes/ground-shoulders.json (IDOK-1056): terrain, underlay, road control and tree roots.
-  const shouldersBaked=bakedFix('ground-shoulders')
-  if(!shouldersBaked&&isRenminTile(tile.x,tile.z))shoulderGrades.set(tile,gradeRenminShoulder(tile.x,tile.z,terrain,underlay,water,paths[5],solids))
-  if(!shouldersBaked&&isWangchengTerrainTile(tile.x,tile.z))shoulderGrades.set(tile,gradeWangchengShoulder(tile.x,tile.z,terrain,underlay,water))
-  return {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair,yangqiaoBake,deckLine:median?.line??paths[27],rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
+  return {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair,yangqiaoBake,deckLine:paths[27],rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
 }
 
-export async function treeGroundGrade(tile:Tile,signal:AbortSignal){
-  if(bakedFix('ground-shoulders')||(!isRenminTile(tile.x,tile.z)&&!isWangchengTerrainTile(tile.x,tile.z)))return
-  if(!shoulderGrades.has(tile))unpackDetail(tile,await readDetailBuffer(tile,signal))
-  return shoulderGrades.get(tile)
-}
-
-/** Street tree pits of the trees that survive thinning; the same small payload the forest streams (HTTP-cached). */
-async function plantedBeds<T extends readonly number[]>(tile:Tile,beds:T[],signal:AbortSignal){
-  try{
-    const raw=await fetchAsset(tile.file.replace('.glc','.trees'),signal)
-    const data=new DataView(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
-    return thinBeds(beds,data,thinTrees(data,tile.x,tile.z))
-  }catch(error){
-    signal.throwIfAborted()
-    console.error(error)   // an empty pit is better than a missing street
-    return beds
-  }
-}
 
 export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promise<void>, tunnels?:Tunnel[], groundCutouts?:GroundCutout[], underpass?:ShizijieUnderpass) {
   const shardReady = ensureShardForTile(tile.x,tile.z)
@@ -559,15 +509,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   })
   for(const [,topLevel] of rings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
   const heights = geometry.getAttribute('position')
-  const closed=closeVergeNotches(tile,paths[0],paths[9])
-  const aligned=alignCrossings(tile,closed.paths,closed.decor)
-  const widened=widenShizijieCorners(tile,aligned.paths)
-  paths[0]=widened.paths
-  if(aligned.decor)paths[9]=aligned.decor
-  // Baked into section 9 by pipeline/fixes/worker-9-yangqiao-deck.json (IDOK-1077).
-  if(paths[9]&&!bakedFix('worker-9-yangqiao-deck'))paths[9]=approachDecor(tile,paths[9])
-  if(paths[7]?.length)paths[7]=await plantedBeds(tile,paths[7],signal)
-  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,widened.stubs.size?tile.roadbeds?.filter(index=>!widened.stubs.has(index)):tile.roadbeds,[tile.x,tile.z],deckLine,deck)
+  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,tile.roadbeds,[tile.x,tile.z],deckLine,deck)
   if(tunnels)joinPortalRoads(tile,tunnels,[streets.road,streets.sidewalk,...(streets.surface?[streets.surface.getAttribute('position').array as Float32Array]:[])])
   if(tunnels)cutPortalStreets(tile,tunnels,streets)
   await groundStairwellsReady
@@ -642,9 +584,8 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   const activeRings = hasUpgradeShard ? rings.map(b => [...b] as Building) : rings
   const walls = vertices ? buildingGeometry(positions,normals,indices,activeRings,tile.x,tile.z,foundations) : null
   for(const [,topLevel] of activeRings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
-  // Baked by pipeline/fixes/worker-7-bridge-decks.json (IDOK-1056): the appended triangles come with the tile.
-  const repairedDeck = bakedFix('worker-7-bridge-decks') ? bakedDeckRepair(deck,thin,deckRepair)
-    : deck.length ? repairBridgeDeck(deck,thin,tile.x,tile.z,water,terrainLevel,paths[0],paths[5]) : null
+  // worker-7-bridge-decks: the deck repair triangles come with the tile (collision element 8).
+  const repairedDeck = bakedDeckRepair(deck,thin,deckRepair)
   const {deck:activeDeck,thin:activeThin,asphalt:activeAsphalt,pavedTops,flushEnds}=yangqiaoDeck(tile,repairedDeck?.deck??deck,repairedDeck?.thin??thin,asphalt,streets,terrainLevel,yangqiaoBake)
   const bridge = activeDeck.length ? bridgeGeometry(activeDeck,activeThin,activeAsphalt,pavedTops,flushEnds) : null
   const batch:TileBatchInput = {

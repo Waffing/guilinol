@@ -4,20 +4,18 @@ import * as THREE from 'three'
 import {applyTreeVariant, disposeForkedGeometry, forkInstancedGeometry, packTreeVariantAttr, setTreeFar, sharedProxyAssets, TREE_SPECIES_COUNT, treeFar, treeNearAsset, treeVariantCount} from './look/trees'
 import {resolveEcologicalKind, resolveTreeVariantIndex} from './look/tree-distribution'
 import {look} from './look/config'
-import {fetchAsset,treeGroundGrade,type Tile} from './world'
+import {fetchAsset,type Tile} from './world'
 import {groundStairwellsReady,treeBlocked} from './tunnels'
 import {tilePart} from './world-parts'
 import {onXimenBridge} from './ximen-bridge'
 import {isOuterOsmanthus} from './outer-osmanthus'
-import {thinTrees} from './tree-thinning'
-import {bakedFix} from './baked-fixes'
 import {onXinyiBridge} from './xinyi-bridge'
 import {onNanzhouBridge} from './nanzhou-bridge'
 import {inZhongshanNorth} from './zhongshan-north'
 import {inGuilinSeventeen} from './guilin-seventeen'
 import {inSideRoadMouth} from './side-road-mouths'
 import {inVergePinch} from './verge-pinches'
-import {onOldSouthSlope,slopeStart,slopeRatio,yueyaShoulderHeight} from './yueya-slope'
+import {bakedFix} from './baked-fixes'
 import {freezeStatic} from './static-freeze'
 import {isStrictMobileDevice} from './render-config'
 import treeSpecs from '../../pipeline/tree-specs.json'
@@ -99,10 +97,8 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
   await groundStairwellsReady
   // treeBlocked() needs the bores' full grade lines.
   if(tile.stationPaving?.tunnels)await tilePart(tile.stationPaving)
-  const grade=await treeGroundGrade(tile,signal)
-  const thinned=thinTrees(data,tile.x,tile.z)
-  const treeRemovalsBaked=bakedFix('tree-removals'),yueyaBaked=bakedFix('yueya-slope'),treesV2Baked=bakedFix('guilin-trees-v2')
-  const sideRoadMouthsBaked=bakedFix('worker-3-side-road-mouths'),vergePinchesBaked=bakedFix('worker-4-verge-pinches'),outerOsmanthusBaked=bakedFix('worker-5-outer-osmanthus')
+  // guilin-trees-v2 (IDOK-1038) is not baked into every pack yet; resolveEcologicalKind covers older packs.
+  const treesV2Baked=bakedFix('guilin-trees-v2')
   const trees:Tree[]=[],up=new THREE.Vector3(0,1,0),nVec=new THREE.Vector3()
   // Two matrices, two RGB triples, and one vec4 variant attribute per tree (42 floats), packed directly at GPU
   // precision. Physics keeps lightweight tree identities for trunk colliders.
@@ -111,34 +107,19 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
   const tint=new THREE.Color(),proxyTint=new THREE.Color()
   let minY=Infinity, maxY=-Infinity
   for(let i=0;i<data.byteLength;i+=12){
-    if(thinned[i/12])continue
     const x=tile.x+data.getUint16(i,true)/100
-    let y=data.getInt16(i+4,true)/10
-    let z=tile.z+data.getUint16(i+2,true)/100
-    if(grade)y=grade.rootHeight(x-tile.x,z-tile.z,y)
+    const y=data.getInt16(i+4,true)/10
+    const z=tile.z+data.getUint16(i+2,true)/100
     const slopeTree=data.getInt8(i+10)||data.getInt8(i+11)
-    // Baked by pipeline/fixes/yueya-slope.json (IDOK-1054) on newer packs.
-    if(slopeTree&&!yueyaBaked)y=yueyaShoulderHeight(x,y,z)
-    if(slopeTree&&!yueyaBaked&&onOldSouthSlope(x,z)){
-      const start=slopeStart(x),distance=z-start
-      z=start+distance*slopeRatio(distance)
-    }
     if(treeBlocked(x,y,z))continue
-    // Baked by pipeline/fixes/tree-removals.json (IDOK-931) except for slope trees, which may have moved above.
-    const placeFilters=slopeTree||!treeRemovalsBaked
-    if(placeFilters&&onXinyiBridge(x,z))continue
-    if(placeFilters&&onXimenBridge(x,z))continue
-    if(placeFilters&&onNanzhouBridge(x,z))continue
-    if(placeFilters&&inZhongshanNorth(x,z))continue
-    if(placeFilters&&inGuilinSeventeen(x,z))continue
-    // Baked by pipeline/fixes/worker-3-side-road-mouths.json except for slope trees.
-    if((slopeTree||!sideRoadMouthsBaked)&&inSideRoadMouth(x,z,.8))continue
-    if((slopeTree||!vergePinchesBaked)&&inVergePinch([tile.x,tile.z],x-tile.x,z-tile.z))continue
-    if((slopeTree||!outerOsmanthusBaked)&&isOuterOsmanthus(x,z,data.getUint8(i+6),data.getUint8(i+7)))continue
+    // tree-removals, worker-3/4/5 are baked into .trees (pipeline/fixes/); slope trees are not, so the
+    // place filters still run on them (C class, docs/landmark-pipeline.md).
+    if(slopeTree&&(onXinyiBridge(x,z)||onXimenBridge(x,z)||onNanzhouBridge(x,z)||inZhongshanNorth(x,z)||inGuilinSeventeen(x,z)
+      ||inSideRoadMouth(x,z,.8)||inVergePinch([tile.x,tile.z],x-tile.x,z-tile.z)||isOuterOsmanthus(x,z,data.getUint8(i+6),data.getUint8(i+7))))continue
     // Clear Sanduo Rd Tianyuan Mifen storefront, Lv3 expansion lot, and front viewing corridor
-    if(placeFilters&&x>=-1154&&x<=-1135&&z>=-65&&z<=-36)continue
+    if(slopeTree&&x>=-1154&&x<=-1135&&z>=-65&&z<=-36)continue
     // Clear Wangcheng Mall Mixue-Lincheng drinks storefront & patio apron (wangcheng_drinks_shop)
-    if(placeFilters&&x>=-603&&x<=-587&&z>=-81&&z<=-64.4)continue
+    if(slopeTree&&x>=-603&&x<=-587&&z>=-81&&z<=-64.4)continue
     if(y<minY)minY=y
     if(y>maxY)maxY=y
     const rawKind=data.getUint8(i+6)

@@ -6,7 +6,6 @@ import {sharedKtx2Loader} from './look/tiles'
 import {fetchAsset} from './world'
 import type {PeakWorkerInput, PeakWorkerOutput} from './peaks-worker'
 import {freezeStatic} from './static-freeze'
-import {bakedFix} from './baked-fixes'
 
 interface Section {offset:number; vertices:number; indices:number; indexOffset:number}
 export interface Peaks {
@@ -65,7 +64,6 @@ function loadBatch(asset:Peaks, sector?:'coarse'|'detail') {
       const msg:PeakWorkerInput = {
         packed, entries, palette,
         bareFrom:look.peakBareFrom, rockShare:look.peakRockShare, jitter:look.peakJitter,
-        yueyaBaked:bakedFix('yueya-slope'),
       }
       worker.postMessage(msg,[packed])
     })

@@ -2,7 +2,6 @@ import {airportArrival,arrivalFlowOn} from './intro/arrival'
 import {tickFarProps} from './far-props'
 import {createGameLoop} from './game-loop'
 import {playModules} from './play-module'
-import {addLandmarks} from './landmark-additions'
 import {hideLegacyBuildings} from './legacy-hidden'
 import {existingCityAudio,prepareCityAudioDuringLoad,resumeCityAudio} from './city-audio'
 import {masterVolume,rideSoundMuted} from './walk/ride-sound-pref'
@@ -230,7 +229,6 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     registerWorldHashes(manifest)
     if(manifest.version!==4 || manifest.chunkSize!==256 || manifest.grid!==4) throw Error('Unsupported world format')
     if(params.has('worldDraft')&&applyWorldDraft(manifest))console.info('world draft: preview overlay on')
-    addLandmarks(manifest)
     hideLegacyBuildings(manifest)
     phaseStep('manifestReady')
     return manifest

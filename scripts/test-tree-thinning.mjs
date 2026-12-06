@@ -25,7 +25,9 @@ test('small crowns and slope vegetation stay', () => {
   assert.equal(thinTrees(payload(row(2)), FAR, FAR).some(Boolean), false)
   assert.equal(thinTrees(payload(row(0, 20)), FAR, FAR).some(Boolean), false)
 })
-test('built world', {skip: !existsSync('public/world/manifest.json')}, () => {
+// Packs with `tree-thinning` in bakedFixes are already thinned by pipeline/tree_thinning.py; thinning them again measures nothing.
+const builtBaked = existsSync('public/world/manifest.json') && (JSON.parse(readFileSync('public/world/manifest.json', 'utf8')).bakedFixes ?? []).includes('tree-thinning')
+test('built world', {skip: !existsSync('public/world/manifest.json') ? 'no public/world' : builtBaked && 'public/world is already thinned (tree-thinning baked)'}, () => {
   const {chunks} = JSON.parse(readFileSync('public/world/manifest.json', 'utf8'))
   let flat = 0, gone = 0, ms = 0
   for (const tile of chunks) {
