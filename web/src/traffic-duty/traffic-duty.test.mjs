@@ -1518,8 +1518,12 @@ test('k58 (2/3): [F] arbiter enforces strict priority handover > fine ticket > t
   assert.equal(d3.action, 'talk_officer')
 
   // 4) No duty candidates -> falls through to shop > service > vehicle > boat
-  const d4 = resolveInteraction({...baseCtx, nearTicketHandover: null, nearTrafficViolator: null, nearDutyOfficer: null})
+  //    A rideable vehicle that is NOT closer than the shop door still loses to the shop.
+  const d4 = resolveInteraction({...baseCtx, nearTicketHandover: null, nearTrafficViolator: null, nearDutyOfficer: null, nearVehicle: {kind: 'bike', downed: false, distance: 2.4}})
   assert.equal(d4.action, 'open_shop')
+  //    But when the vehicle is closer than the shop door, remount wins (店门口无法上车回归).
+  const d4Closer = resolveInteraction({...baseCtx, nearTicketHandover: null, nearTrafficViolator: null, nearDutyOfficer: null, nearVehicle: {kind: 'bike', downed: false, distance: 1.5}})
+  assert.equal(d4Closer.action, 'mount_vehicle')
   const d5 = resolveInteraction({...baseCtx, nearTicketHandover: null, nearTrafficViolator: null, nearDutyOfficer: null, nearShop: null, nearServiceBay: null})
   assert.equal(d5.action, 'mount_vehicle')
 

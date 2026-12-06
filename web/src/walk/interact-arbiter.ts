@@ -7,7 +7,9 @@
  *   1 (Locked)        : crash / standUp / pickup animation active -> block shop & mount (show pickup progress label)
  *   2 (Aboard)        : riding ebike/bike, driving car, or boating -> ONLY dismount / disembark (if in shop radius, soft hint only)
  *   3 (Foot·Pickup)   : on foot near downed two-wheeler (< 4.4m, |dy| <= 1.5m) -> pickup fallen bike
- *   4 (Foot·Shop/Bay) : on foot inside shop trigger (!quiet) or serviceBay -> open shop / service bay (suppresses 4.2m mount!)
+ *   4 (Foot·Shop/Bay) : on foot inside shop trigger (!quiet) or serviceBay -> open shop / service bay
+ *                        (suppresses the 4.2m mount, EXCEPT when a rideable vehicle — not damaged, not
+ *                        another player's parked/foreign e-bike — is closer than the door/bay)
  *   5 (Foot·Vehicle)  : on foot near vehicle (< 4.2m / car < 4.6m; personal bike +0.6m priority bias) -> mount
  *   6 (Foot·Water)    : on foot near free boat dock or tour pier -> board boat
  */
@@ -156,6 +158,18 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
     }
   }
 
+  // A vehicle the player is standing closer to than the shop/bay door must stay mountable:
+  // driving up to a storefront parks the vehicle *inside* the shop's trigger radius, and if the
+  // shop wins unconditionally there, the player can dismount but never get back on (载具开到店门口无法上载具).
+  // Compare distances so whichever the player is closest to wins; a tie keeps the shop (safer for entering).
+  // Only a *rideable* vehicle counts: a damaged bike and another room player's parked e-bike
+  // (`foreign: true`, shown but never rideable) must NOT preempt the shop/bay — otherwise pressing F
+  // would only toast "别人的电动车" and soft-lock the shop door.
+  const healthyVehicle =
+    ctx.nearVehicle && !ctx.nearVehicle.damaged && !ctx.nearVehicle.foreign ? ctx.nearVehicle : null
+  const vehicleBeatsShop = Boolean(healthyVehicle && ctx.nearShop && healthyVehicle.distance < ctx.nearShop.distance)
+  const vehicleBeatsBay = Boolean(healthyVehicle && ctx.nearServiceBay && healthyVehicle.distance < ctx.nearServiceBay.distance)
+
   // Priority 4: Strict duty priority on foot: handover > fine ticket > talk officer > shop/service > vehicle/boat
   if (ctx.nearTicketHandover) {
     return {
@@ -198,7 +212,7 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
     }
   }
 
-  if ((ctx.soloEnabled || ctx.nearShop?.shopId === 'wangcheng_drinks_shop') && !ctx.inQuietZone && ctx.nearShop) {
+  if ((ctx.soloEnabled || ctx.nearShop?.shopId === 'wangcheng_drinks_shop') && !ctx.inQuietZone && ctx.nearShop && !vehicleBeatsShop) {
     const dn = ctx.nearShop.displayName
     const label =
       dn.startsWith('取杯') ||
@@ -217,7 +231,7 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
       shopId: ctx.nearShop.shopId,
     }
   }
-  if (ctx.soloEnabled && !ctx.inQuietZone && ctx.nearServiceBay) {
+  if (ctx.soloEnabled && !ctx.inQuietZone && ctx.nearServiceBay && !vehicleBeatsBay) {
     return {
       priority: 4,
       action: 'open_service',
