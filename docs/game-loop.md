@@ -77,7 +77,7 @@ Walker 落点或控制权重置时，会丢弃本帧未执行的子步，同时�
 | 人群、骑手、执勤警员展示 | `npc` | 展示只读 | 警员状态由执勤任务回调 `setJiefangState` 设置 |
 | 商店、通缉、试驾、交互提示 | `gameplay`（`game/state.ts`） | `getState()`、`onState()` | `setActiveShop`、`setWanted`、`setActiveTestRide`、`setPrompt` 等 setter，再由 `onState` 广播 |
 | 成就进度 | `gameplay`（`achievements.tick`） | 成就面板只读 | 只喂每帧观测值，结算走服务端 |
-| 展示相机 | `camera`；拼车、直升机、无人机、执勤剧情可在本帧覆盖 | 分块、渲染只读 | 镜头锁和接管经各玩法自身入口；不要在 `camera` 之外另建跟随 |
+| 展示相机 | `camera`；拼车、直升机、无人机、执勤剧情可在本帧覆盖；入场影片的 `CinemaRig`（`main.setCinemaRig`）设置后由 `camera` 槽调用它摆相机 | 分块、渲染只读 | 镜头锁和接管经各玩法自身入口；不要在 `camera` 之外另建跟随 |
 | 分块加载队列、渲染距离 | `stream` | 只读 | `stream.setRenderRange`；传送和开场就绪检查直接驱动加载 |
 | 城市时钟、天气、画质档位 | `env`（`clock`、`gfx`） | 只读 | 调试面板改画质走 `gfx` 的设置入口 |
 | 调试状态行、FPS 角标 | `ui` 与帧胶水 | 只读其他系统的指标 | — |

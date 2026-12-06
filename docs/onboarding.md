@@ -5,7 +5,7 @@
 > 代码入口：`web/src/onboarding/`、`web/src/airport-hall/guide-path.ts`、`web/src/mp-travel.ts`
 > 最后核对：2026-12-06
 
-新角色捏完人第一次进城，看完入场动画（`web/src/intro/`）后出生在两江机场到达厅（`web/src/airport-hall/`），接着走这套引导。Guilin Pass 就是原来的「市民卡」，只改了叫法，接口和扫码链接不变（见 [citizen.md](citizen.md)）。
+新角色捏完人第一次进城，看完入场影片（`web/src/intro/`，见 [intro.md](intro.md)）后出生在两江机场到达厅（`web/src/airport-hall/`），接着走这套引导。Guilin Pass 就是原来的「市民卡」，只改了叫法，接口和扫码链接不变（见 [citizen.md](citizen.md)）。
 
 ## 怎么用
 

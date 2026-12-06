@@ -53,8 +53,7 @@ let stranded = false
 import {mpEnabled,setMpEnabled,waitForOnline} from './ui/mp-pref'
 import {finishEntry,traceEntry,traceMark} from './entry-trace'
 import {holdBackground,releaseBackground} from './after-entry'
-import {introPlaying,playIntro,stopIntro} from './intro'
-let replaying = false
+import {playIntro,stopIntro} from './intro'
 const title = home((mode,online) => {
   if (!started && !entering) fullscreenOnEntry()
   void enter(mode,true,online)
@@ -87,9 +86,9 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
     // The title camera dives on the press; let it play before the loader covers it (~0.8 s, 0 without a live cover).
     await title.launch()
     const creator=consumeCreatorSpawn()
-    // IDOK-904: a freshly created character watches the arrival film while the city loads underneath (?intro=1 forces
-    // it on local test pages). The film sits above the loader; if it ends first, the loader is simply still there.
-    const film=params.get('intro')==='1'&&(creator&&!harness||initial)?playIntro():undefined
+    // IDOK-904/1076: a freshly created character watches the arrival film, shot live in the booted city (only with
+    // ?intro=1 until the rework is accepted). The T2 hall and the newcomer guide wait for its hand-over.
+    const film=params.get('intro')==='1'&&(creator&&!harness||initial)
     if(initial){
       // IDOK-495: four real stages (清单 · 地标 · 首瓦片 · 可操作). The resource layer reports through loading-phase;
       // this card only listens, so the ink bar never moves on a timer.
@@ -106,7 +105,8 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
       const cancelButton=document.querySelector<HTMLButtonElement>('.ld-cancel')!;cancelButton.onclick=cancel
       cancelTimer=window.setTimeout(()=>cancelButton.hidden=false,15000)
     }else cover=veil(creator?'正在进入桂林':'正在切换模式',{onCancel:cancel})
-    main=await loadEngine();traceMark('engine');clearInterval(timer);if(loader)phaseProgress('manifest',ENGINE_SHARE,1,'')
+    main=await loadEngine();traceMark('engine');main.deferArrival(film&&creator)
+clearInterval(timer);if(loader)phaseProgress('manifest',ENGINE_SHARE,1,'')
     main.setTitleTransition({signal:controller.signal,view:cover,cancel})
     controller.signal.throwIfAborted()
     // 直升机上 walkTo 一律拒绝：先离场再落地必然失败，所以离场前就拦下（IDOK-782）。
@@ -120,8 +120,8 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
     stranded=false
     controller.signal.throwIfAborted()
     title.close()
-    if(started){if(creator)await main.spawnCreatedCharacter();await holdForFilm(main,film);main.setPaused(false);finishEntry()}
-    else {const world=main;mountMpGate(()=>{world.setPaused(true);openTitle(true)});hud(main);await main.boot(loader!,creator);started=true;await holdForFilm(main,film)}
+    if(started){if(creator)await main.spawnCreatedCharacter();main.setPaused(false);finishEntry();if(film)void playFilm(main)}
+    else {const world=main;mountMpGate(()=>{world.setPaused(true);openTitle(true)});hud(main);await main.boot(loader!,creator);started=true;if(film)void playFilm(main)}
     if(!initial&&online&&remember&&changed){
       cover?.progress(.95,'正在连接联机服务…')
       try{await waitForOnline(controller.signal)}catch{
@@ -141,6 +141,7 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
   } catch(error) {
     // A failed entry must not hide behind the film: stop it so the error card is visible.
     stopIntro()
+    main?.deferArrival(false)
     if(loader){
       loader.fail(landingFailureMessage(error),()=>{sessionStorage.setItem('glol.retryMode',mode);location.reload()})
       return
@@ -166,21 +167,13 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
   }
 }
 
-/** The city is ready but the film still plays: stop drawing the city under it until the film hands over. */
-async function holdForFilm(main: typeof import('./main'), film?: Promise<unknown>) {
-  if(!film||!introPlaying())return
-  main.setPaused(true)
-  await film
-  main.setPaused(false)
+/** The arrival film over the live city; the new character's T2 arrival runs on its closing black (or right away when the film cannot play). */
+async function playFilm(main: typeof import('./main')) {
+  const result=await playIntro({arrive:()=>main.finishArrival()})
+  if(result==='failed')await main.finishArrival()
 }
 
 function hud(main: typeof import('./main')) {
-  // Replays from 玩法指南 pause the city for the length of the film.
-  addEventListener('glol:intro', event => {
-    const detail = (event as CustomEvent<{playing: boolean; replay?: boolean}>).detail
-    if (detail.replay) { replaying = true; main.setPaused(true) }
-    else if (!detail.playing && replaying) { replaying = false; if (!title.shown) main.setPaused(false) }
-  })
   // Signing out mid-game goes back to the title screen; 继续游览 then asks for a login again.
   if (!harness) onUser(user => { if (!user && !title.shown) { main.setPaused(true); openTitle(true) } })
   const box = document.createElement('div'); box.className = 'hud-me'

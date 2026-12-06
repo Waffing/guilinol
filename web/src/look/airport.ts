@@ -68,3 +68,25 @@ totalEmissiveRadiance *= 1. - .85 * paneFrame;`)
   material.customProgramCacheKey = ()=>'guilinol-airport-glass-panes'
   return true
 }
+
+/**
+ * IDOK-1076: the moving airliner (airliner.ts). Same livery as the parked `aircraft_livery_teal` props — painted, not
+ * metal — plus a sky fill: the lit side follows the sun and the shaded side keeps the sky's colour, so the white
+ * fuselage never collapses to black against a low dusk sun (the old film's skin was metalness .15 with no environment
+ * map, which leaves nothing but the dark diffuse half when the sun is behind it). Fades out at night, when the nav
+ * lights and the apron floods take over.
+ */
+export function airlinerLook(material:THREE.MeshStandardMaterial) {
+  material.name = 'aircraft_livery_teal'
+  material.roughness = .5
+  material.metalness = 0
+  material.onBeforeCompile = (shader:Shader)=>{
+    shareAtmosphere(shader)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>',`#include <common>
+uniform float uNight;`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+float skyFill = .5 + .5 * normal.y;
+totalEmissiveRadiance += diffuseColor.rgb * mix(vec3(.10, .12, .14), vec3(.21, .23, .25), skyFill) * (1. - .7 * uNight);`)
+  }
+  material.customProgramCacheKey = ()=>'guilinol-airliner-livery'
+  return material
+}

@@ -2,6 +2,9 @@ import * as THREE from 'three'
 
 const overlay=new THREE.Scene(), size=new THREE.Vector2(),depth={value:null as THREE.Texture|null}
 const labels=new Map<THREE.Sprite,THREE.Sprite>()
+let hidden=false
+/** IDOK-1076: the arrival film hides everyone's nameplates while it holds the camera. */
+export function setNameplatesHidden(on:boolean){hidden=on}
 export function registerNameplate(source:THREE.Sprite){
   source.material.toneMapped=false
   const material=source.material.clone();material.depthTest=false
@@ -15,6 +18,12 @@ export function registerNameplate(source:THREE.Sprite){
 export function removeNameplate(source:THREE.Sprite){const copy=labels.get(source);if(copy){copy.removeFromParent();copy.material.dispose();labels.delete(source)}}
 export function renderWithLabels(renderer:THREE.WebGLRenderer,camera:THREE.Camera,texture:THREE.Texture,draw:()=>void){
   if(!labels.size){draw();return}
+  if(hidden){
+    const shown=[...labels.keys()].filter(source=>source.visible)
+    for(const source of shown)source.visible=false
+    try{draw()}finally{for(const source of shown)source.visible=true}
+    return
+  }
   const visible:THREE.Sprite[]=[]
   for(const [source,copy] of labels){
     copy.visible=source.visible&&!!source.parent?.visible

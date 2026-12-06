@@ -497,5 +497,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       })
     }
   }
-  return {fixedUpdate,update,presentNpcs}
+  /** IDOK-1076: what the arrival film needs to know before it cuts to a street (sim cell, actors, warmed). */
+  const stats=(sample=0)=>({cell:key,actors:sim?.actors.length??0,people:people.count,ready:!!sim&&!awaitingRoute&&!warming,
+    walkers:sample&&sim?sim.actors.filter(actor=>actor.kind==='person').slice(0,sample).map(actor=>[Math.round(actor.x),Math.round(actor.z)]):undefined})
+  return {fixedUpdate,update,presentNpcs,stats}
 }

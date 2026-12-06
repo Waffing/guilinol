@@ -3176,6 +3176,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   function* tickWalk(dt:number,plannedSteps:number|undefined,alpha:number,presentCamera?:CameraPass):Generator<WalkPhase,void,boolean|undefined>{wheel.sync();if(!active){clearPlayerCommands();return}
     applyPlayerCommands()
     if(document.body.dataset.carpool)return // 搭车中：人物和镜头由 carpool 接管
+    // IDOK-1076: the arrival film owns the camera; the player waits on the kerb, frozen, until it hands over.
+    if(document.body.dataset.intro){vx=vz=velocity=0;resetWalkClock();return}
     if(sim.locked){vx=vz=velocity=0;resetWalkClock();return}
     const stuck=held||mpJoining()
     if(mpJoining()){external=null;jumpTimer=0}

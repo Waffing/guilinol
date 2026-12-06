@@ -1,15 +1,20 @@
-/* Arrival film overlay (IDOK-904). Above the loading card (110/111) and every HUD layer; the picture fills the screen,
-   chrome stays in the corners: caption card top-left, skip bottom-right, nothing over the centre. */
-.intro{position:fixed;inset:0;z-index:130;background:#000;opacity:0;transition:opacity 600ms var(--ui-ease,ease);
+/* Arrival film overlay (IDOK-904, live since IDOK-1076). The picture is the game's own canvas underneath; this layer only
+   carries black dips, letterbox bars and the chrome: caption card top-left, skip bottom-right, nothing over the centre.
+   Above the loading card (110/111) and every HUD layer; it also takes every pointer so the frozen player gets no input. */
+.intro{position:fixed;inset:0;z-index:130;background:transparent;opacity:0;transition:opacity 600ms var(--ui-ease,ease);
   touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden}
 .intro.in{opacity:1}
 .intro.skipping{transition-duration:450ms}
-.intro-canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .intro-dip{position:absolute;inset:0;background:#000;opacity:1;pointer-events:none}
-/* Cinema vignette, stronger toward the corners where the chrome sits. */
+/* Thin letterbox bars and a soft vignette: the game picture reads as a film without losing the phone's short height. */
+.intro-bars{position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(#000 0 var(--intro-bar,5.5vh),transparent var(--intro-bar,5.5vh) calc(100% - var(--intro-bar,5.5vh)),#000 calc(100% - var(--intro-bar,5.5vh)))}
 .intro::after{content:"";position:absolute;inset:0;pointer-events:none;
-  background:radial-gradient(120% 90% at 50% 50%,transparent 58%,rgba(0,0,0,.42) 100%)}
-.intro-mark{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:10px;opacity:0;
+  background:radial-gradient(120% 90% at 50% 50%,transparent 62%,rgba(0,0,0,.34) 100%)}
+@media (max-height:440px){.intro{--intro-bar:3.5vh}}
+/* While the film plays the HUD, minimap, chat, toasts and prompts are hidden; only the game canvas and the film stay. */
+body[data-intro] > :not(.intro):not([data-intro-stage]){visibility:hidden !important}
+.intro-mark{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:10px;opacity:0;transition:opacity 500ms ease;
   pointer-events:none;color:var(--ui-text,#f4efe2);z-index:1}
 .intro-mark b{font:600 clamp(34px,6vw,64px)/1 var(--ui-serif,serif);letter-spacing:var(--ui-track-display,.32em);
   padding-left:var(--ui-track-display,.32em)}

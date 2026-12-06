@@ -1,8 +1,8 @@
 import './intro.css'
 
-// Arrival film (IDOK-904): plays once after a new character is created, over the loading screen, while the city
-// streams in around Liangjiang Airport underneath; 玩法指南 can replay it. This module is the light shell (overlay,
-// captions, skip, music); the three.js film itself is a separate chunk (./film) fetched only when the film plays.
+// Arrival film (IDOK-904 → IDOK-1076): plays once after a new character is created, once the city has booted. The film
+// is shot live in the game world by ./director (a lazily loaded chunk); this module is the light shell over it: black
+// dips, the wordmark, caption cards, skip, music, and input blocking. 玩法指南 can replay it.
 
 export type IntroResult = 'done' | 'skipped' | 'failed'
 
@@ -29,11 +29,18 @@ function musicVolume() {
   return 0.8
 }
 
+export type IntroOptions = {
+  /** Started from 玩法指南: the player is already somewhere in the city. */
+  replay?: boolean
+  /** Runs on black when the film is over, before the picture comes back (the new character's T2 arrival). */
+  arrive?: () => Promise<void>
+}
+
 /**
- * Plays the film over everything. Resolves when it ends or is skipped; 'failed' when WebGL or the chunk is unavailable
- * (the caller just carries on). `replay` = started from the guide, the game is already running underneath.
+ * Plays the film over the live game. Resolves when it has handed control back; 'failed' when the engine or the chunk is
+ * unavailable (the caller carries on and still runs its own arrival).
  */
-export function playIntro(options: {replay?: boolean} = {}): Promise<IntroResult> {
+export function playIntro(options: IntroOptions = {}): Promise<IntroResult> {
   if (active) return active
   active = run(options).finally(() => {
     active = undefined
@@ -44,13 +51,13 @@ export function playIntro(options: {replay?: boolean} = {}): Promise<IntroResult
   return active
 }
 
-async function run(options: {replay?: boolean}): Promise<IntroResult> {
+async function run(options: IntroOptions): Promise<IntroResult> {
   const coarse = matchMedia('(pointer:coarse)').matches
   const root = document.createElement('div')
   root.className = 'intro'
   root.setAttribute('role', 'dialog')
   root.setAttribute('aria-label', '入场动画')
-  root.innerHTML = `<canvas class="intro-canvas" aria-hidden="true"></canvas>
+  root.innerHTML = `<div class="intro-bars" aria-hidden="true"></div>
     <div class="intro-dip"></div>
     <div class="intro-mark" aria-hidden="true"><b>网上桂林</b><span>GUILIN ONLINE</span></div>
     <div class="intro-cap" aria-live="polite"><b></b><span></span></div>
@@ -58,130 +65,109 @@ async function run(options: {replay?: boolean}): Promise<IntroResult> {
     <button type="button" class="intro-skip">跳过${coarse ? '' : '<kbd>Esc</kbd>'}</button>`
   document.body.append(root)
   document.body.dataset.intro = '1'
-  const canvas = root.querySelector<HTMLCanvasElement>('canvas')!
   const dip = root.querySelector<HTMLElement>('.intro-dip')!
   const mark = root.querySelector<HTMLElement>('.intro-mark')!
   const cap = root.querySelector<HTMLElement>('.intro-cap')!
   const soundButton = root.querySelector<HTMLButtonElement>('.intro-sound')!
   const skipButton = root.querySelector<HTMLButtonElement>('.intro-skip')!
   requestAnimationFrame(() => root.classList.add('in'))
+  const cleanup: (() => void)[] = []
+  const close = () => {
+    cleanup.forEach(off => off())
+    root.remove()
+    delete document.body.dataset.intro
+  }
 
-  let film: import('./film').Film | undefined
-  let filmSeconds = 53
+  // Every key belongs to the film while it plays (the player is frozen on the kerb); Esc skips.
+  let skip = () => {}
+  const onKey = (event: KeyboardEvent) => {
+    event.stopImmediatePropagation()
+    if (event.type === 'keydown' && event.code === 'Escape') {
+      event.preventDefault()
+      if (!event.repeat) skip()
+    }
+  }
+  addEventListener('keydown', onKey, true)
+  addEventListener('keyup', onKey, true)
+  cleanup.push(() => { removeEventListener('keydown', onKey, true); removeEventListener('keyup', onKey, true) })
+  let skipped = false
+  skipButton.onclick = event => { event.stopPropagation(); skip() }
+  stop = () => { skipped = true; skip() }
+
+  let director: import('./director').Director
   const music = new Audio()
+  try {
+    const main = await import('../main')
+    const host = main.cinemaHost
+    if (!host) throw Error('engine not booted')
+    const [{createDirector}, {arrivalShots}] = await Promise.all([import('./director'), import('./shots')])
+    let shown = ''
+    director = await createDirector({
+      coarse, host, shots: arrivalShots, setRig: main.setCinemaRig,
+      arrive: options.arrive ?? (async () => {}),
+      onFrame(frame) {
+        dip.style.opacity = String(frame.fade)
+        mark.style.opacity = String(frame.wordmark)
+        const key = frame.caption ? frame.caption.title + '|' + (frame.caption.sub ?? '') : ''
+        if (key === shown) return
+        shown = key
+        if (frame.caption) {
+          cap.querySelector('b')!.textContent = frame.caption.title
+          cap.querySelector('span')!.textContent = frame.caption.sub ?? ''
+        }
+        cap.classList.toggle('show', !!frame.caption)
+      },
+    })
+  } catch (error) {
+    console.warn('[intro] film unavailable', error)
+    close()
+    return 'failed'
+  }
+  skip = () => { root.classList.add('skipping'); director.skip() }
+  if (skipped) skip()
+
+  // Music: starts with the film; a blocked autoplay waits for the first tap.
   music.preload = 'auto'
   music.src = musicUrl()
   music.volume = musicVolume()
-  const cleanup: (() => void)[] = []
-  let finish: (result: IntroResult) => void = () => {}
-  const result = new Promise<IntroResult>(resolve => { finish = resolve })
-
-  try {
-    const mod = await import('./film')
-    filmSeconds = mod.FILM_SECONDS
-    film = mod.createFilm(canvas, coarse)
-  } catch (error) {
-    console.warn('[intro] film unavailable', error)
-    root.remove()
-    delete document.body.dataset.intro
-    return 'failed'
-  }
-  const resize = () => film?.resize(root.clientWidth || innerWidth, root.clientHeight || innerHeight)
-  resize()
-  addEventListener('resize', resize)
-  cleanup.push(() => removeEventListener('resize', resize))
-  // Your own character in the window seat, if it loads in time (it shares the game's avatar cache).
-  void import('../walk/character').then(async ({currentAvatar, previewCharacter}) => {
-    const avatar = currentAvatar()
-    if (!avatar || !film) return
-    const model = await previewCharacter(avatar)
-    const {seatCharacter} = await import('./seat')
-    if (film) film.setCharacter(seatCharacter(model.scene))
-  }).catch(error => console.warn('[intro] character', error))
-
-  // Clock: film time only advances while the page is visible; music follows it.
-  let time = 0, last = performance.now(), ended = false
   const tryMusic = () => {
-    if (!music.volume) return
-    if (Math.abs(music.currentTime - time) > 0.3) { try { music.currentTime = time } catch { /* not seekable yet */ } }
+    if (!music.volume || ended) return
     void music.play().then(() => { soundButton.hidden = true }, () => { soundButton.hidden = false })
   }
+  let ended = false
   tryMusic()
-  const unlock = () => { if (music.paused && !ended) tryMusic() }
+  const unlock = () => { if (music.paused) tryMusic() }
   root.addEventListener('pointerdown', unlock)
   soundButton.onclick = event => { event.stopPropagation(); tryMusic() }
-  const onVisible = () => {
-    last = performance.now()
-    if (document.hidden) music.pause()
-    else if (!ended) tryMusic()
-  }
+  const onVisible = () => { if (document.hidden) music.pause(); else tryMusic() }
   document.addEventListener('visibilitychange', onVisible)
   cleanup.push(() => document.removeEventListener('visibilitychange', onVisible))
 
-  const end = (how: IntroResult) => {
-    if (ended) return
-    ended = true
-    if (how === 'skipped') root.classList.add('skipping')
-    // Music fades out over the hand-over.
-    const from = music.volume, start = performance.now()
-    const fade = () => {
-      const k = Math.min(1, (performance.now() - start) / 1400)
-      music.volume = from * (1 - k)
-      if (k < 1) requestAnimationFrame(fade)
-      else { music.pause(); music.removeAttribute('src'); music.load() }
+  // Test pages (?verify / ?debug) can seek shot by shot and read the draw stats.
+  if (document.body.dataset.debug !== undefined || new URLSearchParams(location.search).has('verify')) {
+    (window as Window & {glolIntro?: unknown}).glolIntro = {
+      seek: (target: string | number) => director.seek(target),
+      shot: () => director.shot(),
+      stats: () => director.stats(),
+      pause: (on?: boolean) => director.pause(on),
+      skip: () => director.skip(),
+      duration: director.duration,
     }
-    fade()
-    root.classList.remove('in')
-    setTimeout(() => {
-      cancelAnimationFrame(raf)
-      cleanup.forEach(off => off())
-      film?.dispose()
-      film = undefined
-      root.remove()
-      delete document.body.dataset.intro
-      finish(how)
-    }, 700)
+    cleanup.push(() => { delete (window as Window & {glolIntro?: unknown}).glolIntro })
   }
-  const onKey = (event: KeyboardEvent) => {
-    if (event.code !== 'Escape') return
-    event.preventDefault()
-    event.stopImmediatePropagation()
-    if (!event.repeat) end('skipped')
-  }
-  addEventListener('keydown', onKey, true)
-  cleanup.push(() => removeEventListener('keydown', onKey, true))
-  skipButton.onclick = event => { event.stopPropagation(); end('skipped') }
-  stop = () => end('skipped')
 
-  let raf = 0
-  let shownCaption = ''
-  const frame = (now: number) => {
-    raf = requestAnimationFrame(frame)
-    if (document.hidden || !film) return
-    time += Math.min(0.1, (now - last) / 1000)
-    last = now
-    // Keep picture on the music's clock when it plays (it is the one that cannot be bent).
-    if (!music.paused && music.currentTime > 0 && Math.abs(music.currentTime - time) > 0.25) time = music.currentTime
-    if (time >= filmSeconds) { end('done'); return }
-    const info = film.render(time)
-    dip.style.opacity = String(info.fade)
-    mark.style.opacity = String(info.wordmark)
-    const key = info.caption ? info.caption.title + '|' + (info.caption.sub ?? '') : ''
-    if (key !== shownCaption) {
-      shownCaption = key
-      if (info.caption) {
-        cap.querySelector('b')!.textContent = info.caption.title
-        cap.querySelector('span')!.textContent = info.caption.sub ?? ''
-      }
-      cap.classList.toggle('show', !!info.caption)
-    }
-  }
-  raf = requestAnimationFrame(frame)
-  // Test pages (?verify / ?debug) can seek the film and read its draw stats.
-  if (document.body.dataset.debug !== undefined) (window as Window & {glolIntro?: unknown}).glolIntro = {
-    seek: (t: number) => { time = t; last = performance.now(); try { music.currentTime = t } catch { /* not loaded */ } },
-    stats: () => film?.stats(),
-    time: () => time,
-  }
+  const result = await director.done
+  ended = true
+  // Music fades out as the picture comes back (CSS transition on the overlay; the fade below is a short timer chain).
+  const from = music.volume
+  let step = 0
+  const fade = window.setInterval(() => {
+    step++
+    music.volume = from * Math.max(0, 1 - step / 14)
+    if (step >= 14) { clearInterval(fade); music.pause(); music.removeAttribute('src'); music.load() }
+  }, 100)
+  root.classList.remove('in')
+  await new Promise(resolve => setTimeout(resolve, 650))
+  close()
   return result
 }

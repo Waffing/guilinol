@@ -140,6 +140,21 @@ import {mountGuide} from './ui/guide'
 import {touchUi} from './ui/input-mode'
 
 export let spawnCreatedCharacter:()=>Promise<void>=async()=>{}
+/**
+ * IDOK-1076: the arrival film is shot with the game's own camera in the live city. While a rig is set it places the
+ * camera every frame, and the stream, traffic/crowd and shops work around `focus` instead of the player (who waits,
+ * frozen and hidden, on the T2 kerb). See intro/director.ts.
+ */
+export type CinemaRig={frame(dt:number):void;focus:THREE.Vector3;npc:THREE.Vector3;aerial:boolean;ahead?:THREE.Vector3}
+let cinemaRig:CinemaRig|undefined
+export function setCinemaRig(rig?:CinemaRig){cinemaRig=rig;cinemaHooks.set(!!rig)}
+const cinemaHooks={set:(_on:boolean)=>{}}
+/** Engine pieces the film needs; undefined until boot has built the scene. */
+export let cinemaHost:import('./intro/director').DirectorHost|undefined
+/** A new character's arrival can wait for the film: the T2 hall and the newcomer guide start when it hands over. */
+let arrivalDeferred=false,pendingArrival:(()=>Promise<void>)|undefined
+export function deferArrival(on:boolean){arrivalDeferred=on}
+export async function finishArrival(){const run=pendingArrival;pendingArrival=undefined;arrivalDeferred=false;if(run)await run()}
 let titleTransition:{signal:AbortSignal;cancel:()=>void;view?:Veil}|undefined
 export function setTitleTransition(value:typeof titleTransition){titleTransition=value}
 async function start(loader:FullLoader,creatorSpawn=false) {
@@ -373,7 +388,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // tapFrame：录像在这里、present 之前拷帧（IDOK-383，主画布没开 preserveDrawingBuffer）。
   let cabinCruise=false
   const drawMark=sessionMarkPass(renderer)
-  function drawMain(){if(glGuard.lost)return;if(post)stats.shadowCasters=post.render(walker?.active?walker.position:camera.position,cabinCruise,walker?.active?(walker.vehicle==='foot'?walker.footSpeed:walker.speed):0);else renderer.render(scene,camera);drawMark();tapFrame(renderer.domElement)}
+  function drawMain(){if(glGuard.lost)return;if(post)stats.shadowCasters=post.render(cinemaRig?.focus??(walker?.active?walker.position:camera.position),cabinCruise,walker?.active?(walker.vehicle==='foot'?walker.footSpeed:walker.speed):0);else renderer.render(scene,camera);drawMark();tapFrame(renderer.domElement)}
   renderer.info.autoReset=false
   const hemi = new THREE.HemisphereLight(look.hemiSky,look.hemiGround,look.hemiPower); scene.add(hemi)
   const quickWarmBudget=(ms=900):WarmBudget=>({signal:AbortSignal.timeout(ms),progress(){}})
@@ -1223,7 +1238,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       scene,
       camera,
       clock,
-      getPlayerPos: () => (walker?.active ? walker.position : null),
+      getPlayerPos: () => cinemaRig?.npc ?? (walker?.active ? walker.position : null),
       walkTo,
       showToast,
       sampleGroundY: sampleMissionGroundY,
@@ -1242,7 +1257,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       const mounted = mod.mountDrinksShop({
         scene,
         camera,
-        getPlayerPos: () => (walker?.active ? walker.position : null),
+        getPlayerPos: () => cinemaRig?.npc ?? (walker?.active ? walker.position : null),
         getWalker: () => walker,
         getHour: () => clock.hour,
         getNightFactor: () => env.night,
@@ -1676,6 +1691,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     lastView:async()=>(await import('./play/feedback-view')).currentView(host,'saved'),
     setView:async(view)=>(await import('./play/feedback-view')).setView(host,view),
     fly:takeFlight,get cinema(){return cinema},set cinema(on){cinema=on}}
+  cinemaHooks.set=on=>{cinema=on}
+  cinemaHost={scene,camera,renderer,stream,clock,manifest,walker:()=>walker,
+    ready:(x,z)=>stream.isInnerReady(new THREE.Vector3(x,stream.groundAt(x,z)??0,z)),
+    traffic:(sample?:number)=>trafficTick?.stats(sample),
+    paused:()=>paused||glGuard.lost}
   // IDOK-105: declare before `animate` and `publishViewer` so `viewer.resume()` during shader warm-up never hits TDZ.
   const persistView = isDeepLink(openParams) ? null : (() => {
     let lastWrite = 0
@@ -1822,7 +1842,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const trafficBlocker=()=>walker?.active&&walker.vehicle!=='foot'?walker.roadBlocker:taxiRide.blocker
   let cameraSolve:(()=>void)|undefined
   function presentWalkerCamera(solve:()=>void){
-    cameraSolve=solve
+    cameraSolve=cinemaRig?undefined:solve
     try{gameLoop.presentCameraBeforeReaders()}finally{cameraSolve=undefined}
   }
   let frameNow=0
@@ -1840,9 +1860,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     },
     physics:{fixedUpdate(){safeWalkerTick(()=>walker!.frame.physics())}},
     traffic:{
-      fixedUpdate(){applyTrafficCommands();if(trafficFrame&&showTraffic)trafficTick?.fixedUpdate(trafficBlocker(),walker?.active?walker.position:undefined)},
+      fixedUpdate(){applyTrafficCommands();if(trafficFrame&&showTraffic)trafficTick?.fixedUpdate(cinemaRig?undefined:trafficBlocker(),cinemaRig?.npc??(walker?.active?walker.position:undefined))},
       update(dt,alpha){
-        if(trafficFrame)trafficTick?.update(dt,alpha,walker?.active?walker.position:undefined,trafficBlocker(),showTraffic)
+        if(trafficFrame)trafficTick?.update(dt,alpha,cinemaRig?.npc??(walker?.active?walker.position:undefined),cinemaRig?undefined:trafficBlocker(),showTraffic)
         if(!outdoorFrame)return
         const stepDt=Math.min(.1,dt)
         // Duty traffic reads the duty mission's state from the previous frame; the mission itself steps in gameplay.
@@ -1852,7 +1872,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
           officerRunning:Boolean(walker?.active&&walker.vehicle==='foot'&&(walker.footSpeed??0)>4.6),
           vehiclePos:walker?.active&&walker.vehicle!=='foot'?(walkerFootPos()??undefined):undefined,
         })
-        shizijieSignals.update(walker?.active?walker.position:camera.position,stepDt)
+        shizijieSignals.update(cinemaRig?.npc??(walker?.active?walker.position:camera.position),stepDt)
       },
     },
     gameplay:{
@@ -1893,14 +1913,15 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       if(trafficFrame)trafficTick?.presentNpcs(dt)
       if(outdoorFrame)dutyOfficers.update(Math.min(.1,dt))
     }},
-    camera:{update(dt){if(cameraSolve)cameraSolve();else if(outdoorFrame&&!switching&&!walker?.active){controls(dt);clampOpening()}}},
+    camera:{update(dt){if(cinemaRig)cinemaRig.frame(dt);else if(cameraSolve)cameraSolve();else if(outdoorFrame&&!switching&&!walker?.active){controls(dt);clampOpening()}}},
     stream:{update(){
       if(!frame||switching||!outdoorFrame)return
-      const target=heli.lookAhead??cityBus.lookAhead??walker?.destination??(walker?.active?walker.position:camera.position)
-      const ahead=target===camera.position?flightFocus(camera,stream.groundAt(camera.position.x,camera.position.z),stream.radius,flightAhead):undefined
-      stream.tick(target,heli.phase==='cruise',ahead)
+      const target=cinemaRig?.focus??heli.lookAhead??cityBus.lookAhead??walker?.destination??(walker?.active?walker.position:camera.position)
+      const ahead=cinemaRig?cinemaRig.ahead:target===camera.position?flightFocus(camera,stream.groundAt(camera.position.x,camera.position.z),stream.radius,flightAhead):undefined
+      const aerial=cinemaRig?cinemaRig.aerial:heli.phase==='cruise'
+      stream.tick(target,aerial,ahead)
       if(frame>=2) syncCityUpgradeProps()
-      stream.updateLandmarks?.(target,undefined,heli.phase==='cruise')
+      stream.updateLandmarks?.(target,undefined,aerial)
       if(!walkModPromise && !stream.pending.size && camera.position.y<260) void prefetchWalk()
     }},
     env:{
@@ -2048,15 +2069,24 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     // Rejected: the server already put the player back on its spawn (net shows the toast). Late: carry on, no guide.
     if(verdict===false)return true
     if(verdict==='late'){
-      showToast('联机服务响应较慢，新手引导已跳过',4200)
-      void claim.promise.then(ok=>{if(ok&&!switching&&walker?.active&&Math.hypot(walker.position.x-airportArrival.x,walker.position.z-airportArrival.z)<40)newcomer.start()})
+      const late=async()=>{
+        showToast('联机服务响应较慢，新手引导已跳过',4200)
+        void claim.promise.then(ok=>{if(ok&&!switching&&walker?.active&&Math.hypot(walker.position.x-airportArrival.x,walker.position.z-airportArrival.z)<40)newcomer.start()})
+      }
+      if(arrivalDeferred)pendingArrival=late
+      else await late()
       return true
     }
-    if(!await aptHall.enter('spawn').catch(error=>{console.warn('Airport hall spawn failed',error);return false})){
-      showToast('到达厅暂时无法进入，新手引导已取消',4200)
-      return true
+    // IDOK-1076: with the film playing the player waits on the kerb; the hall and the guide open when the film hands over.
+    const arrive=async()=>{
+      if(!await aptHall.enter('spawn').catch(error=>{console.warn('Airport hall spawn failed',error);return false})){
+        showToast('到达厅暂时无法进入，新手引导已取消',4200)
+        return
+      }
+      newcomer.start()
     }
-    newcomer.start()
+    if(arrivalDeferred)pendingArrival=arrive
+    else await arrive()
     return true
   }
   try{
