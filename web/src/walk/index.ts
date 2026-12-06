@@ -90,7 +90,7 @@ import {isGlobalHotkeyBlocked, isModalOrOverlayOpen, isOnlyMapOpen} from './inpu
 import {createInteractArbiter} from './interact-arbiter'
 import type {ShopCloseReason, ShopOverlayHandle} from '../ui/shop-overlay'
 import {getPlayMode, onPlayMode, soloServices} from '../game/play-mode'
-import {PERSONAL_EBIKE_MODELS} from '../game/catalog'
+import {PERSONAL_EBIKE_MODELS, ownedEbikePresets} from '../game/catalog'
 import {findNearbyServiceBay, findNearbyShopTrigger, getShop, listShops} from '../game/shops'
 import {getQuietZoneAt} from '../game/quiet-zones'
 import {namedChild} from '../scene-named'
@@ -669,10 +669,16 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let carEngageKick=0
   let carShake=0, carShakePhase=0, carSpeedArm=0
   let bikeTipShake=0, bikeTipShakePhase=0
-  function ebikeModUpgrades(vType:EbikeVehicleType,preset:EbikeModPreset):EbikeUpgradeMods|null{
-    if(vType==='shared'||preset==='stock')return null
-    return preset==='ghostfire'?{motorLevel:1,controllerLevel:1,batteryLevel:1}:{motorLevel:2,controllerLevel:2,batteryLevel:2}
+  // IDOK-1115：外观预设只改外观，不再白给 motor/controller/battery 等级；个人车性能只看已购升级。
+  // G 键只在 素车 + 这辆个人车已拥有的套装 之间切换；debug setMod 设过的预设本次骑行内也可切回。
+  const debugRidePresets=new Set<EbikeModPreset>()
+  function ebikeCyclePresets():EbikeModPreset[]{
+    if(ebikeFx.vehicleType==='shared')return ['stock']
+    const id=mountedStaticBike?.userData.instanceId as string|undefined
+    const owned=rides?.bikeOwnership==='personal'&&id?getGameState().garage.vehicles[id]:undefined
+    return [...ownedEbikePresets(owned?.ownedVisualIds??[]),...debugRidePresets]
   }
+  function isPersonalRide(){return rides?.bikeOwnership==='personal'||rides?.bikeOwnership==='test_ride'}
   const ebikeFx=createEbikeFxController()
   const ebikeAudio=createEbikeAudioEngine()
   void ebikeAudio.prepare()
@@ -1592,8 +1598,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     const savedMod:EbikeModPreset=vType==='shared'?'stock':(visualMods?.preset??(bike.userData.modPreset as EbikeModPreset|undefined)??'stock')
     ebikeFx.resetForMount(vType,savedBat)
     ebikeFx.setModPreset(savedMod)
+    debugRidePresets.clear()
     if(!isPersonalOrTest){
-      ride.setEbikeUpgrades(ebikeModUpgrades(vType,ebikeFx.modPreset))
+      ride.setEbikeUpgrades(null)
     }
     return {vType,visualMods}
   }
@@ -4213,10 +4220,14 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           if(ebikeFx.vehicleType==='shared'){
             window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'共享电动车不支持改装，去十字街车行购置专属电摩吧',ms:2400}}))
           }else{
-            const nextPreset=ebikeFx.cycleModPreset()
-            rides.setEbikeUpgrades(ebikeModUpgrades(ebikeFx.vehicleType,nextPreset))
-            ebikeRig.applyMods(ebikeFx.customMods??nextPreset,(mountedStaticBike?.userData.paint as number|undefined)??0)
-            if(mountedStaticBike)mountedStaticBike.userData.modPreset=nextPreset
+            const prevPreset=ebikeFx.modPreset
+            const nextPreset=ebikeFx.cycleModPreset(ebikeCyclePresets())
+            if(nextPreset===prevPreset){
+              window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:rides.bikeOwnership==='personal'?'这辆车还没有外观套装，去十字街车行购买后可按 G 切换':'只有自己的电摩能切换已购外观套装',ms:2400}}))
+            }else{
+              ebikeRig.applyMods(ebikeFx.customMods??nextPreset,(mountedStaticBike?.userData.paint as number|undefined)??0)
+              if(mountedStaticBike)mountedStaticBike.userData.modPreset=nextPreset
+            }
           }
         }
         if(ebikeFx.vehicleType==='shared'&&rideCtrl.wheelie&&(rides.ebikeTelemetry?.speed??0)>=1.5&&performance.now()-sharedWheelieHintAt>3200){
@@ -4615,8 +4626,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         if(traveller)traveller.rotation.set(0,0,0)
         return true
       },
-      setMod(preset:EbikeModPreset){ebikeFx.setModPreset(preset);rides?.setEbikeUpgrades(ebikeModUpgrades(ebikeFx.vehicleType,ebikeFx.modPreset));ebikeRig.applyMods(ebikeFx.modPreset,(mountedStaticBike?.userData.paint as number|undefined)??0);if(mountedStaticBike)mountedStaticBike.userData.modPreset=ebikeFx.modPreset},
-      setVehicleType(type:EbikeVehicleType){rides?.setEbikeVehicleType(type);ebikeFx.setVehicleType(type);rides?.setEbikeUpgrades(ebikeModUpgrades(type,ebikeFx.modPreset));const paint=(mountedStaticBike?.userData.paint as number|undefined)??0;ebikeRig.setVehicleType(type,paint);ebikeRig.applyMods(ebikeFx.customMods??ebikeFx.modPreset,paint);if(mountedStaticBike)mountedStaticBike.userData.modPreset=ebikeFx.modPreset},
+      setMod(preset:EbikeModPreset){ebikeFx.setModPreset(preset);if(preset!=='stock')debugRidePresets.add(preset);ebikeRig.applyMods(ebikeFx.modPreset,(mountedStaticBike?.userData.paint as number|undefined)??0);if(mountedStaticBike)mountedStaticBike.userData.modPreset=ebikeFx.modPreset},
+      setVehicleType(type:EbikeVehicleType){rides?.setEbikeVehicleType(type);ebikeFx.setVehicleType(type);if(!isPersonalRide())rides?.setEbikeUpgrades(null);const paint=(mountedStaticBike?.userData.paint as number|undefined)??0;ebikeRig.setVehicleType(type,paint);ebikeRig.applyMods(ebikeFx.customMods??ebikeFx.modPreset,paint);if(mountedStaticBike)mountedStaticBike.userData.modPreset=ebikeFx.modPreset},
       setBattery(pct:number){const clamped=rides?.rideKind==='bike'?rides.setEbikeBattery(pct):pct;ebikeFx.setBattery(clamped);if(mountedStaticBike)mountedStaticBike.userData.battery=clamped},
       setGear(gear:number){return rides?.setEbikeGear(gear)??2},
       shiftGear(delta:number){return rides?.shiftEbikeGear(delta)??2},

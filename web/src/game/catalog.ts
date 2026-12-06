@@ -758,6 +758,95 @@ export function createDefaultVisualForModel(modelId: PersonalEbikeModelId): Pers
   return {...PERSONAL_EBIKE_MODELS[modelId].defaultVisual}
 }
 
+/** 骑行 G 键预设对应的外观套装商品（IDOK-1115：只能切到这辆车已拥有的套装）。 */
+export const EBIKE_PRESET_VISUAL_IDS: Readonly<Record<Exclude<PersistedEbikeVisual['preset'], 'stock'>, string>> = {
+  ghostfire: 'visual:ghostfire',
+  neon: 'visual:neon',
+}
+
+/** 该外观商品能否装到这个车型上。 */
+export function isEbikeVisualAllowed(modelId: PersonalEbikeModelId, visualId: string): boolean {
+  const vis = EBIKE_VISUALS_BY_ID[visualId]
+  return Boolean(vis && PERSONAL_EBIKE_MODELS[modelId].allowedVisuals.includes(vis.slotKey))
+}
+
+/** 当前外观是否已完整包含该商品的 patch。 */
+export function isEbikeVisualApplied(visual: Readonly<PersistedEbikeVisual>, visualId: string): boolean {
+  const vis = EBIKE_VISUALS_BY_ID[visualId]
+  if (!vis) return false
+  return Object.entries(vis.patch).every(([k, v]) => (visual as unknown as Record<string, unknown>)[k] === v)
+}
+
+/** 归一化车辆的已拥有外观：去重、去掉未知商品和该车型装不上的商品。 */
+export function sanitizeOwnedVisualIds(modelId: PersonalEbikeModelId, raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const id of raw) if (typeof id === 'string' && !out.includes(id) && isEbikeVisualAllowed(modelId, id)) out.push(id)
+  return out
+}
+
+/**
+ * 旧档回填（没有 ownedVisualIds 字段的车辆）：当前外观已完整包含 patch 的商品算已拥有。
+ * 旧版商店就是按这个口径显示「已拥有」，所以不会多送东西。
+ */
+export function legacyOwnedVisualIds(modelId: PersonalEbikeModelId, visual: Readonly<PersistedEbikeVisual>): string[] {
+  return EBIKE_VISUAL_CATALOG
+    .filter(vis => isEbikeVisualAllowed(modelId, vis.id) && isEbikeVisualApplied(visual, vis.id))
+    .map(vis => vis.id)
+}
+
+/**
+ * 旧档流水回填：`ebike_visual:<id>` 购买流水没有记车辆，只有车库里恰好一辆车能装该商品时才归给它。
+ * 返回 vehicleId -> 应补登的外观 id。
+ */
+export function attributeVisualPurchases(
+  vehicles: Readonly<Record<string, {modelId: PersonalEbikeModelId}>>,
+  purchasedVisualIds: Iterable<string>,
+): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  for (const visualId of new Set(purchasedVisualIds)) {
+    const candidates = Object.entries(vehicles).filter(([, v]) => isEbikeVisualAllowed(v.modelId, visualId))
+    if (candidates.length !== 1) continue
+    const [vehicleId] = candidates[0]
+    ;(out[vehicleId] ??= []).push(visualId)
+  }
+  return out
+}
+
+/**
+ * 套装 patch 已完整包含的外观商品（含套装自身）。买了套装就算这些单品也已拥有，
+ * 避免玩家为套装已装上的避震、尾翼等再付一次钱。
+ */
+export function visualIdsCoveredBy(modelId: PersonalEbikeModelId, visualId: string): string[] {
+  const kit = EBIKE_VISUALS_BY_ID[visualId]
+  if (!kit || !isEbikeVisualAllowed(modelId, visualId)) return []
+  const kitPatch = kit.patch as unknown as Record<string, unknown>
+  return EBIKE_VISUAL_CATALOG
+    .filter(vis => isEbikeVisualAllowed(modelId, vis.id) && Object.entries(vis.patch).every(([k, v]) => kitPatch[k] === v))
+    .map(vis => vis.id)
+}
+
+/** 已拥有列表补上每件已拥有套装覆盖的单品（保持原顺序，去重）。 */
+export function expandOwnedVisualIds(modelId: PersonalEbikeModelId, ids: readonly string[]): string[] {
+  const out = [...new Set(ids)]
+  for (const id of [...out]) for (const x of visualIdsCoveredBy(modelId, id)) if (!out.includes(x)) out.push(x)
+  return out
+}
+
+/** 出厂外观已含的商品（例如象山 GT 自带熏黑风挡）：新车即拥有。 */
+export function defaultOwnedVisualIds(modelId: PersonalEbikeModelId): string[] {
+  return legacyOwnedVisualIds(modelId, PERSONAL_EBIKE_MODELS[modelId].defaultVisual)
+}
+
+/** G 键可切换的预设：素车 + 这辆车已拥有的套装。 */
+export function ownedEbikePresets(ownedVisualIds: readonly string[]): PersistedEbikeVisual['preset'][] {
+  const out: PersistedEbikeVisual['preset'][] = ['stock']
+  for (const [preset, id] of Object.entries(EBIKE_PRESET_VISUAL_IDS) as [Exclude<PersistedEbikeVisual['preset'], 'stock'>, string][]) {
+    if (ownedVisualIds.includes(id)) out.push(preset)
+  }
+  return out
+}
+
 /**
  * Pure personal e-bike profile resolver (aligned with tuning.ts EBIKE_UPGRADE_MAX_KMH = 70).
  * Always double-clamps upgrades against model caps and enforces top speed <= min(modelHardCap, 70 km/h).

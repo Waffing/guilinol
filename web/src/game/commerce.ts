@@ -23,6 +23,9 @@ import {
   EBIKE_SERVICE_CATALOG,
   EBIKE_UPGRADES_BY_ID,
   EBIKE_VISUALS_BY_ID,
+  defaultOwnedVisualIds,
+  expandOwnedVisualIds,
+  isEbikeVisualApplied,
   MAX_SAFE_MONEY,
   OUTFIT_ITEMS_BY_ID,
   OUTFIT_PRESETS_BY_ID,
@@ -381,6 +384,7 @@ export function executePurchase(req: PurchaseRequest): PurchaseResult {
         odometerKm: 0,
         upgrades: clampPersonalUpgrades(model.modelId, null),
         visual: createDefaultVisualForModel(model.modelId),
+        ownedVisualIds: defaultOwnedVisualIds(model.modelId),
       }
       nextSave.garage.vehicles[vehicleId] = ownedBike
       nextSave.garage.activeVehicleId = vehicleId
@@ -430,15 +434,24 @@ export function executePurchase(req: PurchaseRequest): PurchaseResult {
       if (!modelDef.allowedVisuals.includes(vis.slotKey)) {
         return {ok: false, code: 'UPGRADE_CAP_EXCEEDED', charged: 0, balanceAfter: baseSave.money}
       }
-      // Check if every key in vis.patch is already active on this vehicle
-      const alreadyApplied = Object.entries(vis.patch).every(
-        ([k, val]) => (vehicle.visual as unknown as Record<string, unknown>)[k] === val,
-      )
-      if (alreadyApplied) {
+      // IDOK-1115：「已拥有」按这辆车的购买记录判定，不看当前外观。已买过的再点只是免费装上。
+      if (vehicle.ownedVisualIds.includes(vis.id)) {
+        if (!isEbikeVisualApplied(vehicle.visual, vis.id)) {
+          vehicle.visual = {...vehicle.visual, ...vis.patch}
+          nextSave.updatedAt = nowMs
+          if (!persistSaveSync(nextSave)) {
+            return {ok: false, code: 'PERSIST_FAILED', charged: 0, balanceAfter: baseSave.money}
+          }
+          _commitPersistedSlice({
+            garage: {activeVehicleId: nextSave.garage.activeVehicleId, vehicles: nextSave.garage.vehicles},
+          })
+          emit({type: 'garage:mod', vehicleId: vehicle.id, upgrades: {...vehicle.upgrades}, visual: {...vehicle.visual}})
+        }
         return {ok: true, code: 'ALREADY_OWNED', charged: 0, balanceAfter: baseSave.money}
       }
       realPrice = vis.price
       vehicle.visual = {...vehicle.visual, ...vis.patch}
+      vehicle.ownedVisualIds = expandOwnedVisualIds(vehicle.modelId, [...vehicle.ownedVisualIds, vis.id])
       postCommitEvents.push(() =>
         emit({type: 'garage:mod', vehicleId: vehicle.id, upgrades: {...vehicle.upgrades}, visual: {...vehicle.visual}}),
       )

@@ -321,10 +321,15 @@ export function createEbikeFxController() {
     return true
   }
 
-  function cycleModPreset(): EbikeModPreset {
+  /** 切到下一个预设；`allowed` 限定可选范围（IDOK-1115：素车 + 这辆车已拥有的套装）。 */
+  function cycleModPreset(allowed: readonly EbikeModPreset[] = MOD_ORDER): EbikeModPreset {
     if (vehicleType === 'shared') return 'stock'
+    const order = MOD_ORDER.filter(p => allowed.includes(p))
+    if (!order.length) return modPreset
     const idx = MOD_ORDER.indexOf(modPreset)
-    modPreset = MOD_ORDER[(idx + 1) % MOD_ORDER.length]
+    const next = order.find(p => MOD_ORDER.indexOf(p) > idx) ?? order[0]
+    if (next === modPreset) return modPreset
+    modPreset = next
     customMods = null
     return modPreset
   }

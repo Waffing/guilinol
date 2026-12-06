@@ -69,6 +69,8 @@ test('所有样本迁移到最新版本，钱、拥有物、任务进度不丢',
       assert.ok((save.economy.missionHistory[m]?.count ?? 0) >= h.count, `${name} missionHistory ${m}`)
     assert.equal(save.economy.helicopterTours, eco.helicopterTours ?? 0, `${name} helicopterTours`)
     for (const id of Object.keys(raw.garage?.vehicles ?? {})) assert.ok(save.garage.vehicles[id], `${name} vehicle ${id}`)
+    for (const [id, v] of Object.entries(raw.garage?.vehicles ?? {}))
+      for (const x of v.ownedVisualIds ?? []) assert.ok(save.garage.vehicles[id]?.ownedVisualIds.includes(x), `${name} vehicle ${id} visual ${x}`)
     for (const id of raw.wardrobe?.ownedItemIds ?? []) assert.ok(save.wardrobe.ownedItemIds.includes(id), `${name} wardrobe ${id}`)
     if (raw.fishing) assert.equal(save.fishing.bag.length, raw.fishing.bag.length, `${name} fishing bag`)
     if (raw.achievements) assert.equal(save.achievements.points, raw.achievements.points, `${name} achievement points`)

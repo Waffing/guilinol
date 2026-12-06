@@ -25,9 +25,14 @@ import {
   MAX_SAFE_MONEY,
   OUTFIT_ITEMS_BY_ID,
   OUTFIT_PRESETS_BY_ID,
+  attributeVisualPurchases,
   clampPersonalUpgrades,
   createDefaultVisualForModel,
+  defaultOwnedVisualIds,
+  expandOwnedVisualIds,
   isPersonalEbikeModelId,
+  legacyOwnedVisualIds,
+  sanitizeOwnedVisualIds,
   type EquippedOutfit,
   type OutfitSlot,
   type PersonalEbikeModelId,
@@ -255,6 +260,7 @@ function sanitizePersonalVehicle(idKey: string, raw: unknown, nowMs: number): Ow
     typeof raw.purchasedAt === 'number' && Number.isFinite(raw.purchasedAt) && raw.purchasedAt > 0
       ? Math.trunc(raw.purchasedAt)
       : nowMs
+  const visual = sanitizeVisual(modelId, raw.visual)
   return {
     id,
     modelId,
@@ -267,7 +273,11 @@ function sanitizePersonalVehicle(idKey: string, raw: unknown, nowMs: number): Ow
     durabilityPct: clampPct(raw.durabilityPct, 100),
     odometerKm: clampNonNegativeFloat(raw.odometerKm, 0),
     upgrades: clampPersonalUpgrades(modelId, isPlainObject(raw.upgrades) ? raw.upgrades : undefined),
-    visual: sanitizeVisual(modelId, raw.visual),
+    visual,
+    // IDOK-1115：旧档没有该字段，按当前外观回填（流水回填在 normalizeSave 里补）。
+    ownedVisualIds: Array.isArray(raw.ownedVisualIds)
+      ? expandOwnedVisualIds(modelId, [...defaultOwnedVisualIds(modelId), ...sanitizeOwnedVisualIds(modelId, raw.ownedVisualIds)])
+      : expandOwnedVisualIds(modelId, [...defaultOwnedVisualIds(modelId), ...legacyOwnedVisualIds(modelId, visual)]),
   }
 }
 
@@ -309,6 +319,30 @@ function sanitizeWardrobe(raw: unknown): WardrobeState {
     ownedPresetIds: [...ownedPresetSet],
     equipped,
     autoHelmetOnRide: isPlainObject(raw) && typeof raw.autoHelmetOnRide === 'boolean' ? raw.autoHelmetOnRide : true,
+  }
+}
+
+/**
+ * IDOK-1115 旧档流水回填：本地流水环里该账号买过（未退款）的 `ebike_visual:<id>`，
+ * 车库里只有一辆车能装时补登到那辆车（只补没有 ownedVisualIds 字段的旧车辆）。
+ */
+function backfillVisualsFromRing(
+  vehicles: Record<string, OwnedPersonalEbike>,
+  legacy: ReadonlySet<string>,
+  ring: readonly LedgerTxRecord[],
+): void {
+  const net = new Map<string, number>()
+  for (const tx of ring) {
+    if (!tx.refId.startsWith('ebike_visual:')) continue
+    const id = tx.refId.slice('ebike_visual:'.length)
+    if (tx.kind === 'purchase' && tx.delta < 0) net.set(id, (net.get(id) ?? 0) + 1)
+    else if (tx.kind === 'refund') net.set(id, (net.get(id) ?? 0) - 1)
+  }
+  const bought = [...net].filter(([, n]) => n > 0).map(([id]) => id)
+  for (const [vehicleId, ids] of Object.entries(attributeVisualPurchases(vehicles, bought))) {
+    const v = vehicles[vehicleId]
+    if (!v || !legacy.has(vehicleId)) continue
+    v.ownedVisualIds = expandOwnedVisualIds(v.modelId, [...v.ownedVisualIds, ...ids])
   }
 }
 
@@ -378,7 +412,7 @@ export function createDefaultSave(nowMs = Date.now()): LocalSaveV1 {
 export function cloneSave(save: LocalSaveV1): LocalSaveV1 {
   const vehicles: Record<string, OwnedPersonalEbike> = {}
   for (const [id, v] of Object.entries(save.garage.vehicles)) {
-    vehicles[id] = {...v, upgrades: {...v.upgrades}, visual: {...v.visual}}
+    vehicles[id] = {...v, upgrades: {...v.upgrades}, visual: {...v.visual}, ownedVisualIds: [...v.ownedVisualIds]}
   }
   const missionHistory: Record<string, MissionHistoryEntry> = {}
   for (const [id, h] of Object.entries(save.economy.missionHistory)) {
@@ -462,11 +496,15 @@ export function sanitizeSave(input: unknown, nowMs = Date.now()): {save: LocalSa
   const wardrobe = sanitizeWardrobe(raw.wardrobe)
 
   const vehicles: Record<string, OwnedPersonalEbike> = {}
+  const legacyVisualVehicles = new Set<string>()
   const rawGarage = isPlainObject(raw.garage) ? raw.garage : null
   if (rawGarage && isPlainObject(rawGarage.vehicles)) {
     for (const [key, entry] of Object.entries(rawGarage.vehicles)) {
       const cleaned = sanitizePersonalVehicle(key, entry, updatedAt)
-      if (cleaned) vehicles[cleaned.id] = cleaned
+      if (cleaned) {
+        vehicles[cleaned.id] = cleaned
+        if (!isPlainObject(entry) || !Array.isArray(entry.ownedVisualIds)) legacyVisualVehicles.add(cleaned.id)
+      }
     }
   }
 
@@ -485,7 +523,9 @@ export function sanitizeSave(input: unknown, nowMs = Date.now()): {save: LocalSa
         odometerKm: 0,
         upgrades: clampPersonalUpgrades(kind, null),
         visual: createDefaultVisualForModel(kind),
+        ownedVisualIds: defaultOwnedVisualIds(kind),
       }
+      legacyVisualVehicles.add(id)
       presentModels.add(kind)
     }
   }
@@ -555,6 +595,9 @@ export function sanitizeSave(input: unknown, nowMs = Date.now()): {save: LocalSa
     if (!missionHistory[mid]) missionHistory[mid] = {count, lastAt: updatedAt}
   }
 
+  const txHistoryRing = sanitizeTxRing(rawEco?.txHistoryRing)
+  if (legacyVisualVehicles.size) backfillVisualsFromRing(vehicles, legacyVisualVehicles, txHistoryRing)
+
   const rawMeta = isPlainObject(raw.saveMeta) ? raw.saveMeta : null
   const cloudRevision =
     rawMeta && typeof rawMeta.cloudRevision === 'number' && Number.isFinite(rawMeta.cloudRevision) && rawMeta.cloudRevision >= 0
@@ -589,7 +632,7 @@ export function sanitizeSave(input: unknown, nowMs = Date.now()): {save: LocalSa
       sharedEbikeCompState,
       completedMissionCounts,
       missionHistory,
-      txHistoryRing: sanitizeTxRing(rawEco?.txHistoryRing),
+      txHistoryRing,
     },
     checkpoints: sanitizeCheckpoints(raw.checkpoints),
     saveMeta: {
@@ -934,7 +977,11 @@ export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSav
   for (const v of [...Object.values(cloud.garage.vehicles), ...Object.values(local.garage.vehicles)]) {
     const existing = byModel.get(v.modelId)
     if (!existing || scoreVehicle(v) > scoreVehicle(existing)) {
-      byModel.set(v.modelId, {...v, upgrades: {...v.upgrades}, visual: {...v.visual}})
+      // 同车型两边买过的外观都保留（IDOK-1115）。
+      const ownedVisualIds = [...new Set([...(existing?.ownedVisualIds ?? []), ...v.ownedVisualIds])]
+      byModel.set(v.modelId, {...v, upgrades: {...v.upgrades}, visual: {...v.visual}, ownedVisualIds})
+    } else {
+      for (const id of v.ownedVisualIds) if (!existing.ownedVisualIds.includes(id)) existing.ownedVisualIds.push(id)
     }
   }
   const vehicles: Record<string, OwnedPersonalEbike> = {}

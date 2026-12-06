@@ -82,6 +82,8 @@ export interface OwnedPersonalEbike {
   odometerKm: number
   upgrades: PersistedEbikeUpgrades
   visual: PersistedEbikeVisual
+  /** IDOK-1115：这辆车买过的外观商品 id（EBIKE_VISUAL_CATALOG），换装不丢、再装不收费。 */
+  ownedVisualIds: string[]
 }
 
 export interface ActiveTestRideState {
@@ -386,7 +388,7 @@ export function _commitPersistedSlice(patch: {
     const vehiclesCopy: Record<string, OwnedPersonalEbike> = {}
     const src = patch.garage.vehicles ?? state.garage.vehicles
     for (const [id, v] of Object.entries(src)) {
-      vehiclesCopy[id] = {...v, upgrades: {...v.upgrades}, visual: {...v.visual}}
+      vehiclesCopy[id] = {...v, upgrades: {...v.upgrades}, visual: {...v.visual}, ownedVisualIds: [...(v.ownedVisualIds ?? [])]}
     }
     nextGarage = {
       ...state.garage,

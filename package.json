@@ -22,6 +22,7 @@
     "verify:geolocation": "node --import tsx scripts/verify-geolocation.mjs",
     "verify:cloud-save": "tsx scripts/verify-cloud-save.mjs",
     "test:save": "node --import tsx --test scripts/test-save-schema.mjs",
+    "test:ebike-visual-ownership": "node scripts/test-ebike-visual-ownership.mjs",
     "test:economy": "node --import tsx --test scripts/test-economy.mjs",
     "test:economy-server": "node --import tsx --test scripts/test-economy-server.mjs",
     "test:checkpoints": "node --import tsx --test scripts/test-checkpoints.mjs",

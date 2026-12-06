@@ -115,6 +115,7 @@ sequenceDiagram
 | `wardrobe.equipped` | 穿着未承认单品的槽位换回默认穿搭 |
 | `garage.vehicles` | 原有车辆（按车辆 id）保留；新车辆每辆要对应一笔同车型的 `ebike_model:<车型>` 购买 |
 | 车辆 `upgrades` 各项等级 | 不超过该车原有等级与流水里买过的最高等级（`ebike_upgrade:<种类>:<等级>`）中较大者 |
+| 车辆 `ownedVisualIds`（已拥有外观，IDOK-1115） | 该车原有的 + 出厂外观已含的 + 流水里 `ebike_visual:<id>`；库里该车还没有这个字段时，再承认它当时外观已完整包含的商品，并把服务端流水里只能装在这一辆车上的外观补登进去 |
 | `owned`、`garage.activeVehicleId` | 跟随保留下来的车辆 |
 
 被冲正的购买不再承认，但已经存进云存档的物品不追回。服装、车辆以外的物品（香烟包、称号、成就装饰）仍由客户端记录。服务端读不到商品目录 `web/src/game/catalog.ts` 时只核对钱、不核对物品。
@@ -139,6 +140,7 @@ sequenceDiagram
 ```sh
 npm run test:economy          # 规则单测，约 1 s
 npm run test:economy-server   # 真实 Postgres（docker）+ 真实 API 处理函数，约 15 s
+npm run test:ebike-visual-ownership  # 电动车外观已拥有：重复购买不收费、旧档回填、G 键预设、服务端过滤，约 2 s
 ```
 
 通过标准：两项全部通过。`test:economy-server` 覆盖：迁移导入期初余额且可重复执行；提交 99,999,999 元的存档、伪造 9 种结算请求（未登记来源、超上限、无扣款退款、正数购买、重复领观景点、瞬间完成任务、缺证据、不存在的任务），服务端余额只因合法的那一笔变化；米粉 ×2、出租、夜赛按客户端算法结算后，余额 = 流水求和，每笔 `balance_after` 链条一致；游客合并最多 2000 元且只一次；后台按 UID 查到全部流水和 8 笔被拒提交，冲正、重复冲正、调整余额；直升机票从钱包扣；没买的服装、套装、电动车被去掉，改装等级被压回买过的等级，买过的保留。

@@ -38,7 +38,7 @@ v2 的顶层字段登记在 `SAVE_V2_FIELDS`（字段 → 加入时间与来源�
 
 1. **识别版本**：`detectSaveVersion`。非对象（数组、`null`、损坏 JSON）不是存档。
 2. **结构迁移**：`migrateSave` 按 `SAVE_MIGRATIONS` 从起始版本逐级执行到最新版本。每一步是纯函数，不改入参。现有一步：v1→v2 把顶层别名并入 `economy.claimedSpotBounties` / `claimedMissionFirstClear` / `missionHistory`。
-3. **逐字段清洗**（仅客户端）：`sanitizeSave` 先调 `migrateSave`，再补默认值、裁剪越界数值、去重、丢弃未知字段；`owned` 里的个人电动车补进 `garage`。清洗结果再清洗一次不变（幂等）。
+3. **逐字段清洗**（仅客户端）：`sanitizeSave` 先调 `migrateSave`，再补默认值、裁剪越界数值、去重、丢弃未知字段；`owned` 里的个人电动车补进 `garage`。车辆的 `ownedVisualIds`（已拥有外观，IDOK-1115）缺省时按出厂外观、当前外观和本地流水里只能装在这辆车上的 `ebike_visual:<id>` 回填，之后只认该字段。清洗结果再清洗一次不变（幂等）。
 
 异常处理：
 
